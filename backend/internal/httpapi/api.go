@@ -69,6 +69,7 @@ func (api *API) SetupRoutes(router *gin.Engine) {
 		// Protobuf registration
 		apiGroup.POST("/protos/register", api.registerProtos)
 		apiGroup.POST("/protos/register/upload", api.registerProtosFromUpload)
+		apiGroup.POST("/protos/validate", api.validateProtos)
 		apiGroup.GET("/registry/messages", api.listMessages)
 		apiGroup.GET("/registry/messages/:fqn/schema", api.getMessageSchema)
 		apiGroup.GET("/registry/messages/:fqn/fields", api.getMessageFields)

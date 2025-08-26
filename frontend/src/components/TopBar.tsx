@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Zap, Settings, Plus, Pencil, Trash2 } from 'lucide-react';
-import { Environment, MessageType } from '../lib/types';
+import { Environment } from '../lib/types';
 import { useRegisterProto } from '../lib/useData';
 import { RegisterProtoModal } from './RegisterProtoModal';
 import { SettingsModal } from './SettingsModal';
@@ -11,18 +11,14 @@ interface TopBarProps {
   environments: Environment[];
   activeEnvironment: string;
   onEnvironmentChange: (env: string) => void;
-  messageTypes: MessageType[];
   showEnvironmentSelector?: boolean;
-  activeCollectionId?: string; // Current active collection for protobuf registration
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   environments,
   activeEnvironment,
   onEnvironmentChange,
-  messageTypes,
   showEnvironmentSelector = true,
-  activeCollectionId,
 }) => {
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -173,8 +169,6 @@ export const TopBar: React.FC<TopBarProps> = ({
         onClose={() => setShowRegisterModal(false)}
         onRegister={registerProto.mutate}
         isLoading={registerProto.isLoading}
-        messageTypes={messageTypes}
-        collectionId={activeCollectionId}
       />
       <SettingsModal
         isOpen={showSettings}

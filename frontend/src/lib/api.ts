@@ -10,7 +10,8 @@ import {
   RunResponse,
   ProtoRegisterRequest,
   MessageFieldsResponse,
-  MessageSchemaMeta 
+  MessageSchemaMeta,
+  ValidationResponse 
 } from './types';
 
 const API_BASE = (import.meta as any).env?.VITE_API_BASE || 'http://localhost:8088';
@@ -84,6 +85,19 @@ export const protoApi = {
   // Optional advanced schema endpoint (backend may or may not expose it)
   getMessageSchema: async (fqn: string): Promise<MessageSchemaMeta> =>
     apiRequest(`/api/registry/messages/${encodeURIComponent(fqn)}/schema`),
+
+  validateFiles: (files: File[]): Promise<ValidationResponse> => {
+    const formData = new FormData();
+    files.forEach(file => {
+      formData.append('files', file);
+    });
+    
+    return apiRequest('/api/protos/validate', {
+      method: 'POST',
+      body: formData,
+      headers: {}, // Let browser set Content-Type for FormData
+    });
+  },
 };
 
 // Collections API

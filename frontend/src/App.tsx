@@ -114,9 +114,7 @@ function App() {
           if (name) localStorage.setItem('activeEnvironment', name);
           try { preferencesApi.update({ activeEnvironment: name }); } catch {}
         }}
-        messageTypes={messageTypes}
         showEnvironmentSelector={hasRestoredEnv}
-        activeCollectionId={selectedCollection?.id}
       />
       
       <div className={`flex flex-1 pt-16 pb-10 ${isResizing ? 'select-none cursor-col-resize' : ''}`}>

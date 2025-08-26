@@ -21,3 +21,7 @@ COMMENT ON TABLE collection_protobufs IS 'Collection-specific protobuf descripto
 COMMENT ON COLUMN collection_protobufs.collection_id IS 'Reference to the collection this protobuf belongs to (UUID)';
 COMMENT ON COLUMN collection_protobufs.name IS 'Name/identifier for the protobuf file';
 COMMENT ON COLUMN collection_protobufs.content IS 'The actual protobuf content';
+
+-- Grant permissions to the datahopper user
+GRANT ALL PRIVILEGES ON TABLE collection_protobufs TO datahopper;
+GRANT USAGE, SELECT ON SEQUENCE collection_protobufs_id_seq TO datahopper;

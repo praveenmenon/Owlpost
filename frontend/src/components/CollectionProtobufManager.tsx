@@ -157,8 +157,6 @@ export const CollectionProtobufManager: React.FC<CollectionProtobufManagerProps>
           refetch();
         }}
         isLoading={false}
-        messageTypes={[]}
-        collectionId={collectionId}
       />
     </div>
   );
