@@ -324,7 +324,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   if (!collection) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900 overflow-hidden">
         <div className="text-center text-gray-500 dark:text-gray-300">
           <p className="text-lg">Select a collection to get started</p>
           <p className="text-sm">Or create a new collection to begin</p>
@@ -406,7 +406,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       {/* Main */}
       <div className="flex-1 flex overflow-hidden">
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+          <div className="flex-1 overflow-y-auto custom-scrollbar">
           {/* Tabs */}
           <div className="px-4 pt-2 mt-3 border-b border-gray-200 dark:border-gray-700">
             <nav className="flex space-x-6">
@@ -518,7 +519,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 </span>
               </button>
               {!isBodyCollapsed && (
-                <div className="bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto max-h-96">
+                <div className="bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto max-h-96 custom-scrollbar">
                   {messageFields?.length ? (
                     <NestedBodyEditor fields={messageFields} values={body} onChange={setBody} // @ts-ignore
                       schema={schema || undefined}
@@ -548,6 +549,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               sizeBytes={(response as any)?.__meta?.sizeBytes}
             />
           </div>
+          </div>
         </div>
 
         {/* Variables Drawer */}
@@ -566,7 +568,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   Close
                 </button>
               </div>
-              <div className="p-4 overflow-y-auto flex-1">
+              <div className="p-4 overflow-y-auto flex-1 custom-scrollbar">
                 <VariablesPreview
                   collection={collection}
                   environment={environment}

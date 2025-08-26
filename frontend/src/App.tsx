@@ -105,7 +105,7 @@ function App() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-800 dark:text-white flex flex-col">
+    <div className="h-screen bg-gray-50 dark:bg-gray-800 dark:text-white flex flex-col overflow-hidden">
       <TopBar 
         environments={environments}
         activeEnvironment={activeEnvironment}
@@ -117,7 +117,7 @@ function App() {
         showEnvironmentSelector={hasRestoredEnv}
       />
       
-      <div className={`flex flex-1 pt-16 pb-10 ${isResizing ? 'select-none cursor-col-resize' : ''}`}>
+      <div className={`flex flex-1 pt-16 pb-10 overflow-hidden ${isResizing ? 'select-none cursor-col-resize' : ''}`}>
         <div
           className={`relative transition-[width] duration-150`}
           id="sidebar-width-wrapper"

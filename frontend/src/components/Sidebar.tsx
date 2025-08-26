@@ -137,7 +137,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Collections List */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto custom-scrollbar">
           
 
           {collections.length === 0 ? (
@@ -371,7 +371,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </svg>
                 </button>
               </div>
-              <div className="p-6 overflow-y-auto max-h-[calc(90vh-120px)]">
+              <div className="p-6 overflow-y-auto max-h-[calc(90vh-120px)] custom-scrollbar">
                 <CollectionProtobufManager
                   collectionId={managingCollection.id}
                   collectionName={managingCollection.name}

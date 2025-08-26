@@ -511,9 +511,9 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white dark:bg-gray-800 text-gray-900 dark:text-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+      <div className="bg-white dark:bg-gray-800 text-gray-900 dark:text-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-200">
+        <div className="flex items-center justify-between p-6 border-b border-gray-200 flex-shrink-0">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
             Register Protobuf Files
           </h2>
@@ -526,7 +526,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
         </div>
 
         {/* Progress Steps */}
-        <div className="px-6 py-4 border-b border-gray-200">
+        <div className="px-6 py-4 border-b border-gray-200 flex-shrink-0">
           <div className="flex items-center justify-center space-x-8">
             <div className={`flex items-center space-x-2 ${currentStep === 'scope' ? 'text-primary-600' : 'text-gray-400'}`}>
               <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
@@ -559,7 +559,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
         </div>
 
         {/* Step Content */}
-        <form onSubmit={handleSubmit} className="p-6">
+        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto flex-1 custom-scrollbar">
           {/* Step 1: Choose Scope */}
           {currentStep === 'scope' && (
             <div className="space-y-6">
@@ -634,7 +634,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                       {/* Collection Dropdown Menu */}
                       {showCollectionDropdown && (
                         <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md shadow-lg z-50">
-                          <div className="max-h-48 overflow-y-auto">
+                          <div className="max-h-48 overflow-y-auto custom-scrollbar">
                             {collections.map((collection) => (
                               <div key={collection.id} className="flex items-center justify-between px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/40">
                                 <button
@@ -1126,7 +1126,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                   <h4 className="font-medium text-gray-900 dark:text-white mb-3">
                     📁 Files to be Registered ({selectedFiles.length})
                   </h4>
-                  <div className="max-h-32 overflow-y-auto space-y-2">
+                  <div className="max-h-32 overflow-y-auto space-y-2 custom-scrollbar">
                     {selectedFiles.map((file, index) => (
                       <div key={index} className="flex items-center space-x-2 p-2 bg-gray-50 dark:bg-gray-600 rounded">
                         <FileText className="h-4 w-4 text-gray-500" />

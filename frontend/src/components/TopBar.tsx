@@ -103,7 +103,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           </button>
                         </div>
                       </div>
-                      <div className="max-h-48 overflow-y-auto">
+                      <div className="max-h-48 overflow-y-auto custom-scrollbar">
                         {environments.map((env) => (
                           <div key={env.name} className="flex items-center justify-between px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/40">
                             <button
