@@ -5,6 +5,7 @@ import { useCreateCollection, useDeleteCollection, useDeleteRequest, useCreateEn
 import { EnvironmentModal } from './EnvironmentModal';
 import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
+import { CollectionProtobufManager } from './CollectionProtobufManager';
 import { preferencesApi } from '../lib/api';
 
 interface SidebarProps {
@@ -41,6 +42,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [showEnvModal, setShowEnvModal] = useState(false);
   const [editingEnv, setEditingEnv] = useState<Environment | null>(null);
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
+  const [showProtobufManager, setShowProtobufManager] = useState<string | null>(null);
 
   // Delete confirmation modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -208,6 +210,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
+                            setShowProtobufManager(collection.id);
+                          }}
+                          className="p-1 text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 focus:bg-blue-50 dark:focus:bg-blue-900/30 rounded transition-colors"
+                          title="Manage Protobufs"
+                        >
+                          <FileText className="h-3 w-3" />
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
                             handleCollectionDelete(collection.id);
                           }}
                           className="p-1 text-gray-400 hover:text-red-600 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/30 focus:bg-red-50 dark:focus:bg-red-900/30 rounded transition-colors"
@@ -332,6 +344,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
               setEditingCollectionId(null);
             }}
           />
+        );
+      })()}
+
+            {/* Collection Protobuf Manager Modal */}
+            {showProtobufManager && (() => {
+        const managingCollection = collections.find(c => c.id === showProtobufManager);
+        if (!managingCollection) return null;
+        
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-40"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setShowProtobufManager(null);
+            }}
+          >
+            <div className="bg-white dark:bg-gray-800 rounded-lg shadow-lg w-[800px] max-h-[90vh] overflow-hidden" role="dialog" aria-modal="true">
+              <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
+                <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Manage Protobufs</h2>
+                <button
+                  onClick={() => setShowProtobufManager(null)}
+                  className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
+                >
+                  <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+              <div className="p-6 overflow-y-auto max-h-[calc(90vh-120px)]">
+                <CollectionProtobufManager
+                  collectionId={managingCollection.id}
+                  collectionName={managingCollection.name}
+                />
+              </div>
+            </div>
+          </div>
         );
       })()}
 

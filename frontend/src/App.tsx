@@ -116,6 +116,7 @@ function App() {
         }}
         messageTypes={messageTypes}
         showEnvironmentSelector={hasRestoredEnv}
+        activeCollectionId={selectedCollection?.id}
       />
       
       <div className={`flex flex-1 pt-16 pb-10 ${isResizing ? 'select-none cursor-col-resize' : ''}`}>

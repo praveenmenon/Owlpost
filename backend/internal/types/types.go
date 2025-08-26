@@ -126,3 +126,32 @@ type RegisterProtoRequest struct {
 	Paths    []string `json:"paths" binding:"required"`
 	Includes []string `json:"includes"`
 }
+
+// ProtobufDescriptor represents a protobuf descriptor file
+type ProtobufDescriptor struct {
+	ID        int       `json:"id"`
+	Name      string    `json:"name"`
+	Content   string    `json:"content"`
+	Scope     string    `json:"scope"` // "global" or "collection"
+	CollectionID *string `json:"collectionId,omitempty"` // nil for global, collection ID for collection-scoped
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// CollectionProtobuf represents a collection-specific protobuf descriptor
+type CollectionProtobuf struct {
+	ID           int       `json:"id"`
+	CollectionID string    `json:"collectionId"` // UUID string
+	Name         string    `json:"name"`
+	Content      string    `json:"content"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+// ProtobufRegistrationRequest represents a request to register a protobuf descriptor
+type ProtobufRegistrationRequest struct {
+	Name         string  `json:"name" binding:"required"`
+	Content      string  `json:"content" binding:"required"`
+	Scope        string  `json:"scope" binding:"required,oneof=global collection"`
+	CollectionID *string `json:"collectionId,omitempty"` // Required when scope is "collection"
+}

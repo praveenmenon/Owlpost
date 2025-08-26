@@ -206,4 +206,39 @@ export const saveRequest = (payload: SaveRequestPayload): Promise<SaveRequestRes
     body: JSON.stringify(payload),
   });
 
+// Collection-specific protobuf management
+export const collectionProtobufApi = {
+  // Register a protobuf descriptor (global or collection-scoped)
+  register: async (payload: {
+    name: string;
+    content: string;
+    scope: 'global' | 'collection';
+    collectionId?: string;
+  }) => {
+    const response = await fetch('/api/protos/register/collection', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) throw new Error('Failed to register protobuf');
+    return response.json();
+  },
+
+  // List all protobuf descriptors for a collection (including global ones)
+  listForCollection: async (collectionId: string) => {
+    const response = await fetch(`/api/collections/${collectionId}/protobufs`);
+    if (!response.ok) throw new Error('Failed to fetch collection protobufs');
+    return response.json();
+  },
+
+  // Delete a collection-specific protobuf descriptor
+  delete: async (collectionId: string, protoId: string) => {
+    const response = await fetch(`/api/collections/${collectionId}/protobufs/${protoId}`, {
+      method: 'DELETE',
+    });
+    if (!response.ok) throw new Error('Failed to delete protobuf');
+    return response.json();
+  },
+};
+
 export { ApiError };

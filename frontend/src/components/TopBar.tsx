@@ -13,6 +13,7 @@ interface TopBarProps {
   onEnvironmentChange: (env: string) => void;
   messageTypes: MessageType[];
   showEnvironmentSelector?: boolean;
+  activeCollectionId?: string; // Current active collection for protobuf registration
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -21,6 +22,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onEnvironmentChange,
   messageTypes,
   showEnvironmentSelector = true,
+  activeCollectionId,
 }) => {
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -172,6 +174,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         onRegister={registerProto.mutate}
         isLoading={registerProto.isLoading}
         messageTypes={messageTypes}
+        collectionId={activeCollectionId}
       />
       <SettingsModal
         isOpen={showSettings}

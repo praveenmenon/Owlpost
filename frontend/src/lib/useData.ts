@@ -5,7 +5,8 @@ import {
   protoApi, 
   requestsApi, 
   runnerApi,
-  ApiError 
+  ApiError,
+  collectionProtobufApi
 } from './api';
 import { 
   Collection, 
@@ -176,6 +177,28 @@ export const useRegisterProto = () => {
       },
     }
   );
+};
+
+// Hook to get message types for a specific collection (with precedence)
+export const useCollectionMessageTypes = (collectionId: string | null) => {
+  return useQuery({
+    queryKey: ['collectionMessageTypes', collectionId],
+    queryFn: async () => {
+      if (!collectionId) return [];
+      
+      try {
+        const response = await collectionProtobufApi.listForCollection(collectionId);
+        // The backend returns both collection and global protobufs
+        // Collection ones take precedence over global ones
+        return response;
+      } catch (error) {
+        console.error('Failed to fetch collection message types:', error);
+        return { collection: [], global: [] };
+      }
+    },
+    enabled: !!collectionId,
+    staleTime: 5 * 60 * 1000, // 5 minutes
+  });
 };
 
 // Request Runner

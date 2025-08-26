@@ -74,6 +74,11 @@ func (api *API) SetupRoutes(router *gin.Engine) {
 		apiGroup.GET("/registry/messages/:fqn/fields", api.getMessageFields)
 		api.logger.Info().Msg("Registered schema endpoint")
 
+		// Collection-specific protobuf management
+		apiGroup.POST("/protos/register/collection", api.registerCollectionProtobuf)
+		apiGroup.GET("/collections/:id/protobufs", api.listCollectionProtobufs)
+		apiGroup.DELETE("/collections/:id/protobufs/:protoId", api.deleteCollectionProtobuf)
+
 		// Collections
 		apiGroup.GET("/collections", api.listCollections)
 		apiGroup.POST("/collections", api.createCollection)
@@ -1171,4 +1176,140 @@ func parseBodyJSON(b []byte) []types.BodyField {
 		fields = append(fields, types.BodyField{Path: k, Value: v})
 	}
 	return fields
+}
+
+// Collection-specific protobuf management functions
+
+// registerCollectionProtobuf handles registration of protobuf descriptors for collections
+func (api *API) registerCollectionProtobuf(c *gin.Context) {
+	var req types.ProtobufRegistrationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Validate collection ID when scope is collection
+	if req.Scope == "collection" && (req.CollectionID == nil || *req.CollectionID == "") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "collectionId is required when scope is collection"})
+		return
+	}
+
+	// Validate collection exists when scope is collection
+	if req.Scope == "collection" {
+		var exists bool
+		err := apiRunnerPool.QueryRow(c, "SELECT EXISTS(SELECT 1 FROM collections WHERE id = $1)", *req.CollectionID).Scan(&exists)
+		if err != nil || !exists {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "collection not found"})
+			return
+		}
+	}
+
+	// Store the protobuf descriptor
+	var id int
+	var err error
+	
+	if req.Scope == "global" {
+		err = apiRunnerPool.QueryRow(c, 
+			"INSERT INTO protobufs (name, content) VALUES ($1, $2) RETURNING id",
+			req.Name, req.Content).Scan(&id)
+	} else {
+		err = apiRunnerPool.QueryRow(c, 
+			"INSERT INTO collection_protobufs (collection_id, name, content) VALUES ($1, $2, $3) RETURNING id",
+			*req.CollectionID, req.Name, req.Content).Scan(&id)
+	}
+
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to register protobuf")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to register protobuf"})
+		return
+	}
+
+	// Reload protobuf descriptors in the registry
+	if err := api.registry.ReloadDescriptors(); err != nil {
+		api.logger.Warn().Err(err).Msg("Failed to reload protobuf descriptors")
+	}
+
+	c.JSON(http.StatusCreated, gin.H{"id": id, "message": "Protobuf registered successfully"})
+}
+
+// listCollectionProtobufs returns all protobuf descriptors available for a collection
+func (api *API) listCollectionProtobufs(c *gin.Context) {
+	collectionID := c.Param("id")
+	
+	// Get collection-specific protobufs
+	rows, err := apiRunnerPool.Query(c, 
+		"SELECT id, name, content, created_at, updated_at FROM collection_protobufs WHERE collection_id = $1 ORDER BY name",
+		collectionID)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to query collection protobufs")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch protobufs"})
+		return
+	}
+	defer rows.Close()
+
+	var collectionProtos []types.CollectionProtobuf
+	for rows.Next() {
+		var proto types.CollectionProtobuf
+		err := rows.Scan(&proto.ID, &proto.Name, &proto.Content, &proto.CreatedAt, &proto.UpdatedAt)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("Failed to scan collection protobuf")
+			continue
+		}
+		proto.CollectionID = collectionID
+		collectionProtos = append(collectionProtos, proto)
+	}
+
+	// Get global protobufs
+	globalRows, err := apiRunnerPool.Query(c, 
+		"SELECT id, name, content, created_at, updated_at FROM protobufs ORDER BY name")
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to query global protobufs")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch global protobufs"})
+		return
+	}
+	defer globalRows.Close()
+
+	var globalProtos []types.ProtobufDescriptor
+	for globalRows.Next() {
+		var proto types.ProtobufDescriptor
+		err := globalRows.Scan(&proto.ID, &proto.Name, &proto.Content, &proto.CreatedAt, &proto.UpdatedAt)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("Failed to scan global protobuf")
+			continue
+		}
+		proto.Scope = "global"
+		globalProtos = append(globalProtos, proto)
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"collection": collectionProtos,
+		"global":     globalProtos,
+	})
+}
+
+// deleteCollectionProtobuf removes a collection-specific protobuf descriptor
+func (api *API) deleteCollectionProtobuf(c *gin.Context) {
+	collectionID := c.Param("id")
+	protoID := c.Param("protoId")
+
+	result, err := apiRunnerPool.Exec(c, 
+		"DELETE FROM collection_protobufs WHERE id = $1 AND collection_id = $2",
+		protoID, collectionID)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to delete collection protobuf")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete protobuf"})
+		return
+	}
+
+	if result.RowsAffected() == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Protobuf not found"})
+		return
+	}
+
+	// Reload protobuf descriptors in the registry
+	if err := api.registry.ReloadDescriptors(); err != nil {
+		api.logger.Warn().Err(err).Msg("Failed to reload protobuf descriptors")
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Protobuf deleted successfully"})
 }

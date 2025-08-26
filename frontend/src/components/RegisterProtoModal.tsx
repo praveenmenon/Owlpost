@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
-import { X, FileText, Folder, Upload, FolderOpen } from 'lucide-react';
+import { X, FileText, Folder, Upload, FolderOpen, Globe, FolderOpen as CollectionIcon } from 'lucide-react';
 import { MessageType } from '../lib/types';
-import { protoApi } from '../lib/api';
+import { protoApi, collectionProtobufApi } from '../lib/api';
 import { useQueryClient } from 'react-query';
 
 interface RegisterProtoModalProps {
@@ -10,6 +10,7 @@ interface RegisterProtoModalProps {
   onRegister: (data: { path: string; includePaths?: string[] }) => void;
   isLoading: boolean;
   messageTypes: MessageType[];
+  collectionId?: string; // Optional: if provided, allows collection-scoped registration
 }
 
 export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
@@ -17,13 +18,15 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
   onClose,
   onRegister,
   isLoading,
-  messageTypes
+  messageTypes,
+  collectionId
 }) => {
   const [path, setPath] = useState('');
   const [includePaths, setIncludePaths] = useState('');
   const [isDirectory, setIsDirectory] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [uploadMethod, setUploadMethod] = useState<'path' | 'upload'>('path');
+  const [scope, setScope] = useState<'global' | 'collection'>('global');
   const [protocError, setProtocError] = useState<{
     type: 'missing_dependencies' | 'generic' | 'simple_guidance';
     message: string;
@@ -126,8 +129,22 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
           size: f.size 
         })));
         
-        // Use the file upload API
-        await protoApi.registerFromFiles(selectedFiles);
+        // Use the appropriate API based on scope
+        if (collectionId && scope === 'collection') {
+          // For collection-scoped registration, we need to read file contents and register individually
+          for (const file of selectedFiles) {
+            const content = await file.text();
+            await collectionProtobufApi.register({
+              name: file.name,
+              content,
+              scope: 'collection',
+              collectionId
+            });
+          }
+        } else {
+          // Use the global file upload API
+          await protoApi.registerFromFiles(selectedFiles);
+        }
         // Ensure dropdown updates immediately
         queryClient.invalidateQueries('messageTypes');
         queryClient.refetchQueries('messageTypes');
@@ -138,11 +155,24 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
           ? includePaths.split(',').map(p => p.trim()).filter(Boolean)
           : undefined;
 
-        // Use the path-based API
-        onRegister({
-          path: path.trim(),
-          includePaths: includePathsArray
-        });
+        // Use the appropriate API based on scope
+        if (collectionId && scope === 'collection') {
+          // For collection-scoped registration, we need to read file contents
+          // This is a limitation of path-based registration - we can't easily get file contents
+          // So we'll show an error suggesting to use file upload instead
+          setProtocError({
+            type: 'generic',
+            message: 'Collection-scoped registration requires file upload. Please switch to File Upload mode.',
+            fullError: 'Path-based registration cannot be used for collection scope'
+          });
+          return;
+        } else {
+          // Use the global path-based API
+          onRegister({
+            path: path.trim(),
+            includePaths: includePathsArray
+          });
+        }
         // Invalidate list since the mutation lives outside this component for path mode
         queryClient.invalidateQueries('messageTypes');
         queryClient.refetchQueries('messageTypes');
@@ -366,8 +396,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
           <button
             onClick={handleClose}
             disabled={isLoading}
-            className="text-gray-400 hover:text-gray-600 transition-colors disabled:opacity-50"
-          >
+            className="text-gray-400 hover:text-gray-600 transition-colors disabled:opacity-50">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -384,7 +413,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                 className="text-primary-600 focus:ring-primary-500"
               />
               <FileText className="h-4 w-4 text-gray-600" />
-              <span className="text-sm text-gray-700">File Path</span>
+              <span className="text-sm text-gray-700 dark:text-white">File Path</span>
             </label>
             <label className="flex items-center space-x-2 cursor-pointer">
               <input
@@ -394,9 +423,35 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                 className="text-primary-600 focus:ring-primary-500"
               />
               <Upload className="h-4 w-4 text-gray-600" />
-              <span className="text-sm text-gray-700">File Upload</span>
+              <span className="text-sm text-gray-700 dark:text-white">File Upload</span>
             </label>
           </div>
+
+          {/* Scope Selection */}
+          {collectionId && (
+            <div className="flex space-x-4">
+              <label className="flex items-center space-x-2 cursor-pointer">
+                <input
+                  type="radio"
+                  checked={scope === 'global'}
+                  onChange={() => setScope('global')}
+                  className="text-primary-600 focus:ring-primary-500"
+                />
+                <Globe className="h-4 w-4 text-gray-600" />
+                <span className="text-sm text-gray-700 dark:text-white">Global (All Collections)</span>
+              </label>
+              <label className="flex items-center space-x-2 cursor-pointer">
+                <input
+                  type="radio"
+                  checked={scope === 'collection'}
+                  onChange={() => setScope('collection')}
+                  className="text-primary-600 focus:ring-primary-500"
+                />
+                <CollectionIcon className="h-4 w-4 text-gray-600" />
+                <span className="text-sm text-gray-700 dark:text-white">Collection Only</span>
+              </label>
+            </div>
+          )}
 
           {uploadMethod === 'path' ? (
             <>
@@ -410,7 +465,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                     className="text-primary-600 focus:ring-primary-500"
                   />
                   <FileText className="h-4 w-4 text-gray-600" />
-                  <span className="text-sm text-gray-700">Single File</span>
+                  <span className="text-sm text-gray-700 dark:text-white">Single File</span>
                 </label>
                 <label className="flex items-center space-x-2 cursor-pointer">
                   <input
@@ -420,13 +475,13 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                     className="text-primary-600 focus:ring-primary-500"
                   />
                   <Folder className="h-4 w-4 text-gray-600" />
-                  <span className="text-sm text-gray-700">Directory</span>
+                  <span className="text-sm text-gray-700 dark:text-white">Directory</span>
                 </label>
               </div>
 
               {/* Path Input */}
               <div>
-                <label htmlFor="path" className="block text-sm font-medium text-gray-700 mb-2">
+                <label htmlFor="path" className="block text-sm font-medium text-gray-700 mb-2 dark:text-white">
                   {isDirectory ? 'Directory Path' : 'File Path'}
                 </label>
                 <input
@@ -645,7 +700,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
           {/* Include Paths - Only show in path mode */}
           {uploadMethod === 'path' && (
             <div>
-              <label htmlFor="includePaths" className="block text-sm font-medium text-gray-700 mb-2">
+              <label htmlFor="includePaths" className="block text-sm font-medium text-gray-700 mb-2 dark:text-white">
                 Include Paths (optional)
               </label>
               <input
@@ -665,7 +720,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
           {/* Current Message Types */}
           {messageTypes.length > 0 && (
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
+              <label className="block text-sm font-medium text-gray-700 mb-2 dark:text-white">
                 Available Message Types ({messageTypes.length})
               </label>
               <div className="max-h-32 overflow-y-auto border border-gray-200 rounded-md p-2 bg-gray-50">

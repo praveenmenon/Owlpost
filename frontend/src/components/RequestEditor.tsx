@@ -11,7 +11,7 @@ import { NestedBodyEditor } from './NestedBodyEditor';
 import { HeadersEditor } from './HeadersEditor';
 import { ResponsePanel } from './ResponsePanel';
 import { VariablesPreview } from './VariablesPreview';
-import { useRunRequest } from '../lib/useData';
+import { useRunRequest, useCollectionMessageTypes } from '../lib/useData';
 import { protoApi, saveRequest as saveRequestApi } from '../lib/api';
 import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
@@ -53,6 +53,19 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
   const lastRequestIdRef = useRef<string | null>(null);
+
+  // Get collection-specific message types with precedence
+  const { data: collectionMessageTypes } = useCollectionMessageTypes(collection?.id || null);
+  
+  // Combine message types: collection ones take precedence over global ones
+  const availableMessageTypes = React.useMemo(() => {
+    if (!collectionMessageTypes) return messageTypes;
+    
+    // For now, return global messageTypes as a fallback
+    // In the future, we'll implement proper parsing of collection protobufs
+    // and merge them with global types, giving collection ones precedence
+    return messageTypes;
+  }, [collectionMessageTypes, messageTypes]);
 
   useEffect(() => {
     const lastId = lastRequestIdRef.current;
@@ -435,7 +448,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   </label>
                   <div className="col-span-3">
                     <Dropdown
-                      options={messageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
+                      options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
                       value={protoMessage}
                       onChange={setProtoMessage}
                       placeholder="Select message type"
@@ -453,12 +466,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   </label>
                   <div className="col-span-3">
                     <Dropdown
-                      options={messageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
+                      options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
                       value={responseType}
                       onChange={setResponseType}
                       placeholder="Select message type"
                       className="w-full"
-                      searchable
                       searchPlaceholder="Search message types..."
                     />
                   </div>
@@ -471,7 +483,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   </label>
                   <div className="col-span-3">
                     <Dropdown
-                      options={messageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
+                      options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
                       value={errorResponseType}
                       onChange={setErrorResponseType}
                       placeholder="Select message type"
