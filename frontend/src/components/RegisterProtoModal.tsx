@@ -47,6 +47,9 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
     fileValidations: []
   });
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
+  const [showAllIssueRows, setShowAllIssueRows] = useState<Set<string>>(new Set());
+  const [isValidating, setIsValidating] = useState(false);
+  const validationRunIdRef = useRef(0);
   const [protocError, setProtocError] = useState<{
     type: 'missing_dependencies' | 'generic' | 'simple_guidance';
     message: string;
@@ -275,20 +278,44 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
 
   // Add files to the existing collection (avoiding duplicates by relative path)
   const addFiles = (newFiles: File[]) => {
-    const existingRelativePaths = new Set(selectedFiles.map(f => 
-      (f as any)._relativePath || (f as any).webkitRelativePath || f.name
-    ));
-    const uniqueFiles = newFiles.filter(f => {
-      const relativePath = (f as any)._relativePath || (f as any).webkitRelativePath || f.name;
-      return !existingRelativePaths.has(relativePath);
+    setSelectedFiles(prev => {
+      const byKey: Map<string, File> = new Map();
+      const keyOf = (f: File) => ((f as any)._relativePath || (f as any).webkitRelativePath || f.name) as string;
+      const nameOf = (f: File) => f.name as string;
+
+      // Seed with existing files
+      for (const f of prev) {
+        byKey.set(keyOf(f), f);
+      }
+
+      // When adding, if another file with same base name exists but without a directory,
+      // prefer the one that includes directories (more precise import path).
+      for (const nf of newFiles) {
+        const newKey = keyOf(nf);
+        const newName = nameOf(nf);
+
+        // Replace any existing entry whose base name matches but has a flat key
+        for (const [k, existing] of Array.from(byKey.entries())) {
+          if (nameOf(existing) === newName) {
+            const hasDirExisting = k.includes('/');
+            const hasDirNew = newKey.includes('/');
+            if (!hasDirExisting && hasDirNew) {
+              byKey.delete(k);
+            }
+          }
+        }
+
+        if (!byKey.has(newKey)) {
+          byKey.set(newKey, nf);
+        }
+      }
+
+      const next = Array.from(byKey.values());
+      console.log(`Added ${Math.max(0, next.length - prev.length)} new files, ${Math.max(0, newFiles.length - (next.length - prev.length))} duplicates/updates handled`);
+      // Trigger immediate re-validation
+      validateProtoFiles(next);
+      return next;
     });
-    
-    if (uniqueFiles.length > 0) {
-      setSelectedFiles(prev => [...prev, ...uniqueFiles]);
-      console.log(`Added ${uniqueFiles.length} new files, ${newFiles.length - uniqueFiles.length} duplicates skipped`);
-    } else {
-      console.log('No new files added - all files were duplicates');
-    }
   };
 
   // Validate proto files
@@ -302,68 +329,81 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
     }
 
     try {
-      // Simulate validation - in a real implementation, this would call the backend
-      // to actually parse the proto files and check for issues
-      const fileValidations = files.map(file => {
-        const issues: Array<{
-          type: 'error' | 'warning';
-          message: string;
-          location?: string;
-          action?: string;
-        }> = [];
+      const runId = ++validationRunIdRef.current;
+      setIsValidating(true);
+      // Prefer backend validation for thorough checks
+      const resp = await protoApi.validateFiles(files);
 
-        // Simulate some common validation issues for demo purposes
-        if (file.name.includes('payment')) {
-          issues.push({
-            type: 'warning',
-            message: 'Missing import: google/type/date.proto',
-            location: 'line 5:10',
-            action: 'Add import'
-          });
-        }
-        
-        if (file.name.includes('common')) {
-          issues.push({
-            type: 'warning',
-            message: 'Duplicate symbol: HealthCheck',
-            location: 'line 12:15',
-            action: 'Rename symbol'
-          });
-        }
+      // If another validation started since we awaited, ignore this result
+      if (runId !== validationRunIdRef.current) return;
 
-        // Determine overall status for this file
-        const hasErrors = issues.some(issue => issue.type === 'error');
-        const hasWarnings = issues.some(issue => issue.type === 'warning');
-        
+      const fileValidations = (resp.fileValidations || []).map(fv => {
+        const mappedIssues = (fv.issues || []).map(issue => ({
+          // Map 'info' to 'warning' for current UI which tracks error/warning
+          type: (issue.type === 'error' ? 'error' : 'warning') as 'error' | 'warning',
+          message: issue.message,
+          location: issue.location || (issue.line ? `${issue.line}${issue.column ? ':' + issue.column : ''}` : undefined),
+          action: issue.action,
+        }));
+
+        const hasErrors = mappedIssues.some(i => i.type === 'error');
+        const hasWarnings = mappedIssues.some(i => i.type === 'warning');
         let status: 'success' | 'warning' | 'error' = 'success';
-        if (hasErrors) status = 'error';
-        else if (hasWarnings) status = 'warning';
+        if (hasErrors) status = 'error'; else if (hasWarnings) status = 'warning';
 
         return {
-          fileName: file.name,
-          fileSize: file.size,
+          fileName: fv.fileName || '',
+          fileSize: fv.fileSize || 0,
           status,
-          issues
+          issues: mappedIssues,
         };
       });
 
       const isValid = fileValidations.every(fv => fv.status === 'success');
 
-      setValidationResults({
-        isValid,
-        fileValidations
-      });
+      setValidationResults({ isValid, fileValidations });
+      setIsValidating(false);
     } catch (error) {
-      setValidationResults({
-        isValid: false,
-        fileValidations: []
-      });
+      // Fallback: lightweight client-side heuristics if backend validation fails
+      try {
+        const fileValidations = await Promise.all(files.map(async (file) => {
+          const issues: Array<{ type: 'error' | 'warning'; message: string; location?: string; action?: string }>=[];
+          try {
+            const text = await file.text();
+            if (!/syntax\s*=\s*"proto(2|3)"/i.test(text)) {
+              issues.push({ type: 'warning', message: 'Missing syntax declaration (proto2/proto3)' });
+            }
+            if (!/package\s+[^;]+;/i.test(text)) {
+              issues.push({ type: 'warning', message: 'Missing package declaration' });
+            }
+            if (!/message\s+\w+/i.test(text) && !/service\s+\w+/i.test(text)) {
+              issues.push({ type: 'warning', message: 'No messages or services defined' });
+            }
+          } catch {}
+
+          const hasErrors = issues.some(i => i.type === 'error');
+          const hasWarnings = issues.some(i => i.type === 'warning');
+          let status: 'success' | 'warning' | 'error' = 'success';
+          if (hasErrors) status = 'error'; else if (hasWarnings) status = 'warning';
+          return { fileName: file.name, fileSize: file.size, status, issues };
+        }));
+
+        const isValid = fileValidations.every(fv => fv.status === 'success');
+        setValidationResults({ isValid, fileValidations });
+      } catch {
+        setValidationResults({ isValid: false, fileValidations: [] });
+      }
+      setIsValidating(false);
     }
   };
 
   // Remove a specific file
   const removeFile = (fileToRemove: File) => {
-    setSelectedFiles(prev => prev.filter(f => f !== fileToRemove));
+    setSelectedFiles(prev => {
+      const next = prev.filter(f => f !== fileToRemove);
+      validateProtoFiles(next);
+      return next;
+    });
   };
 
   // Clear all files
@@ -433,6 +473,8 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
             
             if (handle.kind === 'file' && name.endsWith('.proto')) {
               const file = await handle.getFile();
+              // Attach a stable relative path so backend can resolve imports
+              (file as any)._relativePath = currentPath;
               files.push(file);
               console.log(`Collected file: ${file.name}`);
             } else if (handle.kind === 'directory') {
@@ -848,7 +890,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                       <div className="px-4 py-3 bg-blue-50 dark:bg-blue-900/20 border-b border-blue-200 dark:border-blue-600">
                         <div className="flex items-center justify-between">
                           <h5 className="text-sm font-medium text-blue-700 dark:text-blue-300">
-                            File Validation Status
+                            File Validation Status {isValidating ? '(validating...)' : ''}
                           </h5>
                           <button
                             type="button"
@@ -978,7 +1020,10 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                 >
                                   <div className="pt-3 space-y-3">
                                     {/* Errors First */}
-                                    {fileValidation.issues.filter(i => i.type === 'error').slice(0, 2).map((issue, issueIndex) => (
+                                    {(showAllIssueRows.has(fileValidation.fileName)
+                                      ? fileValidation.issues.filter(i => i.type === 'error')
+                                      : fileValidation.issues.filter(i => i.type === 'error').slice(0, 2)
+                                    ).map((issue, issueIndex) => (
                                       <div key={issueIndex} className="flex items-start space-x-3">
                                         <span className="text-red-500 text-sm mt-0.5">❌</span>
                                         <div className="flex-1 min-w-0">
@@ -1002,7 +1047,10 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                     ))}
                                     
                                     {/* Warnings */}
-                                    {fileValidation.issues.filter(i => i.type === 'warning').slice(0, 2).map((issue, issueIndex) => (
+                                    {(showAllIssueRows.has(fileValidation.fileName)
+                                      ? fileValidation.issues.filter(i => i.type === 'warning')
+                                      : fileValidation.issues.filter(i => i.type === 'warning').slice(0, 2)
+                                    ).map((issue, issueIndex) => (
                                       <div key={issueIndex} className="flex items-start space-x-3">
                                         <span className="text-yellow-500 text-sm mt-0.5">⚠️</span>
                                         <div className="flex-1 min-w-0">
@@ -1028,15 +1076,28 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                     {/* Show All Link if more than 4 total issues */}
                                     {fileValidation.issues.length > 4 && (
                                       <div className="pt-2 border-t border-gray-200 dark:border-gray-600">
-                                        <button className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300">
-                                          Show all {fileValidation.issues.length} issues
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setShowAllIssueRows(prev => {
+                                              const next = new Set(prev);
+                                              if (next.has(fileValidation.fileName)) next.delete(fileValidation.fileName);
+                                              else next.add(fileValidation.fileName);
+                                              return next;
+                                            });
+                                          }}
+                                          className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300"
+                                        >
+                                          {showAllIssueRows.has(fileValidation.fileName)
+                                            ? 'Show fewer issues'
+                                            : `Show all ${fileValidation.issues.length} issues`}
                                         </button>
                                       </div>
                                     )}
                                     
                                     {/* Copy Log Button */}
                                     <div className="pt-2 border-t border-gray-200 dark:border-gray-600">
-                                      <button className="inline-flex items-center px-3 py-1 text-xs font-medium bg-gray-100 text-gray-700 rounded hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600">
+                                      <button type="button" className="inline-flex items-center px-3 py-1 text-xs font-medium bg-gray-100 text-gray-700 rounded hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600">
                                         <Copy className="w-3 h-3 mr-1" />
                                         Copy validation log
                                       </button>

@@ -28,12 +28,15 @@ async function apiRequest<T>(
   options: RequestInit = {}
 ): Promise<T> {
   const url = `${API_BASE}${endpoint}`;
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const headers: Record<string, any> = {
+    ...(isForm ? {} : { 'Content-Type': 'application/json' }),
+    ...(options.headers || {}),
+  };
+
   const response = await fetch(url, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
     ...options,
+    headers,
   });
 
   if (!response.ok) {
@@ -60,13 +63,19 @@ export const protoApi = {
     const formData = new FormData();
     
     // Add files with just their filenames - backend will handle import resolution
+    const rels: string[] = [];
     files.forEach(file => {
+      const rel = (file as any).webkitRelativePath || (file as any)._relativePath || file.name;
+      rels.push(rel);
       console.log('Adding to FormData:', { 
-        fileName: file.name, 
+        fileName: rel, 
         size: file.size
       });
-      formData.append('files', file);
+      // Supply the filename parameter to preserve relative path on backend (may be sanitized by server)
+      formData.append('files', file, rel);
     });
+    // Also include an explicit ordered list of relative paths for servers that strip directory from filename
+    formData.append('relativePaths', JSON.stringify(rels));
     
     return apiRequest('/api/protos/register/upload', {
       method: 'POST',
@@ -88,9 +97,13 @@ export const protoApi = {
 
   validateFiles: (files: File[]): Promise<ValidationResponse> => {
     const formData = new FormData();
+    const rels: string[] = [];
     files.forEach(file => {
-      formData.append('files', file);
+      const rel = (file as any).webkitRelativePath || (file as any)._relativePath || file.name;
+      rels.push(rel);
+      formData.append('files', file, rel);
     });
+    formData.append('relativePaths', JSON.stringify(rels));
     
     return apiRequest('/api/protos/validate', {
       method: 'POST',
