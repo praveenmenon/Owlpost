@@ -10,7 +10,7 @@ import { VariableAwareInput } from './VariableAwareInput';
 import { NestedBodyEditor } from './NestedBodyEditor';
 import { HeadersEditor } from './HeadersEditor';
 import { ResponsePanel } from './ResponsePanel';
-import { VariablesPreview } from './VariablesPreview';
+
 import { useRunRequest, useCollectionMessageTypes } from '../lib/useData';
 import { protoApi, saveRequest as saveRequestApi } from '../lib/api';
 import { MessageSchemaMeta } from '../lib/types';
@@ -23,6 +23,7 @@ interface RequestEditorProps {
   environment: Environment | null;
   messageTypes: MessageType[];
   onRequestRun: (response: any) => void;
+  onRequestDataChange?: (data: { url: string; headers: HeaderKV[]; body: BodyField[] }) => void;
 }
 
 export const RequestEditor: React.FC<RequestEditorProps> = ({
@@ -30,7 +31,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   requestId,
   environment,
   messageTypes,
-  onRequestRun
+  onRequestRun,
+  onRequestDataChange
 }) => {
   const [requestName, setRequestName] = useState('Untitled Request');
   const [method, setMethod] = useState('GET');
@@ -47,8 +49,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [messageFields, setMessageFields] = useState<MessageField[]>([]);
   const [schema, setSchema] = useState<MessageSchemaMeta | null>(null);
   const [activeLeftTab, setActiveLeftTab] = useState<'proto' | 'headers'>('proto');
-  const [showVariables, setShowVariables] = useState<boolean>(true);
+
   const [isBodyCollapsed, setIsBodyCollapsed] = useState<boolean>(false);
+  const [requestHeight, setRequestHeight] = useState<number>(400); // Default height in pixels
+  const [isResizingVertical, setIsResizingVertical] = useState<boolean>(false);
+  const [hasUserResized, setHasUserResized] = useState<boolean>(false); // Track if user has used resize
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
@@ -168,6 +173,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       .map(field => ({ path: field.path || field.name, value: getDefaultValueForField(field) }));
     setBody(generatedFields);
   }, [protoMessage, messageFields]);
+
+  // Notify parent component of request data changes
+  useEffect(() => {
+    if (onRequestDataChange) {
+      onRequestDataChange({ url, headers, body });
+    }
+  }, [url, headers, body, onRequestDataChange]);
 
   const handleGenerateFromProtoClick = (fields: MessageField[]) => {
     if (!fields?.length) return;
@@ -334,7 +346,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   }
 
   return (
-    <div className="flex-1 flex flex-col bg-white dark:bg-gray-800 dark:text-white">
+    <div className={`flex-1 flex flex-col bg-white dark:bg-gray-800 dark:text-white ${isResizingVertical ? 'select-none' : ''}`}>
       {/* Header */}
       <div className="border-b border-gray-200 dark:border-gray-700 p-4 pb-[9px] relative z-40">
         <div className="space-y-3">
@@ -404,10 +416,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         </div>
       </div>
 
-      {/* Main */}
-      <div className="flex-1 flex">
-        <div className="flex-1 flex flex-col min-w-0">
-          <div>
+      {/* Main - Request Section with conditional height control */}
+      <div 
+        className={hasUserResized ? "flex flex-shrink-0" : "flex-1 flex"}
+        style={hasUserResized ? { height: `${requestHeight}px` } : {}}
+      >
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+          <div className={hasUserResized ? 'flex flex-col flex-1 min-h-0' : ''}>
           {/* Tabs */}
           <div className="px-4 pt-2 mt-3 border-b border-gray-200 dark:border-gray-700">
             <nav className="flex space-x-6">
@@ -507,7 +522,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
           {/* Body */}
           {(method !== 'GET' || protoMessage) && (
-            <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'px-4 pt-4 pb-4' : 'p-4')}>
+            <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'px-4 pt-4 pb-4' : 'p-4', hasUserResized && !isBodyCollapsed ? 'flex flex-col flex-1 min-h-0' : '')}>
               <button
                 type="button"
                 onClick={() => setIsBodyCollapsed(v => !v)}
@@ -520,7 +535,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 </span>
               </button>
               {!isBodyCollapsed && (
-                <div className="bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto h-80 custom-scrollbar">
+                <div className={`bg-gray-50 dark:bg-gray-900 p-3 rounded-md custom-scrollbar ${hasUserResized ? 'flex-1 min-h-0 overflow-auto' : 'overflow-auto'}`} style={!hasUserResized ? { maxHeight: '20rem' } : {}}>
                   {messageFields?.length ? (
                     <NestedBodyEditor fields={messageFields} values={body} onChange={setBody} // @ts-ignore
                       schema={schema || undefined}
@@ -542,55 +557,60 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           </div>
         </div>
 
-        {/* Variables Drawer */}
-        <aside
-          className={clsx(
-            'transition-all duration-300 bg-gray-50 dark:bg-gray-900 dark:text-white border-l border-gray-200 dark:border-gray-700 flex flex-col',
-            showVariables ? 'w-80' : 'w-10'
-          )}
-          aria-label="Variables preview drawer"
 
-        >
-          {showVariables ? (
-            <>
-              <div className="p-4 flex items-center justify-between border-b border-gray-200 dark:border-gray-700">
-                <h2 className="text-sm font-medium">Variables Preview</h2>
-                <button type="button" className="px-2 py-1 text-xs rounded hover:bg-gray-100 dark:hover:bg-gray-700" onClick={() => setShowVariables(false)}>
-                  Close
-                </button>
-              </div>
-              <div className="p-4">
-                <div className="bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto h-80 custom-scrollbar">
-                <VariablesPreview
-                  collection={collection}
-                  environment={environment}
-                  url={url}
-                  headers={headers}
-                  body={body}
-                  showResolvedBody={false}
-                  variablesOverride={(environment?.variables || collection?.variables) ? { ...(collection?.variables || {}), ...(environment?.variables || {}) } : undefined}
-                />
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="p-2">
-              <button type="button" className="rounded hover:bg-gray-100 dark:hover:bg-gray-700" onClick={() => setShowVariables(true)} title="Open Variables Preview">
-                <span className="font-mono text-lg text-gray-600 dark:text-gray-300">{`{}`}</span>
-              </button>
-            </div>
-          )}
-        </aside>
       </div>
 
-      {/* Response Panel - Full Width */}
-      <div className="border-t border-gray-200 dark:border-gray-700">
+      {/* Vertical Resize Handle */}
+      <div
+        className="relative w-full h-2 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 cursor-row-resize flex items-center justify-center group"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          setIsResizingVertical(true);
+          
+          const startY = e.clientY;
+          // Get the current actual height of the request section before switching modes
+          const requestSection = e.currentTarget.previousElementSibling as HTMLElement;
+          const currentHeight = requestSection ? requestSection.offsetHeight : requestHeight;
+          
+          // Only switch to resize mode and set height after we have the current height
+          if (!hasUserResized) {
+            setRequestHeight(currentHeight);
+            setHasUserResized(true);
+          }
+          
+          const startHeight = hasUserResized ? requestHeight : currentHeight;
+          
+          const onMove = (ev: MouseEvent) => {
+            const deltaY = ev.clientY - startY;
+            const newHeight = Math.max(200, Math.min(800, startHeight + deltaY));
+            setRequestHeight(newHeight);
+          };
+          
+          const onUp = () => {
+            setIsResizingVertical(false);
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+          };
+          
+          document.addEventListener('mousemove', onMove);
+          document.addEventListener('mouseup', onUp);
+        }}
+        title="Drag to resize request/response sections"
+      >
+        {/* Visual indicator */}
+        <div className="absolute inset-x-0 top-1/2 transform -translate-y-1/2 h-[2px] bg-gray-400 dark:bg-gray-500 group-hover:bg-gray-500 dark:group-hover:bg-gray-400"></div>
+        <div className="w-8 h-1 bg-gray-400 dark:bg-gray-500 rounded-full group-hover:bg-gray-500 dark:group-hover:bg-gray-400 opacity-60"></div>
+      </div>
+
+      {/* Response Panel - Full Width - Conditional Height */}
+      <div className={`border-t border-gray-200 dark:border-gray-700 ${hasUserResized ? 'flex-1 min-h-0' : ''}`} style={hasUserResized ? { minHeight: '200px' } : {}}>
         <ResponsePanel
           response={response}
           isLoading={isLoading}
           error={error || undefined}
           durationMs={(response as any)?.__meta?.durationMs}
           sizeBytes={(response as any)?.__meta?.sizeBytes}
+          isFlexibleHeight={hasUserResized}
         />
       </div>
     </div>

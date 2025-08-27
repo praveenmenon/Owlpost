@@ -78,8 +78,6 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
   return (
     <div className="space-y-3 text-gray-900 dark:text-white">
-      <h3 className="text-sm font-medium text-gray-900 dark:text-white">Variables Preview</h3>
-      
       {/* Available Variables */}
       <div>
         <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Available Variables</h4>

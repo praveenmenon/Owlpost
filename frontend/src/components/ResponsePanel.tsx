@@ -17,9 +17,10 @@ interface ResponsePanelProps {
   error?: string;
   durationMs?: number;
   sizeBytes?: number;
+  isFlexibleHeight?: boolean; // Whether to use flexible height mode
 }
 
-export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoading, error, durationMs, sizeBytes }) => {
+export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoading, error, durationMs, sizeBytes, isFlexibleHeight = false }) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'decoded' | 'rawProto' | 'headers'>('decoded');
 
@@ -102,7 +103,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
   }
 
   return (
-    <div className="bg-white dark:bg-gray-800 dark:text-white">
+    <div className={`bg-white dark:bg-gray-800 dark:text-white ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : ''}`}>
       {/* Optional decode error banner */}
       {response.decodeError && (
         <div className="border-b border-gray-200 dark:border-gray-700 p-4">
@@ -114,7 +115,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
       )}
 
       {/* Response Content with Tabs */}
-      <div className="flex flex-col">
+      <div className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : ''}`}>
         {/* Tabs */}
         <div className="px-4 pt-2 border-b border-gray-200 dark:border-gray-700">
           <div className="flex items-center justify-between">
@@ -171,9 +172,9 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
         </div>
 
         {/* Tab body */}
-        <div className="p-4">
+        <div className={`p-4 ${isFlexibleHeight ? 'flex-1 min-h-0' : ''}`}>
           {activeTab === 'decoded' ? (
-            <div className="h-96">
+            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : ""}>
               {response.decoded && (
                 <>
                   <div className="flex items-center justify-between mb-2">
@@ -190,7 +191,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                       {copiedField === 'decoded' ? 'Copied!' : 'Copy'}
                     </button>
                   </div>
-                  <div className="max-h-96 overflow-auto custom-scrollbar">
+                  <div 
+                    key={isFlexibleHeight ? 'flexible' : 'fixed'}
+                    className={isFlexibleHeight ? "flex-1 min-h-0 overflow-auto custom-scrollbar" : "h-96 overflow-auto custom-scrollbar"}
+                  >
                     <JsonViewer data={safeParse(response.decoded)} showLineNumbers defaultExpanded />
                   </div>
                 </>
@@ -205,7 +209,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
               )}
             </div>
           ) : activeTab === 'rawProto' ? (
-            <div className="h-96">
+            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : ""}>
               {response.raw && (
                 <>
                   <div className="flex items-center justify-between mb-2">
@@ -222,7 +226,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                       {copiedField === 'raw' ? 'Copied!' : 'Copy'}
                     </button>
                   </div>
-                  <div className="max-h-96 overflow-auto custom-scrollbar">
+                  <div 
+                    key={isFlexibleHeight ? 'flexible' : 'fixed'}
+                    className={isFlexibleHeight ? "flex-1 min-h-0 overflow-auto custom-scrollbar" : "h-96 overflow-auto custom-scrollbar"}
+                  >
                     <JsonViewer data={response.raw} showLineNumbers defaultExpanded />
                   </div>
                 </>
@@ -237,11 +244,14 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
               )}
             </div>
           ) : (
-            <div className="h-96">
+            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : ""}>
               <div className="flex items-center justify-between mb-2">
                 <h3 className="text-sm font-medium text-gray-900 dark:text-white">Response Headers</h3>
               </div>
-              <div className="max-h-96 bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto custom-scrollbar">
+              <div 
+                key={isFlexibleHeight ? 'flexible' : 'fixed'}
+                className={isFlexibleHeight ? "flex-1 min-h-0 bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto custom-scrollbar" : "h-96 bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto custom-scrollbar"}
+              >
                 {Object.entries(response.headers).map(([key, value]) => (
                   <div key={key} className="text-xs mb-2">
                     <div className="font-medium text-gray-700 dark:text-gray-300">{key}</div>

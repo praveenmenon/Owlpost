@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
+import { VariablesPreview } from './components/VariablesPreview';
 import { useCollections, useEnvironments, useMessageTypes } from './lib/useData';
 import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
@@ -15,6 +16,10 @@ function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(320); // px
   const [isResizing, setIsResizing] = useState<boolean>(false);
+  const [variablesPanelCollapsed, setVariablesPanelCollapsed] = useState<boolean>(false);
+  const [variablesPanelWidth, setVariablesPanelWidth] = useState<number>(320);
+  const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
+  const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
 
   // Data fetching
   const { data: collections = [], isLoading: collectionsLoading } = useCollections();
@@ -105,7 +110,7 @@ function App() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-800 dark:text-white flex flex-col">
+    <div className="h-screen bg-gray-50 dark:bg-gray-800 dark:text-white flex flex-col overflow-hidden">
       <TopBar 
         environments={environments}
         activeEnvironment={activeEnvironment}
@@ -117,7 +122,7 @@ function App() {
         showEnvironmentSelector={hasRestoredEnv}
       />
       
-      <div className={`flex flex-1 pt-16 pb-4 ${isResizing ? 'select-none cursor-col-resize' : ''}`}>
+      <div className={`flex flex-1 pt-16 pb-10 overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
         <div
           className={`relative transition-[width] duration-150 h-full`}
           id="sidebar-width-wrapper"
@@ -170,18 +175,92 @@ function App() {
           <div className="absolute inset-y-0 right-[-3px] w-2 cursor-col-resize" />
         </div>
         
-        <div className="flex-1 flex flex-col min-w-0">
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           <RequestEditor 
             collection={selectedCollection}
             requestId={selectedRequest}
             environment={currentEnvironment || null}
             messageTypes={messageTypes}
             onRequestRun={handleRequestRun}
+            onRequestDataChange={setCurrentRequestData}
           />
+        </div>
+
+        {/* Variables Preview Right Sidebar Resize Handle */}
+        <div
+          className="relative w-[1px] bg-gray-200 dark:bg-gray-700"
+          onMouseDown={() => {
+            setIsResizingVariables(true);
+            const onMove = (ev: MouseEvent) => {
+              const containerWidth = window.innerWidth;
+              const newW = Math.max(200, Math.min(500, containerWidth - ev.clientX));
+              setVariablesPanelWidth(newW);
+              if (newW <= 200) setVariablesPanelCollapsed(true); else setVariablesPanelCollapsed(false);
+            };
+            const onUp = () => {
+              setIsResizingVariables(false);
+              document.removeEventListener('mousemove', onMove);
+              document.removeEventListener('mouseup', onUp);
+            };
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+          }}
+          title="Drag to resize variables panel"
+        >
+          <div className="absolute inset-y-0 left-[-3px] w-2 cursor-col-resize" />
+        </div>
+
+        {/* Variables Preview Right Sidebar */}
+        <div
+          className={`relative transition-[width] duration-150 h-full border-l border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800`}
+          style={{ width: variablesPanelCollapsed ? 48 : variablesPanelWidth, minWidth: variablesPanelCollapsed ? 48 : 200, maxWidth: 500 }}
+        >
+          {variablesPanelCollapsed ? (
+            <div className="h-full flex items-start justify-center py-3">
+              <button
+                type="button"
+                onClick={() => setVariablesPanelCollapsed(false)}
+                className="p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+                title="Expand variables panel"
+              >
+                <span className="font-mono text-lg text-gray-500 dark:text-gray-300">{`{}`}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="h-full flex flex-col">
+              {/* Header */}
+              <div className="flex items-center justify-between p-3 border-b border-gray-200 dark:border-gray-700">
+                <h3 className="text-sm font-medium text-gray-900 dark:text-white">Variables Preview</h3>
+                <button
+                  type="button"
+                  onClick={() => setVariablesPanelCollapsed(true)}
+                  className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+                  title="Collapse variables panel"
+                >
+                  <span className="text-sm text-gray-400 dark:text-gray-500">×</span>
+                </button>
+              </div>
+              
+              {/* Variables Preview Content */}
+              <div className="flex-1 overflow-hidden p-4">
+                {selectedCollection && (
+                  <VariablesPreview
+                    collection={selectedCollection}
+                    environment={currentEnvironment || null}
+                    url={currentRequestData.url}
+                    headers={currentRequestData.headers}
+                    body={currentRequestData.body}
+                    showResolvedBody={false}
+                    variablesOverride={(currentEnvironment?.variables || selectedCollection?.variables) ? { ...(selectedCollection?.variables || {}), ...(currentEnvironment?.variables || {}) } : undefined}
+                  />
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      <footer className="px-4 py-2 text-xs text-gray-600 dark:text-gray-400 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
+      <footer className="fixed bottom-0 left-0 right-0 px-4 py-2 text-xs text-gray-600 dark:text-gray-400 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 z-30">
         DataHopper — Ready
       </footer>
     </div>
