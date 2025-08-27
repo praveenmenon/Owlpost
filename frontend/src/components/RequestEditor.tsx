@@ -406,8 +406,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       {/* Main */}
       <div className="flex-1 flex overflow-hidden">
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          <div className="flex-1 overflow-y-auto custom-scrollbar">
+        <div className="flex-1 flex flex-col min-w-0 overflow-y-auto custom-scrollbar">
+          <div>
           {/* Tabs */}
           <div className="px-4 pt-2 mt-3 border-b border-gray-200 dark:border-gray-700">
             <nav className="flex space-x-6">
@@ -472,6 +472,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                       onChange={setResponseType}
                       placeholder="Select message type"
                       className="w-full"
+                      searchable
                       searchPlaceholder="Search message types..."
                     />
                   </div>
@@ -538,17 +539,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               )}
             </div>
           )}
-
-          {/* Response */}
-          <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'mt-0' : 'mt-2')}>
-            <ResponsePanel
-              response={response}
-              isLoading={isLoading}
-              error={error || undefined}
-              durationMs={(response as any)?.__meta?.durationMs}
-              sizeBytes={(response as any)?.__meta?.sizeBytes}
-            />
-          </div>
           </div>
         </div>
 
@@ -588,6 +578,17 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             </div>
           )}
         </aside>
+      </div>
+
+      {/* Response Panel - Full Width */}
+      <div className="border-t border-gray-200 dark:border-gray-700">
+        <ResponsePanel
+          response={response}
+          isLoading={isLoading}
+          error={error || undefined}
+          durationMs={(response as any)?.__meta?.durationMs}
+          sizeBytes={(response as any)?.__meta?.sizeBytes}
+        />
       </div>
     </div>
   );

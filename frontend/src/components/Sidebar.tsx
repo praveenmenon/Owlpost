@@ -111,9 +111,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <div className="w-full min-h-screen bg-white dark:bg-gray-800 flex flex-col text-gray-900 dark:text-white transition-all duration-300">
+      <div className="w-full h-full bg-white dark:bg-gray-800 flex flex-col text-gray-900 dark:text-white transition-all duration-300">
         {/* Header */}
-        <div className="p-4 pb-4 border-b border-gray-200 dark:border-gray-700">
+        <div className="p-4 pb-4">
           <div className="flex items-center justify-between mb-0">
             <div className="flex items-center text-lg font-semibold text-gray-900 dark:text-white">
               <button
@@ -137,7 +137,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Collections List */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar">
+        <div className="flex-1 overflow-y-auto custom-scrollbar pb-10">
           
 
           {collections.length === 0 ? (

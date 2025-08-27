@@ -117,9 +117,9 @@ function App() {
         showEnvironmentSelector={hasRestoredEnv}
       />
       
-      <div className={`flex flex-1 pt-16 pb-10 overflow-hidden ${isResizing ? 'select-none cursor-col-resize' : ''}`}>
+      <div className={`flex flex-1 pt-16 pb-20 overflow-auto custom-scrollbar ${isResizing ? 'select-none cursor-col-resize' : ''}`}>
         <div
-          className={`relative transition-[width] duration-150`}
+          className={`relative transition-[width] duration-150 h-full`}
           id="sidebar-width-wrapper"
           style={{ width: sidebarCollapsed ? 48 : sidebarWidth, minWidth: sidebarCollapsed ? 48 : 200, maxWidth: 600 }}
         >

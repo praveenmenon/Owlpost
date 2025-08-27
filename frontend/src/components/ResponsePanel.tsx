@@ -68,7 +68,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
 
   if (isLoading) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+      <div className="flex-1 min-h-0 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
         <div className="text-center text-gray-500 dark:text-gray-300">
           <Clock className="h-8 w-8 mx-auto mb-2 animate-spin" />
           <p>Sending request...</p>
@@ -79,7 +79,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
 
   if (error) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+      <div className="flex-1 min-h-0 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
         <div className="text-center text-red-500">
           <AlertCircle className="h-8 w-8 mx-auto mb-2" />
           <p className="text-sm font-medium">Request Failed</p>
@@ -91,7 +91,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
 
   if (!response) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+      <div className="flex-1 min-h-0 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
         <div className="text-center text-gray-500 dark:text-gray-300">
           <Globe className="h-8 w-8 mx-auto mb-2" />
           <p className="text-sm">No response yet</p>
@@ -114,7 +114,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
       )}
 
       {/* Response Content with Tabs */}
-      <div className="flex flex-col">
+      <div className="flex flex-col min-h-0">
         {/* Tabs */}
         <div className="px-4 pt-2 border-b border-gray-200 dark:border-gray-700">
           <div className="flex items-center justify-between">
@@ -173,7 +173,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
         {/* Tab body */}
         <div className="p-4">
           {activeTab === 'decoded' ? (
-            <div className="h-96 flex flex-col">
+            <div className="h-96 flex flex-col overflow-hidden">
               {response.decoded && (
                 <div className="flex-1 flex flex-col">
                   <div className="flex items-center justify-between mb-2">
@@ -190,7 +190,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                       {copiedField === 'decoded' ? 'Copied!' : 'Copy'}
                     </button>
                   </div>
-                  <div className="flex-1 min-h-0 h-full">
+                  <div className="flex-1 min-h-0 h-full overflow-auto custom-scrollbar">
                     <JsonViewer data={safeParse(response.decoded)} showLineNumbers defaultExpanded className="h-full" />
                   </div>
                 </div>
@@ -205,7 +205,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
               )}
             </div>
           ) : activeTab === 'rawProto' ? (
-            <div className="h-96 flex flex-col">
+            <div className="h-96 flex flex-col overflow-hidden">
               {response.raw && (
                 <div className="flex-1 flex flex-col">
                   <div className="flex items-center justify-between mb-2">
@@ -222,7 +222,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                       {copiedField === 'raw' ? 'Copied!' : 'Copy'}
                     </button>
                   </div>
-                  <div className="flex-1 min-h-0 h-full">
+                  <div className="flex-1 min-h-0 h-full overflow-auto custom-scrollbar">
                     <JsonViewer data={response.raw} showLineNumbers defaultExpanded className="h-full" />
                   </div>
                 </div>
@@ -237,12 +237,12 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                 )}
             </div>
           ) : (
-            <div className="h-96 flex flex-col">
+            <div className="h-96 flex flex-col overflow-hidden">
               <div className="flex-1 flex flex-col">
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-sm font-medium text-gray-900 dark:text-white">Response Headers</h3>
                 </div>
-                <div className="flex-1 min-h-0 bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto">
+                <div className="flex-1 min-h-0 bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto custom-scrollbar">
                   {Object.entries(response.headers).map(([key, value]) => (
                     <div key={key} className="text-xs mb-2">
                       <div className="font-medium text-gray-700 dark:text-gray-300">{key}</div>
