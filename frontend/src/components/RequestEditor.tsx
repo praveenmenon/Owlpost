@@ -549,6 +549,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             showVariables ? 'w-80' : 'w-10'
           )}
           aria-label="Variables preview drawer"
+
         >
           {showVariables ? (
             <>
@@ -558,7 +559,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   Close
                 </button>
               </div>
-              <div className="p-4 overflow-y-auto h-80 custom-scrollbar">
+              <div className="p-4">
+                <div className="bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto h-80 custom-scrollbar">
                 <VariablesPreview
                   collection={collection}
                   environment={environment}
@@ -568,6 +570,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   showResolvedBody={false}
                   variablesOverride={(environment?.variables || collection?.variables) ? { ...(collection?.variables || {}), ...(environment?.variables || {}) } : undefined}
                 />
+                </div>
               </div>
             </>
           ) : (
