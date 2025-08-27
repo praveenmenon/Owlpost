@@ -94,8 +94,45 @@
   .dark html, .dark body, .dark #root { @apply bg-gray-800; }
   body { @apply bg-transparent; }
   .dark body { @apply bg-transparent text-white; }
+  
+  /* Prevent body scroll on main app */
+  body.no-scroll {
+    overflow: hidden;
+  }
+  
+  /* Allow root to expand naturally with content */
+  #root {
+    min-height: 100vh;
+  }
   .dark .card { @apply bg-gray-800 border-gray-700 text-white; }
   .dark .btn-secondary { @apply bg-gray-800 border-gray-700 text-white hover:bg-gray-700; }
+  
+  /* Custom scrollbar styling */
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 6px;
+  }
+  
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: #d1d5db;
+    border-radius: 3px;
+  }
+  
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: #9ca3af;
+  }
+  
+  .dark .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: #4b5563;
+  }
+  
+  .dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: #6b7280;
+  }
+  
   .dark input,
   .dark select,
   .dark textarea { @apply bg-gray-800 border-gray-700 text-white placeholder-gray-400; }

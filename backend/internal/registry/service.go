@@ -765,3 +765,123 @@ func (s *Service) LoadFromDatabase(ctx context.Context, name string) error {
 	s.lastSHA = rec.DescriptorSHA256
 	return nil
 }
+
+// GetMessageTypesWithPrecedence returns message types with collection precedence
+// Collection-specific protobufs take priority over global ones
+func (s *Service) GetMessageTypesWithPrecedence(collectionID string) ([]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	// Get collection-specific message types first (these take precedence)
+	collectionTypes, err := s.getCollectionMessageTypes(collectionID)
+	if err != nil {
+		s.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to get collection message types")
+		collectionTypes = []string{}
+	}
+
+	// Get global message types
+	globalTypes, err := s.ListMessageTypes()
+	if err != nil {
+		s.logger.Warn().Err(err).Msg("Failed to get global message types")
+		globalTypes = []string{}
+	}
+
+	// Create a map of collection types by FQN for quick lookup
+	collectionMap := make(map[string]bool)
+	for _, mt := range collectionTypes {
+		collectionMap[mt] = true
+	}
+
+	// Merge global types, but collection types take precedence
+	var result []string
+	
+	// Add collection types first (they have priority)
+	result = append(result, collectionTypes...)
+	
+	// Add global types, but skip any that are already defined in collection
+	for _, globalType := range globalTypes {
+		if !collectionMap[globalType] {
+			result = append(result, globalType)
+		}
+	}
+
+	return result, nil
+}
+
+// getCollectionMessageTypes returns message types from collection-specific protobufs
+func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, error) {
+	if s.repo == nil {
+		return []string{}, nil
+	}
+
+	// Get collection protobufs from database
+	protos, err := s.repo.GetCollectionProtobufs(collectionID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get collection protobufs: %w", err)
+	}
+
+	if len(protos) == 0 {
+		return []string{}, nil
+	}
+
+	// Parse collection protobufs and extract message types
+	var messageTypes []string
+	seen := make(map[string]bool)
+
+	for _, proto := range protos {
+		// Parse the protobuf content
+		fileContents := map[string][]byte{
+			proto.Name: []byte(proto.Content),
+		}
+
+		// Use virtual filesystem to parse
+		if err := s.RegisterFromVirtualFS(fileContents); err != nil {
+			s.logger.Warn().Err(err).Str("protoName", proto.Name).Msg("Failed to parse collection protobuf")
+			continue
+		}
+
+		// Extract message types from this protobuf
+		types, err := s.extractMessageTypesFromContent(proto.Content)
+		if err != nil {
+			s.logger.Warn().Err(err).Str("protoName", proto.Name).Msg("Failed to extract message types")
+			continue
+		}
+
+		// Add unique message types
+		for _, mt := range types {
+			if !seen[mt] {
+				seen[mt] = true
+				messageTypes = append(messageTypes, mt)
+			}
+		}
+	}
+
+	return messageTypes, nil
+}
+
+// extractMessageTypesFromContent extracts message types from protobuf content
+func (s *Service) extractMessageTypesFromContent(content string) ([]string, error) {
+	// This is a simplified implementation - in practice, you'd want to use
+	// the protobuf parser to extract message types from the content
+	// For now, return empty slice as placeholder
+	return []string{}, nil
+}
+
+// ReloadDescriptors reloads protobuf descriptors from the database
+func (s *Service) ReloadDescriptors() error {
+	if s.repo == nil {
+		return nil // No database connection, nothing to reload
+	}
+
+	// For now, this is a simple implementation that just clears the cache
+	// In a more sophisticated implementation, you might want to reload from database
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// Clear existing descriptors to force reload
+	s.descFiles = []*desc.FileDescriptor{}
+	s.parsedCache = make(map[string]*protoregistry.Files)
+	s.lastSHA = ""
+
+	return nil
+}

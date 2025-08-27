@@ -211,3 +211,28 @@ export interface RequestFormData {
   body: BodyField[];
   timeoutSeconds: number;
 }
+
+// Validation types for protobuf files
+export interface ValidationIssue {
+  type: 'error' | 'warning' | 'info';
+  message: string;
+  location?: string;
+  line?: number;
+  column?: number;
+  action?: string;
+}
+
+export interface FileValidationResult {
+  fileName: string;
+  fileSize: number;
+  status: 'success' | 'warning' | 'error';
+  issues: ValidationIssue[];
+  dependencies?: string[];
+  symbols?: string[];
+}
+
+export interface ValidationResponse {
+  isValid: boolean;
+  fileValidations: FileValidationResult[];
+  globalIssues?: ValidationIssue[];
+}

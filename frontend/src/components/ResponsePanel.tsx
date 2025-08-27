@@ -17,9 +17,10 @@ interface ResponsePanelProps {
   error?: string;
   durationMs?: number;
   sizeBytes?: number;
+  isFlexibleHeight?: boolean; // Whether to use flexible height mode
 }
 
-export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoading, error, durationMs, sizeBytes }) => {
+export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoading, error, durationMs, sizeBytes, isFlexibleHeight = false }) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'decoded' | 'rawProto' | 'headers'>('decoded');
 
@@ -68,7 +69,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
 
   if (isLoading) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+      <div className="flex-1 min-h-0 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
         <div className="text-center text-gray-500 dark:text-gray-300">
           <Clock className="h-8 w-8 mx-auto mb-2 animate-spin" />
           <p>Sending request...</p>
@@ -79,7 +80,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
 
   if (error) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+      <div className="flex-1 min-h-0 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
         <div className="text-center text-red-500">
           <AlertCircle className="h-8 w-8 mx-auto mb-2" />
           <p className="text-sm font-medium">Request Failed</p>
@@ -91,7 +92,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
 
   if (!response) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+      <div className="flex-1 min-h-0 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
         <div className="text-center text-gray-500 dark:text-gray-300">
           <Globe className="h-8 w-8 mx-auto mb-2" />
           <p className="text-sm">No response yet</p>
@@ -102,7 +103,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
   }
 
   return (
-    <div className="bg-white dark:bg-gray-800 dark:text-white">
+    <div className={`bg-white dark:bg-gray-800 dark:text-white ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'}`}>
       {/* Optional decode error banner */}
       {response.decodeError && (
         <div className="border-b border-gray-200 dark:border-gray-700 p-4">
@@ -114,7 +115,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
       )}
 
       {/* Response Content with Tabs */}
-      <div className="flex flex-col">
+      <div className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}>
         {/* Tabs */}
         <div className="px-4 pt-2 border-b border-gray-200 dark:border-gray-700">
           <div className="flex items-center justify-between">
@@ -171,11 +172,11 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
         </div>
 
         {/* Tab body */}
-        <div className="p-4">
+        <div className={`p-4 ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}>
           {activeTab === 'decoded' ? (
-            <div className="h-96 flex flex-col">
+            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : "flex flex-col h-full"}>
               {response.decoded && (
-                <div className="flex-1 flex flex-col">
+                <>
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="text-sm font-medium text-gray-900 dark:text-white">Decoded Response (Protobuf → JSON)</h3>
                     <button
@@ -190,13 +191,17 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                       {copiedField === 'decoded' ? 'Copied!' : 'Copy'}
                     </button>
                   </div>
-                  <div className="flex-1 min-h-0 h-full">
-                    <JsonViewer data={safeParse(response.decoded)} showLineNumbers defaultExpanded className="h-full" />
+                  <div 
+                    key={isFlexibleHeight ? 'flexible' : 'fixed'}
+                    className="overflow-auto custom-scrollbar"
+                    style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { flex: '1 1 0' }}
+                  >
+                    <JsonViewer data={safeParse(response.decoded)} showLineNumbers defaultExpanded />
                   </div>
-                </div>
+                </>
               )}
               {!response.decoded && (
-                <div className="flex-1 flex items-center justify-center text-gray-500 dark:text-gray-300">
+                <div className="h-full flex items-center justify-center text-gray-500 dark:text-gray-300">
                   <div className="text-center">
                     <p className="text-sm">No decoded response</p>
                     <p className="text-xs">This response could not be decoded</p>
@@ -205,9 +210,9 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
               )}
             </div>
           ) : activeTab === 'rawProto' ? (
-            <div className="h-96 flex flex-col">
+            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : "flex flex-col h-full"}>
               {response.raw && (
-                <div className="flex-1 flex flex-col">
+                <>
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="text-sm font-medium text-gray-900 dark:text-white">Raw Proto Output</h3>
                     <button
@@ -222,42 +227,48 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                       {copiedField === 'raw' ? 'Copied!' : 'Copy'}
                     </button>
                   </div>
-                  <div className="flex-1 min-h-0 h-full">
-                    <JsonViewer data={response.raw} showLineNumbers defaultExpanded className="h-full" />
+                  <div 
+                    key={isFlexibleHeight ? 'flexible' : 'fixed'}
+                    className="overflow-auto custom-scrollbar"
+                    style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { flex: '1 1 0' }}
+                  >
+                    <JsonViewer data={response.raw} showLineNumbers defaultExpanded />
+                  </div>
+                </>
+              )}
+              {!response.raw && (
+                <div className="h-full flex items-center justify-center text-gray-500 dark:text-gray-300">
+                  <div className="text-center">
+                    <p className="text-sm">No raw response</p>
+                    <p className="text-xs">This response has no raw content</p>
                   </div>
                 </div>
               )}
-                              {!response.raw && (
-                  <div className="flex-1 flex items-center justify-center text-gray-500 dark:text-gray-300">
+            </div>
+          ) : (
+            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : "flex flex-col h-full"}>
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-sm font-medium text-gray-900 dark:text-white">Response Headers</h3>
+              </div>
+              <div 
+                key={isFlexibleHeight ? 'flexible' : 'fixed'}
+                className="bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto custom-scrollbar"
+                style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { maxHeight: '24rem' }}
+              >
+                {Object.entries(response.headers).map(([key, value]) => (
+                  <div key={key} className="text-xs mb-2">
+                    <div className="font-medium text-gray-700 dark:text-gray-300">{key}</div>
+                    <div className="text-gray-600 dark:text-gray-300 break-all">{value}</div>
+                  </div>
+                ))}
+                {Object.keys(response.headers).length === 0 && (
+                  <div className="h-full flex items-center justify-center text-gray-500 dark:text-gray-300">
                     <div className="text-center">
-                      <p className="text-sm">No raw response</p>
-                      <p className="text-xs">This response has no raw content</p>
+                      <p className="text-sm">No headers received</p>
+                      <p className="text-xs">This response has no headers</p>
                     </div>
                   </div>
                 )}
-            </div>
-          ) : (
-            <div className="h-96 flex flex-col">
-              <div className="flex-1 flex flex-col">
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-sm font-medium text-gray-900 dark:text-white">Response Headers</h3>
-                </div>
-                <div className="flex-1 min-h-0 bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto">
-                  {Object.entries(response.headers).map(([key, value]) => (
-                    <div key={key} className="text-xs mb-2">
-                      <div className="font-medium text-gray-700 dark:text-gray-300">{key}</div>
-                      <div className="text-gray-600 dark:text-gray-300 break-all">{value}</div>
-                    </div>
-                  ))}
-                  {Object.keys(response.headers).length === 0 && (
-                    <div className="flex-1 flex items-center justify-center text-gray-500 dark:text-gray-300">
-                      <div className="text-center">
-                        <p className="text-sm">No headers received</p>
-                        <p className="text-xs">This response has no headers</p>
-                      </div>
-                    </div>
-                  )}
-                </div>
               </div>
             </div>
           )}

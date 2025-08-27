@@ -3,9 +3,11 @@ package registry
 import (
     "context"
     "errors"
+    "fmt"
     "time"
 
     "github.com/jackc/pgx/v5/pgxpool"
+    "github.com/datahopper/backend/internal/types"
 )
 
 // RegistryRecord represents a row in the registries table
@@ -67,6 +69,61 @@ func (r *Repository) GetLatestByName(ctx context.Context, name string) (*Registr
         return nil, err
     }
     return &rec, nil
+}
+
+// Collection protobuf methods
+
+// GetCollectionProtobufs retrieves all protobuf descriptors for a specific collection
+func (r *Repository) GetCollectionProtobufs(collectionID string) ([]types.CollectionProtobuf, error) {
+	rows, err := r.pool.Query(context.Background(), 
+		"SELECT id, collection_id, name, content, created_at, updated_at FROM collection_protobufs WHERE collection_id = $1 ORDER BY name",
+		collectionID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query collection protobufs: %w", err)
+	}
+	defer rows.Close()
+
+	var protos []types.CollectionProtobuf
+	for rows.Next() {
+		var proto types.CollectionProtobuf
+		err := rows.Scan(&proto.ID, &proto.CollectionID, &proto.Name, &proto.Content, &proto.CreatedAt, &proto.UpdatedAt)
+		if err != nil {
+			return nil, fmt.Errorf("failed to scan collection protobuf: %w", err)
+		}
+		protos = append(protos, proto)
+	}
+
+	return protos, nil
+}
+
+// CreateCollectionProtobuf creates a new collection-specific protobuf descriptor
+func (r *Repository) CreateCollectionProtobuf(collectionID, name, content string) (*types.CollectionProtobuf, error) {
+	var proto types.CollectionProtobuf
+	err := r.pool.QueryRow(context.Background(),
+		"INSERT INTO collection_protobufs (collection_id, name, content) VALUES ($1, $2, $3) RETURNING id, collection_id, name, content, created_at, updated_at",
+		collectionID, name, content).Scan(&proto.ID, &proto.CollectionID, &proto.Name, &proto.Content, &proto.CreatedAt, &proto.UpdatedAt)
+	
+	if err != nil {
+		return nil, fmt.Errorf("failed to create collection protobuf: %w", err)
+	}
+
+	return &proto, nil
+}
+
+// DeleteCollectionProtobuf removes a collection-specific protobuf descriptor
+func (r *Repository) DeleteCollectionProtobuf(id int, collectionID string) error {
+	result, err := r.pool.Exec(context.Background(),
+		"DELETE FROM collection_protobufs WHERE id = $1 AND collection_id = $2",
+		id, collectionID)
+	if err != nil {
+		return fmt.Errorf("failed to delete collection protobuf: %w", err)
+	}
+
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("collection protobuf not found")
+	}
+
+	return nil
 }
 
 

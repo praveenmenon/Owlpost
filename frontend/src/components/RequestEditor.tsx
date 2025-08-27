@@ -10,8 +10,8 @@ import { VariableAwareInput } from './VariableAwareInput';
 import { NestedBodyEditor } from './NestedBodyEditor';
 import { HeadersEditor } from './HeadersEditor';
 import { ResponsePanel } from './ResponsePanel';
-import { VariablesPreview } from './VariablesPreview';
-import { useRunRequest } from '../lib/useData';
+
+import { useRunRequest, useCollectionMessageTypes } from '../lib/useData';
 import { protoApi, saveRequest as saveRequestApi } from '../lib/api';
 import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
@@ -23,6 +23,7 @@ interface RequestEditorProps {
   environment: Environment | null;
   messageTypes: MessageType[];
   onRequestRun: (response: any) => void;
+  onRequestDataChange?: (data: { url: string; headers: HeaderKV[]; body: BodyField[] }) => void;
 }
 
 export const RequestEditor: React.FC<RequestEditorProps> = ({
@@ -30,7 +31,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   requestId,
   environment,
   messageTypes,
-  onRequestRun
+  onRequestRun,
+  onRequestDataChange
 }) => {
   const [requestName, setRequestName] = useState('Untitled Request');
   const [method, setMethod] = useState('GET');
@@ -47,12 +49,33 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [messageFields, setMessageFields] = useState<MessageField[]>([]);
   const [schema, setSchema] = useState<MessageSchemaMeta | null>(null);
   const [activeLeftTab, setActiveLeftTab] = useState<'proto' | 'headers'>('proto');
-  const [showVariables, setShowVariables] = useState<boolean>(true);
+
+  // Default: body expanded so both request and response are visible immediately
   const [isBodyCollapsed, setIsBodyCollapsed] = useState<boolean>(false);
+  const [requestHeight, setRequestHeight] = useState<number>(400); // Default height in pixels
+  const [isResizingVertical, setIsResizingVertical] = useState<boolean>(false);
+  const [hasUserResized, setHasUserResized] = useState<boolean>(false); // Track if user has used resize
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
   const lastRequestIdRef = useRef<string | null>(null);
+  const resizableAreaRef = useRef<HTMLDivElement | null>(null);
+  const initializedResizeRef = useRef<boolean>(false);
+  const requestBodyContentRef = useRef<HTMLDivElement | null>(null);
+  const requestBodyHeaderRef = useRef<HTMLButtonElement | null>(null);
+
+  // Get collection-specific message types with precedence
+  const { data: collectionMessageTypes } = useCollectionMessageTypes(collection?.id || null);
+  
+  // Combine message types: collection ones take precedence over global ones
+  const availableMessageTypes = React.useMemo(() => {
+    if (!collectionMessageTypes) return messageTypes;
+    
+    // For now, return global messageTypes as a fallback
+    // In the future, we'll implement proper parsing of collection protobufs
+    // and merge them with global types, giving collection ones precedence
+    return messageTypes;
+  }, [collectionMessageTypes, messageTypes]);
 
   useEffect(() => {
     const lastId = lastRequestIdRef.current;
@@ -155,6 +178,61 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       .map(field => ({ path: field.path || field.name, value: getDefaultValueForField(field) }));
     setBody(generatedFields);
   }, [protoMessage, messageFields]);
+
+  // Notify parent component of request data changes
+  useEffect(() => {
+    if (onRequestDataChange) {
+      onRequestDataChange({ url, headers, body });
+    }
+  }, [url, headers, body, onRequestDataChange]);
+
+  // When a saved request is opened, default to a 50/50 split and enable resize
+  useEffect(() => {
+    // Reset the guard when request changes so we re-initialize
+    initializedResizeRef.current = false;
+  }, [requestId]);
+
+  useEffect(() => {
+    if (initializedResizeRef.current) return;
+    // Only run when we have a mounted area to measure
+    const area = resizableAreaRef.current;
+    if (!area) return;
+    // Wait for layout to settle
+    requestAnimationFrame(() => {
+      const availableHeight = area.clientHeight;
+      if (availableHeight > 0) {
+        const half = Math.max(240, Math.floor((availableHeight - 2) / 2));
+        setRequestHeight(half);
+        setHasUserResized(true);
+        initializedResizeRef.current = true;
+      }
+    });
+  }, [collection, requestId]);
+
+  // When collapsing the body while in resized mode, snap the request section
+  // height to the natural content height so the handle sits right under the
+  // Request Body title.
+  useEffect(() => {
+    if (!hasUserResized) return;
+    const area = resizableAreaRef.current;
+    if (!area) return;
+    // Defer to after DOM updates; do a double RAF to ensure expanded content is laid out
+    const measure = () => {
+      const natural = area.scrollHeight;
+      const parent = area.parentElement as HTMLElement | null;
+      const available = parent ? parent.clientHeight : window.innerHeight;
+      if (natural && Number.isFinite(natural)) {
+        // On expand, make sure we at least push to ~50% of available height
+        const minTarget = Math.max(240, Math.floor(available * 0.5));
+        const target = isBodyCollapsed
+          ? natural
+          : Math.max(minTarget, natural);
+        const clamped = Math.max(160, Math.min(900, target));
+        setRequestHeight(clamped);
+      }
+    };
+    requestAnimationFrame(() => requestAnimationFrame(measure));
+  }, [isBodyCollapsed, hasUserResized]);
 
   const handleGenerateFromProtoClick = (fields: MessageField[]) => {
     if (!fields?.length) return;
@@ -321,7 +399,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   }
 
   return (
-    <div className="flex-1 flex flex-col bg-white dark:bg-gray-800 dark:text-white">
+    <div className={`flex-1 flex flex-col bg-white dark:bg-gray-800 dark:text-white ${isResizingVertical ? 'select-none' : ''}`}>
       {/* Header */}
       <div className="border-b border-gray-200 dark:border-gray-700 p-4 pb-[9px] relative z-40">
         <div className="space-y-3">
@@ -391,9 +469,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         </div>
       </div>
 
-      {/* Main */}
-      <div className="flex-1 flex overflow-hidden">
-        <div className="flex-1 flex flex-col min-w-0">
+      {/* Main - Request Section with conditional height control */}
+      <div 
+        ref={resizableAreaRef}
+        className={isBodyCollapsed ? "flex" : (hasUserResized ? "flex flex-shrink-0" : "flex-1 flex")}
+        style={isBodyCollapsed ? {} : (hasUserResized ? { height: `${requestHeight}px` } : {})}
+      >
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+          <div className={!isBodyCollapsed && hasUserResized ? 'flex flex-col flex-1 min-h-0' : ''}>
           {/* Tabs */}
           <div className="px-4 pt-2 mt-3 border-b border-gray-200 dark:border-gray-700">
             <nav className="flex space-x-6">
@@ -435,7 +518,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   </label>
                   <div className="col-span-3">
                     <Dropdown
-                      options={messageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
+                      options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
                       value={protoMessage}
                       onChange={setProtoMessage}
                       placeholder="Select message type"
@@ -453,7 +536,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   </label>
                   <div className="col-span-3">
                     <Dropdown
-                      options={messageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
+                      options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
                       value={responseType}
                       onChange={setResponseType}
                       placeholder="Select message type"
@@ -471,7 +554,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   </label>
                   <div className="col-span-3">
                     <Dropdown
-                      options={messageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
+                      options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
                       value={errorResponseType}
                       onChange={setErrorResponseType}
                       placeholder="Select message type"
@@ -493,8 +576,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
           {/* Body */}
           {(method !== 'GET' || protoMessage) && (
-            <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'px-4 pt-4 pb-4' : 'p-4')}>
+            <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'px-4 py-2' : 'p-4', (!isBodyCollapsed && hasUserResized) ? 'flex flex-col flex-1 min-h-0' : '')}>
               <button
+                ref={requestBodyHeaderRef}
                 type="button"
                 onClick={() => setIsBodyCollapsed(v => !v)}
                 aria-expanded={!isBodyCollapsed}
@@ -506,7 +590,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 </span>
               </button>
               {!isBodyCollapsed && (
-                <div className="bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto max-h-96">
+                <div ref={requestBodyContentRef} className={`bg-gray-50 dark:bg-gray-900 p-3 rounded-md custom-scrollbar ${hasUserResized ? 'flex-1 min-h-0 overflow-auto' : 'overflow-auto'}`} style={hasUserResized ? undefined : { maxHeight: '20rem' }}>
                   {messageFields?.length ? (
                     <NestedBodyEditor fields={messageFields} values={body} onChange={setBody} // @ts-ignore
                       schema={schema || undefined}
@@ -525,55 +609,83 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               )}
             </div>
           )}
-
-          {/* Response */}
-          <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'mt-0' : 'mt-2')}>
-            <ResponsePanel
-              response={response}
-              isLoading={isLoading}
-              error={error || undefined}
-              durationMs={(response as any)?.__meta?.durationMs}
-              sizeBytes={(response as any)?.__meta?.sizeBytes}
-            />
           </div>
         </div>
 
-        {/* Variables Drawer */}
-        <aside
-          className={clsx(
-            'overflow-hidden transition-all duration-300 bg-gray-50 dark:bg-gray-900 dark:text-white border-l border-gray-200 dark:border-gray-700 flex flex-col',
-            showVariables ? 'w-80' : 'w-10'
-          )}
-          aria-label="Variables preview drawer"
-        >
-          {showVariables ? (
-            <>
-              <div className="p-4 flex items-center justify-between border-b border-gray-200 dark:border-gray-700">
-                <h2 className="text-sm font-medium">Variables Preview</h2>
-                <button type="button" className="px-2 py-1 text-xs rounded hover:bg-gray-100 dark:hover:bg-gray-700" onClick={() => setShowVariables(false)}>
-                  Close
-                </button>
-              </div>
-              <div className="p-4 overflow-y-auto flex-1">
-                <VariablesPreview
-                  collection={collection}
-                  environment={environment}
-                  url={url}
-                  headers={headers}
-                  body={body}
-                  showResolvedBody={false}
-                  variablesOverride={(environment?.variables || collection?.variables) ? { ...(collection?.variables || {}), ...(environment?.variables || {}) } : undefined}
-                />
-              </div>
-            </>
-          ) : (
-            <div className="p-2">
-              <button type="button" className="rounded hover:bg-gray-100 dark:hover:bg-gray-700" onClick={() => setShowVariables(true)} title="Open Variables Preview">
-                <span className="font-mono text-lg text-gray-600 dark:text-gray-300">{`{}`}</span>
-              </button>
-            </div>
-          )}
-        </aside>
+
+      </div>
+
+      {/* Vertical Resize Handle */}
+      <div
+        className="relative w-full h-2 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 cursor-row-resize flex items-center justify-center group"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          setIsResizingVertical(true);
+          
+          const startY = e.clientY;
+          // Get the current actual height of the request section before switching modes
+          const requestSection = e.currentTarget.previousElementSibling as HTMLElement;
+          const currentHeight = requestSection ? requestSection.offsetHeight : requestHeight;
+          
+          // Only switch to resize mode and set height after we have the current height
+          if (!hasUserResized) {
+            setRequestHeight(currentHeight);
+            setHasUserResized(true);
+          }
+          
+          const startHeight = hasUserResized ? requestHeight : currentHeight;
+          
+          const collapsedAtStart = isBodyCollapsed;
+          const onMove = (ev: MouseEvent) => {
+            const deltaY = ev.clientY - startY;
+            // Minimum height = distance from top of resizable area to bottom of the
+            // Request Body header button. This ensures the handle cannot go above the
+            // header (same as collapse position).
+            const area = resizableAreaRef.current;
+            const headerEl = requestBodyHeaderRef.current;
+            let minSnap = 160; // fallback
+            if (area && headerEl) {
+              const areaTop = area.getBoundingClientRect().top;
+              const headerBottom = headerEl.getBoundingClientRect().bottom;
+              const computed = Math.floor(headerBottom - areaTop);
+              if (Number.isFinite(computed) && computed > 120) minSnap = computed;
+            }
+
+            // If starting from collapsed and dragging downward, auto-expand and
+            // keep resizing in one fluid motion so the user sees the body appear.
+            if (collapsedAtStart && deltaY > 8) {
+              setIsBodyCollapsed(false);
+            }
+            const newHeight = Math.max(minSnap, Math.min(800, startHeight + deltaY));
+            setRequestHeight(newHeight);
+          };
+          
+          const onUp = () => {
+            setIsResizingVertical(false);
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+          };
+          
+          document.addEventListener('mousemove', onMove);
+          document.addEventListener('mouseup', onUp);
+        }}
+        title="Drag to resize request/response sections"
+      >
+        {/* Visual indicator */}
+        <div className="absolute inset-x-0 top-1/2 transform -translate-y-1/2 h-[2px] bg-gray-400 dark:bg-gray-500 group-hover:bg-gray-500 dark:group-hover:bg-gray-400"></div>
+        <div className="w-8 h-1 bg-gray-400 dark:bg-gray-500 rounded-full group-hover:bg-gray-500 dark:group-hover:bg-gray-400 opacity-60"></div>
+      </div>
+
+      {/* Response Panel - Full Width - Conditional Height */}
+      <div className={`border-t border-gray-200 dark:border-gray-700 ${isBodyCollapsed ? 'flex-1' : (hasUserResized ? 'flex-1 min-h-0' : '')}`} style={!isBodyCollapsed && hasUserResized ? { minHeight: '200px' } : {}}>
+        <ResponsePanel
+          response={response}
+          isLoading={isLoading}
+          error={error || undefined}
+          durationMs={(response as any)?.__meta?.durationMs}
+          sizeBytes={(response as any)?.__meta?.sizeBytes}
+          isFlexibleHeight={!isBodyCollapsed && hasUserResized}
+        />
       </div>
     </div>
   );
