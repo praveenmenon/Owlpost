@@ -635,6 +635,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           
           const startHeight = hasUserResized ? requestHeight : currentHeight;
           
+          const collapsedAtStart = isBodyCollapsed;
           const onMove = (ev: MouseEvent) => {
             const deltaY = ev.clientY - startY;
             // Minimum height = distance from top of resizable area to bottom of the
@@ -648,6 +649,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               const headerBottom = headerEl.getBoundingClientRect().bottom;
               const computed = Math.floor(headerBottom - areaTop);
               if (Number.isFinite(computed) && computed > 120) minSnap = computed;
+            }
+
+            // If starting from collapsed and dragging downward, auto-expand and
+            // keep resizing in one fluid motion so the user sees the body appear.
+            if (collapsedAtStart && deltaY > 8) {
+              setIsBodyCollapsed(false);
             }
             const newHeight = Math.max(minSnap, Math.min(800, startHeight + deltaY));
             setRequestHeight(newHeight);
