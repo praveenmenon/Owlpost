@@ -61,6 +61,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const lastRequestIdRef = useRef<string | null>(null);
   const resizableAreaRef = useRef<HTMLDivElement | null>(null);
   const initializedResizeRef = useRef<boolean>(false);
+  const requestBodyContentRef = useRef<HTMLDivElement | null>(null);
+  const requestBodyHeaderRef = useRef<HTMLButtonElement | null>(null);
 
   // Get collection-specific message types with precedence
   const { data: collectionMessageTypes } = useCollectionMessageTypes(collection?.id || null);
@@ -576,6 +578,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           {(method !== 'GET' || protoMessage) && (
             <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'px-4 py-2' : 'p-4', (!isBodyCollapsed && hasUserResized) ? 'flex flex-col flex-1 min-h-0' : '')}>
               <button
+                ref={requestBodyHeaderRef}
                 type="button"
                 onClick={() => setIsBodyCollapsed(v => !v)}
                 aria-expanded={!isBodyCollapsed}
@@ -587,7 +590,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 </span>
               </button>
               {!isBodyCollapsed && (
-                <div className={`bg-gray-50 dark:bg-gray-900 p-3 rounded-md custom-scrollbar ${hasUserResized ? 'flex-1 min-h-0 overflow-auto' : 'overflow-auto'}`} style={hasUserResized ? undefined : { maxHeight: '20rem' }}>
+                <div ref={requestBodyContentRef} className={`bg-gray-50 dark:bg-gray-900 p-3 rounded-md custom-scrollbar ${hasUserResized ? 'flex-1 min-h-0 overflow-auto' : 'overflow-auto'}`} style={hasUserResized ? undefined : { maxHeight: '20rem' }}>
                   {messageFields?.length ? (
                     <NestedBodyEditor fields={messageFields} values={body} onChange={setBody} // @ts-ignore
                       schema={schema || undefined}
@@ -634,7 +637,19 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           
           const onMove = (ev: MouseEvent) => {
             const deltaY = ev.clientY - startY;
-            const newHeight = Math.max(200, Math.min(800, startHeight + deltaY));
+            // Minimum height = distance from top of resizable area to bottom of the
+            // Request Body header button. This ensures the handle cannot go above the
+            // header (same as collapse position).
+            const area = resizableAreaRef.current;
+            const headerEl = requestBodyHeaderRef.current;
+            let minSnap = 160; // fallback
+            if (area && headerEl) {
+              const areaTop = area.getBoundingClientRect().top;
+              const headerBottom = headerEl.getBoundingClientRect().bottom;
+              const computed = Math.floor(headerBottom - areaTop);
+              if (Number.isFinite(computed) && computed > 120) minSnap = computed;
+            }
+            const newHeight = Math.max(minSnap, Math.min(800, startHeight + deltaY));
             setRequestHeight(newHeight);
           };
           
