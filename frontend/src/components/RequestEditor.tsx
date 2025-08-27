@@ -418,11 +418,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       {/* Main - Request Section with conditional height control */}
       <div 
-        className={hasUserResized ? "flex flex-shrink-0" : "flex-1 flex"}
-        style={hasUserResized ? { height: `${requestHeight}px` } : {}}
+        className={isBodyCollapsed ? "flex-shrink-0" : hasUserResized ? "flex flex-shrink-0" : "flex-1"}
+        style={isBodyCollapsed ? {} : hasUserResized ? { height: `${requestHeight}px` } : {}}
       >
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          <div className={hasUserResized ? 'flex flex-col flex-1 min-h-0' : ''}>
+          <div className={!isBodyCollapsed && hasUserResized ? 'flex flex-col flex-1 min-h-0' : ''}>
           {/* Tabs */}
           <div className="px-4 pt-2 mt-3 border-b border-gray-200 dark:border-gray-700">
             <nav className="flex space-x-6">
@@ -522,7 +522,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
           {/* Body */}
           {(method !== 'GET' || protoMessage) && (
-            <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'px-4 pt-4 pb-4' : 'p-4', hasUserResized && !isBodyCollapsed ? 'flex flex-col flex-1 min-h-0' : '')}>
+            <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'px-4 py-2' : 'p-4', !isBodyCollapsed && hasUserResized ? 'flex flex-col flex-1 min-h-0' : '')}>
               <button
                 type="button"
                 onClick={() => setIsBodyCollapsed(v => !v)}
@@ -535,7 +535,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 </span>
               </button>
               {!isBodyCollapsed && (
-                <div className={`bg-gray-50 dark:bg-gray-900 p-3 rounded-md custom-scrollbar ${hasUserResized ? 'flex-1 min-h-0 overflow-auto' : 'overflow-auto'}`} style={!hasUserResized ? { maxHeight: '20rem' } : {}}>
+                <div className={`bg-gray-50 dark:bg-gray-900 p-3 rounded-md custom-scrollbar ${hasUserResized ? 'flex-1 min-h-0 overflow-auto' : 'overflow-auto'}`}>
                   {messageFields?.length ? (
                     <NestedBodyEditor fields={messageFields} values={body} onChange={setBody} // @ts-ignore
                       schema={schema || undefined}
@@ -603,14 +603,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       </div>
 
       {/* Response Panel - Full Width - Conditional Height */}
-      <div className={`border-t border-gray-200 dark:border-gray-700 ${hasUserResized ? 'flex-1 min-h-0' : ''}`} style={hasUserResized ? { minHeight: '200px' } : {}}>
+      <div className={`border-t border-gray-200 dark:border-gray-700 ${isBodyCollapsed ? 'flex-1' : !isBodyCollapsed && hasUserResized ? 'flex-1 min-h-0' : ''}`} style={!isBodyCollapsed && hasUserResized ? { minHeight: '200px' } : {}}>
         <ResponsePanel
           response={response}
           isLoading={isLoading}
           error={error || undefined}
           durationMs={(response as any)?.__meta?.durationMs}
           sizeBytes={(response as any)?.__meta?.sizeBytes}
-          isFlexibleHeight={hasUserResized}
+          isFlexibleHeight={!isBodyCollapsed && hasUserResized}
         />
       </div>
     </div>

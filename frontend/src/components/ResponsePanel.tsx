@@ -103,7 +103,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
   }
 
   return (
-    <div className={`bg-white dark:bg-gray-800 dark:text-white ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : ''}`}>
+    <div className={`bg-white dark:bg-gray-800 dark:text-white ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'}`}>
       {/* Optional decode error banner */}
       {response.decodeError && (
         <div className="border-b border-gray-200 dark:border-gray-700 p-4">
@@ -115,7 +115,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
       )}
 
       {/* Response Content with Tabs */}
-      <div className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : ''}`}>
+      <div className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}>
         {/* Tabs */}
         <div className="px-4 pt-2 border-b border-gray-200 dark:border-gray-700">
           <div className="flex items-center justify-between">
@@ -172,9 +172,9 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
         </div>
 
         {/* Tab body */}
-        <div className={`p-4 ${isFlexibleHeight ? 'flex-1 min-h-0' : ''}`}>
+        <div className={`p-4 ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}>
           {activeTab === 'decoded' ? (
-            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : ""}>
+            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : "flex flex-col h-full"}>
               {response.decoded && (
                 <>
                   <div className="flex items-center justify-between mb-2">
@@ -193,7 +193,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                   </div>
                   <div 
                     key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                    className={isFlexibleHeight ? "flex-1 min-h-0 overflow-auto custom-scrollbar" : "h-96 overflow-auto custom-scrollbar"}
+                    className="overflow-auto custom-scrollbar"
+                    style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { flex: '1 1 0' }}
                   >
                     <JsonViewer data={safeParse(response.decoded)} showLineNumbers defaultExpanded />
                   </div>
@@ -209,7 +210,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
               )}
             </div>
           ) : activeTab === 'rawProto' ? (
-            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : ""}>
+            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : "flex flex-col h-full"}>
               {response.raw && (
                 <>
                   <div className="flex items-center justify-between mb-2">
@@ -228,7 +229,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                   </div>
                   <div 
                     key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                    className={isFlexibleHeight ? "flex-1 min-h-0 overflow-auto custom-scrollbar" : "h-96 overflow-auto custom-scrollbar"}
+                    className="overflow-auto custom-scrollbar"
+                    style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { flex: '1 1 0' }}
                   >
                     <JsonViewer data={response.raw} showLineNumbers defaultExpanded />
                   </div>
@@ -244,13 +246,14 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
               )}
             </div>
           ) : (
-            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : ""}>
+            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : "flex flex-col h-full"}>
               <div className="flex items-center justify-between mb-2">
                 <h3 className="text-sm font-medium text-gray-900 dark:text-white">Response Headers</h3>
               </div>
               <div 
                 key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                className={isFlexibleHeight ? "flex-1 min-h-0 bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto custom-scrollbar" : "h-96 bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto custom-scrollbar"}
+                className="bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto custom-scrollbar"
+                style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { maxHeight: '24rem' }}
               >
                 {Object.entries(response.headers).map(([key, value]) => (
                   <div key={key} className="text-xs mb-2">
