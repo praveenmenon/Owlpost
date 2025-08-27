@@ -207,6 +207,31 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     });
   }, [collection, requestId]);
 
+  // When collapsing the body while in resized mode, snap the request section
+  // height to the natural content height so the handle sits right under the
+  // Request Body title.
+  useEffect(() => {
+    if (!hasUserResized) return;
+    const area = resizableAreaRef.current;
+    if (!area) return;
+    // Defer to after DOM updates; do a double RAF to ensure expanded content is laid out
+    const measure = () => {
+      const natural = area.scrollHeight;
+      const parent = area.parentElement as HTMLElement | null;
+      const available = parent ? parent.clientHeight : window.innerHeight;
+      if (natural && Number.isFinite(natural)) {
+        // On expand, make sure we at least push to ~50% of available height
+        const minTarget = Math.max(240, Math.floor(available * 0.5));
+        const target = isBodyCollapsed
+          ? natural
+          : Math.max(minTarget, natural);
+        const clamped = Math.max(160, Math.min(900, target));
+        setRequestHeight(clamped);
+      }
+    };
+    requestAnimationFrame(() => requestAnimationFrame(measure));
+  }, [isBodyCollapsed, hasUserResized]);
+
   const handleGenerateFromProtoClick = (fields: MessageField[]) => {
     if (!fields?.length) return;
     const overwrite = body.length === 0 || window.confirm('Replace current body with fields from the selected proto?');
@@ -445,11 +470,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       {/* Main - Request Section with conditional height control */}
       <div 
         ref={resizableAreaRef}
-        className={hasUserResized ? "flex flex-shrink-0" : "flex-1 flex"}
-        style={hasUserResized ? { height: `${requestHeight}px` } : {}}
+        className={isBodyCollapsed ? "flex" : (hasUserResized ? "flex flex-shrink-0" : "flex-1 flex")}
+        style={isBodyCollapsed ? {} : (hasUserResized ? { height: `${requestHeight}px` } : {})}
       >
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          <div className={hasUserResized ? 'flex flex-col flex-1 min-h-0' : ''}>
+          <div className={!isBodyCollapsed && hasUserResized ? 'flex flex-col flex-1 min-h-0' : ''}>
           {/* Tabs */}
           <div className="px-4 pt-2 mt-3 border-b border-gray-200 dark:border-gray-700">
             <nav className="flex space-x-6">
@@ -549,7 +574,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
           {/* Body */}
           {(method !== 'GET' || protoMessage) && (
-            <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'px-4 py-2' : 'p-4', hasUserResized ? 'flex flex-col flex-1 min-h-0' : '')}>
+            <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'px-4 py-2' : 'p-4', (!isBodyCollapsed && hasUserResized) ? 'flex flex-col flex-1 min-h-0' : '')}>
               <button
                 type="button"
                 onClick={() => setIsBodyCollapsed(v => !v)}
@@ -630,14 +655,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       </div>
 
       {/* Response Panel - Full Width - Conditional Height */}
-      <div className={`border-t border-gray-200 dark:border-gray-700 ${hasUserResized ? 'flex-1 min-h-0' : ''}`} style={hasUserResized ? { minHeight: '200px' } : {}}>
+      <div className={`border-t border-gray-200 dark:border-gray-700 ${isBodyCollapsed ? 'flex-1' : (hasUserResized ? 'flex-1 min-h-0' : '')}`} style={!isBodyCollapsed && hasUserResized ? { minHeight: '200px' } : {}}>
         <ResponsePanel
           response={response}
           isLoading={isLoading}
           error={error || undefined}
           durationMs={(response as any)?.__meta?.durationMs}
           sizeBytes={(response as any)?.__meta?.sizeBytes}
-          isFlexibleHeight={hasUserResized}
+          isFlexibleHeight={!isBodyCollapsed && hasUserResized}
         />
       </div>
     </div>
