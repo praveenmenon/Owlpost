@@ -100,10 +100,9 @@
     overflow: hidden;
   }
   
-  /* Ensure root takes full height without scroll */
+  /* Allow root to expand naturally with content */
   #root {
-    height: 100vh;
-    overflow: hidden;
+    min-height: 100vh;
   }
   .dark .card { @apply bg-gray-800 border-gray-700 text-white; }
   .dark .btn-secondary { @apply bg-gray-800 border-gray-700 text-white hover:bg-gray-700; }

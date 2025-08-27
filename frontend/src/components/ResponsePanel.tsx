@@ -114,7 +114,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
       )}
 
       {/* Response Content with Tabs */}
-      <div className="flex flex-col min-h-0">
+      <div className="flex flex-col">
         {/* Tabs */}
         <div className="px-4 pt-2 border-b border-gray-200 dark:border-gray-700">
           <div className="flex items-center justify-between">
@@ -173,9 +173,9 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
         {/* Tab body */}
         <div className="p-4">
           {activeTab === 'decoded' ? (
-            <div className="h-96 flex flex-col overflow-hidden">
+            <div className="h-96">
               {response.decoded && (
-                <div className="flex-1 flex flex-col">
+                <>
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="text-sm font-medium text-gray-900 dark:text-white">Decoded Response (Protobuf → JSON)</h3>
                     <button
@@ -190,13 +190,13 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                       {copiedField === 'decoded' ? 'Copied!' : 'Copy'}
                     </button>
                   </div>
-                  <div className="flex-1 min-h-0 h-full overflow-auto custom-scrollbar">
-                    <JsonViewer data={safeParse(response.decoded)} showLineNumbers defaultExpanded className="h-full" />
+                  <div className="max-h-96 overflow-auto custom-scrollbar">
+                    <JsonViewer data={safeParse(response.decoded)} showLineNumbers defaultExpanded />
                   </div>
-                </div>
+                </>
               )}
               {!response.decoded && (
-                <div className="flex-1 flex items-center justify-center text-gray-500 dark:text-gray-300">
+                <div className="h-full flex items-center justify-center text-gray-500 dark:text-gray-300">
                   <div className="text-center">
                     <p className="text-sm">No decoded response</p>
                     <p className="text-xs">This response could not be decoded</p>
@@ -205,9 +205,9 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
               )}
             </div>
           ) : activeTab === 'rawProto' ? (
-            <div className="h-96 flex flex-col overflow-hidden">
+            <div className="h-96">
               {response.raw && (
-                <div className="flex-1 flex flex-col">
+                <>
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="text-sm font-medium text-gray-900 dark:text-white">Raw Proto Output</h3>
                     <button
@@ -222,42 +222,40 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                       {copiedField === 'raw' ? 'Copied!' : 'Copy'}
                     </button>
                   </div>
-                  <div className="flex-1 min-h-0 h-full overflow-auto custom-scrollbar">
-                    <JsonViewer data={response.raw} showLineNumbers defaultExpanded className="h-full" />
+                  <div className="max-h-96 overflow-auto custom-scrollbar">
+                    <JsonViewer data={response.raw} showLineNumbers defaultExpanded />
+                  </div>
+                </>
+              )}
+              {!response.raw && (
+                <div className="h-full flex items-center justify-center text-gray-500 dark:text-gray-300">
+                  <div className="text-center">
+                    <p className="text-sm">No raw response</p>
+                    <p className="text-xs">This response has no raw content</p>
                   </div>
                 </div>
               )}
-                              {!response.raw && (
-                  <div className="flex-1 flex items-center justify-center text-gray-500 dark:text-gray-300">
+            </div>
+          ) : (
+            <div className="h-96">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-sm font-medium text-gray-900 dark:text-white">Response Headers</h3>
+              </div>
+              <div className="max-h-96 bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto custom-scrollbar">
+                {Object.entries(response.headers).map(([key, value]) => (
+                  <div key={key} className="text-xs mb-2">
+                    <div className="font-medium text-gray-700 dark:text-gray-300">{key}</div>
+                    <div className="text-gray-600 dark:text-gray-300 break-all">{value}</div>
+                  </div>
+                ))}
+                {Object.keys(response.headers).length === 0 && (
+                  <div className="h-full flex items-center justify-center text-gray-500 dark:text-gray-300">
                     <div className="text-center">
-                      <p className="text-sm">No raw response</p>
-                      <p className="text-xs">This response has no raw content</p>
+                      <p className="text-sm">No headers received</p>
+                      <p className="text-xs">This response has no headers</p>
                     </div>
                   </div>
                 )}
-            </div>
-          ) : (
-            <div className="h-96 flex flex-col overflow-hidden">
-              <div className="flex-1 flex flex-col">
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-sm font-medium text-gray-900 dark:text-white">Response Headers</h3>
-                </div>
-                <div className="flex-1 min-h-0 bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto custom-scrollbar">
-                  {Object.entries(response.headers).map(([key, value]) => (
-                    <div key={key} className="text-xs mb-2">
-                      <div className="font-medium text-gray-700 dark:text-gray-300">{key}</div>
-                      <div className="text-gray-600 dark:text-gray-300 break-all">{value}</div>
-                    </div>
-                  ))}
-                  {Object.keys(response.headers).length === 0 && (
-                    <div className="flex-1 flex items-center justify-center text-gray-500 dark:text-gray-300">
-                      <div className="text-center">
-                        <p className="text-sm">No headers received</p>
-                        <p className="text-xs">This response has no headers</p>
-                      </div>
-                    </div>
-                  )}
-                </div>
               </div>
             </div>
           )}

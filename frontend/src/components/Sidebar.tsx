@@ -137,7 +137,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Collections List */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar pb-10">
+        <div className="flex-1 overflow-y-auto custom-scrollbar pb-4">
           
 
           {collections.length === 0 ? (

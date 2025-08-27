@@ -77,12 +77,12 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
   };
 
   return (
-    <div className="space-y-4 text-gray-900 dark:text-white">
+    <div className="space-y-3 text-gray-900 dark:text-white">
       <h3 className="text-sm font-medium text-gray-900 dark:text-white">Variables Preview</h3>
       
       {/* Available Variables */}
       <div>
-        <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-2">Available Variables</h4>
+        <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Available Variables</h4>
         {Object.keys(variables).length === 0 ? (
           <p className="text-xs text-gray-500">No variables defined</p>
         ) : (
@@ -101,7 +101,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
       {/* URL Preview */}
       <div>
-        <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-2 flex items-center">
+        <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1 flex items-center">
           <Eye className="h-3 w-3 mr-1" />
           Resolved URL
         </h4>
@@ -134,7 +134,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       {/* Headers Preview */}
       {headers.length > 0 && (
         <div>
-          <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-2">Resolved Headers</h4>
+          <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Resolved Headers</h4>
           <div className="space-y-1">
             {resolvedHeaders.map((header, index) => (
               <div key={index} className="text-xs">
@@ -160,7 +160,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       {/* Body Preview (optional) */}
       {showResolvedBody && body.length > 0 && (
         <div>
-          <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-2">Resolved Body</h4>
+          <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Resolved Body</h4>
           <div className="space-y-1">
             {resolvedBody.map((field, index) => (
               <div key={index} className="text-xs">
@@ -184,9 +184,9 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       )}
 
       {/* Variable Precedence Info */}
-      <div className="bg-blue-50 dark:bg-blue-900 rounded-md p-3">
+      <div className="bg-blue-50 dark:bg-blue-900 rounded-md p-2">
         <h4 className="text-xs font-medium text-blue-700 dark:text-blue-200 mb-1">Variable Precedence</h4>
-        <div className="text-xs text-blue-600 dark:text-blue-300 space-y-1">
+        <div className="text-xs text-blue-600 dark:text-blue-300 space-y-0.5">
           <p>1. Environment variables (highest priority)</p>
           <p>2. Collection variables (base values)</p>
           <p>3. No variables (fallback)</p>

@@ -324,7 +324,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   if (!collection) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900 overflow-hidden">
+      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
         <div className="text-center text-gray-500 dark:text-gray-300">
           <p className="text-lg">Select a collection to get started</p>
           <p className="text-sm">Or create a new collection to begin</p>
@@ -405,8 +405,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       </div>
 
       {/* Main */}
-      <div className="flex-1 flex overflow-hidden">
-        <div className="flex-1 flex flex-col min-w-0 overflow-y-auto custom-scrollbar">
+      <div className="flex-1 flex">
+        <div className="flex-1 flex flex-col min-w-0">
           <div>
           {/* Tabs */}
           <div className="px-4 pt-2 mt-3 border-b border-gray-200 dark:border-gray-700">
@@ -520,7 +520,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 </span>
               </button>
               {!isBodyCollapsed && (
-                <div className="bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto max-h-96 custom-scrollbar">
+                <div className="bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto h-80 custom-scrollbar">
                   {messageFields?.length ? (
                     <NestedBodyEditor fields={messageFields} values={body} onChange={setBody} // @ts-ignore
                       schema={schema || undefined}
@@ -545,7 +545,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         {/* Variables Drawer */}
         <aside
           className={clsx(
-            'overflow-hidden transition-all duration-300 bg-gray-50 dark:bg-gray-900 dark:text-white border-l border-gray-200 dark:border-gray-700 flex flex-col',
+            'transition-all duration-300 bg-gray-50 dark:bg-gray-900 dark:text-white border-l border-gray-200 dark:border-gray-700 flex flex-col',
             showVariables ? 'w-80' : 'w-10'
           )}
           aria-label="Variables preview drawer"
@@ -558,7 +558,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   Close
                 </button>
               </div>
-              <div className="p-4 overflow-y-auto flex-1 custom-scrollbar">
+              <div className="p-4 overflow-y-auto h-80 custom-scrollbar">
                 <VariablesPreview
                   collection={collection}
                   environment={environment}
