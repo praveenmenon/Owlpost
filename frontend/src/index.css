@@ -25,6 +25,25 @@
     --dh-icon-success:  #22c55e;
     --dh-icon-warn:     #eab308;
 
+    /* Semantic color tokens - Light theme */
+    --bg:               255 255 255;
+    --card:             249 250 251;
+    --popover:          255 255 255;
+    --border:           229 231 235;
+    --ring:             59 130 246;
+    --fg:               17 24 39;
+    --muted:            107 114 128;
+    --accent:           59 130 246;
+    --accent-contrast:  255 255 255;
+    --success:          16 185 129;
+    --success-fg:       6 95 70;
+    --warning:          245 158 11;
+    --warning-fg:       120 53 15;
+    --danger:           239 68 68;
+    --danger-fg:        220 38 38;
+    --info:             59 130 246;
+    --info-fg:          30 64 175;
+
     /* Modal design tokens */
     --modal-bg:         #ffffff;
     --modal-border:     #e5e7eb;
@@ -35,10 +54,12 @@
     --modal-card-selected: #f9fafb;
     --modal-accent:     #3b82f6;
     --modal-accent-hover: #2563eb;
+    --modal-accent-subtle: color-mix(in oklab, var(--modal-accent) 15%, transparent);
     --modal-success:    #10b981;
     --modal-success-bg: #d1fae5;
     --modal-success-text: #065f46;
     --modal-backdrop:   rgba(0,0,0,0.45);
+    --modal-backdrop-blur: rgba(0,0,0,0.08);
     --modal-ring:       color-mix(in oklab, var(--modal-accent) 60%, transparent);
     --modal-shadow:     0 10px 30px rgba(0,0,0,.55);
     --modal-danger:     #ef4444;
@@ -48,16 +69,7 @@
     --modal-warning-bg: #fffbeb;
     --modal-warning-text: #d97706;
 
-    --color-primary-50: #eff6ff;
-    --color-primary-100: #dbeafe;
-    --color-primary-200: #bfdbfe;
-    --color-primary-300: #93c5fd;
-    --color-primary-400: #60a5fa;
-    --color-primary-500: #3b82f6;
-    --color-primary-600: #2563eb;
-    --color-primary-700: #1d4ed8;
-    --color-primary-800: #1e40af;
-    --color-primary-900: #1e3a8a;
+
   }
   .dark {
     --dh-fg:            #ffffff;
@@ -72,57 +84,69 @@
     --dh-icon-success:  #10b981;
     --dh-icon-warn:     #f59e0b;
 
+    /* Semantic color tokens - Dark theme */
+    --bg:               17 20 24;
+    --card:             22 27 34;
+    --popover:          17 20 24;
+    --border:           42 49 57;
+    --ring:             21 150 246;
+    --fg:               230 237 243;
+    --muted:            170 180 191;
+    --accent:           21 150 246;
+    --accent-contrast:  255 255 255;
+    --success:          111 227 166;
+    --success-fg:       111 227 166;
+    --warning:          245 158 11;
+    --warning-fg:       245 158 11;
+    --danger:           239 68 68;
+    --danger-fg:        239 68 68;
+    --info:             59 130 246;
+    --info-fg:          59 130 246;
+
     /* Modal design tokens - Dark theme */
     --modal-bg:         #111418;
-    --modal-border:     #1a2026;
+    --modal-border:     #2a3139;
     --modal-text:       #e6edf3;
-    --modal-text-muted: #9aa4ae;
-    --modal-card-bg:    #0f1317;
-    --modal-card-border: #20262d;
-    --modal-card-selected: #12171C;
+    --modal-text-muted: #aab4bf;
+    --modal-card-bg:    #161b22;
+    --modal-card-border: #2f363f;
+    --modal-card-selected: #1c2129;
     --modal-accent:     #1596f6;
     --modal-accent-hover: #1286db;
+    --modal-accent-subtle: color-mix(in oklab, var(--modal-accent) 15%, transparent);
     --modal-success:    #6fe3a6;
-    --modal-success-bg: #103b28;
+    --modal-success-bg: #0d3f2a;
     --modal-success-text: #6fe3a6;
     --modal-backdrop:   rgba(0,0,0,0.45);
+    --modal-backdrop-blur: rgba(0,0,0,0.08);
     --modal-ring:       color-mix(in oklab, var(--modal-accent) 60%, transparent);
-    --modal-shadow:     0 10px 30px rgba(0,0,0,.55);
+    --modal-shadow:     0 8px 24px rgba(0,0,0,.65);
     --modal-danger:     #ef4444;
-    --modal-danger-bg:  #fef2f2;
+    --modal-danger-bg:  #3a1a1a;
     --modal-danger-text: #dc2626;
     --modal-warning:    #f59e0b;
-    --modal-warning-bg: #fffbeb;
+    --modal-warning-bg: #3a2b0f;
     --modal-warning-text: #d97706;
 
-    --color-primary-50: #0b1220;
-    --color-primary-100: #0f172a; /* slate-900 */
-    --color-primary-200: #111827; /* gray-900 */
-    --color-primary-300: #1f2937; /* gray-800 */
-    --color-primary-400: #334155; /* slate-700 */
-    --color-primary-500: #06b6d4; /* accent cyan-500 */
-    --color-primary-600: #0ea5e9; /* sky-500 */
-    --color-primary-700: #22d3ee; /* cyan-400 */
-    --color-primary-800: #38bdf8; /* sky-400 */
-    --color-primary-900: #a5b4fc; /* indigo-300 */
+
   }
 }
 
 @layer components {
   .btn-primary {
-    @apply bg-primary-600 hover:bg-primary-700 text-white font-medium py-2 px-4 rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 dark:focus:ring-offset-gray-800;
+    @apply bg-accent text-accent-contrast hover:bg-accent/90 focus:ring-2 focus:ring-accent/50;
   }
   
   .btn-secondary {
-    @apply bg-white hover:bg-gray-50 text-gray-700 font-medium py-2 px-4 border border-gray-300 rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent;
+    @apply bg-card text-fg hover:bg-card/70 border border-border;
   }
   
   .input-field {
-    @apply w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent;
+    @apply w-full rounded-md px-3 py-2 bg-card border border-border text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent;
   }
   
   .card {
-    @apply bg-white rounded-lg shadow-sm border border-gray-200;
+    @apply rounded-lg bg-card border border-border shadow-sm;
   }
 
   /* neutralize autofill/backgrounds across themes */
@@ -130,16 +154,13 @@
     background-color: transparent !important;
     color: transparent !important;
     -webkit-text-fill-color: transparent !important;
-    caret-color: var(--dh-caret);
-    border-color: var(--dh-input-border);
+    caret-color: rgb(var(--fg));
+    border-color: rgb(var(--border));
   }
 
-  /* Dark mode UI polish */
   /* Root backgrounds */
-  html, body, #root { @apply bg-gray-50; }
-  .dark html, .dark body, .dark #root { @apply bg-gray-800; }
+  html, body, #root { @apply bg-bg; }
   body { @apply bg-transparent; }
-  .dark body { @apply bg-transparent text-white; }
   
   /* Prevent body scroll on main app */
   body.no-scroll {
@@ -150,8 +171,6 @@
   #root {
     min-height: 100vh;
   }
-  .dark .card { @apply bg-gray-800 border-gray-700 text-white; }
-  .dark .btn-secondary { @apply bg-gray-800 border-gray-700 text-white hover:bg-gray-700; }
   
   /* Custom scrollbar styling */
   .custom-scrollbar::-webkit-scrollbar {
@@ -163,23 +182,13 @@
   }
   
   .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: #d1d5db;
+    background: rgb(var(--border));
     border-radius: 3px;
   }
   
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: #9ca3af;
+    background: rgb(var(--muted));
   }
   
-  .dark .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: #4b5563;
-  }
-  
-  .dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: #6b7280;
-  }
-  
-  .dark input,
-  .dark select,
-  .dark textarea { @apply bg-gray-800 border-gray-700 text-white placeholder-gray-400; }
+
 }

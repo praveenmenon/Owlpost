@@ -188,7 +188,7 @@ function App() {
 
         {/* Variables Preview Right Sidebar Resize Handle */}
         <div
-          className="relative w-[1px] bg-gray-200 dark:bg-gray-700"
+          className="relative w-[1px] bg-border"
           onMouseDown={() => {
             setIsResizingVariables(true);
             const onMove = (ev: MouseEvent) => {
@@ -203,7 +203,7 @@ function App() {
               document.removeEventListener('mouseup', onUp);
             };
             document.addEventListener('mousemove', onMove);
-            document.addEventListener('mouseup', onUp);
+            document.removeEventListener('mouseup', onUp);
           }}
           title="Drag to resize variables panel"
         >
@@ -212,7 +212,7 @@ function App() {
 
         {/* Variables Preview Right Sidebar */}
         <div
-          className={`relative transition-[width] duration-150 h-full border-l border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800`}
+          className={`relative transition-[width] duration-150 h-full border-l border-border bg-card`}
           style={{ width: variablesPanelCollapsed ? 48 : variablesPanelWidth, minWidth: variablesPanelCollapsed ? 48 : 200, maxWidth: 500 }}
         >
           {variablesPanelCollapsed ? (
@@ -220,24 +220,24 @@ function App() {
               <button
                 type="button"
                 onClick={() => setVariablesPanelCollapsed(false)}
-                className="p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+                className="p-2 rounded hover:bg-accent/10"
                 title="Expand variables panel"
               >
-                <span className="font-mono text-lg text-gray-500 dark:text-gray-300">{`{}`}</span>
+                <span className="font-mono text-lg text-muted">{`{}`}</span>
               </button>
             </div>
           ) : (
             <div className="h-full flex flex-col">
               {/* Header */}
-              <div className="flex items-center justify-between p-3 border-b border-gray-200 dark:border-gray-700">
-                <h3 className="text-sm font-medium text-gray-900 dark:text-white">Variables Preview</h3>
+              <div className="flex items-center justify-between p-3 border-b border-border">
+                <h3 className="text-sm font-medium text-fg">Variables Preview</h3>
                 <button
                   type="button"
                   onClick={() => setVariablesPanelCollapsed(true)}
-                  className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+                  className="p-1 rounded hover:bg-accent/10"
                   title="Collapse variables panel"
                 >
-                  <span className="text-sm text-gray-400 dark:text-gray-500">×</span>
+                  <span className="text-sm text-muted">×</span>
                 </button>
               </div>
               
@@ -260,7 +260,7 @@ function App() {
         </div>
       </div>
 
-      <footer className="fixed bottom-0 left-0 right-0 px-4 py-2 text-xs text-gray-600 dark:text-gray-400 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 z-30">
+      <footer className="fixed bottom-0 left-0 right-0 px-4 py-2 text-xs text-muted border-t border-border bg-card z-30">
         DataHopper — Ready
       </footer>
     </div>

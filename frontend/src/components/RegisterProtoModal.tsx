@@ -823,45 +823,45 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-[var(--modal-backdrop)] flex items-center justify-center z-50">
-      <div className="bg-[var(--modal-bg)] border border-[var(--modal-border)] text-[var(--modal-text)] rounded-lg shadow-[var(--modal-shadow)] max-w-4xl w-full mx-4 max-h-[92vh] flex flex-col">
+            <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
+          <div className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-4xl w-full mx-4 max-h-[92vh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-modal-border flex-shrink-0">
-          <h2 className="text-lg font-semibold text-modal-text">
-            Register Protobuf Files
-          </h2>
+                  <div className="flex items-center justify-between p-6 border-b border-border flex-shrink-0">
+                      <h2 className="text-lg font-semibold text-fg">
+              Register Protobuf Files
+            </h2>
           <button
             onClick={handleClose}
             disabled={isLoading}
-            className="text-modal-text-muted hover:text-modal-text transition-colors disabled:opacity-50">
+            className="text-muted hover:text-fg transition-colors disabled:opacity-50">
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Progress Steps */}
-        <div className="px-6 py-4 border-b border-[var(--modal-border)] flex-shrink-0">
+        <div className="px-6 py-4 border-b border-border flex-shrink-0">
           <div className="flex items-center justify-center space-x-8">
-            <div className={`flex items-center space-x-2 ${currentStep === 'scope' ? 'text-[var(--modal-accent)]' : 'text-[var(--modal-text-muted)]'}`}>
+            <div className={`flex items-center space-x-2 ${currentStep === 'scope' ? 'text-accent' : 'text-muted'}`}>
               <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
-                currentStep === 'scope' ? 'bg-[var(--modal-accent)] text-white' : 'bg-[var(--modal-card-bg)] text-[var(--modal-text-muted)]'
+                currentStep === 'scope' ? 'bg-accent text-accent-contrast ring-2 ring-accent/20' : 'bg-card text-muted'
               }`}>
                 1
               </div>
               <span className="text-sm font-medium">Scope</span>
             </div>
-            <ChevronRight className="w-5 h-5 text-[var(--modal-text-muted)]" />
-            <div className={`flex items-center space-x-2 ${currentStep === 'files' ? 'text-[var(--modal-accent)]' : 'text-[var(--modal-text-muted)]'}`}>
+            <ChevronRight className="w-5 h-5 text-muted" />
+            <div className={`flex items-center space-x-2 ${currentStep === 'files' ? 'text-accent' : 'text-muted'}`}>
               <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
-                currentStep === 'files' ? 'bg-[var(--modal-accent)] text-white' : 'bg-[var(--modal-card-bg)] text-[var(--modal-text-muted)]'
+                currentStep === 'files' ? 'bg-accent text-accent-contrast ring-2 ring-accent/20' : 'bg-card text-muted'
               }`}>
                 2
               </div>
               <span className="text-sm font-medium">Files</span>
             </div>
-            <ChevronRight className="w-5 h-5 text-[var(--modal-text-muted)]" />
-            <div className={`flex items-center space-x-2 ${currentStep === 'review' ? 'text-[var(--modal-accent)]' : 'text-[var(--modal-text-muted)]'}`}>
+            <ChevronRight className="w-5 h-5 text-muted" />
+            <div className={`flex items-center space-x-2 ${currentStep === 'review' ? 'text-accent' : 'text-muted'}`}>
               <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
-                currentStep === 'review' ? 'bg-[var(--modal-accent)] text-white' : 'bg-[var(--modal-card-bg)] text-[var(--modal-text-muted)]'
+                currentStep === 'review' ? 'bg-accent text-accent-contrast ring-2 ring-accent/20' : 'bg-card text-muted'
               }`}>
                 3
               </div>
@@ -876,10 +876,10 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
           {currentStep === 'scope' && (
             <div className="space-y-6">
               <div className="text-center">
-                <h3 className="text-lg font-medium text-modal-text mb-2">
+                <h3 className="text-lg font-medium text-fg mb-2">
                   Choose Where to Register Your Protobuf Files
                 </h3>
-                <p className="text-modal-text-muted">
+                <p className="text-muted">
                   Select whether these protobuf definitions should be available globally or just for a specific collection.
                 </p>
               </div>
@@ -887,8 +887,8 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
               <div className="space-y-4">
                 <label className={`flex items-center p-4 border-2 rounded-lg cursor-pointer transition-colors ${
                   scope === 'global' 
-                    ? 'bg-modal-card-selected border-[var(--modal-accent)] shadow-[0_0_0_3px_var(--modal-ring)]' 
-                    : 'bg-[var(--modal-card-bg)] border-[var(--modal-card-border)] hover:border-[color-mix(in_oklab,var(--modal-accent)_20%,transparent)]'
+                    ? 'bg-card border-accent ring-2 ring-accent/20' 
+                    : 'bg-card border-border hover:border-accent/20'
                 }`}>
                   <input
                     type="radio"
@@ -896,23 +896,23 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                     onChange={() => handleScopeChange('global')}
                     className={`mr-3 ${
                       scope === 'global' 
-                        ? 'text-[var(--modal-accent)] focus:ring-[var(--modal-ring)]' 
-                        : 'text-[color-mix(in_oklab,var(--modal-accent)_20%,transparent)] focus:ring-[var(--modal-ring)]'
+                        ? 'text-accent focus:ring-ring' 
+                        : 'text-accent/20 focus:ring-ring'
                     }`}
                   />
                   <div className="flex items-center space-x-3">
-                    <Globe className="h-6 w-6 text-[var(--modal-accent)]" />
+                    <Globe className="h-6 w-6 text-accent" />
                     <div>
-                      <div className="font-medium text-[var(--modal-text)]">Global (All Collections)</div>
-                      <div className="text-sm text-[var(--modal-text-muted)]">Available across all collections and requests</div>
+                      <div className="font-medium text-fg">Global (All Collections)</div>
+                      <div className="text-sm text-muted">Available across all collections and requests</div>
                     </div>
                   </div>
                 </label>
 
                 <label className={`flex items-center p-4 border-2 rounded-lg cursor-pointer transition-colors ${
                   scope === 'collection' 
-                    ? 'bg-modal-card-selected border-[var(--modal-accent)] shadow-[0_0_0_3px_var(--modal-ring)]' 
-                    : 'bg-[var(--modal-card-bg)] border-[var(--modal-card-border)] hover:border-[color-mix(in_oklab,var(--modal-accent)_20%,transparent)]'
+                    ? 'bg-card border-accent ring-2 ring-accent/20' 
+                    : 'bg-card border-border hover:border-accent/20'
                 }`}>
                   <input
                     type="radio"
@@ -920,36 +920,36 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                     onChange={() => handleScopeChange('collection')}
                     className={`mr-3 ${
                       scope === 'collection' 
-                        ? 'text-[var(--modal-accent)] focus:ring-[var(--modal-ring)]' 
-                        : 'text-[color-mix(in_oklab,var(--modal-accent)_20%,transparent)] focus:ring-[var(--modal-ring)]'
+                        ? 'text-accent focus:ring-ring' 
+                        : 'text-accent/20 focus:ring-ring'
                     }`}
                   />
                   <div className="flex items-center space-x-3">
-                    <CollectionIcon className="h-6 w-6 text-[var(--modal-success)]" />
+                    <CollectionIcon className="h-6 w-6 text-success" />
                     <div>
-                      <div className="font-medium text-[var(--modal-text)]">Collection Only</div>
-                      <div className="text-sm text-[var(--modal-text-muted)]">Only available within a specific collection</div>
+                      <div className="font-medium text-fg">Collection Only</div>
+                      <div className="text-sm text-muted">Only available within a specific collection</div>
                     </div>
                   </div>
                 </label>
 
                 {/* Collection Selection Dropdown - Only show when Collection Only is selected */}
                 {scope === 'collection' && (
-                  <div ref={collectionDropdownRef} className="ml-8 p-3 bg-[var(--modal-card-bg)] border-l-2 border-[var(--modal-accent)] rounded-r-lg">
-                    <label className="block text-sm font-medium text-[var(--modal-text)] mb-2">
+                  <div ref={collectionDropdownRef} className="ml-8 p-3 bg-card border-l-2 border-accent rounded-r-lg">
+                    <label className="block text-sm font-medium text-fg mb-2">
                       Select Collection
                     </label>
                     <div className="relative">
                       <button
                         type="button"
                         onClick={() => setShowCollectionDropdown(!showCollectionDropdown)}
-                        className="w-full border border-[var(--modal-card-border)] rounded-md px-3 py-2 text-left text-sm bg-[var(--modal-card-bg)] text-[var(--modal-text)] focus:outline-none focus:ring-1 focus:ring-[var(--modal-accent)] focus:border-[var(--modal-accent)]"
+                        className="w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
                       >
-                        <span className={!selectedCollectionId ? 'text-[var(--modal-text-muted)]' : 'text-[var(--modal-text)]'}>
+                        <span className={!selectedCollectionId ? 'text-muted' : 'text-fg'}>
                           {selectedCollectionId ? collections.find(c => c.id === selectedCollectionId)?.name : 'Choose a collection...'}
                         </span>
                         <span className="absolute inset-y-0 right-0 flex items-center pr-2 pointer-events-none">
-                          <svg className="h-4 w-4 text-[var(--modal-text-muted)]" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                          <svg className="h-4 w-4 text-muted" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                             <path
                               fillRule="evenodd"
                               d="M5.23 7.21a.75.75 0 011.06.02L10 10.94l3.71-3.71a.75.75 0 111.06 1.06l-4.24 4.24a.75.75 0 01-1.06 0L5.25 8.29a.75.75 0 01-.02-1.08z"
@@ -961,13 +961,13 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                       
                       {/* Collection Dropdown Menu */}
                       {showCollectionDropdown && (
-                        <div className="absolute top-full left-0 right-0 mt-1 bg-modal-bg border border-modal-card-border rounded-md shadow-lg z-50">
+                        <div className="absolute top-full left-0 right-0 mt-1 bg-bg border border-border rounded-md shadow-lg z-50">
                           <div className="max-h-48 overflow-y-auto custom-scrollbar">
                             {collections.map((collection) => (
-                              <div key={collection.id} className="flex items-center justify-between px-3 py-2 hover:bg-modal-card-bg">
+                              <div key={collection.id} className="flex items-center justify-between px-3 py-2 hover:bg-accent/10">
                                 <button
                                   type="button"
-                                  className="text-left flex-1 text-sm text-modal-text"
+                                  className="text-left flex-1 text-sm text-fg"
                                   onClick={() => {
                                     setSelectedCollectionId(collection.id);
                                     setShowCollectionDropdown(false);
@@ -979,7 +979,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                             ))}
                           </div>
                           {collections.length === 0 && (
-                            <div className="px-3 py-2 text-sm text-modal-text-muted">
+                            <div className="px-3 py-2 text-sm text-muted">
                               No collections available. Create a collection first.
                             </div>
                           )}
@@ -992,11 +992,11 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
 
               {/* Registered Protos Panel */}
               <div className="mt-4">
-                <div className="bg-[var(--modal-card-bg)] border border-[var(--modal-card-border)] rounded-lg">
-                  <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--modal-border)]">
+                <div className="bg-card border border-border rounded-lg">
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-border">
                     <div>
-                      <h4 className="text-sm font-medium text-[var(--modal-text)]">Currently Registered in this Scope</h4>
-                      <p className="text-xs text-[var(--modal-text-muted)]">See what's already available before adding new files.</p>
+                      <h4 className="text-sm font-medium text-fg">Currently Registered in this Scope</h4>
+                      <p className="text-xs text-muted">See what's already available before adding new files.</p>
                     </div>
                     <div className="ml-4">
                       <input
@@ -1004,26 +1004,26 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                         placeholder="Filter by filename…"
                         value={searchTerm}
                         onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
-                        className="px-2 py-1 text-sm border border-[var(--modal-card-border)] rounded bg-[var(--modal-card-bg)] text-[var(--modal-text)] placeholder-[var(--modal-text-muted)] focus:ring-1 focus:ring-[var(--modal-accent)] focus:border-[var(--modal-accent)]"
+                        className="px-2 py-1 text-sm border border-border rounded bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
                       />
                     </div>
                   </div>
                   <div className="p-3">
                     {scope === 'collection' && !selectedCollectionId ? (
-                      <div className="text-sm text-modal-text-muted">Select a collection to view its protos.</div>
+                      <div className="text-sm text-muted">Select a collection to view its protos.</div>
                     ) : registeredLoading ? (
-                      <div className="text-sm text-modal-text-muted">Loading…</div>
+                      <div className="text-sm text-muted">Loading…</div>
                     ) : registeredProtos.length === 0 ? (
-                      <div className="text-sm text-modal-text-muted">No protos registered in this scope yet.</div>
+                      <div className="text-sm text-muted">No protos registered in this scope yet.</div>
                     ) : (
                       <div className="overflow-auto">
                         <table className="min-w-full text-sm">
                           <thead>
                             <tr className="text-left">
-                              <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-[var(--modal-text-muted)]">Filename</th>
-                              <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-[var(--modal-text-muted)]">Version</th>
-                              <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-[var(--modal-text-muted)]">Status</th>
-                              <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-[var(--modal-text-muted)]">Updated</th>
+                              <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Filename</th>
+                              <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Version</th>
+                              <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Status</th>
+                              <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Updated</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1031,20 +1031,20 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                               .filter(p => !searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase()))
                               .slice((page-1)*pageSize, (page-1)*pageSize + pageSize)
                               .map((p) => (
-                                <tr key={p.id} className="border-t border-[var(--modal-card-border)] hover:bg-[color-mix(in_oklab,var(--modal-card-bg)_60%,transparent)]">
-                                  <td className="py-2 pr-4 max-w-[260px] truncate text-[var(--modal-text)]" title={p.name}>{p.name}</td>
-                                  <td className="py-2 pr-4"><span className="px-2 py-0.5 rounded bg-[var(--modal-card-bg)] text-[var(--modal-text)] text-xs">v1.0.0</span></td>
-                                  <td className="py-2 pr-4"><span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[var(--modal-success-bg)] text-[var(--modal-success-text)] text-xs">Active</span></td>
-                                  <td className="py-2 pr-4 text-[var(--modal-text)]">{fromNow(p.updatedAt || p.updated_at)}</td>
+                                <tr key={p.id} className="border-t border-border hover:bg-accent/10">
+                                  <td className="py-2 pr-4 max-w-[260px] truncate text-fg" title={p.name}>{p.name}</td>
+                                  <td className="py-2 pr-4"><span className="px-2 py-0.5 rounded bg-card text-fg text-xs">v1.0.0</span></td>
+                                  <td className="py-2 pr-4"><span className="inline-flex items-center px-2 py-0.5 rounded-full bg-success/20 text-success-fg border border-success/30 text-xs font-medium">Active</span></td>
+                                  <td className="py-2 pr-4 text-fg">{fromNow(p.updatedAt || p.updated_at)}</td>
                                 </tr>
                               ))}
                           </tbody>
                         </table>
                         {/* Pagination */}
                         <div className="flex items-center justify-end mt-2 space-x-2">
-                          <button type="button" disabled={page === 1} onClick={() => setPage(p => Math.max(1, p-1))} className="px-2 py-1 text-xs border border-[var(--modal-card-border)] rounded disabled:opacity-50 text-[var(--modal-text-muted)] disabled:text-[var(--modal-text-muted)]/50">Prev</button>
-                          <span className="text-xs text-[var(--modal-text-muted)]">Page {page}</span>
-                          <button type="button" disabled={page*pageSize >= registeredProtos.filter(p => !searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase())).length} onClick={() => setPage(p => p+1)} className="px-2 py-1 text-xs border border-[var(--modal-card-border)] rounded disabled:opacity-50 text-[var(--modal-text-muted)] disabled:text-[var(--modal-text-muted)]/50">Next</button>
+                          <button type="button" disabled={page === 1} onClick={() => setPage(p => Math.max(1, p-1))} className="px-2 py-1 text-xs border border-border rounded disabled:opacity-50 text-muted disabled:text-muted/50">Prev</button>
+                          <span className="text-xs text-muted">Page {page}</span>
+                          <button type="button" disabled={page*pageSize >= registeredProtos.filter(p => !searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase())).length} onClick={() => setPage(p => p+1)} className="px-2 py-1 text-xs border border-border rounded disabled:opacity-50 text-muted disabled:text-muted/50">Next</button>
                         </div>
                       </div>
                     )}
@@ -1057,7 +1057,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                   type="button"
                   onClick={nextStep}
                   disabled={!canProceedToFiles()}
-                  className="px-6 py-2 bg-[var(--modal-accent)] hover:bg-[var(--modal-accent-hover)] text-white rounded-lg h-10 focus:outline-none focus:ring-1 focus:ring-[var(--modal-ring)] disabled:opacity-50 disabled:cursor-not-allowed"
+                                          className="px-6 py-2 bg-accent hover:bg-accent/90 text-accent-contrast rounded-lg h-10 focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Continue to Files
                   <ChevronRight className="w-4 h-4 ml-2 inline" />
@@ -1070,55 +1070,55 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
           {currentStep === 'files' && (
             <div className="space-y-6">
               <div className="text-center">
-                <h3 className="text-lg font-medium text-modal-text mb-2">
+                <h3 className="text-lg font-medium text-fg mb-2">
                   Add Your Protobuf Files
                 </h3>
-                <p className="text-modal-text-muted">
+                <p className="text-muted">
                   Upload your .proto files or specify a file path. We'll automatically resolve imports.
                 </p>
               </div>
 
               {/* Upload Method Toggle */}
-              <div className="bg-modal-card-bg border border-modal-card-border rounded-lg p-4">
+              <div className="bg-card border border-border rounded-lg p-4">
                 <div className="flex space-x-4 mb-4">
                   <label className="flex items-center space-x-2 cursor-pointer">
                     <input
                       type="radio"
                       checked={uploadMethod === 'upload'}
                       onChange={() => setUploadMethod('upload')}
-                      className="text-modal-accent focus:ring-modal-accent"
+                      className="text-accent focus:ring-2 focus:ring-accent/50"
                     />
-                    <Upload className="h-4 w-4 text-modal-text-muted" />
-                    <span className="text-sm font-medium text-modal-text">File Upload (Recommended)</span>
+                    <Upload className="h-4 w-4 text-muted" />
+                    <span className="text-sm font-medium text-fg">File Upload (Recommended)</span>
                   </label>
                   <label className="flex items-center space-x-2 cursor-pointer">
                     <input
                       type="radio"
                       checked={uploadMethod === 'path'}
                       onChange={() => setUploadMethod('path')}
-                      className="text-modal-accent focus:ring-modal-accent"
+                      className="text-accent focus:ring-2 focus:ring-accent/50"
                     />
-                    <FileText className="h-4 w-4 text-modal-text-muted" />
-                    <span className="text-sm font-medium text-modal-text">File Path (Advanced)</span>
+                    <FileText className="h-4 w-4 text-muted" />
+                    <span className="text-sm font-medium text-fg">File Path (Advanced)</span>
                   </label>
                 </div>
 
                 {uploadMethod === 'upload' ? (
                   <div className="space-y-4">
                     {/* Drag & Drop Zone */}
-                    <div className="border-2 border-dashed border-modal-card-border rounded-lg p-8 text-center hover:border-modal-accent transition-colors">
-                      <Upload className="w-12 h-12 text-modal-text-muted mx-auto mb-4" />
-                      <p className="text-lg font-medium text-modal-text mb-2">
+                    <div className="border-2 border-dashed border-border rounded-lg p-8 text-center hover:border-accent transition-colors">
+                      <Upload className="w-12 h-12 text-muted mx-auto mb-4" />
+                      <p className="text-lg font-medium text-fg mb-2">
                         Drag & drop your .proto files here
                       </p>
-                      <p className="text-modal-text-muted mb-4">
+                      <p className="text-muted mb-4">
                         Or use the buttons below to select files or directories
                       </p>
                       <div className="flex gap-3 justify-center">
                         <button
                           type="button"
                           onClick={openFilePicker}
-                          className="flex items-center space-x-2 px-4 py-2 bg-[var(--modal-accent)] hover:bg-[var(--modal-accent-hover)] text-white rounded-lg focus:outline-none focus:ring-1 focus:ring-[var(--modal-ring)]"
+                          className="flex items-center space-x-2 px-4 py-2 bg-accent hover:bg-accent/90 text-accent-contrast rounded-lg focus:outline-none focus:ring-2 focus:ring-accent/50"
                         >
                           <FileText className="h-4 w-4" />
                           Select Files
@@ -1126,7 +1126,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                         <button
                           type="button"
                           onClick={openDirectoryPicker}
-                          className="flex items-center space-x-2 px-4 py-2 border border-modal-card-border text-modal-text rounded-lg hover:bg-modal-card-bg focus:outline-none focus:ring-1 focus:ring-modal-accent/50"
+                          className="flex items-center space-x-2 px-4 py-2 border border-border text-fg rounded-lg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50"
                         >
                           <FolderOpen className="h-4 w-4" />
                           Select Directory
@@ -1161,28 +1161,28 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                       <label className="flex items-center space-x-2 cursor-pointer">
                         <input
                           type="radio"
-                          checked={!isDirectory}
-                          onChange={() => setIsDirectory(false)}
-                          className="text-modal-accent focus:ring-modal-accent"
+                                                  checked={!isDirectory}
+                        onChange={() => setIsDirectory(false)}
+                        className="text-accent focus:ring-2 focus:ring-accent/50"
                         />
-                        <FileText className="h-4 w-4 text-modal-text-muted" />
-                        <span className="text-sm text-modal-text">Single File</span>
+                        <FileText className="h-4 w-4 text-muted" />
+                        <span className="text-sm text-fg">Single File</span>
                       </label>
                       <label className="flex items-center space-x-2 cursor-pointer">
                         <input
                           type="radio"
-                          checked={isDirectory}
-                          onChange={() => setIsDirectory(true)}
-                          className="text-modal-accent focus:ring-modal-accent"
+                                                  checked={isDirectory}
+                        onChange={() => setIsDirectory(true)}
+                        className="text-accent focus:ring-2 focus:ring-accent/50"
                         />
-                        <Folder className="h-4 w-4 text-modal-text-muted" />
-                        <span className="text-sm text-modal-text">Directory</span>
+                        <Folder className="h-4 w-4 text-muted" />
+                        <span className="text-sm text-fg">Directory</span>
                       </label>
                     </div>
 
                     {/* Path Input */}
                     <div>
-                      <label htmlFor="path" className="block text-sm font-medium text-modal-text mb-2">
+                      <label htmlFor="path" className="block text-sm font-medium text-fg mb-2">
                         {isDirectory ? 'Directory Path' : 'File Path'}
                       </label>
                       <input
@@ -1191,14 +1191,14 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                         value={path}
                         onChange={(e) => setPath(e.target.value)}
                         placeholder={isDirectory ? "/path/to/proto/directory" : "/path/to/file.proto"}
-                        className="w-full border border-[var(--modal-card-border)] rounded-lg px-3 py-2 text-sm bg-[var(--modal-card-bg)] text-[var(--modal-text)] placeholder-[var(--modal-text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--modal-accent)] focus:border-[var(--modal-accent)]"
+                        className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-card text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
                         required
                       />
                     </div>
 
                     {/* Include Paths */}
                     <div>
-                      <label htmlFor="includePaths" className="block text-sm font-medium text-modal-text mb-2">
+                      <label htmlFor="includePaths" className="block text-sm font-medium text-fg mb-2">
                         Include Paths (optional)
                       </label>
                       <input
@@ -1207,9 +1207,9 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                         value={includePaths}
                         onChange={(e) => setIncludePaths(e.target.value)}
                         placeholder="path1,path2,path3"
-                        className="w-full border border-[var(--modal-card-border)] rounded-lg px-3 py-2 text-sm bg-[var(--modal-card-bg)] text-[var(--modal-text)] placeholder-[var(--modal-text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--modal-accent)] focus:border-[var(--modal-accent)]"
+                        className="w-full border border-border rounded-lg px-3 py-2 text-sm bg-card text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
                       />
-                      <p className="text-xs text-modal-text-muted mt-1">
+                      <p className="text-xs text-muted mt-1">
                         Comma-separated list of additional include paths for protoc
                       </p>
                     </div>
@@ -1219,24 +1219,24 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
 
               {/* Files Ready for Registration - Combined with file management */}
               {uploadMethod === 'upload' && selectedFiles.length > 0 && (
-                <div className="bg-modal-card-bg border border-modal-card-border rounded-lg p-4">
+                <div className="bg-card border border-border rounded-lg p-4">
                   <div className="mb-3">
-                    <h4 className="font-medium text-modal-text">
+                    <h4 className="font-medium text-fg">
                       📋 Files Ready for Registration
                     </h4>
                   </div>
-                  <p className="text-sm text-modal-text-muted mb-3">
+                  <p className="text-sm text-muted mb-3">
                     {selectedFiles.length} .proto file{selectedFiles.length !== 1 ? 's' : ''} selected. 
                     Message types will be compiled and displayed after registration.
                   </p>
                   
                   {/* Bulk Controls */}
-                  <div className="flex items-center justify-between mb-4 p-3 bg-modal-card-bg border border-modal-card-border rounded-lg">
+                  <div className="flex items-center justify-between mb-4 p-3 bg-card border border-border rounded-lg">
                     <div className="flex items-center space-x-4">
                       <button
                         type="button"
                         onClick={clearAllFiles}
-                        className="text-sm text-[var(--modal-danger)] hover:text-[var(--modal-danger-text)] underline"
+                        className="text-sm text-danger hover:text-danger-fg underline"
                       >
                         Clear All
                       </button>
@@ -1244,7 +1244,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                         type="button"
                         onClick={() => validateProtoFiles(selectedFiles)}
                         disabled={isValidating}
-                        className="text-sm text-modal-accent hover:text-modal-accent-hover underline disabled:opacity-50"
+                        className="text-sm text-accent hover:text-accent/90 underline disabled:opacity-50"
                       >
                         Re-Validate All
                       </button>
@@ -1255,23 +1255,23 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                         placeholder="Filter files..."
                         value={fileFilter}
                         onChange={(e) => setFileFilter(e.target.value)}
-                        className="px-2 py-1 text-sm border border-[var(--modal-card-border)] rounded bg-[var(--modal-card-bg)] text-[var(--modal-text)] placeholder-[var(--modal-text-muted)] focus:ring-1 focus:ring-[var(--modal-accent)] focus:border-[var(--modal-accent)]"
+                        className="px-2 py-1 text-sm border border-border rounded bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
                       />
                     </div>
                   </div>
 
                   {/* Inline File Validation */}
                   {validationResults.fileValidations.length > 0 && (
-                    <div className="bg-modal-bg border border-modal-card-border rounded-lg overflow-hidden">
-                      <div className="px-4 py-3 bg-modal-card-bg border-b border-modal-card-border">
+                    <div className="bg-bg border border-border rounded-lg overflow-hidden">
+                      <div className="px-4 py-3 bg-card border-b border-border">
                         <div className="flex items-center justify-between">
-                          <h5 className="text-sm font-medium text-modal-text">
+                          <h5 className="text-sm font-medium text-fg">
                             File Validation Status {isValidating ? '(validating...)' : ''}
                           </h5>
                         </div>
                       </div>
                       
-                      <div className="divide-y divide-gray-200 dark:divide-gray-600">
+                      <div className="divide-y divide-border">
                         {(() => {
                           const filteredFiles = validationResults.fileValidations
                             .filter(fv => !fileFilter || fv.fileName.toLowerCase().includes(fileFilter.toLowerCase()));
@@ -1288,7 +1288,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                 const warningCount = fileValidation.issues.filter(i => i.type === 'warning').length;
                                 
                                 return (
-                                  <div key={index} className="bg-[var(--modal-bg)]">
+                                                                        <div key={index} className="bg-bg">
                                     {/* File Row - Clickable */}
                                     <div
                                       role="button"
@@ -1309,28 +1309,28 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                         }
                                       }}
                                       className={`px-4 py-3 cursor-pointer transition-colors ${
-                                        hasIssues ? 'hover:bg-modal-card-bg' : ''
-                                      } ${isExpanded ? 'bg-modal-card-bg' : ''}`}
+                                        hasIssues ? 'hover:bg-accent/10' : ''
+                                      } ${isExpanded ? 'bg-card' : ''}`}
                                     >
                                       <div className="flex items-center justify-between">
                                         <div className="flex items-center space-x-3 flex-1">
                                           {/* Status Icon */}
                                           <div className="flex-shrink-0">
                                             {fileValidation.status === 'success' && (
-                                              <span className="text-modal-success text-lg">✅</span>
+                                              <span className="text-success text-lg">✅</span>
                                             )}
                                             {fileValidation.status === 'warning' && (
-                                              <span className="text-[var(--modal-warning)] text-lg">⚠️</span>
+                                              <span className="text-warning text-lg">⚠️</span>
                                             )}
                                             {fileValidation.status === 'error' && (
-                                              <span className="text-[var(--modal-danger)] text-lg">❌</span>
+                                              <span className="text-danger text-lg">❌</span>
                                             )}
                                           </div>
                                           
                                                                               {/* File Info */}
                                     <div className="flex-1 min-w-0">
                                       <div className="flex items-center space-x-2">
-                                        <div className="text-sm font-medium text-modal-text truncate">
+                                        <div className="text-sm font-medium text-fg truncate">
                                           {fileValidation.fileName}
                                         </div>
                                         {/* Existing file indicator */}
@@ -1338,30 +1338,30 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                           const file = selectedFiles.find(f => f.name === fileValidation.fileName);
                                           const isExisting = file && (file as any)._isExisting;
                                           return isExisting ? (
-                                            <span className="text-xs text-modal-text-muted bg-modal-card-bg px-2 py-0.5 rounded">
+                                            <span className="text-xs text-success-fg bg-success/20 border border-success/30 px-2 py-0.5 rounded-full font-medium">
                                               Existing
                                             </span>
                                           ) : null;
                                         })()}
                                       </div>
                                             <div className="flex items-center space-x-2 mt-1">
-                                              <div className="text-xs text-modal-text-muted">
+                                              <div className="text-xs text-muted">
                                                 {(fileValidation.fileSize / 1024).toFixed(1)} KB
                                               </div>
                                               {/* File Status Badge */}
                                               {fileValidation.fileStatus && (
-                                                <div className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
+                                                <div className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${
                                                   fileValidation.fileStatus === 'new' 
-                                                    ? 'bg-modal-success-bg text-modal-success-text'
+                                                    ? 'bg-success/20 text-success-fg border-success/30'
                                                     : fileValidation.fileStatus === 'up-to-date'
-                                                    ? 'bg-modal-success-bg text-modal-success-text'
+                                                    ? 'bg-success/20 text-success-fg border-success/30'
                                                     : fileValidation.fileStatus === 'updating'
-                                                    ? 'bg-[var(--modal-accent)] text-white'
-                                                    : 'bg-[var(--modal-warning-bg)] text-[var(--modal-warning-text)]'
+                                                    ? 'bg-accent/20 text-accent-contrast border-accent/30'
+                                                    : 'bg-warning/20 text-warning-fg border-warning/30'
                                                 }`}>
                                                   {fileValidation.fileStatus === 'new' && 'New'}
-                                                  {fileValidation.fileStatus === 'up-to-date' && 'Up-to-date'}
                                                   {fileValidation.fileStatus === 'updating' && 'Updating'}
+                                                  {fileValidation.fileStatus === 'up-to-date' && 'Up-to-date'}
                                                   {fileValidation.fileStatus === 'conflict' && 'Conflict'}
                                                 </div>
                                               )}
@@ -1369,7 +1369,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                             
                                             {/* Status Subtext - Explains what will happen */}
                                             {fileValidation.fileStatus && (
-                                              <div className="mt-1 text-xs text-modal-text-muted">
+                                              <div className="mt-1 text-xs text-muted">
                                                 {fileValidation.fileStatus === 'new' && (
                                                   <span>Will create new proto with version v1.0.0</span>
                                                 )}
@@ -1391,10 +1391,10 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                         <div className="flex items-center space-x-3">
                                           {/* Issue Count Pill */}
                                           {hasIssues && (
-                                            <div className={`px-2 py-1 rounded-full text-xs font-medium ${
+                                            <div className={`px-2 py-1 rounded-full text-xs font-medium border ${
                                               errorCount > 0 
-                                                ? 'bg-[var(--modal-danger-bg)] text-[var(--modal-danger-text)]'
-                                                : 'bg-[var(--modal-warning-bg)] text-[var(--modal-warning-text)]'
+                                                ? 'bg-danger/20 text-danger-fg border-danger/30'
+                                                : 'bg-warning/20 text-warning-fg border-warning/30'
                                             }`}>
                                               {errorCount > 0 && warningCount > 0 
                                                 ? `${errorCount} errors · ${warningCount} warnings`
@@ -1420,7 +1420,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                                 removeFile(fileToRemove);
                                               }
                                             }}
-                                            className="text-[var(--modal-danger)] hover:text-[var(--modal-danger-text)] p-1 hover:bg-[var(--modal-danger-bg)] rounded flex-shrink-0"
+                                            className="text-danger hover:text-danger-fg p-1 hover:bg-danger/10 rounded flex-shrink-0"
                                             title="Remove file"
                                           >
                                             <Trash2 className="h-3 w-3" />
@@ -1430,7 +1430,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                           <div className="w-4 h-4 flex-shrink-0">
                                             {hasIssues && (
                                               <ChevronDown 
-                                                className={`w-4 h-4 text-[var(--modal-text-muted)] transition-transform ${
+                                                className={`w-4 h-4 text-muted transition-transform ${
                                                   isExpanded ? 'rotate-180' : ''
                                                 }`}
                                               />
@@ -1444,7 +1444,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                     {isExpanded && hasIssues && (
                                       <div 
                                         id={`validation-details-${index}`}
-                                        className="px-4 pb-3 bg-[var(--modal-card-bg)] border-t border-[var(--modal-card-border)]"
+                                        className="px-4 pb-3 bg-card border-t border-border"
                                       >
                                         <div className="pt-3 space-y-3">
                                           {/* Errors First */}
@@ -1453,19 +1453,19 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                             : fileValidation.issues.filter(i => i.type === 'error').slice(0, 2)
                                           ).map((issue, issueIndex) => (
                                             <div key={issueIndex} className="flex items-start space-x-3">
-                                              <span className="text-[var(--modal-danger)] text-sm mt-0.5">❌</span>
+                                              <span className="text-danger text-sm mt-0.5">❌</span>
                                               <div className="flex-1 min-w-0">
-                                                <div className="text-sm text-[var(--modal-danger-text)] font-medium">
+                                                <div className="text-sm text-danger-fg font-medium">
                                                   {issue.message}
                                                 </div>
                                                 {issue.location && (
-                                                  <div className="text-xs text-[var(--modal-danger-text)] font-mono mt-1">
+                                                  <div className="text-xs text-danger-fg font-mono mt-1">
                                                     {issue.location}
                                                   </div>
                                                 )}
                                                 {issue.action && (
                                                   <div className="mt-2">
-                                                    <button className="inline-flex items-center px-2 py-1 text-xs font-medium bg-[var(--modal-danger-bg)] text-[var(--modal-danger-text)] rounded hover:bg-[var(--modal-danger)]">
+                                                    <button className="inline-flex items-center px-2 py-1 text-xs font-medium bg-danger text-danger-fg rounded hover:bg-danger/10">
                                                       {issue.action}
                                                     </button>
                                                   </div>
@@ -1480,19 +1480,19 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                             : fileValidation.issues.filter(i => i.type === 'warning').slice(0, 2)
                                           ).map((issue, issueIndex) => (
                                             <div key={issueIndex} className="flex items-start space-x-3">
-                                              <span className="text-[var(--modal-warning)] text-sm mt-0.5">⚠️</span>
+                                              <span className="text-warning text-sm mt-0.5">⚠️</span>
                                               <div className="flex-1 min-w-0">
-                                                <div className="text-sm text-[var(--modal-warning-text)] font-medium">
+                                                <div className="text-sm text-warning-fg font-medium">
                                                   {issue.message}
                                                 </div>
                                                 {issue.location && (
-                                                  <div className="text-xs text-[var(--modal-warning-text)] font-mono mt-1">
+                                                  <div className="text-xs text-warning-fg font-mono mt-1">
                                                     {issue.location}
                                                   </div>
                                                 )}
                                                 {issue.action && (
                                                   <div className="mt-2">
-                                                    <button className="inline-flex items-center px-2 py-1 text-xs font-medium bg-[var(--modal-warning-bg)] text-[var(--modal-warning-text)] rounded hover:bg-[var(--modal-warning)]">
+                                                    <button className="inline-flex items-center px-2 py-1 text-xs font-medium bg-warning text-warning-fg rounded hover:bg-warning/10">
                                                       {issue.action}
                                                     </button>
                                                   </div>
@@ -1503,7 +1503,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                           
                                           {/* Show All Link if more than 4 total issues */}
                                           {fileValidation.issues.length > 4 && (
-                                            <div className="pt-2 border-t border-[var(--modal-card-border)]">
+                                            <div className="pt-2 border-t border-border">
                                               <button
                                                 type="button"
                                                 onClick={() => {
@@ -1514,7 +1514,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                                     return next;
                                                   });
                                                 }}
-                                                className="text-xs text-[var(--modal-accent)] hover:text-[var(--modal-accent-hover)]"
+                                                className="text-xs text-accent hover:text-accent/90"
                                               >
                                                 {showAllIssueRows.has(fileValidation.fileName)
                                                   ? 'Show fewer issues'
@@ -1524,8 +1524,8 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                           )}
                                           
                                           {/* Copy Log Button */}
-                                          <div className="pt-2 border-t border-[var(--modal-card-border)]">
-                                            <button type="button" className="inline-flex items-center px-3 py-1 text-xs font-medium bg-[var(--modal-card-bg)] text-[var(--modal-text)] rounded hover:bg-[var(--modal-card-border)]">
+                                          <div className="pt-2 border-t border-border">
+                                            <button type="button" className="inline-flex items-center px-3 py-1 text-xs font-medium bg-card text-fg rounded hover:bg-border">
                                               <Copy className="w-3 h-3 mr-1" />
                                               Copy validation log
                                             </button>
@@ -1539,11 +1539,11 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                               
                               {/* Show All Files Toggle */}
                               {hasMoreFiles && (
-                                <div className="px-4 py-3 border-t border-[var(--modal-card-border)] bg-[var(--modal-card-bg)]">
+                                <div className="px-4 py-3 border-t border-border bg-card">
                                   <button
                                     type="button"
                                     onClick={() => setShowAllFiles(!showAllFiles)}
-                                    className="text-sm text-[var(--modal-accent)] hover:text-[var(--modal-accent-hover)] underline"
+                                    className="text-sm text-accent hover:text-accent/90 underline"
                                   >
                                     {showAllFiles ? 'Show fewer files' : `Show all ${filteredFiles.length} files`}
                                   </button>
@@ -1560,21 +1560,21 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
 
               {/* Validation Summary */}
               {validationResults.fileValidations.length > 0 && (
-                <div className="sticky bottom-0 bg-modal-bg border border-modal-card-border rounded-lg p-4 shadow-lg">
+                <div className="sticky bottom-0 bg-bg border border-border rounded-lg p-4 shadow-lg">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center space-x-3">
                       {validationResults.isValid ? (
-                        <span className="text-modal-success text-lg">✅</span>
+                        <span className="text-success text-lg">✅</span>
                       ) : (
-                        <span className="text-[var(--modal-warning)] text-lg">⚠️</span>
+                        <span className="text-warning text-lg">⚠️</span>
                       )}
                       <div>
                         {validationResults.isValid ? (
-                          <div className="text-sm font-medium text-modal-success-text">
+                          <div className="text-sm font-medium text-success-fg">
                             All files parsed successfully. Ready to review.
                           </div>
                         ) : (
-                          <div className="text-sm font-medium text-[var(--modal-warning-text)]">
+                          <div className="text-sm font-medium text-warning-fg">
                             {(() => {
                               const errorCount = validationResults.fileValidations.filter(fv => 
                                 fv.issues.some(i => i.type === 'error')
@@ -1604,7 +1604,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                             // TODO: Implement scroll to element
                           }
                         }}
-                        className="text-sm text-modal-accent hover:text-modal-accent-hover underline"
+                        className="text-sm text-accent hover:text-accent/90 underline"
                       >
                         View Issues
                       </button>
@@ -1618,7 +1618,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                 <button
                   type="button"
                   onClick={prevStep}
-                  className="px-4 py-2 border border-[var(--modal-card-border)] text-[var(--modal-text-muted)] rounded-lg hover:text-[var(--modal-text)] focus:outline-none focus:ring-1 focus:ring-[var(--modal-ring)]"
+                  className="px-4 py-2 border border-border text-muted rounded-lg hover:text-fg focus:outline-none focus:ring-2 focus:ring-accent/50"
                 >
                   ← Back to Scope
                 </button>
@@ -1626,7 +1626,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                   type="button"
                   onClick={nextStep}
                   disabled={!canProceedToReview()}
-                  className="px-6 py-2 bg-[var(--modal-accent)] hover:bg-[var(--modal-accent-hover)] text-white rounded-lg focus:outline-none focus:ring-1 focus:ring-[var(--modal-ring)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-6 py-2 bg-accent hover:bg-accent/90 text-accent-contrast rounded-lg focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Review & Register
                   <ChevronRight className="w-4 h-4 ml-2 inline" />
@@ -1646,10 +1646,10 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                 
                 return (
                   <div className="text-center">
-                    <h3 className="text-lg font-medium text-modal-text mb-2">
+                    <h3 className="text-lg font-medium text-fg mb-2">
                       Review Changes — {newCount} New, {updatingCount} Updating, {upToDateCount} Up-to-date
                     </h3>
-                    <p className="text-modal-text-muted">
+                    <p className="text-muted">
                       Confirm the details before registering your protobuf files.
                     </p>
                   </div>
@@ -1658,10 +1658,10 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
 
               {/* Blocking Errors Banner */}
               {!validationResults.isValid && (
-                <div className="bg-[var(--modal-danger-bg)] border border-[var(--modal-danger)] rounded-lg p-4">
+                <div className="bg-danger border border-danger rounded-lg p-4">
                   <div className="flex items-center">
-                    <AlertCircle className="h-5 w-5 text-[var(--modal-danger)] mr-2" />
-                    <span className="font-medium text-[var(--modal-danger-text)]">
+                    <AlertCircle className="h-5 w-5 text-danger mr-2" />
+                    <span className="font-medium text-danger-fg">
                       Blocking errors detected. Fix in Step 2.
                     </span>
                   </div>
@@ -1669,10 +1669,10 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
               )}
 
               {/* Scope Summary */}
-              <div className="bg-modal-card-bg border border-modal-card-border rounded-lg p-4 space-y-4">
+              <div className="bg-card border border-border rounded-lg p-4 space-y-4">
                 <div className="flex items-center space-x-2">
-                  <Globe className="h-5 w-5 text-modal-accent" />
-                  <span className="font-medium text-modal-text">
+                  <Globe className="h-5 w-5 text-accent" />
+                  <span className="font-medium text-fg">
                     Scope: {scope === 'global' ? 'Global (All Collections)' : `Collection Only (${collections.find(c => c.id === selectedCollectionId)?.name || 'Unknown'})`}
                   </span>
                 </div>
@@ -1689,21 +1689,21 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                     if (newFiles.length === 0) return null;
                     
                     return (
-                      <div className="bg-modal-bg border border-modal-card-border rounded-lg overflow-hidden">
-                        <div className="px-4 py-3 bg-modal-success-bg border-b border-modal-success rounded-lg">
-                          <h4 className="font-medium text-modal-success-text">
+                      <div className="bg-bg border border-border rounded-lg overflow-hidden">
+                        <div className="px-4 py-3 bg-success border-b border-success rounded-lg">
+                          <h4 className="font-medium text-success-fg">
                             New Files ({newFiles.length})
                           </h4>
                         </div>
-                        <div className="divide-y divide-modal-card-border">
+                        <div className="divide-y divide-border">
                           {newFiles.map((fv, index) => (
                             <div key={index} className="px-4 py-3">
                               <div className="flex items-center justify-between">
                                 <div className="flex-1 min-w-0">
-                                  <div className="text-sm font-medium text-modal-text truncate" title={fv.fileName}>
+                                  <div className="text-sm font-medium text-fg truncate" title={fv.fileName}>
                                     {fv.fileName}
                                   </div>
-                                  <div className="text-xs text-modal-success-text">
+                                  <div className="text-xs text-success-fg">
                                     v1.0.0
                                   </div>
                                 </div>
@@ -1721,21 +1721,21 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                     if (updatingFiles.length === 0) return null;
                     
                     return (
-                      <div className="bg-modal-bg border border-modal-card-border rounded-lg overflow-hidden">
-                        <div className="px-4 py-3 bg-modal-accent/10 border-b border-modal-accent rounded-lg">
-                          <h4 className="font-medium text-modal-accent">
+                      <div className="bg-bg border border-border rounded-lg overflow-hidden">
+                        <div className="px-4 py-3 bg-accent/10 border-b border-accent rounded-lg">
+                          <h4 className="font-medium text-accent">
                             Updating Files ({updatingFiles.length})
                           </h4>
                         </div>
-                        <div className="divide-y divide-modal-card-border">
+                        <div className="divide-y divide-border">
                           {updatingFiles.map((fv, index) => (
                             <div key={index} className="px-4 py-3">
                               <div className="flex items-center justify-between">
                                 <div className="flex-1 min-w-0">
-                                  <div className="text-sm font-medium text-modal-text truncate" title={fv.fileName}>
+                                  <div className="text-sm font-medium text-fg truncate" title={fv.fileName}>
                                     {fv.fileName}
                                   </div>
-                                  <div className="text-xs text-modal-accent">
+                                  <div className="text-xs text-accent">
                                     {fv.currentVersion} → {fv.proposedVersion}
                                   </div>
                                 </div>
@@ -1745,7 +1745,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                                     // TODO: Implement diff view
                                     console.log('View diff for:', fv.fileName);
                                   }}
-                                  className="text-xs text-modal-accent hover:text-modal-accent-hover underline"
+                                  className="text-xs text-accent hover:text-accent/90 underline"
                                 >
                                   View diff
                                 </button>
@@ -1763,31 +1763,31 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                     if (upToDateFiles.length === 0) return null;
                     
                     return (
-                      <div className="bg-modal-bg border border-modal-card-border rounded-lg overflow-hidden">
-                        <div className="px-4 py-3 bg-modal-card-bg border-b border-modal-card-border">
+                      <div className="bg-bg border border-border rounded-lg overflow-hidden">
+                        <div className="px-4 py-3 bg-card border-b border-border">
                           <div className="flex items-center justify-between">
-                            <h4 className="font-medium text-modal-text-muted">
+                            <h4 className="font-medium text-muted">
                               Up-to-date Files ({upToDateFiles.length})
                             </h4>
                             <button
                               type="button"
                               onClick={() => setShowUpToDateFiles(!showUpToDateFiles)}
-                              className="text-xs text-modal-text-muted hover:text-modal-text"
+                              className="text-xs text-muted hover:text-fg"
                             >
                               {showUpToDateFiles ? 'Hide' : 'Show'}
                             </button>
                           </div>
                         </div>
                         {showUpToDateFiles && (
-                          <div className="divide-y divide-modal-card-border">
+                          <div className="divide-y divide-border">
                             {upToDateFiles.map((fv, index) => (
                               <div key={index} className="px-4 py-3">
                                 <div className="flex items-center justify-between">
                                   <div className="flex-1 min-w-0">
-                                    <div className="text-sm font-medium text-modal-text truncate" title={fv.fileName}>
+                                    <div className="text-sm font-medium text-fg truncate" title={fv.fileName}>
                                       {fv.fileName}
                                     </div>
-                                    <div className="text-xs text-modal-text-muted">
+                                    <div className="text-xs text-muted">
                                       No changes vs {fv.currentVersion}
                                     </div>
                                   </div>
@@ -1804,20 +1804,20 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
 
               {/* Error Display */}
               {protocError && (
-                <div className="bg-[var(--modal-danger-bg)] border border-[var(--modal-danger)] rounded-lg p-4">
+                <div className="bg-danger border border-danger rounded-lg p-4">
                   <div className="flex items-center mb-2">
-                    <AlertCircle className="h-5 w-5 text-[var(--modal-danger)] mr-2" />
-                    <span className="font-medium text-[var(--modal-danger-text)]">
+                    <AlertCircle className="h-5 w-5 text-danger mr-2" />
+                    <span className="font-medium text-danger-fg">
                       {protocError.type === 'missing_dependencies' ? 'Missing Dependencies' : 'Registration Error'}
                     </span>
                   </div>
-                  <p className="text-sm text-[var(--modal-danger-text)] mb-3">
+                  <p className="text-sm text-danger-fg mb-3">
                     {protocError.message}
                   </p>
                   {protocError.type === 'missing_dependencies' && protocError.missingFiles && (
                     <div className="space-y-2 mb-3">
                       {protocError.missingFiles.map((file, index) => (
-                        <div key={index} className="text-xs text-[var(--modal-danger-text)] font-mono bg-[var(--modal-danger-bg)] px-2 py-1 rounded">
+                        <div key={index} className="text-xs text-danger-fg font-mono bg-danger px-2 py-1 rounded">
                           {file}
                         </div>
                       ))}
@@ -1826,7 +1826,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setProtocError(null)}
-                    className="text-xs text-[var(--modal-danger)] hover:text-[var(--modal-danger-text)] underline"
+                    className="text-xs text-danger hover:text-danger-fg underline"
                   >
                     Dismiss
                   </button>
@@ -1838,14 +1838,14 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                 <button
                   type="button"
                   onClick={prevStep}
-                  className="px-4 py-2 border border-[var(--modal-card-border)] text-[var(--modal-text-muted)] rounded-lg hover:text-[var(--modal-text)] focus:outline-none focus:ring-1 focus:ring-[var(--modal-ring)]"
+                  className="px-4 py-2 border border-border text-muted rounded-lg hover:text-fg focus:outline-none focus:ring-2 focus:ring-accent/50"
                 >
                   ← Back to Files
                 </button>
                 <button
                   type="submit"
                   disabled={isLoading || !validationResults.isValid}
-                  className="px-6 py-2 bg-[var(--modal-accent)] hover:bg-[var(--modal-accent-hover)] text-white rounded-lg focus:outline-none focus:ring-1 focus:ring-[var(--modal-ring)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-6 py-2 bg-accent hover:bg-accent/90 text-accent-contrast rounded-lg focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isLoading ? 'Registering...' : 'Confirm Registration'}
                 </button>

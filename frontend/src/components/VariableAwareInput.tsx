@@ -61,7 +61,7 @@ export const VariableAwareInput: React.FC<Props> = ({
   }, [str, variables, hasVars]);
 
   const borderClass = hasVars
-    ? (allKnown ? 'ring-2 ring-green-400 ring-inset rounded-md' : 'ring-2 ring-yellow-400 ring-inset rounded-md')
+    ? (allKnown ? 'ring-2 ring-success ring-inset rounded-md' : 'ring-2 ring-warning ring-inset rounded-md')
     : '';
 
   // Popover state/close on outside click
@@ -86,7 +86,7 @@ export const VariableAwareInput: React.FC<Props> = ({
           flex items-center px-3 py-2 pr-10
           whitespace-nowrap overflow-hidden
           font-mono text-sm leading-5 tracking-normal
-          text-gray-900 dark:text-white
+          text-fg
           [font-kerning:none] [font-variant-ligatures:none]
         "
       >
@@ -95,8 +95,8 @@ export const VariableAwareInput: React.FC<Props> = ({
             <span
               key={i}
               className={p.known
-                ? 'bg-green-100 text-green-800 dark:bg-green-500/20 dark:text-green-200'
-                : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-500/20 dark:text-yellow-200'}
+                ? 'bg-success/20 text-success-fg'
+                : 'bg-warning/20 text-warning-fg'}
               style={{ borderRadius: 3 }}
             >
               {p.text}
@@ -111,11 +111,11 @@ export const VariableAwareInput: React.FC<Props> = ({
       <input
         value={value}
         className={`
-          relative z-10 w-full border border-gray-300 rounded-md
+          relative z-10 w-full border border-border rounded-md
           px-3 py-2 pr-10 bg-transparent
           font-mono text-sm leading-5 tracking-normal
-          focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent
-          ${str.length > 0 ? 'text-transparent' : 'text-gray-900 dark:text-white placeholder-gray-400 dark:placeholder-gray-500'} caret-slate-900 dark:caret-white
+          focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent
+          ${str.length > 0 ? 'text-transparent' : 'text-fg placeholder-muted'} caret-fg
           ${className}
         `}
         // keep overlay visible only when there is content; otherwise allow placeholder to show
@@ -130,16 +130,16 @@ export const VariableAwareInput: React.FC<Props> = ({
             <button
               type="button"
               onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }}
-              className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+              className="p-1 rounded hover:bg-accent/10"
               title="Explain variables"
             >
               <Eye className="h-4 w-4" />
             </button>
           )}
           {allKnown ? (
-            <CheckCircle2 className="h-4 w-4 text-green-500" />
+            <CheckCircle2 className="h-4 w-4 text-success" />
           ) : (
-            <AlertTriangle className="h-4 w-4 text-yellow-500" />
+            <AlertTriangle className="h-4 w-4 text-warning" />
           )}
         </div>
       )}
@@ -148,14 +148,14 @@ export const VariableAwareInput: React.FC<Props> = ({
       {open && (
         <div
           ref={popRef}
-          className="absolute right-0 top-full mt-2 w-[min(36rem,90vw)] rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg z-30"
+          className="absolute right-0 top-full mt-2 w-[min(36rem,90vw)] rounded-md border border-border bg-card shadow-lg z-30"
         >
-          <div className="px-3 py-2 border-b border-gray-200 dark:border-gray-700 text-sm font-medium">
+          <div className="px-3 py-2 border-b border-border text-sm font-medium">
             Variables in this field
           </div>
           <div className="max-h-72 overflow-auto p-3 space-y-2 text-sm">
             {names.length === 0 ? (
-              <div className="text-gray-500">No variables detected.</div>
+              <div className="text-muted">No variables detected.</div>
             ) : (
               <>
                 <div className="grid grid-cols-12 gap-2">
@@ -169,16 +169,16 @@ export const VariableAwareInput: React.FC<Props> = ({
                   return (
                     <div key={n} className="grid grid-cols-12 gap-2 items-center">
                       <code className="col-span-4 font-mono text-xs">{{}.constructor === Object ? `{{${n}}}` : `{{${n}}}`}</code>
-                      <div className="col-span-6 break-all">{known ? <code className="font-mono">{val}</code> : <span className="text-gray-500">—</span>}</div>
-                      <div className="col-span-2">{known ? <span className="text-green-600">known</span> : <span className="text-amber-600">missing</span>}</div>
+                      <div className="col-span-6 break-all">{known ? <code className="font-mono">{val}</code> : <span className="text-muted">—</span>}</div>
+                      <div className="col-span-2">{known ? <span className="text-success">known</span> : <span className="text-warning">missing</span>}</div>
                     </div>
                   );
                 })}
               </>
             )}
-            <div className="pt-2 mt-2 border-t border-gray-200 dark:border-gray-700">
-              <div className="text-xs uppercase tracking-wide text-gray-500">Resolved preview</div>
-              <div className="mt-1 font-mono text-xs bg-gray-50 dark:bg-gray-700/50 px-2 py-1 rounded break-all">
+                          <div className="pt-2 mt-2 border-t border-border">
+                <div className="text-xs uppercase tracking-wide text-muted">Resolved preview</div>
+                <div className="mt-1 font-mono text-xs bg-card/50 px-2 py-1 rounded break-all">
                 {resolved}
               </div>
             </div>

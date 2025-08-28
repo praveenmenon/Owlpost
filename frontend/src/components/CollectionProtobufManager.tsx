@@ -40,12 +40,12 @@ export const CollectionProtobufManager: React.FC<CollectionProtobufManagerProps>
     <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h3 className="text-lg font-medium text-gray-900 dark:text-white">
+        <h3 className="text-lg font-medium text-fg">
           Protobuf Descriptors for {collectionName}
         </h3>
         <button
           onClick={() => setShowRegisterModal(true)}
-          className="inline-flex items-center px-3 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-primary-600 hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 transition-colors"
+          className="inline-flex items-center px-3 py-2 border border-transparent text-sm font-medium rounded-md text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ring transition-colors"
         >
           <Plus className="h-4 w-4 mr-2" />
           Add Protobuf
@@ -54,13 +54,13 @@ export const CollectionProtobufManager: React.FC<CollectionProtobufManagerProps>
 
       {/* Collection-specific protobufs */}
       <div className="space-y-3">
-        <h4 className="text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center">
+        <h4 className="text-sm font-medium text-muted flex items-center">
           <FolderOpen className="h-4 w-4 mr-2" />
           Collection-Specific ({collectionProtos.length})
         </h4>
         
         {collectionProtos.length === 0 ? (
-          <p className="text-sm text-gray-500 dark:text-gray-400 italic">
+          <p className="text-sm text-muted italic">
             No collection-specific protobuf descriptors. These will take precedence over global ones.
           </p>
         ) : (
@@ -68,13 +68,13 @@ export const CollectionProtobufManager: React.FC<CollectionProtobufManagerProps>
             {collectionProtos.map((proto: any) => (
               <div
                 key={proto.id}
-                className="flex items-center justify-between p-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md"
+                className="flex items-center justify-between p-3 bg-card border border-border rounded-md"
               >
                 <div className="flex items-center space-x-3">
-                  <FileText className="h-5 w-5 text-primary-600" />
+                  <FileText className="h-5 w-5 text-accent" />
                   <div>
-                    <p className="text-sm font-medium text-gray-900 dark:text-white">{proto.name}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                    <p className="text-sm font-medium text-fg">{proto.name}</p>
+                    <p className="text-xs text-muted">
                       Added {new Date(proto.createdAt).toLocaleDateString()}
                     </p>
                   </div>
@@ -82,7 +82,7 @@ export const CollectionProtobufManager: React.FC<CollectionProtobufManagerProps>
                 <button
                   onClick={() => handleDelete(proto.id.toString())}
                   disabled={isDeleting === proto.id.toString()}
-                  className="p-2 text-gray-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 rounded transition-colors disabled:opacity-50"
+                  className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded transition-colors disabled:opacity-50"
                   title="Delete protobuf descriptor"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -95,13 +95,13 @@ export const CollectionProtobufManager: React.FC<CollectionProtobufManagerProps>
 
       {/* Global protobufs */}
       <div className="space-y-3">
-        <h4 className="text-sm font-medium text-gray-700 dark:text-gray-300 flex items-center">
+        <h4 className="text-sm font-medium text-muted flex items-center">
           <Globe className="h-4 w-4 mr-2" />
           Global ({globalProtos.length})
         </h4>
         
         {globalProtos.length === 0 ? (
-          <p className="text-sm text-gray-500 dark:text-gray-400 italic">
+          <p className="text-sm text-muted italic">
             No global protobuf descriptors available.
           </p>
         ) : (
@@ -109,14 +109,14 @@ export const CollectionProtobufManager: React.FC<CollectionProtobufManagerProps>
             {globalProtos.map((proto: any) => (
               <div
                 key={proto.id}
-                className="flex items-center p-3 bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-md"
+                className="flex items-center p-3 bg-card/50 border border-border rounded-md"
               >
-                <FileText className="h-5 w-5 text-gray-400 mr-3" />
+                <FileText className="h-5 w-5 text-muted mr-3" />
                 <div>
-                  <p className="text-sm font-medium text-gray-700 dark:text-gray-300">{proto.name}</p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Available to all collections
-                  </p>
+                  <p className="text-sm font-medium text-fg">{proto.name}</p>
+                                      <p className="text-xs text-muted">
+                      Available to all collections
+                    </p>
                 </div>
               </div>
             ))}
@@ -125,16 +125,16 @@ export const CollectionProtobufManager: React.FC<CollectionProtobufManagerProps>
       </div>
 
       {/* Info box */}
-      <div className="p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-md">
+      <div className="p-4 bg-accent/10 border border-accent/30 rounded-md">
         <div className="flex">
           <div className="flex-shrink-0">
-            <FileText className="h-5 w-5 text-blue-400" />
+            <FileText className="h-5 w-5 text-accent" />
           </div>
           <div className="ml-3">
-            <h3 className="text-sm font-medium text-blue-800 dark:text-blue-200">
+            <h3 className="text-sm font-medium text-accent-fg">
               How Collection Protobufs Work
             </h3>
-            <div className="mt-2 text-sm text-blue-700 dark:text-blue-300">
+            <div className="mt-2 text-sm text-accent-fg">
               <p>
                 <strong>Collection-specific protobufs</strong> take precedence over global ones. 
                 When both define the same message type, the collection version is used.

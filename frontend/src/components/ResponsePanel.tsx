@@ -35,11 +35,11 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
   };
 
   const getStatusColor = (status: number) => {
-    if (status >= 200 && status < 300) return 'text-green-600 bg-green-50 dark:text-green-200 dark:bg-green-900/40';
-    if (status >= 300 && status < 400) return 'text-blue-600 bg-blue-50 dark:text-blue-200 dark:bg-blue-900/40';
-    if (status >= 400 && status < 500) return 'text-yellow-600 bg-yellow-50 dark:text-yellow-200 dark:bg-yellow-900/40';
-    if (status >= 500) return 'text-red-600 bg-red-50 dark:text-red-200 dark:bg-red-900/40';
-    return 'text-gray-600 bg-gray-50 dark:text-gray-300 dark:bg-gray-900/40';
+    if (status >= 200 && status < 300) return 'text-success-fg bg-success/20 border border-success/30';
+    if (status >= 300 && status < 400) return 'text-accent-fg bg-accent/20 border border-accent/30';
+    if (status >= 400 && status < 500) return 'text-warning-fg bg-warning/20 border border-warning/30';
+    if (status >= 500) return 'text-danger-fg bg-danger/20 border border-danger/30';
+    return 'text-muted bg-card/50 border border-border';
   };
 
   const formatBytes = (bytes?: number) => {
@@ -69,8 +69,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
 
   if (isLoading) {
     return (
-      <div className="flex-1 min-h-0 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="text-center text-gray-500 dark:text-gray-300">
+      <div className="flex-1 min-h-0 flex items-center justify-center bg-card">
+        <div className="text-center text-muted">
           <Clock className="h-8 w-8 mx-auto mb-2 animate-spin" />
           <p>Sending request...</p>
         </div>
@@ -80,11 +80,11 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
 
   if (error) {
     return (
-      <div className="flex-1 min-h-0 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="text-center text-red-500">
+      <div className="flex-1 min-h-0 flex items-center justify-center bg-card">
+        <div className="text-center text-danger">
           <AlertCircle className="h-8 w-8 mx-auto mb-2" />
           <p className="text-sm font-medium">Request Failed</p>
-          <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">{error}</p>
+          <p className="text-xs text-muted mt-1">{error}</p>
         </div>
       </div>
     );
@@ -92,8 +92,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
 
   if (!response) {
     return (
-      <div className="flex-1 min-h-0 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="text-center text-gray-500 dark:text-gray-300">
+      <div className="flex-1 min-h-0 flex items-center justify-center bg-card">
+        <div className="text-center text-muted">
           <Globe className="h-8 w-8 mx-auto mb-2" />
           <p className="text-sm">No response yet</p>
           <p className="text-xs">Send a request to see the response here</p>
@@ -103,11 +103,11 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
   }
 
   return (
-    <div className={`bg-white dark:bg-gray-800 dark:text-white ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'}`}>
+    <div className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'}`}>
       {/* Optional decode error banner */}
       {response.decodeError && (
-        <div className="border-b border-gray-200 dark:border-gray-700 p-4">
-          <div className="text-xs text-yellow-800 dark:text-yellow-200 bg-yellow-50 dark:bg-yellow-900/40 border border-yellow-200 dark:border-yellow-900 rounded p-2">
+        <div className="border-b border-border p-4">
+          <div className="text-xs text-warning-fg bg-warning/20 border border-warning/30 rounded p-2">
             Could not decode using the selected message type. Showing raw body.
             <div className="mt-1 font-mono break-all">{response.decodeError}</div>
           </div>
@@ -117,7 +117,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
       {/* Response Content with Tabs */}
       <div className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}>
         {/* Tabs */}
-        <div className="px-4 pt-2 border-b border-gray-200 dark:border-gray-700">
+        <div className="px-4 pt-2 border-b border-border">
           <div className="flex items-center justify-between">
             <nav className="flex space-x-6">
               <button
@@ -126,8 +126,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                 className={clsx(
                   'pb-3 inline-flex items-center text-sm font-medium border-b-2',
                   activeTab === 'decoded'
-                    ? 'border-primary-600 text-primary-600 dark:text-white'
-                    : 'border-transparent text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-100 hover:border-gray-300'
+                    ? 'border-accent text-accent'
+                    : 'border-transparent text-muted hover:text-fg hover:border-border'
                 )}
               >
                 <Code2 className="h-4 w-4 mr-2" /> Decoded Response
@@ -138,8 +138,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                 className={clsx(
                   'pb-3 inline-flex items-center text-sm font-medium border-b-2',
                   activeTab === 'rawProto'
-                    ? 'border-primary-600 text-primary-600 dark:text-white'
-                    : 'border-transparent text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-100 hover:border-gray-300'
+                    ? 'border-accent text-accent'
+                    : 'border-transparent text-muted hover:text-fg hover:border-border'
                 )}
               >
                 <Code2 className="h-4 w-4 mr-2" /> Raw Proto Output
@@ -150,8 +150,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                 className={clsx(
                   'pb-3 inline-flex items-center text-sm font-medium border-b-2',
                   activeTab === 'headers'
-                    ? 'border-primary-600 text-primary-600 dark:text-white'
-                    : 'border-transparent text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-100 hover:border-gray-300'
+                    ? 'border-accent text-accent'
+                    : 'border-transparent text-muted hover:text-fg hover:border-border'
                 )}
               >
                 <List className="h-4 w-4 mr-1" /> Response Headers
@@ -162,10 +162,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                 {response.status} {getStatusText(response.status)}
               </div>
               {typeof durationMs === 'number' && (
-                <div className="text-sm text-gray-500 dark:text-gray-300">{durationMs} ms</div>
+                <div className="text-sm text-muted">{durationMs} ms</div>
               )}
               {typeof sizeBytes === 'number' && (
-                <div className="text-sm text-gray-500 dark:text-gray-300">{formatBytes(sizeBytes)}</div>
+                <div className="text-sm text-muted">{formatBytes(sizeBytes)}</div>
               )}
             </div>
           </div>
@@ -178,10 +178,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
               {response.decoded && (
                 <>
                   <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-sm font-medium text-gray-900 dark:text-white">Decoded Response (Protobuf → JSON)</h3>
+                    <h3 className="text-sm font-medium text-fg">Decoded Response (Protobuf → JSON)</h3>
                     <button
                       onClick={() => copyToClipboard(response.decoded!, 'decoded')}
-                      className="inline-flex items-center text-xs text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
+                      className="inline-flex items-center text-xs text-muted hover:text-fg transition-colors"
                     >
                       {copiedField === 'decoded' ? (
                         <Check className="h-4 w-4 mr-1" />
@@ -201,7 +201,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                 </>
               )}
               {!response.decoded && (
-                <div className="h-full flex items-center justify-center text-gray-500 dark:text-gray-300">
+                <div className="h-full flex items-center justify-center text-muted">
                   <div className="text-center">
                     <p className="text-sm">No decoded response</p>
                     <p className="text-xs">This response could not be decoded</p>
@@ -214,10 +214,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
               {response.raw && (
                 <>
                   <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-sm font-medium text-gray-900 dark:text-white">Raw Proto Output</h3>
+                    <h3 className="text-sm font-medium text-fg">Raw Proto Output</h3>
                     <button
                       onClick={() => copyToClipboard(response.raw!, 'raw')}
-                      className="inline-flex items-center text-xs text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
+                      className="inline-flex items-center text-xs text-muted hover:text-fg transition-colors"
                     >
                       {copiedField === 'raw' ? (
                         <Check className="h-4 w-4 mr-1" />
@@ -237,7 +237,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
                 </>
               )}
               {!response.raw && (
-                <div className="h-full flex items-center justify-center text-gray-500 dark:text-gray-300">
+                <div className="h-full flex items-center justify-center text-muted">
                   <div className="text-center">
                     <p className="text-sm">No raw response</p>
                     <p className="text-xs">This response has no raw content</p>
@@ -248,21 +248,21 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
           ) : (
             <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : "flex flex-col h-full"}>
               <div className="flex items-center justify-between mb-2">
-                <h3 className="text-sm font-medium text-gray-900 dark:text-white">Response Headers</h3>
+                <h3 className="text-sm font-medium text-fg">Response Headers</h3>
               </div>
               <div 
                 key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                className="bg-gray-50 dark:bg-gray-900 p-3 rounded-md overflow-auto custom-scrollbar"
+                className="bg-card border border-border p-3 rounded-md overflow-auto custom-scrollbar"
                 style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { maxHeight: '24rem' }}
               >
                 {Object.entries(response.headers).map(([key, value]) => (
                   <div key={key} className="text-xs mb-2">
-                    <div className="font-medium text-gray-700 dark:text-gray-300">{key}</div>
-                    <div className="text-gray-600 dark:text-gray-300 break-all">{value}</div>
+                    <div className="font-medium text-fg">{key}</div>
+                    <div className="text-muted break-all">{value}</div>
                   </div>
                 ))}
                 {Object.keys(response.headers).length === 0 && (
-                  <div className="h-full flex items-center justify-center text-gray-500 dark:text-gray-300">
+                  <div className="h-full flex items-center justify-center text-muted">
                     <div className="text-center">
                       <p className="text-sm">No headers received</p>
                       <p className="text-xs">This response has no headers</p>

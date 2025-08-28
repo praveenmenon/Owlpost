@@ -106,7 +106,7 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
         <div
           id="header-key-suggestions-popup"
           role="listbox"
-          className="absolute z-10 mt-1 max-h-80 w-full overflow-auto rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg"
+          className="absolute z-10 mt-1 max-h-80 w-full overflow-auto rounded-md border border-border bg-card shadow-lg"
         >
           {filtered.map((s, i) => {
             const isKbActive = usingKeyboard && highlightIndex === i;
@@ -121,7 +121,7 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
                 className={[
                   'px-3 py-2 text-sm cursor-pointer transition-colors duration-100',
                   // keyboard highlight matches hover (no dark band)
-                  isKbActive ? 'bg-gray-50 dark:bg-gray-700/40' : 'hover:bg-gray-50 dark:hover:bg-gray-700/40',
+                  isKbActive ? 'bg-accent/10' : 'hover:bg-accent/10',
                   isSelected && 'font-medium',
                 ].join(' ')}
               >
