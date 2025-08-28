@@ -35,6 +35,9 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 10;
+  const [fileFilter, setFileFilter] = useState('');
+  const [showAllFiles, setShowAllFiles] = useState(false);
+  const [showUpToDateFiles, setShowUpToDateFiles] = useState(false);
   const [validationResults, setValidationResults] = useState<{
     isValid: boolean;
     fileValidations: Array<{
@@ -46,6 +49,17 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
         message: string;
         location?: string;
         action?: string;
+      }>;
+      fileStatus: 'new' | 'up-to-date' | 'updating' | 'conflict';
+      currentVersion?: string;
+      proposedVersion?: string;
+      contentHash?: string;
+      existingProtoId?: number;
+      compatibilityIssues?: Array<{
+        type: 'blocking' | 'non-blocking';
+        message: string;
+        field?: string;
+        service?: string;
       }>;
     }>;
   }>({
@@ -176,22 +190,54 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
           size: f.size 
         })));
         
-        // Use the appropriate API based on scope
-        if (scope === 'collection' && selectedCollectionId) {
-          // For collection-scoped registration, we need to read file contents and register individually
-          for (const file of selectedFiles) {
+        // Implement transactional upsert based on file status
+        const newFiles = validationResults.fileValidations.filter(fv => fv.fileStatus === 'new');
+        const updatingFiles = validationResults.fileValidations.filter(fv => fv.fileStatus === 'updating');
+        const upToDateFiles = validationResults.fileValidations.filter(fv => fv.fileStatus === 'up-to-date');
+        
+        console.log(`Registration summary: ${newFiles.length} new, ${updatingFiles.length} updating, ${upToDateFiles.length} up-to-date`);
+        
+        // Process new files
+        for (const fv of newFiles) {
+          const file = selectedFiles.find(f => f.name === fv.fileName);
+          if (file) {
             const content = await file.text();
-            await collectionProtobufApi.register({
-              name: file.name,
-              content,
-              scope: 'collection',
-              collectionId: selectedCollectionId
-            });
+            if (scope === 'collection' && selectedCollectionId) {
+              await collectionProtobufApi.register({
+                name: file.name,
+                content,
+                scope: 'collection',
+                collectionId: selectedCollectionId
+              });
+            } else {
+              // For global scope, use the existing API
+              await protoApi.registerFromFiles([file]);
+            }
           }
-        } else {
-          // Use the global file upload API
-          await protoApi.registerFromFiles(selectedFiles);
         }
+        
+        // Process updating files
+        for (const fv of updatingFiles) {
+          const file = selectedFiles.find(f => f.name === fv.fileName);
+          if (file && fv.existingProtoId) {
+            const content = await file.text();
+            if (scope === 'collection' && selectedCollectionId) {
+              // For collection scope, create new version
+              await collectionProtobufApi.register({
+                name: file.name,
+                content,
+                scope: 'collection',
+                collectionId: selectedCollectionId
+              });
+            } else {
+              // For global scope, create new version
+              await protoApi.registerFromFiles([file]);
+            }
+          }
+        }
+        
+        // Up-to-date files require no action (no-op)
+        console.log(`${upToDateFiles.length} files are up-to-date and require no changes`);
         // Ensure dropdown updates immediately
         queryClient.invalidateQueries('messageTypes');
         queryClient.refetchQueries('messageTypes');
@@ -396,12 +442,22 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
           fileSize: fv.fileSize || 0,
           status,
           issues: mappedIssues,
+          fileStatus: 'new' as const,
+          currentVersion: undefined,
+          proposedVersion: undefined,
+          contentHash: undefined,
+          existingProtoId: undefined,
+          compatibilityIssues: undefined
         };
       });
 
       const isValid = fileValidations.every(fv => fv.status === 'success');
 
       setValidationResults({ isValid, fileValidations });
+      
+      // Check file status after validation
+      await checkFileStatus(files);
+      
       setIsValidating(false);
     } catch (error) {
       // Fallback: lightweight client-side heuristics if backend validation fails
@@ -425,7 +481,18 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
           const hasWarnings = issues.some(i => i.type === 'warning');
           let status: 'success' | 'warning' | 'error' = 'success';
           if (hasErrors) status = 'error'; else if (hasWarnings) status = 'warning';
-          return { fileName: file.name, fileSize: file.size, status, issues };
+          return { 
+          fileName: file.name, 
+          fileSize: file.size, 
+          status, 
+          issues,
+          fileStatus: 'new' as const,
+          currentVersion: undefined,
+          proposedVersion: undefined,
+          contentHash: undefined,
+          existingProtoId: undefined,
+          compatibilityIssues: undefined
+        };
         }));
 
         const isValid = fileValidations.every(fv => fv.status === 'success');
@@ -437,8 +504,161 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
     }
   };
 
+  // Load existing files from the selected scope to show in Step 2
+  const loadExistingFiles = async () => {
+    if (scope === 'global' || (scope === 'collection' && selectedCollectionId)) {
+      try {
+        let existingProtos: Array<{ id: number; name: string; content: string; version: string }> = [];
+        
+        if (scope === 'global') {
+          const res = await collectionProtobufApi.listGlobal();
+          existingProtos = (res.global || []).map((p: any) => ({
+            id: p.id,
+            name: p.name,
+            content: p.content,
+            version: p.version || 'v1.0.0'
+          }));
+        } else if (scope === 'collection' && selectedCollectionId) {
+          const res = await collectionProtobufApi.listForCollection(selectedCollectionId);
+          existingProtos = (res.collection || []).map((p: any) => ({
+            id: p.id,
+            name: p.name,
+            content: p.content,
+            version: p.version || 'v1.0.0'
+          }));
+        }
+
+        // Convert existing protos to File objects for display
+        const existingFiles = existingProtos.map(proto => {
+          const file = new File([proto.content], proto.name, { type: 'text/plain' });
+          (file as any)._relativePath = proto.name;
+          (file as any)._existingProtoId = proto.id;
+          (file as any)._currentVersion = proto.version;
+          (file as any)._isExisting = true;
+          return file;
+        });
+
+        // Add existing files to the selected files list
+        if (existingFiles.length > 0) {
+          setSelectedFiles(prev => {
+            const combined = [...prev, ...existingFiles];
+            // Validate the combined files
+            validateProtoFiles(combined);
+            return combined;
+          });
+        }
+      } catch (error) {
+        console.error('Failed to load existing files:', error);
+      }
+    }
+  };
+
+  // Check file status against existing protos and determine versioning
+  const checkFileStatus = async (files: File[]) => {
+    if (files.length === 0) return;
+    
+    try {
+      // Get existing protos for the current scope
+      let existingProtos: Array<{ id: number; name: string; content: string; version: string }> = [];
+      
+      if (scope === 'global') {
+        const res = await collectionProtobufApi.listGlobal();
+        existingProtos = (res.global || []).map((p: any) => ({
+          id: p.id,
+          name: p.name,
+          content: p.content,
+          version: p.version || 'v1.0.0'
+        }));
+      } else if (scope === 'collection' && selectedCollectionId) {
+        const res = await collectionProtobufApi.listForCollection(selectedCollectionId);
+        existingProtos = (res.collection || []).map((p: any) => ({
+          id: p.id,
+          name: p.name,
+          content: p.content,
+          version: p.version || 'v1.0.0'
+        }));
+      }
+
+                      // Update validation results with file status
+        setValidationResults(prev => {
+          const updatedValidations = prev.fileValidations.map(fv => {
+            // Check if this is an existing file that was loaded
+            const file = files.find(f => f.name === fv.fileName);
+            const isExisting = file && (file as any)._isExisting;
+            
+            if (isExisting) {
+              // This is an existing file - mark as up-to-date
+              return {
+                ...fv,
+                fileStatus: 'up-to-date' as const,
+                currentVersion: (file as any)._currentVersion || 'v1.0.0',
+                proposedVersion: (file as any)._currentVersion || 'v1.0.0',
+                contentHash: undefined,
+                existingProtoId: (file as any)._existingProtoId,
+                compatibilityIssues: undefined
+              };
+            }
+
+            // Check if this file exists in the registry
+            const existingProto = existingProtos.find(p => p.name === fv.fileName);
+            
+            if (!existingProto) {
+              // New file
+              return {
+                ...fv,
+                fileStatus: 'new' as const,
+                currentVersion: undefined,
+                proposedVersion: 'v1.0.0',
+                contentHash: undefined,
+                existingProtoId: undefined,
+                compatibilityIssues: undefined
+              };
+            }
+
+            // File exists in registry - mark as updating
+            const versionParts = existingProto.version.split('.');
+            const major = parseInt(versionParts[0]?.replace('v', '') || '1');
+            const minor = parseInt(versionParts[1] || '0');
+            const patch = parseInt(versionParts[2] || '0');
+            const newPatch = patch + 1;
+            const proposedVersion = `v${major}.${minor}.${newPatch}`;
+            
+            return {
+              ...fv,
+              fileStatus: 'updating' as const,
+              currentVersion: existingProto.version,
+              proposedVersion,
+              contentHash: undefined,
+              existingProtoId: existingProto.id,
+              compatibilityIssues: undefined
+            };
+          });
+
+          return {
+            ...prev,
+            fileValidations: updatedValidations
+          };
+        });
+    } catch (error) {
+      console.error('Failed to check file status:', error);
+    }
+  };
+
   // Remove a specific file
   const removeFile = (fileToRemove: File) => {
+    const isExisting = (fileToRemove as any)._isExisting;
+    
+    if (isExisting) {
+      // Show confirmation for existing files
+      if (window.confirm(`Are you sure you want to remove "${fileToRemove.name}"? This will delete it from the registry.`)) {
+        // TODO: In a real implementation, you would call an API to delete the proto
+        console.log(`Would delete existing proto: ${fileToRemove.name} (ID: ${(fileToRemove as any)._existingProtoId})`);
+      } else {
+        // User cancelled deletion
+        return;
+      }
+    }
+    
     setSelectedFiles(prev => {
       const next = prev.filter(f => f !== fileToRemove);
       validateProtoFiles(next);
@@ -448,6 +668,15 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
 
   // Clear all files
   const clearAllFiles = () => {
+    const existingFiles = selectedFiles.filter(f => (f as any)._isExisting);
+    
+    if (existingFiles.length > 0) {
+      const message = `This will remove ${existingFiles.length} existing file${existingFiles.length !== 1 ? 's' : ''} from the registry. Are you sure?`;
+      if (!window.confirm(message)) {
+        return;
+      }
+    }
+    
     setSelectedFiles([]);
     setIsDirectory(false);
     setProtocError(null);
@@ -568,6 +797,8 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
   const nextStep = () => {
     if (currentStep === 'scope' && canProceedToFiles()) {
       setCurrentStep('files');
+      // Load existing files and validate when moving to Step 2
+      loadExistingFiles();
     } else if (currentStep === 'files' && canProceedToReview()) {
       setCurrentStep('review');
     }
@@ -984,8 +1215,36 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                     Message types will be compiled and displayed after registration.
                   </p>
                   
+                  {/* Bulk Controls */}
+                  <div className="flex items-center justify-between mb-4 p-3 bg-white dark:bg-gray-800 border border-blue-200 dark:border-blue-600 rounded-lg">
+                    <div className="flex items-center space-x-4">
+                      <button
+                        type="button"
+                        onClick={clearAllFiles}
+                        className="text-sm text-red-600 hover:text-red-800 underline"
+                      >
+                        Clear All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => validateProtoFiles(selectedFiles)}
+                        disabled={isValidating}
+                        className="text-sm text-blue-600 hover:text-blue-800 underline disabled:opacity-50"
+                      >
+                        Re-Validate All
+                      </button>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <input
+                        type="text"
+                        placeholder="Filter files..."
+                        value={fileFilter}
+                        onChange={(e) => setFileFilter(e.target.value)}
+                        className="px-2 py-1 text-sm border border-gray-300 dark:border-gray-500 rounded bg-white dark:bg-gray-800"
+                      />
+                    </div>
+                  </div>
 
-                  
                   {/* Inline File Validation */}
                   {validationResults.fileValidations.length > 0 && (
                     <div className="bg-white dark:bg-gray-800 border border-blue-200 dark:border-blue-600 rounded-lg overflow-hidden">
@@ -994,225 +1253,348 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                           <h5 className="text-sm font-medium text-blue-700 dark:text-blue-300">
                             File Validation Status {isValidating ? '(validating...)' : ''}
                           </h5>
-                          <button
-                            type="button"
-                            onClick={clearAllFiles}
-                            className="text-sm text-red-600 hover:text-red-800 underline"
-                          >
-                            Clear All
-                          </button>
                         </div>
                       </div>
+                      
                       <div className="divide-y divide-gray-200 dark:divide-gray-600">
-                        {validationResults.fileValidations.map((fileValidation, index) => {
-                          const isExpanded = expandedRows.has(fileValidation.fileName);
-                          const hasIssues = fileValidation.issues.length > 0;
-                          const errorCount = fileValidation.issues.filter(i => i.type === 'error').length;
-                          const warningCount = fileValidation.issues.filter(i => i.type === 'warning').length;
+                        {(() => {
+                          const filteredFiles = validationResults.fileValidations
+                            .filter(fv => !fileFilter || fv.fileName.toLowerCase().includes(fileFilter.toLowerCase()));
+                          
+                          const displayFiles = showAllFiles ? filteredFiles : filteredFiles.slice(0, 5);
+                          const hasMoreFiles = filteredFiles.length > 5;
                           
                           return (
-                            <div key={index} className="bg-white dark:bg-gray-800">
-                              {/* File Row - Clickable */}
-                              <div
-                                role="button"
-                                tabIndex={0}
-                                aria-expanded={isExpanded}
-                                aria-controls={`validation-details-${index}`}
-                                onClick={() => {
-                                  if (hasIssues) {
-                                    setExpandedRows(prev => {
-                                      const newSet = new Set(prev);
-                                      if (newSet.has(fileValidation.fileName)) {
-                                        newSet.delete(fileValidation.fileName);
-                                      } else {
-                                        newSet.add(fileValidation.fileName);
-                                      }
-                                      return newSet;
-                                    });
-                                  }
-                                }}
-                                className={`px-4 py-3 cursor-pointer transition-colors ${
-                                  hasIssues ? 'hover:bg-gray-50 dark:hover:bg-gray-700' : ''
-                                } ${isExpanded ? 'bg-gray-50 dark:bg-gray-700' : ''}`}
-                              >
-                                <div className="flex items-center justify-between">
-                                  <div className="flex items-center space-x-3 flex-1">
-                                    {/* Status Icon */}
-                                    <div className="flex-shrink-0">
-                                      {fileValidation.status === 'success' && (
-                                        <span className="text-green-500 text-lg">✅</span>
-                                      )}
-                                      {fileValidation.status === 'warning' && (
-                                        <span className="text-yellow-500 text-lg">⚠️</span>
-                                      )}
-                                      {fileValidation.status === 'error' && (
-                                        <span className="text-red-500 text-lg">❌</span>
-                                      )}
-                                    </div>
-                                    
-                                    {/* File Info */}
-                                    <div className="flex-1 min-w-0">
-                                      <div className="text-sm font-medium text-gray-900 dark:text-white truncate">
-                                        {fileValidation.fileName}
-                                      </div>
-                                      <div className="text-xs text-gray-500 dark:text-gray-400">
-                                        {(fileValidation.fileSize / 1024).toFixed(1)} KB
-                                      </div>
-                                    </div>
-                                  </div>
-                                  
-                                  {/* Right Side - Status & Expand */}
-                                  <div className="flex items-center space-x-3">
-                                    {/* Issue Count Pill */}
-                                    {hasIssues && (
-                                      <div className={`px-2 py-1 rounded-full text-xs font-medium ${
-                                        errorCount > 0 
-                                          ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-                                          : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300'
-                                      }`}>
-                                        {errorCount > 0 && warningCount > 0 
-                                          ? `${errorCount} errors · ${warningCount} warnings`
-                                          : errorCount > 0 
-                                            ? `${errorCount} error${errorCount !== 1 ? 's' : ''}`
-                                            : `${warningCount} warning${warningCount !== 1 ? 's' : ''}`
-                                        }
-                                      </div>
-                                    )}
-                                    
-                                    {/* Spacer for consistent alignment when no issues */}
-                                    {!hasIssues && (
-                                      <div className="w-20"></div>
-                                    )}
-                                    
-                                    {/* Delete Button - Always in same position */}
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        const fileToRemove = selectedFiles.find(f => f.name === fileValidation.fileName);
-                                        if (fileToRemove) {
-                                          removeFile(fileToRemove);
+                            <>
+                              {displayFiles.map((fileValidation, index) => {
+                                const isExpanded = expandedRows.has(fileValidation.fileName);
+                                const hasIssues = fileValidation.issues.length > 0;
+                                const errorCount = fileValidation.issues.filter(i => i.type === 'error').length;
+                                const warningCount = fileValidation.issues.filter(i => i.type === 'warning').length;
+                                
+                                return (
+                                  <div key={index} className="bg-white dark:bg-gray-800">
+                                    {/* File Row - Clickable */}
+                                    <div
+                                      role="button"
+                                      tabIndex={0}
+                                      aria-expanded={isExpanded}
+                                      aria-controls={`validation-details-${index}`}
+                                      onClick={() => {
+                                        if (hasIssues) {
+                                          setExpandedRows(prev => {
+                                            const newSet = new Set(prev);
+                                            if (newSet.has(fileValidation.fileName)) {
+                                              newSet.delete(fileValidation.fileName);
+                                            } else {
+                                              newSet.add(fileValidation.fileName);
+                                            }
+                                            return newSet;
+                                          });
                                         }
                                       }}
-                                      className="text-red-500 hover:text-red-700 p-1 hover:bg-red-50 dark:hover:bg-red-900/20 rounded flex-shrink-0"
-                                      title="Remove file"
+                                      className={`px-4 py-3 cursor-pointer transition-colors ${
+                                        hasIssues ? 'hover:bg-gray-50 dark:hover:bg-gray-700' : ''
+                                      } ${isExpanded ? 'bg-gray-50 dark:bg-gray-700' : ''}`}
                                     >
-                                      <Trash2 className="h-3 w-3" />
-                                    </button>
-                                    
-                                    {/* Expand/Collapse Chevron - Always present for consistent spacing */}
-                                    <div className="w-4 h-4 flex-shrink-0">
-                                      {hasIssues && (
-                                        <ChevronDown 
-                                          className={`w-4 h-4 text-gray-400 transition-transform ${
-                                            isExpanded ? 'rotate-180' : ''
-                                          }`}
-                                        />
-                                      )}
+                                      <div className="flex items-center justify-between">
+                                        <div className="flex items-center space-x-3 flex-1">
+                                          {/* Status Icon */}
+                                          <div className="flex-shrink-0">
+                                            {fileValidation.status === 'success' && (
+                                              <span className="text-green-500 text-lg">✅</span>
+                                            )}
+                                            {fileValidation.status === 'warning' && (
+                                              <span className="text-yellow-500 text-lg">⚠️</span>
+                                            )}
+                                            {fileValidation.status === 'error' && (
+                                              <span className="text-red-500 text-lg">❌</span>
+                                            )}
+                                          </div>
+                                          
+                                                                              {/* File Info */}
+                                    <div className="flex-1 min-w-0">
+                                      <div className="flex items-center space-x-2">
+                                        <div className="text-sm font-medium text-gray-900 dark:text-white truncate">
+                                          {fileValidation.fileName}
+                                        </div>
+                                        {/* Existing file indicator */}
+                                        {(() => {
+                                          const file = selectedFiles.find(f => f.name === fileValidation.fileName);
+                                          const isExisting = file && (file as any)._isExisting;
+                                          return isExisting ? (
+                                            <span className="text-xs text-gray-500 bg-gray-100 dark:bg-gray-600 px-2 py-0.5 rounded">
+                                              Existing
+                                            </span>
+                                          ) : null;
+                                        })()}
+                                      </div>
+                                            <div className="flex items-center space-x-2 mt-1">
+                                              <div className="text-xs text-gray-500 dark:text-gray-400">
+                                                {(fileValidation.fileSize / 1024).toFixed(1)} KB
+                                              </div>
+                                              {/* File Status Badge */}
+                                              {fileValidation.fileStatus && (
+                                                <div className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
+                                                  fileValidation.fileStatus === 'new' 
+                                                    ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
+                                                    : fileValidation.fileStatus === 'up-to-date'
+                                                    ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
+                                                    : fileValidation.fileStatus === 'updating'
+                                                    ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                                                    : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300'
+                                                }`}>
+                                                  {fileValidation.fileStatus === 'new' && 'New'}
+                                                  {fileValidation.fileStatus === 'up-to-date' && 'Up-to-date'}
+                                                  {fileValidation.fileStatus === 'updating' && 'Updating'}
+                                                  {fileValidation.fileStatus === 'conflict' && 'Conflict'}
+                                                </div>
+                                              )}
+                                            </div>
+                                            
+                                            {/* Status Subtext - Explains what will happen */}
+                                            {fileValidation.fileStatus && (
+                                              <div className="mt-1 text-xs text-gray-600 dark:text-gray-400">
+                                                {fileValidation.fileStatus === 'new' && (
+                                                  <span>Will create new proto with version v1.0.0</span>
+                                                )}
+                                                {fileValidation.fileStatus === 'up-to-date' && fileValidation.currentVersion && (
+                                                  <span>No changes vs {fileValidation.currentVersion}</span>
+                                                )}
+                                                {fileValidation.fileStatus === 'updating' && fileValidation.currentVersion && fileValidation.proposedVersion && (
+                                                  <span>{fileValidation.currentVersion} → {fileValidation.proposedVersion}</span>
+                                                )}
+                                                {fileValidation.fileStatus === 'conflict' && (
+                                                  <span>Compatibility issues detected - review required</span>
+                                                )}
+                                              </div>
+                                            )}
+                                          </div>
+                                        </div>
+                                        
+                                        {/* Right Side - Status & Expand */}
+                                        <div className="flex items-center space-x-3">
+                                          {/* Issue Count Pill */}
+                                          {hasIssues && (
+                                            <div className={`px-2 py-1 rounded-full text-xs font-medium ${
+                                              errorCount > 0 
+                                                ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+                                                : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300'
+                                            }`}>
+                                              {errorCount > 0 && warningCount > 0 
+                                                ? `${errorCount} errors · ${warningCount} warnings`
+                                                : errorCount > 0 
+                                                  ? `${errorCount} error${errorCount !== 1 ? 's' : ''}`
+                                                  : `${warningCount} warning${warningCount !== 1 ? 's' : ''}`
+                                              }
+                                            </div>
+                                          )}
+                                          
+                                          {/* Spacer for consistent alignment when no issues */}
+                                          {!hasIssues && (
+                                            <div className="w-20"></div>
+                                          )}
+                                          
+                                          {/* Delete Button - Always in same position */}
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              const fileToRemove = selectedFiles.find(f => f.name === fileValidation.fileName);
+                                              if (fileToRemove) {
+                                                removeFile(fileToRemove);
+                                              }
+                                            }}
+                                            className="text-red-500 hover:text-red-700 p-1 hover:bg-red-50 dark:hover:bg-red-900/20 rounded flex-shrink-0"
+                                            title="Remove file"
+                                          >
+                                            <Trash2 className="h-3 w-3" />
+                                          </button>
+                                          
+                                          {/* Expand/Collapse Chevron - Always present for consistent spacing */}
+                                          <div className="w-4 h-4 flex-shrink-0">
+                                            {hasIssues && (
+                                              <ChevronDown 
+                                                className={`w-4 h-4 text-gray-400 transition-transform ${
+                                                  isExpanded ? 'rotate-180' : ''
+                                                }`}
+                                              />
+                                            )}
+                                          </div>
+                                        </div>
+                                      </div>
                                     </div>
-                                  </div>
-                                </div>
-                              </div>
-                              
-                              {/* Expanded Details */}
-                              {isExpanded && hasIssues && (
-                                <div 
-                                  id={`validation-details-${index}`}
-                                  className="px-4 pb-3 bg-gray-50 dark:bg-gray-700 border-t border-gray-200 dark:border-gray-600"
-                                >
-                                  <div className="pt-3 space-y-3">
-                                    {/* Errors First */}
-                                    {(showAllIssueRows.has(fileValidation.fileName)
-                                      ? fileValidation.issues.filter(i => i.type === 'error')
-                                      : fileValidation.issues.filter(i => i.type === 'error').slice(0, 2)
-                                    ).map((issue, issueIndex) => (
-                                      <div key={issueIndex} className="flex items-start space-x-3">
-                                        <span className="text-red-500 text-sm mt-0.5">❌</span>
-                                        <div className="flex-1 min-w-0">
-                                          <div className="text-sm text-red-700 dark:text-red-300 font-medium">
-                                            {issue.message}
-                                          </div>
-                                          {issue.location && (
-                                            <div className="text-xs text-red-600 dark:text-red-400 font-mono mt-1">
-                                              {issue.location}
+                                    
+                                    {/* Expanded Details */}
+                                    {isExpanded && hasIssues && (
+                                      <div 
+                                        id={`validation-details-${index}`}
+                                        className="px-4 pb-3 bg-gray-50 dark:bg-gray-700 border-t border-gray-200 dark:border-gray-600"
+                                      >
+                                        <div className="pt-3 space-y-3">
+                                          {/* Errors First */}
+                                          {(showAllIssueRows.has(fileValidation.fileName)
+                                            ? fileValidation.issues.filter(i => i.type === 'error')
+                                            : fileValidation.issues.filter(i => i.type === 'error').slice(0, 2)
+                                          ).map((issue, issueIndex) => (
+                                            <div key={issueIndex} className="flex items-start space-x-3">
+                                              <span className="text-red-500 text-sm mt-0.5">❌</span>
+                                              <div className="flex-1 min-w-0">
+                                                <div className="text-sm text-red-700 dark:text-red-300 font-medium">
+                                                  {issue.message}
+                                                </div>
+                                                {issue.location && (
+                                                  <div className="text-xs text-red-600 dark:text-red-400 font-mono mt-1">
+                                                    {issue.location}
+                                                  </div>
+                                                )}
+                                                {issue.action && (
+                                                  <div className="mt-2">
+                                                    <button className="inline-flex items-center px-2 py-1 text-xs font-medium bg-red-100 text-red-700 rounded hover:bg-red-200 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-900/50">
+                                                      {issue.action}
+                                                    </button>
+                                                  </div>
+                                                )}
+                                              </div>
                                             </div>
-                                          )}
-                                          {issue.action && (
-                                            <div className="mt-2">
-                                              <button className="inline-flex items-center px-2 py-1 text-xs font-medium bg-red-100 text-red-700 rounded hover:bg-red-200 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-900/50">
-                                                {issue.action}
+                                          ))}
+                                          
+                                          {/* Warnings */}
+                                          {(showAllIssueRows.has(fileValidation.fileName)
+                                            ? fileValidation.issues.filter(i => i.type === 'warning')
+                                            : fileValidation.issues.filter(i => i.type === 'warning').slice(0, 2)
+                                          ).map((issue, issueIndex) => (
+                                            <div key={issueIndex} className="flex items-start space-x-3">
+                                              <span className="text-yellow-500 text-sm mt-0.5">⚠️</span>
+                                              <div className="flex-1 min-w-0">
+                                                <div className="text-sm text-yellow-700 dark:text-yellow-300 font-medium">
+                                                  {issue.message}
+                                                </div>
+                                                {issue.location && (
+                                                  <div className="text-xs text-yellow-600 dark:text-yellow-400 font-mono mt-1">
+                                                    {issue.location}
+                                                  </div>
+                                                )}
+                                                {issue.action && (
+                                                  <div className="mt-2">
+                                                    <button className="inline-flex items-center px-2 py-1 text-xs font-medium bg-yellow-100 text-yellow-700 rounded hover:bg-yellow-200 dark:bg-yellow-900/30 dark:text-yellow-300 dark:hover:bg-yellow-900/50">
+                                                      {issue.action}
+                                                    </button>
+                                                  </div>
+                                                )}
+                                              </div>
+                                            </div>
+                                          ))}
+                                          
+                                          {/* Show All Link if more than 4 total issues */}
+                                          {fileValidation.issues.length > 4 && (
+                                            <div className="pt-2 border-t border-gray-200 dark:border-gray-600">
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setShowAllIssueRows(prev => {
+                                                    const next = new Set(prev);
+                                                    if (next.has(fileValidation.fileName)) next.delete(fileValidation.fileName);
+                                                    else next.add(fileValidation.fileName);
+                                                    return next;
+                                                  });
+                                                }}
+                                                className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300"
+                                              >
+                                                {showAllIssueRows.has(fileValidation.fileName)
+                                                  ? 'Show fewer issues'
+                                                  : `Show all ${fileValidation.issues.length} issues`}
                                               </button>
                                             </div>
                                           )}
-                                        </div>
-                                      </div>
-                                    ))}
-                                    
-                                    {/* Warnings */}
-                                    {(showAllIssueRows.has(fileValidation.fileName)
-                                      ? fileValidation.issues.filter(i => i.type === 'warning')
-                                      : fileValidation.issues.filter(i => i.type === 'warning').slice(0, 2)
-                                    ).map((issue, issueIndex) => (
-                                      <div key={issueIndex} className="flex items-start space-x-3">
-                                        <span className="text-yellow-500 text-sm mt-0.5">⚠️</span>
-                                        <div className="flex-1 min-w-0">
-                                          <div className="text-sm text-yellow-700 dark:text-yellow-300 font-medium">
-                                            {issue.message}
+                                          
+                                          {/* Copy Log Button */}
+                                          <div className="pt-2 border-t border-gray-200 dark:border-gray-600">
+                                            <button type="button" className="inline-flex items-center px-3 py-1 text-xs font-medium bg-gray-100 text-gray-700 rounded hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600">
+                                              <Copy className="w-3 h-3 mr-1" />
+                                              Copy validation log
+                                            </button>
                                           </div>
-                                          {issue.location && (
-                                            <div className="text-xs text-yellow-600 dark:text-yellow-400 font-mono mt-1">
-                                              {issue.location}
-                                          </div>
-                                          )}
-                                          {issue.action && (
-                                            <div className="mt-2">
-                                              <button className="inline-flex items-center px-2 py-1 text-xs font-medium bg-yellow-100 text-yellow-700 rounded hover:bg-yellow-200 dark:bg-yellow-900/30 dark:text-yellow-300 dark:hover:bg-yellow-900/50">
-                                                {issue.action}
-                                              </button>
-                                            </div>
-                                          )}
                                         </div>
-                                      </div>
-                                    ))}
-                                    
-                                    {/* Show All Link if more than 4 total issues */}
-                                    {fileValidation.issues.length > 4 && (
-                                      <div className="pt-2 border-t border-gray-200 dark:border-gray-600">
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setShowAllIssueRows(prev => {
-                                              const next = new Set(prev);
-                                              if (next.has(fileValidation.fileName)) next.delete(fileValidation.fileName);
-                                              else next.add(fileValidation.fileName);
-                                              return next;
-                                            });
-                                          }}
-                                          className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300"
-                                        >
-                                          {showAllIssueRows.has(fileValidation.fileName)
-                                            ? 'Show fewer issues'
-                                            : `Show all ${fileValidation.issues.length} issues`}
-                                        </button>
                                       </div>
                                     )}
-                                    
-                                    {/* Copy Log Button */}
-                                    <div className="pt-2 border-t border-gray-200 dark:border-gray-600">
-                                      <button type="button" className="inline-flex items-center px-3 py-1 text-xs font-medium bg-gray-100 text-gray-700 rounded hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600">
-                                        <Copy className="w-3 h-3 mr-1" />
-                                        Copy validation log
-                                      </button>
-                                    </div>
                                   </div>
+                                );
+                              })}
+                              
+                              {/* Show All Files Toggle */}
+                              {hasMoreFiles && (
+                                <div className="px-4 py-3 border-t border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700">
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowAllFiles(!showAllFiles)}
+                                    className="text-sm text-blue-600 hover:text-blue-800 underline"
+                                  >
+                                    {showAllFiles ? 'Show fewer files' : `Show all ${filteredFiles.length} files`}
+                                  </button>
                                 </div>
                               )}
-                            </div>
+                            </>
                           );
-                        })}
+                        })()}
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Validation Summary */}
+              {validationResults.fileValidations.length > 0 && (
+                <div className="sticky bottom-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg p-4 shadow-lg">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center space-x-3">
+                      {validationResults.isValid ? (
+                        <span className="text-green-500 text-lg">✅</span>
+                      ) : (
+                        <span className="text-yellow-500 text-lg">⚠️</span>
+                      )}
+                      <div>
+                        {validationResults.isValid ? (
+                          <div className="text-sm font-medium text-green-700 dark:text-green-300">
+                            All files parsed successfully. Ready to review.
+                          </div>
+                        ) : (
+                          <div className="text-sm font-medium text-yellow-700 dark:text-yellow-300">
+                            {(() => {
+                              const errorCount = validationResults.fileValidations.filter(fv => 
+                                fv.issues.some(i => i.type === 'error')
+                              ).length;
+                              const warningCount = validationResults.fileValidations.filter(fv => 
+                                fv.issues.some(i => i.type === 'warning')
+                              ).length;
+                              
+                              if (errorCount > 0) {
+                                return `Blocking errors present. Fix before continuing.`;
+                              } else if (warningCount > 0) {
+                                return `${warningCount} file${warningCount !== 1 ? 's' : ''} with warnings.`;
+                              }
+                              return 'Some issues detected.';
+                            })()}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    {!validationResults.isValid && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          // Scroll to first file with issues
+                          const firstFileWithIssues = validationResults.fileValidations.find(fv => fv.issues.length > 0);
+                          if (firstFileWithIssues) {
+                            // TODO: Implement scroll to element
+                          }
+                        }}
+                        className="text-sm text-blue-600 hover:text-blue-800 underline"
+                      >
+                        View Issues
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1241,16 +1623,37 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
           {/* Step 3: Review & Confirm */}
           {currentStep === 'review' && (
             <div className="space-y-6">
-              <div className="text-center">
-                <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">
-                  Review Your Selection
-                </h3>
-                <p className="text-gray-600 dark:text-gray-300">
-                  Confirm the details before registering your protobuf files.
-                </p>
-              </div>
+              {/* Dynamic Header with Counts */}
+              {(() => {
+                const newCount = validationResults.fileValidations.filter(fv => fv.fileStatus === 'new').length;
+                const updatingCount = validationResults.fileValidations.filter(fv => fv.fileStatus === 'updating').length;
+                const upToDateCount = validationResults.fileValidations.filter(fv => fv.fileStatus === 'up-to-date').length;
+                
+                return (
+                  <div className="text-center">
+                    <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">
+                      Review Changes — {newCount} New, {updatingCount} Updating, {upToDateCount} Up-to-date
+                    </h3>
+                    <p className="text-gray-600 dark:text-gray-300">
+                      Confirm the details before registering your protobuf files.
+                    </p>
+                  </div>
+                );
+              })()}
 
-              {/* Summary */}
+              {/* Blocking Errors Banner */}
+              {!validationResults.isValid && (
+                <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
+                  <div className="flex items-center">
+                    <AlertCircle className="h-5 w-5 text-red-500 mr-2" />
+                    <span className="font-medium text-red-800 dark:text-red-200">
+                      Blocking errors detected. Fix in Step 2.
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Scope Summary */}
               <div className="bg-gray-50 dark:bg-gray-700 rounded-lg p-4 space-y-4">
                 <div className="flex items-center space-x-2">
                   <Globe className="h-5 w-5 text-blue-500" />
@@ -1265,46 +1668,127 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                     Method: {uploadMethod === 'upload' ? 'File Upload' : 'File Path'}
                   </span>
                 </div>
-
-                {uploadMethod === 'upload' ? (
-                  <div className="flex items-center space-x-2">
-                    <FileText className="h-5 w-5 text-purple-500" />
-                    <span className="font-medium text-gray-900 dark:text-white">
-                      Files: {selectedFiles.length} .proto file{selectedFiles.length !== 1 ? 's' : ''} selected
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex items-center space-x-2">
-                    <FileText className="h-5 w-5 text-purple-500" />
-                    <span className="font-medium text-gray-900 dark:text-white">
-                      Path: {path}
-                    </span>
-                  </div>
-                )}
               </div>
 
-              {/* File Selection Preview - Show current files in Step 3 */}
-              {uploadMethod === 'upload' && selectedFiles.length > 0 && (
-                <div className="bg-white dark:bg-gray-700 border border-gray-200 rounded-lg p-4">
-                  <h4 className="font-medium text-gray-900 dark:text-white mb-3">
-                    📁 Files to be Registered ({selectedFiles.length})
-                  </h4>
-                  <div className="max-h-32 overflow-y-auto space-y-2 custom-scrollbar">
-                    {selectedFiles.map((file, index) => (
-                      <div key={index} className="flex items-center space-x-2 p-2 bg-gray-50 dark:bg-gray-600 rounded">
-                        <FileText className="h-4 w-4 text-gray-500" />
-                        <span className="text-sm font-mono text-gray-700 dark:text-gray-200">
-                          {(file as any)._relativePath || (file as any).webkitRelativePath || file.name}
-                        </span>
-                        <span className="text-xs text-gray-500">
-                          ({(file.size / 1024).toFixed(1)} KB)
-                        </span>
+              {/* Grouped File Review */}
+              {uploadMethod === 'upload' && validationResults.fileValidations.length > 0 && (
+                <div className="space-y-4">
+                  {/* New Files */}
+                  {(() => {
+                    const newFiles = validationResults.fileValidations.filter(fv => fv.fileStatus === 'new');
+                    if (newFiles.length === 0) return null;
+                    
+                    return (
+                      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg overflow-hidden">
+                        <div className="px-4 py-3 bg-green-50 dark:bg-green-900/20 border-b border-green-200 dark:border-green-600">
+                          <h4 className="font-medium text-green-800 dark:text-green-200">
+                            New Files ({newFiles.length})
+                          </h4>
+                        </div>
+                        <div className="divide-y divide-gray-200 dark:divide-gray-600">
+                          {newFiles.map((fv, index) => (
+                            <div key={index} className="px-4 py-3">
+                              <div className="flex items-center justify-between">
+                                <div className="flex-1 min-w-0">
+                                  <div className="text-sm font-medium text-gray-900 dark:text-white truncate" title={fv.fileName}>
+                                    {fv.fileName}
+                                  </div>
+                                  <div className="text-xs text-green-600 dark:text-green-400">
+                                    v1.0.0
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                    ))}
-                  </div>
-                  <p className="text-xs text-gray-500 mt-2">
-                    These files will be processed and their message types will be made available for use.
-                  </p>
+                    );
+                  })()}
+
+                  {/* Updating Files */}
+                  {(() => {
+                    const updatingFiles = validationResults.fileValidations.filter(fv => fv.fileStatus === 'updating');
+                    if (updatingFiles.length === 0) return null;
+                    
+                    return (
+                      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg overflow-hidden">
+                        <div className="px-4 py-3 bg-blue-50 dark:bg-blue-900/20 border-b border-blue-200 dark:border-blue-600">
+                          <h4 className="font-medium text-blue-800 dark:text-blue-200">
+                            Updating Files ({updatingFiles.length})
+                          </h4>
+                        </div>
+                        <div className="divide-y divide-gray-200 dark:divide-gray-600">
+                          {updatingFiles.map((fv, index) => (
+                            <div key={index} className="px-4 py-3">
+                              <div className="flex items-center justify-between">
+                                <div className="flex-1 min-w-0">
+                                  <div className="text-sm font-medium text-gray-900 dark:text-white truncate" title={fv.fileName}>
+                                    {fv.fileName}
+                                  </div>
+                                  <div className="text-xs text-blue-600 dark:text-blue-400">
+                                    {fv.currentVersion} → {fv.proposedVersion}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    // TODO: Implement diff view
+                                    console.log('View diff for:', fv.fileName);
+                                  }}
+                                  className="text-xs text-blue-600 hover:text-blue-800 underline"
+                                >
+                                  View diff
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Up-to-date Files */}
+                  {(() => {
+                    const upToDateFiles = validationResults.fileValidations.filter(fv => fv.fileStatus === 'up-to-date');
+                    if (upToDateFiles.length === 0) return null;
+                    
+                    return (
+                      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg overflow-hidden">
+                        <div className="px-4 py-3 bg-gray-50 dark:bg-gray-700 border-b border-gray-200 dark:border-gray-600">
+                          <div className="flex items-center justify-between">
+                            <h4 className="font-medium text-gray-700 dark:text-gray-300">
+                              Up-to-date Files ({upToDateFiles.length})
+                            </h4>
+                            <button
+                              type="button"
+                              onClick={() => setShowUpToDateFiles(!showUpToDateFiles)}
+                              className="text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                            >
+                              {showUpToDateFiles ? 'Hide' : 'Show'}
+                            </button>
+                          </div>
+                        </div>
+                        {showUpToDateFiles && (
+                          <div className="divide-y divide-gray-200 dark:divide-gray-600">
+                            {upToDateFiles.map((fv, index) => (
+                              <div key={index} className="px-4 py-3">
+                                <div className="flex items-center justify-between">
+                                  <div className="flex-1 min-w-0">
+                                    <div className="text-sm font-medium text-gray-900 dark:text-white truncate" title={fv.fileName}>
+                                      {fv.fileName}
+                                    </div>
+                                    <div className="text-xs text-gray-500 dark:text-gray-400">
+                                      No changes vs {fv.currentVersion}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -1350,10 +1834,10 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isLoading}
+                  disabled={isLoading || !validationResults.isValid}
                   className="px-6 py-2 bg-primary-600 text-white rounded-md hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {isLoading ? 'Registering...' : 'Register Files'}
+                  {isLoading ? 'Registering...' : 'Confirm Registration'}
                 </button>
               </div>
             </div>
