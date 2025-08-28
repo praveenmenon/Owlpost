@@ -251,6 +251,13 @@ export const collectionProtobufApi = {
     return response.json();
   },
 
+  // List global protobuf descriptors
+  listGlobal: async () => {
+    const response = await fetch(`/api/protobufs`);
+    if (!response.ok) throw new Error('Failed to fetch global protobufs');
+    return response.json();
+  },
+
   // List all protobuf descriptors for a collection (including global ones)
   listForCollection: async (collectionId: string) => {
     const response = await fetch(`/api/collections/${collectionId}/protobufs`);

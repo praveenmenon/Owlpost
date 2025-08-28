@@ -29,6 +29,12 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
   const [scope, setScope] = useState<'global' | 'collection'>('global');
   const [selectedCollectionId, setSelectedCollectionId] = useState<string>('');
   const [showCollectionDropdown, setShowCollectionDropdown] = useState(false);
+  // Registered protos panel state
+  const [registeredProtos, setRegisteredProtos] = useState<Array<{ id: number; name: string; updated_at?: string; updatedAt?: string }>>([]);
+  const [registeredLoading, setRegisteredLoading] = useState<boolean>(false);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
   const [validationResults, setValidationResults] = useState<{
     isValid: boolean;
     fileValidations: Array<{
@@ -75,6 +81,40 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  // Lightweight relative time helper
+  const fromNow = (iso?: string) => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    const diff = Date.now() - d.getTime();
+    const s = Math.floor(diff / 1000);
+    if (s < 60) return `${s}s ago`;
+    const m = Math.floor(s / 60); if (m < 60) return `${m}m ago`;
+    const h = Math.floor(m / 60); if (h < 24) return `${h}h ago`;
+    const days = Math.floor(h / 24); return `${days}d ago`;
+  };
+
+  // Fetch registered protos for the current scope/collection
+  React.useEffect(() => {
+    const run = async () => {
+      try {
+        setRegisteredLoading(true);
+        if (scope === 'global') {
+          const res = await collectionProtobufApi.listGlobal();
+          setRegisteredProtos((res.global || []).map((p: any) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt || p.updated_at })));
+        } else if (scope === 'collection' && selectedCollectionId) {
+          const res = await collectionProtobufApi.listForCollection(selectedCollectionId);
+          setRegisteredProtos((res.collection || []).map((p: any) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt || p.updated_at })));
+        } else {
+          setRegisteredProtos([]);
+        }
+      } finally {
+        setRegisteredLoading(false);
+        setPage(1);
+      }
+    };
+    run();
+  }, [scope, selectedCollectionId]);
 
   // Auto-validate files whenever selectedFiles changes
   React.useEffect(() => {
@@ -553,7 +593,7 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white dark:bg-gray-800 text-gray-900 dark:text-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] flex flex-col">
+              <div className="bg-white dark:bg-gray-800 text-gray-900 dark:text-white rounded-lg shadow-xl max-w-4xl w-full mx-4 max-h-[92vh] flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-gray-200 flex-shrink-0">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
@@ -702,6 +742,68 @@ export const RegisterProtoModal: React.FC<RegisterProtoModalProps> = ({
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* Registered Protos Panel */}
+              <div className="mt-4">
+                <div className="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg">
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-600">
+                    <div>
+                      <h4 className="text-sm font-medium text-gray-900 dark:text-white">Currently Registered in this Scope</h4>
+                      <p className="text-xs text-gray-500">See what's already available before adding new files.</p>
+                    </div>
+                    <div className="ml-4">
+                      <input
+                        type="text"
+                        placeholder="Filter by filename…"
+                        value={searchTerm}
+                        onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
+                        className="px-2 py-1 text-sm border border-gray-300 dark:border-gray-500 rounded bg-white dark:bg-gray-800"
+                      />
+                    </div>
+                  </div>
+                  <div className="p-3">
+                    {scope === 'collection' && !selectedCollectionId ? (
+                      <div className="text-sm text-gray-500">Select a collection to view its protos.</div>
+                    ) : registeredLoading ? (
+                      <div className="text-sm text-gray-500">Loading…</div>
+                    ) : registeredProtos.length === 0 ? (
+                      <div className="text-sm text-gray-500">No protos registered in this scope yet.</div>
+                    ) : (
+                      <div className="overflow-auto">
+                        <table className="min-w-full text-sm">
+                          <thead>
+                            <tr className="text-left text-gray-600 dark:text-gray-300">
+                              <th className="py-2 pr-4">Filename</th>
+                              <th className="py-2 pr-4">Version</th>
+                              <th className="py-2 pr-4">Status</th>
+                              <th className="py-2 pr-4">Updated</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {registeredProtos
+                              .filter(p => !searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase()))
+                              .slice((page-1)*pageSize, (page-1)*pageSize + pageSize)
+                              .map((p) => (
+                                <tr key={p.id} className="border-t border-gray-200 dark:border-gray-600">
+                                  <td className="py-2 pr-4 max-w-xs truncate" title={p.name}>{p.name}</td>
+                                  <td className="py-2 pr-4"><span className="px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-600 text-gray-700 dark:text-gray-100">v1.0.0</span></td>
+                                  <td className="py-2 pr-4"><span className="px-2 py-0.5 rounded-full bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300">Active</span></td>
+                                  <td className="py-2 pr-4 text-gray-500">{fromNow(p.updatedAt || p.updated_at)}</td>
+                                </tr>
+                              ))}
+                          </tbody>
+                        </table>
+                        {/* Pagination */}
+                        <div className="flex items-center justify-end mt-2 space-x-2">
+                          <button type="button" disabled={page === 1} onClick={() => setPage(p => Math.max(1, p-1))} className="px-2 py-1 text-xs border rounded disabled:opacity-50">Prev</button>
+                          <span className="text-xs text-gray-500">Page {page}</span>
+                          <button type="button" disabled={page*pageSize >= registeredProtos.filter(p => !searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase())).length} onClick={() => setPage(p => p+1)} className="px-2 py-1 text-xs border rounded disabled:opacity-50">Next</button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="flex justify-end">

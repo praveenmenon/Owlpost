@@ -80,6 +80,9 @@ func (api *API) SetupRoutes(router *gin.Engine) {
 		apiGroup.GET("/collections/:id/protobufs", api.listCollectionProtobufs)
 		apiGroup.DELETE("/collections/:id/protobufs/:protoId", api.deleteCollectionProtobuf)
 
+		// Global protobufs listing
+		apiGroup.GET("/protobufs", api.listGlobalProtobufs)
+
 		// Collections
 		apiGroup.GET("/collections", api.listCollections)
 		apiGroup.POST("/collections", api.createCollection)
@@ -1231,6 +1234,31 @@ func (api *API) registerCollectionProtobuf(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, gin.H{"id": id, "message": "Protobuf registered successfully"})
+}
+
+// listGlobalProtobufs returns all global protobuf descriptors
+func (api *API) listGlobalProtobufs(c *gin.Context) {
+    rows, err := apiRunnerPool.Query(c,
+        "SELECT id, name, content, created_at, updated_at FROM protobufs ORDER BY name")
+    if err != nil {
+        api.logger.Error().Err(err).Msg("Failed to query global protobufs")
+        c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch global protobufs"})
+        return
+    }
+    defer rows.Close()
+
+    var globalProtos []types.ProtobufDescriptor
+    for rows.Next() {
+        var proto types.ProtobufDescriptor
+        if err := rows.Scan(&proto.ID, &proto.Name, &proto.Content, &proto.CreatedAt, &proto.UpdatedAt); err != nil {
+            api.logger.Error().Err(err).Msg("Failed to scan global protobuf")
+            continue
+        }
+        proto.Scope = "global"
+        globalProtos = append(globalProtos, proto)
+    }
+
+    c.JSON(http.StatusOK, gin.H{"global": globalProtos})
 }
 
 // listCollectionProtobufs returns all protobuf descriptors available for a collection
