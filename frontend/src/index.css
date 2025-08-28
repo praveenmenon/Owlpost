@@ -25,6 +25,29 @@
     --dh-icon-success:  #22c55e;
     --dh-icon-warn:     #eab308;
 
+    /* Modal design tokens */
+    --modal-bg:         #ffffff;
+    --modal-border:     #e5e7eb;
+    --modal-text:       #111827;
+    --modal-text-muted: #6b7280;
+    --modal-card-bg:    #f9fafb;
+    --modal-card-border: #e5e7eb;
+    --modal-card-selected: #f9fafb;
+    --modal-accent:     #3b82f6;
+    --modal-accent-hover: #2563eb;
+    --modal-success:    #10b981;
+    --modal-success-bg: #d1fae5;
+    --modal-success-text: #065f46;
+    --modal-backdrop:   rgba(0,0,0,0.45);
+    --modal-ring:       color-mix(in oklab, var(--modal-accent) 60%, transparent);
+    --modal-shadow:     0 10px 30px rgba(0,0,0,.55);
+    --modal-danger:     #ef4444;
+    --modal-danger-bg:  #fef2f2;
+    --modal-danger-text: #dc2626;
+    --modal-warning:    #f59e0b;
+    --modal-warning-bg: #fffbeb;
+    --modal-warning-text: #d97706;
+
     --color-primary-50: #eff6ff;
     --color-primary-100: #dbeafe;
     --color-primary-200: #bfdbfe;
@@ -48,6 +71,29 @@
     --dh-ring-warn:     #f59e0b;
     --dh-icon-success:  #10b981;
     --dh-icon-warn:     #f59e0b;
+
+    /* Modal design tokens - Dark theme */
+    --modal-bg:         #111418;
+    --modal-border:     #1a2026;
+    --modal-text:       #e6edf3;
+    --modal-text-muted: #9aa4ae;
+    --modal-card-bg:    #0f1317;
+    --modal-card-border: #20262d;
+    --modal-card-selected: #12171C;
+    --modal-accent:     #1596f6;
+    --modal-accent-hover: #1286db;
+    --modal-success:    #6fe3a6;
+    --modal-success-bg: #103b28;
+    --modal-success-text: #6fe3a6;
+    --modal-backdrop:   rgba(0,0,0,0.45);
+    --modal-ring:       color-mix(in oklab, var(--modal-accent) 60%, transparent);
+    --modal-shadow:     0 10px 30px rgba(0,0,0,.55);
+    --modal-danger:     #ef4444;
+    --modal-danger-bg:  #fef2f2;
+    --modal-danger-text: #dc2626;
+    --modal-warning:    #f59e0b;
+    --modal-warning-bg: #fffbeb;
+    --modal-warning-text: #d97706;
 
     --color-primary-50: #0b1220;
     --color-primary-100: #0f172a; /* slate-900 */
