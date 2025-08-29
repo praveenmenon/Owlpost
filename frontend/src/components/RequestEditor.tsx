@@ -71,10 +71,42 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const availableMessageTypes = React.useMemo(() => {
     if (!collectionMessageTypes) return messageTypes;
     
-    // For now, return global messageTypes as a fallback
-    // In the future, we'll implement proper parsing of collection protobufs
-    // and merge them with global types, giving collection ones precedence
-    return messageTypes;
+    console.log('Collection message types:', collectionMessageTypes);
+    console.log('Global message types:', messageTypes);
+    
+    // Collection message types take precedence over global ones
+    const collectionTypes = collectionMessageTypes || [];
+    const globalTypes = messageTypes || [];
+    
+    // Merge with global message types, giving collection ones precedence
+    const mergedTypes = [...collectionTypes];
+    
+    // Add global types that don't conflict with collection types
+    globalTypes.forEach(globalType => {
+      const exists = collectionTypes.some((t: MessageType) => t.fqName === globalType.fqName);
+      if (!exists) {
+        mergedTypes.push(globalType);
+      }
+    });
+    
+    // Sort by package first, then by message name within each package
+    mergedTypes.sort((a, b) => {
+      const packageA = a.package || '';
+      const packageB = b.package || '';
+      
+      // First sort by package
+      if (packageA !== packageB) {
+        return packageA.localeCompare(packageB);
+      }
+      
+      // Then sort by message name within the same package
+      const nameA = a.name || '';
+      const nameB = b.name || '';
+      return nameA.localeCompare(nameB);
+    });
+    
+    console.log('Final merged types (sorted):', mergedTypes);
+    return mergedTypes;
   }, [collectionMessageTypes, messageTypes]);
 
   useEffect(() => {
@@ -389,8 +421,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   if (!collection) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="text-center text-gray-500 dark:text-gray-300">
+      <div className="flex-1 flex items-center justify-center bg-card">
+        <div className="text-center text-muted">
           <p className="text-lg">Select a collection to get started</p>
           <p className="text-sm">Or create a new collection to begin</p>
         </div>
@@ -399,9 +431,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   }
 
   return (
-    <div className={`flex-1 flex flex-col bg-white dark:bg-gray-800 dark:text-white ${isResizingVertical ? 'select-none' : ''}`}>
+    <div className={`flex-1 flex flex-col bg-bg text-fg ${isResizingVertical ? 'select-none' : ''}`}>
       {/* Header */}
-      <div className="border-b border-gray-200 dark:border-gray-700 p-4 pb-[9px] relative z-40">
+              <div className="border-b border-border p-4 pb-[9px] relative z-40">
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <input
@@ -409,12 +441,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               value={requestName}
               onChange={(e) => setRequestName(e.target.value)}
               placeholder="Request name"
-              className="w-64 border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              className="w-64 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
             />
             <button
               onClick={handleSave}
               disabled={!collection}
-              className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/40 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors disabled:opacity-50"
+              className="inline-flex items-center px-4 py-2 border border-border rounded-md text-sm font-medium text-fg bg-card hover:bg-card/70 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50"
             >
               <Save className="h-4 w-4 mr-2" /> Save
             </button>
@@ -427,24 +459,24 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 value={method}
                 onChange={setMethod}
                 labelClassName={
-                  method === 'GET' ? 'text-green-600 dark:text-green-400' :
-                  method === 'POST' ? 'text-blue-600 dark:text-blue-400' :
-                  method === 'PUT' ? 'text-amber-600 dark:text-amber-400' :
-                  method === 'PATCH' ? 'text-yellow-600 dark:text-yellow-400' :
-                  method === 'DELETE' ? 'text-red-600 dark:text-red-400' :
-                  method === 'HEAD' ? 'text-purple-600 dark:text-purple-400' :
-                  method === 'OPTIONS' ? 'text-cyan-600 dark:text-cyan-400' :
+                  method === 'GET' ? 'text-success' :
+                  method === 'POST' ? 'text-info' :
+                  method === 'PUT' ? 'text-warning' :
+                  method === 'PATCH' ? 'text-warning' :
+                  method === 'DELETE' ? 'text-danger' :
+                  method === 'HEAD' ? 'text-info' :
+                  method === 'OPTIONS' ? 'text-info' :
                   undefined
                 }
                 itemClassNameFn={(opt) => (
-                  opt.value === 'GET' ? 'text-green-600 dark:text-green-400' :
-                  opt.value === 'POST' ? 'text-blue-600 dark:text-blue-400' :
-                  opt.value === 'PUT' ? 'text-amber-600 dark:text-amber-400' :
-                  opt.value === 'PATCH' ? 'text-yellow-600 dark:text-yellow-400' :
-                  opt.value === 'DELETE' ? 'text-red-600 dark:text-red-400' :
-                  opt.value === 'HEAD' ? 'text-purple-600 dark:text-purple-400' :
-                  opt.value === 'OPTIONS' ? 'text-cyan-600 dark:text-cyan-400' :
-                  'text-gray-700 dark:text-gray-200'
+                  opt.value === 'GET' ? 'text-success' :
+                  opt.value === 'POST' ? 'text-info' :
+                  opt.value === 'PUT' ? 'text-warning' :
+                  opt.value === 'PATCH' ? 'text-warning' :
+                  opt.value === 'DELETE' ? 'text-danger' :
+                  opt.value === 'HEAD' ? 'text-info' :
+                  opt.value === 'OPTIONS' ? 'text-info' :
+                  'text-fg'
                 )}
               />
             </div>
@@ -460,7 +492,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             <button
               onClick={handleSend}
               disabled={runRequest.isLoading || !url.trim()}
-              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <Play className="h-4 w-4 mr-2" />
               {runRequest.isLoading ? 'Sending...' : 'Send'}
@@ -478,7 +510,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           <div className={!isBodyCollapsed && hasUserResized ? 'flex flex-col flex-1 min-h-0' : ''}>
           {/* Tabs */}
-          <div className="px-4 pt-2 mt-3 border-b border-gray-200 dark:border-gray-700">
+          <div className="px-4 pt-2 mt-3 border-b border-border">
             <nav className="flex space-x-6">
               <button
                 type="button"
@@ -486,8 +518,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 className={clsx(
                   'pb-3 inline-flex items-center text-sm font-medium border-b-2',
                   activeLeftTab === 'proto'
-                    ? 'border-primary-600 text-primary-600 dark:text-white'
-                    : 'border-transparent text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-100 hover:border-gray-300'
+                    ? 'border-accent text-accent'
+                    : 'border-transparent text-muted hover:text-fg hover:border-border'
                 )}
               >
                 <Code2 className="h-4 w-4 mr-2" /> Protobuf Configuration
@@ -498,8 +530,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 className={clsx(
                   'pb-3 inline-flex items-center text-sm font-medium border-b-2',
                   activeLeftTab === 'headers'
-                    ? 'border-primary-600 text-primary-600 dark:text-white'
-                    : 'border-transparent text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-100 hover:border-gray-300'
+                    ? 'border-accent text-accent'
+                    : 'border-transparent text-muted hover:text-fg hover:border-border'
                 )}
               >
                 <List className="h-4 w-4 mr-2" /> Headers
@@ -513,7 +545,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               <div className="space-y-3">
                 {/* Request */}
                 <div className="grid grid-cols-4 items-center gap-4">
-                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  <label className="text-sm font-medium text-fg">
                     Request Message Type
                   </label>
                   <div className="col-span-3">
@@ -531,7 +563,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
                 {/* Success */}
                 <div className="grid grid-cols-4 items-center gap-4">
-                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  <label className="text-sm font-medium text-fg">
                     Success Response Message Type
                   </label>
                   <div className="col-span-3">
@@ -549,7 +581,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
                 {/* Error */}
                 <div className="grid grid-cols-4 items-center gap-4">
-                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  <label className="text-sm font-medium text-fg">
                     Error Response Message Type
                   </label>
                   <div className="col-span-3">
@@ -576,21 +608,21 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
           {/* Body */}
           {(method !== 'GET' || protoMessage) && (
-            <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'px-4 py-2' : 'p-4', (!isBodyCollapsed && hasUserResized) ? 'flex flex-col flex-1 min-h-0' : '')}>
+            <div className={clsx('border-t border-border', isBodyCollapsed ? 'px-4 py-2' : 'p-4', (!isBodyCollapsed && hasUserResized) ? 'flex flex-col flex-1 min-h-0' : '')}>
               <button
                 ref={requestBodyHeaderRef}
                 type="button"
                 onClick={() => setIsBodyCollapsed(v => !v)}
                 aria-expanded={!isBodyCollapsed}
-                className={clsx('w-full flex items-center justify-between text-left hover:bg-gray-50 dark:hover:bg-gray-700/40 rounded px-1.5 py-0', isBodyCollapsed ? 'mb-0' : 'mb-2')}
+                className={clsx('w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5 py-0', isBodyCollapsed ? 'mb-0' : 'mb-2')}
               >
-                <h3 className="text-sm font-medium text-gray-900 dark:text-white">Request Body</h3>
-                <span className="inline-flex items-center text-xs text-gray-500 dark:text-gray-300">
+                                  <h3 className="text-sm font-medium text-fg">Request Body</h3>
+                  <span className="inline-flex items-center text-xs text-muted">
                   {isBodyCollapsed ? (<><ChevronRight className="h-4 w-4 mr-1" /> Expand</>) : (<><ChevronDown className="h-4 w-4 mr-1" /> Collapse</>)}
                 </span>
               </button>
               {!isBodyCollapsed && (
-                <div ref={requestBodyContentRef} className={`bg-gray-50 dark:bg-gray-900 p-3 rounded-md custom-scrollbar ${hasUserResized ? 'flex-1 min-h-0 overflow-auto' : 'overflow-auto'}`} style={hasUserResized ? undefined : { maxHeight: '20rem' }}>
+                <div ref={requestBodyContentRef} className={`bg-card p-3 rounded-md custom-scrollbar ${hasUserResized ? 'flex-1 min-h-0 overflow-auto' : 'overflow-auto'}`} style={hasUserResized ? undefined : { maxHeight: '20rem' }}>
                   {messageFields?.length ? (
                     <NestedBodyEditor fields={messageFields} values={body} onChange={setBody} // @ts-ignore
                       schema={schema || undefined}
@@ -617,7 +649,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       {/* Vertical Resize Handle */}
       <div
-        className="relative w-full h-2 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 cursor-row-resize flex items-center justify-center group"
+        className="relative w-full h-2 bg-border hover:bg-muted cursor-row-resize flex items-center justify-center group"
         onMouseDown={(e) => {
           e.preventDefault();
           setIsResizingVertical(true);
@@ -672,12 +704,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         title="Drag to resize request/response sections"
       >
         {/* Visual indicator */}
-        <div className="absolute inset-x-0 top-1/2 transform -translate-y-1/2 h-[2px] bg-gray-400 dark:bg-gray-500 group-hover:bg-gray-500 dark:group-hover:bg-gray-400"></div>
-        <div className="w-8 h-1 bg-gray-400 dark:bg-gray-500 rounded-full group-hover:bg-gray-500 dark:group-hover:bg-gray-400 opacity-60"></div>
+        <div className="absolute inset-x-0 top-1/2 transform -translate-y-1/2 h-[2px] bg-muted group-hover:bg-muted"></div>
+        <div className="w-8 h-1 bg-muted rounded-full group-hover:bg-muted opacity-60"></div>
       </div>
 
       {/* Response Panel - Full Width - Conditional Height */}
-      <div className={`border-t border-gray-200 dark:border-gray-700 ${isBodyCollapsed ? 'flex-1' : (hasUserResized ? 'flex-1 min-h-0' : '')}`} style={!isBodyCollapsed && hasUserResized ? { minHeight: '200px' } : {}}>
+      <div className={`border-t border-border ${isBodyCollapsed ? 'flex-1' : (hasUserResized ? 'flex-1 min-h-0' : '')}`} style={!isBodyCollapsed && hasUserResized ? { minHeight: '200px' } : {}}>
         <ResponsePanel
           response={response}
           isLoading={isLoading}

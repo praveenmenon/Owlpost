@@ -78,6 +78,7 @@ func (api *API) SetupRoutes(router *gin.Engine) {
 		// Collection-specific protobuf management
 		apiGroup.POST("/protos/register/collection", api.registerCollectionProtobuf)
 		apiGroup.GET("/collections/:id/protobufs", api.listCollectionProtobufs)
+		apiGroup.GET("/collections/:id/messages", api.listCollectionMessageTypes)
 		apiGroup.DELETE("/collections/:id/protobufs/:protoId", api.deleteCollectionProtobuf)
 
 		// Global protobufs listing
@@ -1314,6 +1315,70 @@ func (api *API) listCollectionProtobufs(c *gin.Context) {
 		"collection": collectionProtos,
 		"global":     globalProtos,
 	})
+}
+
+// listCollectionMessageTypes returns message types for a specific collection
+func (api *API) listCollectionMessageTypes(c *gin.Context) {
+	collectionID := c.Param("id")
+
+	// Get collection-specific protobufs
+	rows, err := apiRunnerPool.Query(c, 
+		"SELECT content FROM collection_protobufs WHERE collection_id = $1",
+		collectionID)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to query collection protobufs for message types")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch protobufs for message types"})
+		return
+	}
+	defer rows.Close()
+
+	var protoContents [][]byte
+	for rows.Next() {
+		var content []byte
+		if err := rows.Scan(&content); err != nil {
+			api.logger.Error().Err(err).Msg("Failed to scan collection protobuf content")
+			continue
+		}
+		protoContents = append(protoContents, content)
+	}
+
+	// Parse protobufs to get message types
+	messageTypes := make(map[string]bool)
+	for _, content := range protoContents {
+		// Use the existing registry service to parse the content
+		// This is a simplified approach - in production you might want more robust parsing
+		lines := strings.Split(string(content), "\n")
+		var currentPackage string
+		
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			
+			// Extract package declaration
+			if strings.HasPrefix(line, "package ") {
+				currentPackage = strings.TrimSuffix(strings.TrimPrefix(line, "package "), ";")
+			}
+			
+			// Extract message definitions
+			if strings.HasPrefix(line, "message ") || strings.HasPrefix(line, "enum ") {
+				if currentPackage != "" {
+					parts := strings.Fields(line)
+					if len(parts) >= 2 {
+						messageName := parts[1]
+						fqn := currentPackage + "." + messageName
+						messageTypes[fqn] = true
+					}
+				}
+			}
+		}
+	}
+
+	// Convert to response format
+	responseMessageTypes := make([]string, 0, len(messageTypes))
+	for msgType := range messageTypes {
+		responseMessageTypes = append(responseMessageTypes, msgType)
+	}
+
+	c.JSON(http.StatusOK, responseMessageTypes)
 }
 
 // deleteCollectionProtobuf removes a collection-specific protobuf descriptor

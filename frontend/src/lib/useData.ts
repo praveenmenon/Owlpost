@@ -187,13 +187,27 @@ export const useCollectionMessageTypes = (collectionId: string | null) => {
       if (!collectionId) return [];
       
       try {
-        const response = await collectionProtobufApi.listForCollection(collectionId);
-        // The backend returns both collection and global protobufs
-        // Collection ones take precedence over global ones
-        return response;
+        // Get parsed message types directly from the backend
+        const collectionMessageTypes = await collectionProtobufApi.getMessageTypes(collectionId);
+        
+        // Convert to MessageType format
+        const messageTypes: MessageType[] = collectionMessageTypes.map((fqn: string) => {
+          const parts = fqn.split('.');
+          const name = parts.pop() || '';
+          const packageName = parts.join('.');
+          
+          return {
+            fqName: fqn,
+            package: packageName,
+            name: name,
+            description: `From collection protobufs`
+          };
+        });
+        
+        return messageTypes;
       } catch (error) {
         console.error('Failed to fetch collection message types:', error);
-        return { collection: [], global: [] };
+        return [];
       }
     },
     enabled: !!collectionId,

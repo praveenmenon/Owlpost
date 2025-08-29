@@ -265,6 +265,13 @@ export const collectionProtobufApi = {
     return response.json();
   },
 
+  // Get message types for a collection (parsed from protobuf content)
+  getMessageTypes: async (collectionId: string) => {
+    const response = await fetch(`/api/collections/${collectionId}/messages`);
+    if (!response.ok) throw new Error('Failed to fetch collection message types');
+    return response.json();
+  },
+
   // Delete a collection-specific protobuf descriptor
   delete: async (collectionId: string, protoId: string) => {
     const response = await fetch(`/api/collections/${collectionId}/protobufs/${protoId}`, {
