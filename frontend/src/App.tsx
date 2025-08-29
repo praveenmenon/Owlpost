@@ -124,7 +124,7 @@ function App() {
       
       <div className={`flex flex-1 pt-16 pb-8 overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
         <div
-          className={`relative transition-[width] duration-150 h-full`}
+          className={`relative transition-[width] duration-150 h-full bg-card`}
           id="sidebar-width-wrapper"
           style={{ width: sidebarCollapsed ? 48 : sidebarWidth, minWidth: sidebarCollapsed ? 48 : 200, maxWidth: 600 }}
         >
@@ -133,10 +133,10 @@ function App() {
               <button
                 type="button"
                 onClick={() => setSidebarCollapsed(false)}
-                className="p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+                className="p-2 rounded hover:bg-accent/10"
                 title="Expand sidebar"
               >
-                <Archive className="h-5 w-5 text-gray-500 dark:text-gray-300" />
+                <Archive className="h-5 w-5 text-muted" />
               </button>
             </div>
           ) : (
@@ -154,7 +154,7 @@ function App() {
         </div>
         {/* Full-height vertical divider with drag handle */}
         <div
-          className="relative w-[1px] bg-gray-200 dark:bg-gray-700"
+          className="relative w-[1px] bg-border"
           onMouseDown={() => {
             setIsResizing(true);
             const onMove = (ev: MouseEvent) => {
