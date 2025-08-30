@@ -100,17 +100,17 @@ function App() {
 
   if (collectionsLoading || environmentsLoading || messageTypesLoading) {
     return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-800 flex items-center justify-center">
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto"></div>
-          <p className="mt-4 text-gray-600 dark:text-gray-400">Loading DataHopper...</p>
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
+          <p className="mt-4 text-muted">Loading DataHopper...</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="h-screen bg-gray-50 dark:bg-gray-800 dark:text-white flex flex-col overflow-hidden">
+    <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
       <TopBar 
         environments={environments}
         activeEnvironment={activeEnvironment}
@@ -124,7 +124,7 @@ function App() {
       
       <div className={`flex flex-1 pt-16 pb-8 overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
         <div
-          className={`relative transition-[width] duration-150 h-full bg-card`}
+          className={`relative transition-[width] duration-150 h-full bg-bg border-r border-border`}
           id="sidebar-width-wrapper"
           style={{ width: sidebarCollapsed ? 48 : sidebarWidth, minWidth: sidebarCollapsed ? 48 : 200, maxWidth: 600 }}
         >
@@ -260,7 +260,7 @@ function App() {
         </div>
       </div>
 
-      <footer className="fixed bottom-0 left-0 right-0 px-4 py-2 text-xs text-muted border-t border-border bg-card z-30">
+      <footer className="fixed bottom-0 left-0 right-0 px-4 py-2 text-xs text-muted border-t border-border bg-bg z-30">
         DataHopper — Ready
       </footer>
     </div>

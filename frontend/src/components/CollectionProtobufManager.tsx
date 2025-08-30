@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Plus, Trash2, FileText, Globe, FolderOpen } from 'lucide-react';
 import { collectionProtobufApi } from '../lib/api';
 import { useCollectionMessageTypes } from '../lib/useData';
+import type { CollectionMessageTypesResponse } from '../lib/types';
 import { RegisterProtoModal } from './RegisterProtoModal';
 
 interface CollectionProtobufManagerProps {
@@ -33,8 +34,9 @@ export const CollectionProtobufManager: React.FC<CollectionProtobufManagerProps>
     }
   };
 
-  const collectionProtos = protobufs?.collection || [];
-  const globalProtos = protobufs?.global || [];
+  const typed = (protobufs as CollectionMessageTypesResponse | undefined);
+  const collectionProtos = typed?.collection || [];
+  const globalProtos = typed?.global || [];
 
   return (
     <div className="space-y-4">
@@ -114,9 +116,9 @@ export const CollectionProtobufManager: React.FC<CollectionProtobufManagerProps>
                 <FileText className="h-5 w-5 text-muted mr-3" />
                 <div>
                   <p className="text-sm font-medium text-fg">{proto.name}</p>
-                                      <p className="text-xs text-muted">
-                      Available to all collections
-                    </p>
+                  <p className="text-xs text-muted">
+                    Available to all collections
+                  </p>
                 </div>
               </div>
             ))}

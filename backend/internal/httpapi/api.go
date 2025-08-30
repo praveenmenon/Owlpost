@@ -365,6 +365,36 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 		return
 	}
 
+	// Persist uploaded protos as GLOBAL records so they survive restarts
+	if apiRunnerPool != nil {
+		persisted := 0
+		for name, content := range fileContents {
+			// Only persist .proto files we successfully loaded
+			if !strings.HasSuffix(strings.ToLower(name), ".proto") {
+				continue
+			}
+			// Upsert by name so re-uploads replace content and bump updated_at
+			_, err := apiRunnerPool.Exec(c, `
+				INSERT INTO protobufs (name, content)
+				VALUES ($1, $2)
+				ON CONFLICT (name)
+				DO UPDATE SET content = EXCLUDED.content, updated_at = NOW()
+			`, name, string(content))
+			if err != nil {
+				api.logger.Warn().Err(err).Str("name", name).Msg("Failed to persist global protobuf from upload")
+				continue
+			}
+			persisted++
+		}
+
+		api.logger.Info().Int("persistedCount", persisted).Msg("Persisted uploaded global protobufs to database")
+
+		// Rebuild in-memory registry from DB so new globals show up immediately
+		if err := api.registry.ReloadDescriptors(); err != nil {
+			api.logger.Warn().Err(err).Msg("ReloadDescriptors after upload failed")
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"message":   "Protobuf files uploaded and registered successfully using virtual filesystem",
 		"fileCount": len(fileContents),
@@ -374,24 +404,69 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 
 // List available message types
 func (api *API) listMessages(c *gin.Context) {
-	// Ensure registry is loaded from DB if available and empty in-memory state
-	if err := api.ensureRegistryLoaded(); err != nil {
-		api.logger.Error().Err(err).Msg("Failed to ensure registry is loaded")
+	// Prefer DB-backed global protobuf parsing (mirrors collection logic)
+	if apiRunnerPool != nil {
+		rows, err := apiRunnerPool.Query(c,
+			"SELECT content FROM protobufs ORDER BY name")
+		if err != nil {
+			api.logger.Error().Err(err).Msg("Failed to query global protobufs for message types")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch protobufs"})
+			return
+		}
+		defer rows.Close()
+
+		var protoContents [][]byte
+		for rows.Next() {
+			var content []byte
+			if err := rows.Scan(&content); err != nil {
+				api.logger.Error().Err(err).Msg("Failed to scan global protobuf content")
+				continue
+			}
+			protoContents = append(protoContents, content)
+		}
+
+		messageTypes := make(map[string]bool)
+		for _, content := range protoContents {
+			lines := strings.Split(string(content), "\n")
+			var currentPackage string
+			for _, line := range lines {
+				line = strings.TrimSpace(line)
+				if strings.HasPrefix(line, "package ") {
+					currentPackage = strings.TrimSuffix(strings.TrimPrefix(line, "package "), ";")
+				}
+				if strings.HasPrefix(line, "message ") || strings.HasPrefix(line, "enum ") {
+					if currentPackage != "" {
+						parts := strings.Fields(line)
+						if len(parts) >= 2 {
+							name := parts[1]
+							fqn := currentPackage + "." + name
+							messageTypes[fqn] = true
+						}
+					}
+				}
+			}
+		}
+
+		// Convert to response format
+		messages := make([]gin.H, 0, len(messageTypes))
+		for fqn := range messageTypes {
+			messages = append(messages, gin.H{"fqName": fqn})
+		}
+		c.JSON(http.StatusOK, messages)
+		return
 	}
 
+	// Fallback when DB is not available: use in-memory/compiled registry
 	messageTypes, err := api.registry.ListMessageTypes()
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to list message types")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
-	// Convert to response format
 	messages := make([]gin.H, len(messageTypes))
 	for i, msgType := range messageTypes {
 		messages[i] = gin.H{"fqName": msgType}
 	}
-
 	c.JSON(http.StatusOK, messages)
 }
 
@@ -447,11 +522,20 @@ func (api *API) getMessageSchema(c *gin.Context) {
 
 // ensureRegistryLoaded attempts to load registry from DB if the in-memory registry is empty
 func (api *API) ensureRegistryLoaded() error {
-	// Simple heuristic: if ListMessageTypes returns 0, try to LoadFromDatabase
+	// If registry already has types, nothing to do
 	types, err := api.registry.ListMessageTypes()
 	if err == nil && len(types) > 0 {
 		return nil
 	}
+
+	// Try rebuilding from persisted global protos
+	if err := api.registry.ReloadDescriptors(); err == nil {
+		if ts, _ := api.registry.ListMessageTypes(); len(ts) > 0 {
+			return nil
+		}
+	}
+
+	// Fallback to loading compiled descriptor image
 	ctx := context.Background()
 	return api.registry.LoadFromDatabase(ctx, "default")
 }

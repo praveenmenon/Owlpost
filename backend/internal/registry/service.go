@@ -211,53 +211,46 @@ func (s *Service) ListMessageTypes() ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	seen := make(map[string]bool)
 	var messageTypes []string
 
-	// First check if we have protoparse descriptors (from virtual filesystem)
+	// First, include any protoparse descriptors (virtual FS path)
 	if len(s.descFiles) > 0 {
 		for _, fd := range s.descFiles {
 			filePath := fd.GetName()
 			s.logger.Debug().Str("file", filePath).Msg("Scanning desc file for message types")
 
-			// Get package name
 			packageName := fd.GetPackage()
 			if packageName == "" {
 				packageName = "default"
 			}
-
-			// Get all message types
-			messages := fd.GetMessageTypes()
-			for _, msg := range messages {
+			for _, msg := range fd.GetMessageTypes() {
 				fqn := fmt.Sprintf("%s.%s", packageName, msg.GetName())
-				messageTypes = append(messageTypes, fqn)
-				s.logger.Trace().Str("message", fqn).Msg("Found message type from desc")
+				if !seen[fqn] {
+					seen[fqn] = true
+					messageTypes = append(messageTypes, fqn)
+				}
 			}
 		}
-	} else {
-		// Fallback to original protobuf registry approach
-		s.files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
-			// Get all message types in this file
-			filePath := fd.Path()
-			s.logger.Debug().Str("file", filePath).Msg("Scanning file for message types")
-
-			// Get package name
-			packageName := string(fd.Package())
-			if packageName == "" {
-				packageName = "default"
-			}
-
-			// Get all message types
-			messages := fd.Messages()
-			for i := 0; i < messages.Len(); i++ {
-				msg := messages.Get(i)
-				fqn := fmt.Sprintf("%s.%s", packageName, msg.Name())
-				messageTypes = append(messageTypes, fqn)
-				s.logger.Trace().Str("message", fqn).Msg("Found message type")
-			}
-
-			return true
-		})
 	}
+
+	// Then include from the main protoregistry (protoc-loaded path)
+	s.files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+		packageName := string(fd.Package())
+		if packageName == "" {
+			packageName = "default"
+		}
+		msgs := fd.Messages()
+		for i := 0; i < msgs.Len(); i++ {
+			m := msgs.Get(i)
+			fqn := fmt.Sprintf("%s.%s", packageName, m.Name())
+			if !seen[fqn] {
+				seen[fqn] = true
+				messageTypes = append(messageTypes, fqn)
+			}
+		}
+		return true
+	})
 
 	return messageTypes, nil
 }
@@ -794,10 +787,10 @@ func (s *Service) GetMessageTypesWithPrecedence(collectionID string) ([]string, 
 
 	// Merge global types, but collection types take precedence
 	var result []string
-	
+
 	// Add collection types first (they have priority)
 	result = append(result, collectionTypes...)
-	
+
 	// Add global types, but skip any that are already defined in collection
 	for _, globalType := range globalTypes {
 		if !collectionMap[globalType] {
@@ -867,21 +860,75 @@ func (s *Service) extractMessageTypesFromContent(content string) ([]string, erro
 	return []string{}, nil
 }
 
-// ReloadDescriptors reloads protobuf descriptors from the database
 func (s *Service) ReloadDescriptors() error {
 	if s.repo == nil {
 		return nil // No database connection, nothing to reload
 	}
 
-	// For now, this is a simple implementation that just clears the cache
-	// In a more sophisticated implementation, you might want to reload from database
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// Load persisted global protobuf sources
+	protos, err := s.repo.GetGlobalProtobufs()
+	if err != nil {
+		return fmt.Errorf("failed to load global protobufs: %w", err)
+	}
 
-	// Clear existing descriptors to force reload
-	s.descFiles = []*desc.FileDescriptor{}
+	// Reset caches
 	s.parsedCache = make(map[string]*protoregistry.Files)
 	s.lastSHA = ""
 
+	// Clear any stale protoparse descriptors so they don't shadow globals
+	s.mu.Lock()
+	s.descFiles = []*desc.FileDescriptor{}
+	// Keep s.files; it will be replaced by registerDescriptorSet below
+	s.mu.Unlock()
+
+	if len(protos) == 0 {
+		// Clear current registry
+		s.mu.Lock()
+		s.files = &protoregistry.Files{}
+		s.mu.Unlock()
+		return nil
+	}
+
+	// Write files to a temp dir and compile with protoc (robust WKT handling)
+	tempDir, err := os.MkdirTemp("", "reload_global_protos_*")
+	if err != nil {
+		return fmt.Errorf("failed to create temp dir: %w", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	var filenames []string
+	for _, p := range protos {
+		path := filepath.Join(tempDir, p.Name)
+		if err := os.WriteFile(path, []byte(p.Content), 0644); err != nil {
+			return fmt.Errorf("failed to write proto %s: %w", p.Name, err)
+		}
+		filenames = append(filenames, p.Name)
+	}
+
+	if _, err := exec.LookPath("protoc"); err != nil {
+		return fmt.Errorf("protoc not found in PATH: %w", err)
+	}
+
+	cmd := exec.Command("protoc",
+		"--descriptor_set_out=/dev/stdout",
+		"--include_imports",
+		"-I", tempDir,
+	)
+	cmd.Args = append(cmd.Args, filenames...)
+
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		s.logger.Error().Err(err).Str("output", string(output)).Msg("protoc during reload failed")
+		return fmt.Errorf("protoc failed during reload: %w", err)
+	}
+
+	var descriptorSet descriptorpb.FileDescriptorSet
+	if err := proto.Unmarshal(output, &descriptorSet); err != nil {
+		return fmt.Errorf("failed to unmarshal descriptor set during reload: %w", err)
+	}
+
+	if err := s.registerDescriptorSet(&descriptorSet); err != nil {
+		return err
+	}
 	return nil
 }

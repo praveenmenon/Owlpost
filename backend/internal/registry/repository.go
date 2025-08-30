@@ -126,4 +126,28 @@ func (r *Repository) DeleteCollectionProtobuf(id int, collectionID string) error
 	return nil
 }
 
+// GetGlobalProtobufs retrieves all global protobuf descriptors
+func (r *Repository) GetGlobalProtobufs() ([]types.ProtobufDescriptor, error) {
+	if r == nil || r.pool == nil {
+		return nil, errors.New("repository not initialized")
+	}
+	rows, err := r.pool.Query(context.Background(),
+		"SELECT id, name, content, created_at, updated_at FROM protobufs ORDER BY name")
+	if err != nil {
+		return nil, fmt.Errorf("failed to query global protobufs: %w", err)
+	}
+	defer rows.Close()
+
+	var protos []types.ProtobufDescriptor
+	for rows.Next() {
+		var proto types.ProtobufDescriptor
+		if err := rows.Scan(&proto.ID, &proto.Name, &proto.Content, &proto.CreatedAt, &proto.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("failed to scan global protobuf: %w", err)
+		}
+		proto.Scope = "global"
+		protos = append(protos, proto)
+	}
+	return protos, nil
+}
+
 
