@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -860,6 +862,18 @@ func (s *Service) extractMessageTypesFromContent(content string) ([]string, erro
 	return []string{}, nil
 }
 
+func extractImports(content string) []string {
+	re := regexp.MustCompile(`(?m)^\s*import\s+"([^"]+)"\s*;`)
+	matches := re.FindAllStringSubmatch(content, -1)
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) > 1 {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
 func (s *Service) ReloadDescriptors() error {
 	if s.repo == nil {
 		return nil // No database connection, nothing to reload
@@ -905,6 +919,12 @@ func (s *Service) ReloadDescriptors() error {
 		filenames = append(filenames, p.Name)
 	}
 
+	// alias missing import paths using basename map
+	err = aliasMissingImports(tempDir, map[string]string{})
+	if err != nil {
+		s.logger.Warn().Err(err).Str("tempDir", tempDir).Msg("Failed to alias missing imports")
+	}
+
 	if _, err := exec.LookPath("protoc"); err != nil {
 		return fmt.Errorf("protoc not found in PATH: %w", err)
 	}
@@ -931,4 +951,155 @@ func (s *Service) ReloadDescriptors() error {
 		return err
 	}
 	return nil
+}
+
+// SnapshotCollection compiles a descriptor image for a specific collection by
+// combining all collection-scoped protos with the currently persisted globals,
+// then persists the image to the registries table under name "collection:<id>".
+func (s *Service) SnapshotCollection(ctx context.Context, collectionID string) error {
+    if s.repo == nil {
+        return fmt.Errorf("repository not configured")
+    }
+
+    // Load protos
+    globals, err := s.repo.GetGlobalProtobufs()
+    if err != nil {
+        return fmt.Errorf("failed to load global protos: %w", err)
+    }
+    colls, err := s.repo.GetCollectionProtobufs(collectionID)
+    if err != nil {
+        return fmt.Errorf("failed to load collection protos: %w", err)
+    }
+
+    // Build union map with collection precedence on filename
+    union := make(map[string][]byte)
+    for _, g := range globals {
+        union[g.Name] = []byte(g.Content)
+    }
+    for _, cp := range colls {
+        union[cp.Name] = []byte(cp.Content)
+    }
+    if len(union) == 0 {
+        // Persist empty snapshot (or skip). We'll persist an empty descriptor set.
+        empty := &descriptorpb.FileDescriptorSet{}
+        bytes, err := proto.Marshal(empty)
+        if err != nil {
+            return fmt.Errorf("failed to marshal empty descriptor set: %w", err)
+        }
+        sum := sha256.Sum256(bytes)
+        sha := fmt.Sprintf("%x", sum[:])
+        return s.repo.UpsertRegistry(ctx, "collection:"+collectionID, bytes, sha)
+    }
+
+    // Write to temp dir and compile via protoc
+    tmpDir, err := os.MkdirTemp("", "snapshot_collection_*")
+    if err != nil {
+        return fmt.Errorf("failed to create temp dir: %w", err)
+    }
+    defer os.RemoveAll(tmpDir)
+
+    var filenames []string
+    for name, content := range union {
+        path := filepath.Join(tmpDir, name)
+        if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+            return fmt.Errorf("failed to create dir for %s: %w", name, err)
+        }
+        if err := os.WriteFile(path, content, 0644); err != nil {
+            return fmt.Errorf("failed to write proto %s: %w", name, err)
+        }
+        filenames = append(filenames, name)
+    }
+
+    // alias missing import paths using basename map
+    err = aliasMissingImports(tmpDir, map[string]string{})
+    if err != nil {
+        s.logger.Warn().Err(err).Str("tmpDir", tmpDir).Msg("Failed to alias missing imports for snapshot")
+    }
+
+    if _, err := exec.LookPath("protoc"); err != nil {
+        return fmt.Errorf("protoc not found in PATH: %w", err)
+    }
+
+    cmd := exec.Command("protoc",
+        "--descriptor_set_out=/dev/stdout",
+        "--include_imports",
+        "-I", tmpDir,
+    )
+    cmd.Args = append(cmd.Args, filenames...)
+
+    out, err := cmd.CombinedOutput()
+    if err != nil {
+        s.logger.Error().Err(err).Str("output", string(out)).Msg("protoc during snapshot failed")
+        return fmt.Errorf("protoc failed during snapshot: %w", err)
+    }
+
+    // Persist snapshot
+    sum := sha256.Sum256(out)
+    sha := fmt.Sprintf("%x", sum[:])
+    if err := s.repo.UpsertRegistry(ctx, "collection:"+collectionID, out, sha); err != nil {
+        return fmt.Errorf("failed to upsert collection snapshot: %w", err)
+    }
+    return nil
+}
+
+// aliasMissingImports creates alias files for imports that refer to nested paths
+// when only a flat filename exists in the workspace. It scans all .proto files
+// under tempDir, collects import statements, and if an imported path does not
+// exist, it will create a copy from a file with the same basename. When
+// nameToContent contains an entry for the basename, that content is used for
+// the alias, otherwise the existing file on disk is copied.
+func aliasMissingImports(tempDir string, nameToContent map[string]string) error {
+    // Build map of basename -> absolute path on disk for files we have
+    baseToPath := make(map[string]string)
+    err := filepath.WalkDir(tempDir, func(path string, d fs.DirEntry, walkErr error) error {
+        if walkErr != nil { return walkErr }
+        if d.IsDir() { return nil }
+        if !strings.HasSuffix(strings.ToLower(d.Name()), ".proto") { return nil }
+        base := filepath.Base(path)
+        baseToPath[base] = path
+        return nil
+    })
+    if err != nil { return err }
+
+    importRe := regexp.MustCompile(`import\s+"([^"]+)"`)
+
+    // Scan files for imports and materialize aliases if missing
+    err = filepath.WalkDir(tempDir, func(path string, d fs.DirEntry, walkErr error) error {
+        if walkErr != nil { return walkErr }
+        if d.IsDir() { return nil }
+        if !strings.HasSuffix(strings.ToLower(d.Name()), ".proto") { return nil }
+        data, rerr := os.ReadFile(path)
+        if rerr != nil { return nil }
+        matches := importRe.FindAllStringSubmatch(string(data), -1)
+        for _, m := range matches {
+            if len(m) < 2 { continue }
+            imp := filepath.FromSlash(strings.TrimSpace(m[1]))
+            aliasPath := filepath.Join(tempDir, imp)
+            if _, statErr := os.Stat(aliasPath); statErr == nil { continue }
+            // choose source by basename
+            base := filepath.Base(imp)
+            // Preferred: provided content
+            if content, ok := nameToContent[imp]; ok {
+                if mkErr := os.MkdirAll(filepath.Dir(aliasPath), 0755); mkErr == nil {
+                    _ = os.WriteFile(aliasPath, []byte(content), 0644)
+                }
+                continue
+            }
+            if content, ok := nameToContent[base]; ok {
+                if mkErr := os.MkdirAll(filepath.Dir(aliasPath), 0755); mkErr == nil {
+                    _ = os.WriteFile(aliasPath, []byte(content), 0644)
+                }
+                continue
+            }
+            if src, ok := baseToPath[base]; ok {
+                if b, rErr := os.ReadFile(src); rErr == nil {
+                    if mkErr := os.MkdirAll(filepath.Dir(aliasPath), 0755); mkErr == nil {
+                        _ = os.WriteFile(aliasPath, b, 0644)
+                    }
+                }
+            }
+        }
+        return nil
+    })
+    return err
 }

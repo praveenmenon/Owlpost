@@ -2,11 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -20,6 +22,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 )
+
+// generateVersionString returns a timestamp-based version like v20250902T120304
+func generateVersionString() string {
+	return "v" + time.Now().UTC().Format("20060102150405")
+}
 
 // API provides HTTP API endpoints for DataHopper
 type API struct {
@@ -78,11 +85,13 @@ func (api *API) SetupRoutes(router *gin.Engine) {
 		// Collection-specific protobuf management
 		apiGroup.POST("/protos/register/collection", api.registerCollectionProtobuf)
 		apiGroup.GET("/collections/:id/protobufs", api.listCollectionProtobufs)
-		apiGroup.GET("/collections/:id/messages", api.listCollectionMessageTypes)
+		apiGroup.GET("/collections/:id/protobufs/check", api.checkCollectionProtobufs)
 		apiGroup.DELETE("/collections/:id/protobufs/:protoId", api.deleteCollectionProtobuf)
 
 		// Global protobufs listing
 		apiGroup.GET("/protobufs", api.listGlobalProtobufs)
+		// Global protobuf delete (soft-delete). Optional query ?version=v...
+		apiGroup.DELETE("/protobufs/:name", api.deleteGlobalProtobuf)
 
 		// Collections
 		apiGroup.GET("/collections", api.listCollections)
@@ -114,66 +123,67 @@ func (api *API) SetupRoutes(router *gin.Engine) {
 		apiGroup.PUT("/preferences", api.updatePreferences)
 	}
 }
+
 // Preferences payload
 type Preferences struct {
-    ConfirmDeleteRequest *bool `json:"confirmDeleteRequest"`
-    ActiveEnvironment    *string `json:"activeEnvironment,omitempty"`
+	ConfirmDeleteRequest *bool   `json:"confirmDeleteRequest"`
+	ActiveEnvironment    *string `json:"activeEnvironment,omitempty"`
 }
 
 func (api *API) getPreferences(c *gin.Context) {
-    if apiRunnerPool == nil {
-        // default when no DB
-        c.JSON(http.StatusOK, Preferences{ConfirmDeleteRequest: ptrBool(true)})
-        return
-    }
-    ctx := context.Background()
-    row := apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE key='confirm_delete_request'`)
-    var v sql.NullBool
-    if err := row.Scan(&v); err != nil {
-        // default if missing
-        v.Bool = true
-        v.Valid = true
-    }
-    var active sql.NullString
-    _ = apiRunnerPool.QueryRow(ctx, `SELECT text_value FROM preferences WHERE key='active_environment'`).Scan(&active)
-    var ae *string
-    if active.Valid && strings.TrimSpace(active.String) != "" {
-        s := active.String
-        ae = &s
-    }
-    c.JSON(http.StatusOK, Preferences{ConfirmDeleteRequest: ptrBool(v.Bool), ActiveEnvironment: ae})
+	if apiRunnerPool == nil {
+		// default when no DB
+		c.JSON(http.StatusOK, Preferences{ConfirmDeleteRequest: ptrBool(true)})
+		return
+	}
+	ctx := context.Background()
+	row := apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE key='confirm_delete_request'`)
+	var v sql.NullBool
+	if err := row.Scan(&v); err != nil {
+		// default if missing
+		v.Bool = true
+		v.Valid = true
+	}
+	var active sql.NullString
+	_ = apiRunnerPool.QueryRow(ctx, `SELECT text_value FROM preferences WHERE key='active_environment'`).Scan(&active)
+	var ae *string
+	if active.Valid && strings.TrimSpace(active.String) != "" {
+		s := active.String
+		ae = &s
+	}
+	c.JSON(http.StatusOK, Preferences{ConfirmDeleteRequest: ptrBool(v.Bool), ActiveEnvironment: ae})
 }
 
 func (api *API) updatePreferences(c *gin.Context) {
-    var p Preferences
-    if err := c.ShouldBindJSON(&p); err != nil {
-        c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-        return
-    }
-    if apiRunnerPool == nil {
-        c.JSON(http.StatusOK, p)
-        return
-    }
-    ctx := context.Background()
-    if p.ConfirmDeleteRequest != nil {
-        _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('confirm_delete_request',$1)
-            ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()` , *p.ConfirmDeleteRequest)
-        if err != nil {
-            api.logger.Error().Err(err).Msg("Failed to update preferences")
-            c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update preferences"})
-            return
-        }
-    }
-    if p.ActiveEnvironment != nil {
-        _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,text_value) VALUES('active_environment',$1)
+	var p Preferences
+	if err := c.ShouldBindJSON(&p); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if apiRunnerPool == nil {
+		c.JSON(http.StatusOK, p)
+		return
+	}
+	ctx := context.Background()
+	if p.ConfirmDeleteRequest != nil {
+		_, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('confirm_delete_request',$1)
+            ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ConfirmDeleteRequest)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("Failed to update preferences")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update preferences"})
+			return
+		}
+	}
+	if p.ActiveEnvironment != nil {
+		_, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,text_value) VALUES('active_environment',$1)
             ON CONFLICT (key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, *p.ActiveEnvironment)
-        if err != nil {
-            api.logger.Error().Err(err).Msg("Failed to update active_environment preference")
-            c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update preferences"})
-            return
-        }
-    }
-    c.JSON(http.StatusOK, p)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("Failed to update active_environment preference")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update preferences"})
+			return
+		}
+	}
+	c.JSON(http.StatusOK, p)
 }
 
 func ptrBool(b bool) *bool { return &b }
@@ -293,6 +303,20 @@ func (api *API) registerProtosFromPath(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Protobuf files registered successfully"})
 }
 
+func canonicalize(b []byte) []byte {
+	// strip UTF-8 BOM
+	if len(b) >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
+		b = b[3:]
+	}
+	// normalize CRLF to LF
+	return []byte(strings.ReplaceAll(string(b), "\r\n", "\n"))
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return fmt.Sprintf("%x", sum[:])
+}
+
 // registerProtosFromUpload handles registration from uploaded files using virtual filesystem
 func (api *API) registerProtosFromUpload(c *gin.Context) {
 	// Get multipart form directly
@@ -308,44 +332,31 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 		return
 	}
 
+	// Optional logical relative paths array (same order as files)
+	var relPaths []string
+	if vals, ok := form.Value["relativePaths"]; ok && len(vals) > 0 {
+		_ = json.Unmarshal([]byte(vals[0]), &relPaths)
+	}
+
 	// Read all uploaded files into memory for virtual filesystem
 	fileContents := make(map[string][]byte)
 	var filenames []string
+	logicalPathByName := make(map[string]string)
 
-	for _, fileHeader := range files {
+	for idx, fileHeader := range files {
 		filename := fileHeader.Filename
-
-		api.logger.Info().
-			Str("originalFilename", fileHeader.Filename).
-			Msg("Processing uploaded file")
-
-		// Security: sanitize filename to prevent issues
-		filename = filepath.Base(filename) // Use only the base filename
-		if !strings.HasSuffix(filename, ".proto") {
-			continue
-		}
-
-		file, err := fileHeader.Open()
-		if err != nil {
-			api.logger.Error().Err(err).Str("filename", fileHeader.Filename).Msg("Failed to open uploaded file")
-			continue
-		}
-
-		// Read file content into memory
-		content, err := io.ReadAll(file)
-		file.Close()
-		if err != nil {
-			api.logger.Error().Err(err).Str("filename", filename).Msg("Failed to read file content")
-			continue
-		}
-
+		api.logger.Info().Str("originalFilename", fileHeader.Filename).Msg("Processing uploaded file")
+		filename = filepath.Base(filename)
+		if !strings.HasSuffix(filename, ".proto") { continue }
+		f, err := fileHeader.Open()
+		if err != nil { api.logger.Error().Err(err).Str("filename", fileHeader.Filename).Msg("Failed to open uploaded file"); continue }
+		content, err := io.ReadAll(f); _ = f.Close(); if err != nil { api.logger.Error().Err(err).Str("filename", filename).Msg("Failed to read file"); continue }
 		fileContents[filename] = content
 		filenames = append(filenames, filename)
-
-		api.logger.Info().
-			Str("filename", filename).
-			Int("contentSize", len(content)).
-			Msg("Successfully loaded file into virtual filesystem")
+		// record logical path if provided
+		if idx < len(relPaths) && strings.TrimSpace(relPaths[idx]) != "" {
+			logicalPathByName[filename] = relPaths[idx]
+		}
 	}
 
 	if len(fileContents) == 0 {
@@ -353,10 +364,7 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 		return
 	}
 
-	api.logger.Info().
-		Int("fileCount", len(fileContents)).
-		Strs("filenames", filenames).
-		Msg("About to register proto files using virtual filesystem")
+	api.logger.Info().Int("fileCount", len(fileContents)).Strs("filenames", filenames).Msg("About to register proto files using virtual filesystem")
 
 	// Register using virtual filesystem approach
 	if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
@@ -365,31 +373,44 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 		return
 	}
 
-	// Persist uploaded protos as GLOBAL records so they survive restarts
+	// Persist uploaded protos as GLOBAL versioned records with content hash dedupe
 	if apiRunnerPool != nil {
 		persisted := 0
-		for name, content := range fileContents {
-			// Only persist .proto files we successfully loaded
-			if !strings.HasSuffix(strings.ToLower(name), ".proto") {
+		for name, raw := range fileContents {
+			if !strings.HasSuffix(strings.ToLower(name), ".proto") { continue }
+			canon := canonicalize(raw)
+			hash := sha256Hex(canon)
+			var importPath *string
+			if lp, ok := logicalPathByName[name]; ok {
+				lp = filepath.ToSlash(lp)
+				importPath = &lp
+			}
+			// Does an identical version already exist?
+			var existing struct { ID int; Version string; Active bool }
+			err := apiRunnerPool.QueryRow(c, `
+				SELECT id, version, active FROM protobufs
+				WHERE name=$1 AND content_sha256=$2 AND deleted_at IS NULL
+				LIMIT 1`, name, hash).Scan(&existing.ID, &existing.Version, &existing.Active)
+			if err == nil {
+				if !existing.Active {
+					_, _ = apiRunnerPool.Exec(c, `UPDATE protobufs SET active=FALSE WHERE name=$1`, name)
+					_, _ = apiRunnerPool.Exec(c, `UPDATE protobufs SET active=TRUE, updated_at=NOW() WHERE id=$1`, existing.ID)
+				} else {
+					_, _ = apiRunnerPool.Exec(c, `UPDATE protobufs SET updated_at=NOW() WHERE id=$1`, existing.ID)
+				}
 				continue
 			}
-			// Upsert by name so re-uploads replace content and bump updated_at
-			_, err := apiRunnerPool.Exec(c, `
-				INSERT INTO protobufs (name, content)
-				VALUES ($1, $2)
-				ON CONFLICT (name)
-				DO UPDATE SET content = EXCLUDED.content, updated_at = NOW()
-			`, name, string(content))
-			if err != nil {
-				api.logger.Warn().Err(err).Str("name", name).Msg("Failed to persist global protobuf from upload")
-				continue
-			}
+			version := generateVersionString()
+			_, ierr := apiRunnerPool.Exec(c, `
+				INSERT INTO protobufs (name, content, version, active, content_sha256, import_path)
+				VALUES ($1, $2, $3, TRUE, $4, $5)`, name, string(canon), version, hash, importPath)
+			if ierr != nil { api.logger.Warn().Err(ierr).Str("name", name).Msg("Failed to persist global protobuf version"); continue }
+			_, _ = apiRunnerPool.Exec(c, `UPDATE protobufs SET active=FALSE WHERE name=$1 AND content_sha256<>$2`, name, hash)
 			persisted++
 		}
 
-		api.logger.Info().Int("persistedCount", persisted).Msg("Persisted uploaded global protobufs to database")
+		api.logger.Info().Int("persistedCount", persisted).Msg("Persisted uploaded global protobufs to database (versioned, hash-deduped, paths)")
 
-		// Rebuild in-memory registry from DB so new globals show up immediately
 		if err := api.registry.ReloadDescriptors(); err != nil {
 			api.logger.Warn().Err(err).Msg("ReloadDescriptors after upload failed")
 		}
@@ -404,69 +425,24 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 
 // List available message types
 func (api *API) listMessages(c *gin.Context) {
-	// Prefer DB-backed global protobuf parsing (mirrors collection logic)
-	if apiRunnerPool != nil {
-		rows, err := apiRunnerPool.Query(c,
-			"SELECT content FROM protobufs ORDER BY name")
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to query global protobufs for message types")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch protobufs"})
-			return
-		}
-		defer rows.Close()
-
-		var protoContents [][]byte
-		for rows.Next() {
-			var content []byte
-			if err := rows.Scan(&content); err != nil {
-				api.logger.Error().Err(err).Msg("Failed to scan global protobuf content")
-				continue
-			}
-			protoContents = append(protoContents, content)
-		}
-
-		messageTypes := make(map[string]bool)
-		for _, content := range protoContents {
-			lines := strings.Split(string(content), "\n")
-			var currentPackage string
-			for _, line := range lines {
-				line = strings.TrimSpace(line)
-				if strings.HasPrefix(line, "package ") {
-					currentPackage = strings.TrimSuffix(strings.TrimPrefix(line, "package "), ";")
-				}
-				if strings.HasPrefix(line, "message ") || strings.HasPrefix(line, "enum ") {
-					if currentPackage != "" {
-						parts := strings.Fields(line)
-						if len(parts) >= 2 {
-							name := parts[1]
-							fqn := currentPackage + "." + name
-							messageTypes[fqn] = true
-						}
-					}
-				}
-			}
-		}
-
-		// Convert to response format
-		messages := make([]gin.H, 0, len(messageTypes))
-		for fqn := range messageTypes {
-			messages = append(messages, gin.H{"fqName": fqn})
-		}
-		c.JSON(http.StatusOK, messages)
-		return
+	// Ensure registry is loaded from DB if available and empty in-memory state
+	if err := api.ensureRegistryLoaded(); err != nil {
+		api.logger.Error().Err(err).Msg("Failed to ensure registry is loaded")
 	}
 
-	// Fallback when DB is not available: use in-memory/compiled registry
 	messageTypes, err := api.registry.ListMessageTypes()
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to list message types")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+
+	// Convert to response format
 	messages := make([]gin.H, len(messageTypes))
 	for i, msgType := range messageTypes {
 		messages[i] = gin.H{"fqName": msgType}
 	}
+
 	c.JSON(http.StatusOK, messages)
 }
 
@@ -522,20 +498,11 @@ func (api *API) getMessageSchema(c *gin.Context) {
 
 // ensureRegistryLoaded attempts to load registry from DB if the in-memory registry is empty
 func (api *API) ensureRegistryLoaded() error {
-	// If registry already has types, nothing to do
+	// Simple heuristic: if ListMessageTypes returns 0, try to LoadFromDatabase
 	types, err := api.registry.ListMessageTypes()
 	if err == nil && len(types) > 0 {
 		return nil
 	}
-
-	// Try rebuilding from persisted global protos
-	if err := api.registry.ReloadDescriptors(); err == nil {
-		if ts, _ := api.registry.ListMessageTypes(); len(ts) > 0 {
-			return nil
-		}
-	}
-
-	// Fallback to loading compiled descriptor image
 	ctx := context.Background()
 	return api.registry.LoadFromDatabase(ctx, "default")
 }
@@ -1204,7 +1171,7 @@ func (api *API) runRequest(c *gin.Context) {
 
 	// Persist last response if requestId provided and DB configured
 	if apiRunnerPool != nil {
-		var ids struct{
+		var ids struct {
 			CollectionId *string `json:"collectionId"`
 			RequestId    *string `json:"requestId"`
 		}
@@ -1212,10 +1179,10 @@ func (api *API) runRequest(c *gin.Context) {
 		_ = c.ShouldBindJSON(&ids)
 		if ids.RequestId != nil {
 			respObj := map[string]any{
-				"status": result.Status,
-				"headers": result.Headers,
-				"decoded": result.Decoded,
-				"raw": result.Raw,
+				"status":      result.Status,
+				"headers":     result.Headers,
+				"decoded":     result.Decoded,
+				"raw":         result.Raw,
 				"decodeError": result.DecodeError,
 			}
 			if buf, err := json.Marshal(respObj); err == nil {
@@ -1296,13 +1263,13 @@ func (api *API) registerCollectionProtobuf(c *gin.Context) {
 	// Store the protobuf descriptor
 	var id int
 	var err error
-	
+
 	if req.Scope == "global" {
-		err = apiRunnerPool.QueryRow(c, 
+		err = apiRunnerPool.QueryRow(c,
 			"INSERT INTO protobufs (name, content) VALUES ($1, $2) RETURNING id",
 			req.Name, req.Content).Scan(&id)
 	} else {
-		err = apiRunnerPool.QueryRow(c, 
+		err = apiRunnerPool.QueryRow(c,
 			"INSERT INTO collection_protobufs (collection_id, name, content) VALUES ($1, $2, $3) RETURNING id",
 			*req.CollectionID, req.Name, req.Content).Scan(&id)
 	}
@@ -1323,36 +1290,69 @@ func (api *API) registerCollectionProtobuf(c *gin.Context) {
 
 // listGlobalProtobufs returns all global protobuf descriptors
 func (api *API) listGlobalProtobufs(c *gin.Context) {
-    rows, err := apiRunnerPool.Query(c,
-        "SELECT id, name, content, created_at, updated_at FROM protobufs ORDER BY name")
-    if err != nil {
-        api.logger.Error().Err(err).Msg("Failed to query global protobufs")
-        c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch global protobufs"})
+	rows, err := apiRunnerPool.Query(c,
+		"SELECT id, name, content, version, import_path, created_at, updated_at FROM protobufs WHERE deleted_at IS NULL ORDER BY name, updated_at DESC")
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to query global protobufs")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch global protobufs"})
+		return
+	}
+	defer rows.Close()
+
+	var globalProtos []types.ProtobufDescriptor
+	for rows.Next() {
+		var proto types.ProtobufDescriptor
+		if err := rows.Scan(&proto.ID, &proto.Name, &proto.Content, &proto.Version, &proto.ImportPath, &proto.CreatedAt, &proto.UpdatedAt); err != nil {
+			api.logger.Error().Err(err).Msg("Failed to scan global protobuf")
+			continue
+		}
+		proto.Scope = "global"
+		globalProtos = append(globalProtos, proto)
+	}
+
+	c.JSON(http.StatusOK, gin.H{"global": globalProtos})
+}
+
+// deleteGlobalProtobuf soft-deletes a global proto (all versions or a specific version)
+func (api *API) deleteGlobalProtobuf(c *gin.Context) {
+    name := c.Param("name")
+    if strings.TrimSpace(name) == "" {
+        c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
         return
     }
-    defer rows.Close()
-
-    var globalProtos []types.ProtobufDescriptor
-    for rows.Next() {
-        var proto types.ProtobufDescriptor
-        if err := rows.Scan(&proto.ID, &proto.Name, &proto.Content, &proto.CreatedAt, &proto.UpdatedAt); err != nil {
-            api.logger.Error().Err(err).Msg("Failed to scan global protobuf")
-            continue
-        }
-        proto.Scope = "global"
-        globalProtos = append(globalProtos, proto)
+    var versionPtr *string
+    if v := strings.TrimSpace(c.Query("version")); v != "" {
+        versionPtr = &v
     }
-
-    c.JSON(http.StatusOK, gin.H{"global": globalProtos})
+    if apiRunnerPool != nil {
+        if versionPtr == nil {
+            if _, err := apiRunnerPool.Exec(c, `UPDATE protobufs SET deleted_at=NOW() WHERE name=$1 AND deleted_at IS NULL`, name); err != nil {
+                api.logger.Error().Err(err).Str("name", name).Msg("Failed to soft-delete global protos")
+                c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete protobufs"})
+                return
+            }
+        } else {
+            if _, err := apiRunnerPool.Exec(c, `UPDATE protobufs SET deleted_at=NOW() WHERE name=$1 AND version=$2 AND deleted_at IS NULL`, name, *versionPtr); err != nil {
+                api.logger.Error().Err(err).Str("name", name).Str("version", *versionPtr).Msg("Failed to soft-delete global proto version")
+                c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete protobuf"})
+                return
+            }
+        }
+    }
+    // Reload registry to reflect deletion
+    if err := api.registry.ReloadDescriptors(); err != nil {
+        api.logger.Warn().Err(err).Msg("ReloadDescriptors after global delete failed")
+    }
+    c.JSON(http.StatusOK, gin.H{"message": "Global proto deleted"})
 }
 
 // listCollectionProtobufs returns all protobuf descriptors available for a collection
 func (api *API) listCollectionProtobufs(c *gin.Context) {
 	collectionID := c.Param("id")
-	
+
 	// Get collection-specific protobufs
-	rows, err := apiRunnerPool.Query(c, 
-		"SELECT id, name, content, created_at, updated_at FROM collection_protobufs WHERE collection_id = $1 ORDER BY name",
+	rows, err := apiRunnerPool.Query(c,
+		"SELECT id, name, content, import_path, created_at, updated_at FROM collection_protobufs WHERE collection_id = $1 ORDER BY name",
 		collectionID)
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to query collection protobufs")
@@ -1364,7 +1364,7 @@ func (api *API) listCollectionProtobufs(c *gin.Context) {
 	var collectionProtos []types.CollectionProtobuf
 	for rows.Next() {
 		var proto types.CollectionProtobuf
-		err := rows.Scan(&proto.ID, &proto.Name, &proto.Content, &proto.CreatedAt, &proto.UpdatedAt)
+		err := rows.Scan(&proto.ID, &proto.Name, &proto.Content, &proto.ImportPath, &proto.CreatedAt, &proto.UpdatedAt)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to scan collection protobuf")
 			continue
@@ -1374,8 +1374,8 @@ func (api *API) listCollectionProtobufs(c *gin.Context) {
 	}
 
 	// Get global protobufs
-	globalRows, err := apiRunnerPool.Query(c, 
-		"SELECT id, name, content, created_at, updated_at FROM protobufs ORDER BY name")
+	globalRows, err := apiRunnerPool.Query(c,
+		"SELECT id, name, content, version, import_path, created_at, updated_at FROM protobufs WHERE deleted_at IS NULL ORDER BY name, updated_at DESC")
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to query global protobufs")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch global protobufs"})
@@ -1386,7 +1386,7 @@ func (api *API) listCollectionProtobufs(c *gin.Context) {
 	var globalProtos []types.ProtobufDescriptor
 	for globalRows.Next() {
 		var proto types.ProtobufDescriptor
-		err := globalRows.Scan(&proto.ID, &proto.Name, &proto.Content, &proto.CreatedAt, &proto.UpdatedAt)
+		err := globalRows.Scan(&proto.ID, &proto.Name, &proto.Content, &proto.Version, &proto.ImportPath, &proto.CreatedAt, &proto.UpdatedAt)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to scan global protobuf")
 			continue
@@ -1401,76 +1401,12 @@ func (api *API) listCollectionProtobufs(c *gin.Context) {
 	})
 }
 
-// listCollectionMessageTypes returns message types for a specific collection
-func (api *API) listCollectionMessageTypes(c *gin.Context) {
-	collectionID := c.Param("id")
-
-	// Get collection-specific protobufs
-	rows, err := apiRunnerPool.Query(c, 
-		"SELECT content FROM collection_protobufs WHERE collection_id = $1",
-		collectionID)
-	if err != nil {
-		api.logger.Error().Err(err).Msg("Failed to query collection protobufs for message types")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch protobufs for message types"})
-		return
-	}
-	defer rows.Close()
-
-	var protoContents [][]byte
-	for rows.Next() {
-		var content []byte
-		if err := rows.Scan(&content); err != nil {
-			api.logger.Error().Err(err).Msg("Failed to scan collection protobuf content")
-			continue
-		}
-		protoContents = append(protoContents, content)
-	}
-
-	// Parse protobufs to get message types
-	messageTypes := make(map[string]bool)
-	for _, content := range protoContents {
-		// Use the existing registry service to parse the content
-		// This is a simplified approach - in production you might want more robust parsing
-		lines := strings.Split(string(content), "\n")
-		var currentPackage string
-		
-		for _, line := range lines {
-			line = strings.TrimSpace(line)
-			
-			// Extract package declaration
-			if strings.HasPrefix(line, "package ") {
-				currentPackage = strings.TrimSuffix(strings.TrimPrefix(line, "package "), ";")
-			}
-			
-			// Extract message definitions
-			if strings.HasPrefix(line, "message ") || strings.HasPrefix(line, "enum ") {
-				if currentPackage != "" {
-					parts := strings.Fields(line)
-					if len(parts) >= 2 {
-						messageName := parts[1]
-						fqn := currentPackage + "." + messageName
-						messageTypes[fqn] = true
-					}
-				}
-			}
-		}
-	}
-
-	// Convert to response format
-	responseMessageTypes := make([]string, 0, len(messageTypes))
-	for msgType := range messageTypes {
-		responseMessageTypes = append(responseMessageTypes, msgType)
-	}
-
-	c.JSON(http.StatusOK, responseMessageTypes)
-}
-
 // deleteCollectionProtobuf removes a collection-specific protobuf descriptor
 func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 	collectionID := c.Param("id")
 	protoID := c.Param("protoId")
 
-	result, err := apiRunnerPool.Exec(c, 
+	result, err := apiRunnerPool.Exec(c,
 		"DELETE FROM collection_protobufs WHERE id = $1 AND collection_id = $2",
 		protoID, collectionID)
 	if err != nil {
@@ -1484,10 +1420,164 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 		return
 	}
 
+	// After deletion, attempt dependency check by compiling remaining collection protos
+	// together with active globals. We do not rollback delete; we only report issues.
+	depOK := true
+	var depErr string
+	var missing []string
+
+	fileContents := map[string][]byte{}
+	// Remaining collection files
+	if rows, qerr := apiRunnerPool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); qerr == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var name, content string
+			if scanErr := rows.Scan(&name, &content); scanErr == nil {
+				fileContents[name] = []byte(content)
+			}
+		}
+	}
+	// Global files (prefer import_path as key)
+	if grows, gerr := apiRunnerPool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL`); gerr == nil {
+		defer grows.Close()
+		for grows.Next() {
+			var name, content string
+			var importPath *string
+			if scanErr := grows.Scan(&name, &content, &importPath); scanErr == nil {
+				key := name
+				if importPath != nil && strings.TrimSpace(*importPath) != "" {
+					key = filepath.ToSlash(strings.TrimSpace(*importPath))
+				}
+				if _, exists := fileContents[key]; !exists {
+					fileContents[key] = []byte(content)
+				}
+			}
+		}
+	}
+
+	if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+		depOK = false
+		depErr = err.Error()
+		// Parse missing imports from compiler output
+		lines := strings.Split(depErr, "\n")
+		reA := regexp.MustCompile(`^([^:\\s]+\\.proto):(\\d+):(\\d+): .*?\\\"([^\\\"]+\\.proto)\\\" .* not found`)
+		reB := regexp.MustCompile(`^([^:\\s]+\\.proto):(\\d+):(\\d+): .*open .*?([\\w./-]+\\.proto): no such file or directory`)
+		reC := regexp.MustCompile(`^Import \\\"([^\\\"]+\\.proto)\\\" was not found`)
+		seen := map[string]bool{}
+		for _, ln := range lines {
+			if m := reA.FindStringSubmatch(ln); len(m) > 0 { if !seen[m[4]] { seen[m[4]] = true; missing = append(missing, m[4]) }; continue }
+			if m := reB.FindStringSubmatch(ln); len(m) > 0 { if !seen[m[4]] { seen[m[4]] = true; missing = append(missing, m[4]) }; continue }
+			if m := reC.FindStringSubmatch(ln); len(m) > 0 { if !seen[m[1]] { seen[m[1]] = true; missing = append(missing, m[1]) } }
+		}
+	}
+
 	// Reload protobuf descriptors in the registry
 	if err := api.registry.ReloadDescriptors(); err != nil {
 		api.logger.Warn().Err(err).Msg("Failed to reload protobuf descriptors")
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "Protobuf deleted successfully"})
+	resp := gin.H{"message": "Protobuf deleted successfully", "dependencyCheck": gin.H{"ok": depOK}}
+	if !depOK {
+		resp["dependencyCheck"].(gin.H)["error"] = depErr
+		if len(missing) > 0 {
+			resp["dependencyCheck"].(gin.H)["missing"] = missing
+		}
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// checkCollectionProtobufs validates that the selected collection's protos resolve with globals
+// and returns missing imports (non-blocking health check)
+func (api *API) checkCollectionProtobufs(c *gin.Context) {
+    collectionID := c.Param("id")
+
+    fileContents := map[string][]byte{}
+    // Collection files
+    if rows, qerr := apiRunnerPool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); qerr == nil {
+        defer rows.Close()
+        for rows.Next() {
+            var name, content string
+            if scanErr := rows.Scan(&name, &content); scanErr == nil {
+                fileContents[name] = []byte(content)
+            }
+        }
+    }
+    // Global files
+    if grows, gerr := apiRunnerPool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL`); gerr == nil {
+        defer grows.Close()
+        for grows.Next() {
+            var name, content string
+            var importPath *string
+            if scanErr := grows.Scan(&name, &content, &importPath); scanErr == nil {
+                key := name
+                if importPath != nil && strings.TrimSpace(*importPath) != "" {
+                    key = filepath.ToSlash(strings.TrimSpace(*importPath))
+                }
+                if _, exists := fileContents[key]; !exists {
+                    fileContents[key] = []byte(content)
+                }
+            }
+        }
+    }
+
+    if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+        depErr := err.Error()
+        // Try to produce per-file issues
+        type Issue struct{ File, Type, Message, Missing, Location, ConflictWith string }
+        issues := []Issue{}
+        missingSet := map[string]bool{}
+
+        lines := strings.Split(depErr, "\n")
+        // Patterns capturing: source file, location, and missing import (robust)
+        reA := regexp.MustCompile(`.*?([^:\s]+\.proto):(\d+):(\d+): .*?\"([^\"]+\.proto)\" .* not found`)
+        reB := regexp.MustCompile(`.*?([^:\s]+\.proto):(\d+):(\d+): .*open .*?([^"'\s:]+\.proto): no such file or directory`)
+        reC := regexp.MustCompile(`.*?Import \"([^\"]+\.proto)\" was not found`) // no source prefix
+        // Generic resolver failures (e.g., well-known types not bundled)
+        reD := regexp.MustCompile(`could not resolve import \"([^\"]+\.proto)\"`)
+        // Duplicate/Conflict patterns (best-effort)
+        reDup1 := regexp.MustCompile(`^([^:\s]+\.proto):(\d+):(\d+): .*duplicate symbol .*?['\"]([A-Za-z0-9_\.]+)['\"].* in (.+\.proto)`) 
+        reDup2 := regexp.MustCompile(`^([^:\s]+\.proto):(\d+):(\d+): .*already defined in ['\"]?([^'\"]+\.proto)['\"]?`)
+        for _, ln := range lines {
+            if m := reA.FindStringSubmatch(ln); len(m) > 0 {
+                src, line, col, miss := m[1], m[2], m[3], m[4]
+                missingSet[miss] = true
+                issues = append(issues, Issue{File: src, Type: "error", Missing: miss, Location: line + ":" + col, Message: "Missing import: " + miss})
+                continue
+            }
+            if m := reD.FindStringSubmatch(ln); len(m) > 0 {
+                miss := strings.TrimSpace(m[1])
+                missingSet[miss] = true
+                issues = append(issues, Issue{File: "", Type: "error", Missing: miss, Message: "Missing import: " + miss})
+                continue
+            }
+            if m := reB.FindStringSubmatch(ln); len(m) > 0 {
+                src, line, col, miss := m[1], m[2], m[3], m[4]
+                missingSet[miss] = true
+                issues = append(issues, Issue{File: src, Type: "error", Missing: miss, Location: line + ":" + col, Message: "Missing import: " + miss})
+                continue
+            }
+            if m := reC.FindStringSubmatch(ln); len(m) > 0 {
+                miss := m[1]
+                missingSet[miss] = true
+                issues = append(issues, Issue{File: "", Type: "error", Missing: miss, Message: "Missing import: " + miss})
+                continue
+            }
+            if m := reDup1.FindStringSubmatch(ln); len(m) > 0 {
+                src, line, col, symbol, other := m[1], m[2], m[3], m[4], strings.TrimSpace(m[5])
+                issues = append(issues, Issue{File: src, Type: "error", Location: line + ":" + col, ConflictWith: other, Message: "Duplicate symbol: " + symbol + " (conflicts with " + other + ")"})
+                continue
+            }
+            if m := reDup2.FindStringSubmatch(ln); len(m) > 0 {
+                src, line, col, other := m[1], m[2], m[3], strings.TrimSpace(m[4])
+                issues = append(issues, Issue{File: src, Type: "error", Location: line + ":" + col, ConflictWith: other, Message: "Already defined in: " + other})
+                continue
+            }
+        }
+        // Flatten missing
+        missing := make([]string, 0, len(missingSet))
+        for k := range missingSet { missing = append(missing, k) }
+        c.JSON(http.StatusOK, gin.H{"ok": false, "error": depErr, "missing": missing, "issues": issues})
+        return
+    }
+    c.JSON(http.StatusOK, gin.H{"ok": true})
 }

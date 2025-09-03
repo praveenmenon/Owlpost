@@ -97,6 +97,42 @@ func (api *API) validateProtos(c *gin.Context) {
 		fileContents[name] = content
 	}
 
+
+	// If DB available, seed validation workspace with globals and optional collection protos
+	if apiRunnerPool != nil {
+		// Merge global protos (only active, non-deleted)
+		rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL AND active=TRUE ORDER BY name`)
+		if err == nil {
+			for rows.Next() {
+				var name string
+				var content []byte
+				if err := rows.Scan(&name, &content); err == nil {
+					if _, exists := fileContents[name]; !exists {
+						fileContents[name] = content
+					}
+				}
+			}
+			rows.Close()
+		}
+		// Merge collection-scoped protos if collectionId provided
+		if vals, ok := form.Value["collectionId"]; ok && len(vals) > 0 && strings.TrimSpace(vals[0]) != "" {
+			collectionID := strings.TrimSpace(vals[0])
+			crows, err := apiRunnerPool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID)
+			if err == nil {
+				for crows.Next() {
+					var name string
+					var content []byte
+					if err := crows.Scan(&name, &content); err == nil {
+						if _, exists := fileContents[name]; !exists {
+							fileContents[name] = content
+						}
+					}
+				}
+				crows.Close()
+			}
+		}
+	}
+
 	// Use existing virtual filesystem validation from registry
 	validationResults, err := api.validateProtoContents(fileContents, tempDir)
 	if err != nil {

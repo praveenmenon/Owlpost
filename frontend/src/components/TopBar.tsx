@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { Zap, Settings, Plus, Pencil, Trash2 } from 'lucide-react';
 import { Environment } from '../lib/types';
-import { useRegisterProto } from '../lib/useData';
-import { RegisterProtoModal } from './RegisterProtoModal';
+import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { SettingsModal } from './SettingsModal';
 import { type ThemeMode, setTheme as persistTheme, getStoredTheme } from '../lib/theme';
 import { EnvironmentModal } from './EnvironmentModal';
@@ -44,7 +43,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     setThemeState(t);
     persistTheme(t);
   };
-  const registerProto = useRegisterProto();
+  
 
   return (
     <>
@@ -163,12 +162,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </header>
 
-      {/* Register Proto Modal */}
-      <RegisterProtoModal
+      {/* Register Proto Workspace */}
+      <RegisterProtoWorkspace
         isOpen={showRegisterModal}
         onClose={() => setShowRegisterModal(false)}
-        onRegister={registerProto.mutate}
-        isLoading={registerProto.isLoading}
       />
       <SettingsModal
         isOpen={showSettings}

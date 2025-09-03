@@ -132,6 +132,8 @@ type ProtobufDescriptor struct {
 	ID        int       `json:"id"`
 	Name      string    `json:"name"`
 	Content   string    `json:"content"`
+	Version   string    `json:"version,omitempty"`
+	ImportPath *string  `json:"importPath,omitempty"`
 	Scope     string    `json:"scope"` // "global" or "collection"
 	CollectionID *string `json:"collectionId,omitempty"` // nil for global, collection ID for collection-scoped
 	CreatedAt time.Time `json:"createdAt"`
@@ -144,6 +146,7 @@ type CollectionProtobuf struct {
 	CollectionID string    `json:"collectionId"` // UUID string
 	Name         string    `json:"name"`
 	Content      string    `json:"content"`
+	ImportPath   *string   `json:"importPath,omitempty"`
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 }

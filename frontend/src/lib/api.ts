@@ -23,7 +23,7 @@ class ApiError extends Error {
   }
 }
 
-async function apiRequest<T>(
+async function apiRequest<T = any>(
   endpoint: string, 
   options: RequestInit = {}
 ): Promise<T> {
@@ -85,8 +85,20 @@ export const protoApi = {
     });
   },
 
-  listMessages: (): Promise<MessageType[]> =>
-    apiRequest('/api/registry/messages'),
+  listMessages: async (): Promise<MessageType[]> => {
+    const data = await apiRequest<any>('/api/registry/messages');
+    const fqns: string[] = Array.isArray(data)
+      ? data
+          .map((d: any) => (typeof d === 'string' ? d : (d?.fqName ?? d?.fqn ?? '')))
+          .filter((s: string) => !!s && typeof s === 'string')
+      : [];
+    return (fqns || []).map((fqn) => {
+      const parts = fqn.split('.');
+      const name = parts.pop() || '';
+      const pkg = parts.join('.');
+      return { fqName: fqn, package: pkg, name, description: '' } as MessageType;
+    });
+  },
     
   getMessageFields: (fqn: string): Promise<MessageFieldsResponse> =>
     apiRequest(`/api/registry/messages/${encodeURIComponent(fqn)}/fields`),
@@ -95,7 +107,7 @@ export const protoApi = {
   getMessageSchema: async (fqn: string): Promise<MessageSchemaMeta> =>
     apiRequest(`/api/registry/messages/${encodeURIComponent(fqn)}/schema`),
 
-  validateFiles: (files: File[]): Promise<ValidationResponse> => {
+  validateFiles: (files: File[], extra?: Record<string, string>): Promise<ValidationResponse> => {
     const formData = new FormData();
     const rels: string[] = [];
     files.forEach(file => {
@@ -104,6 +116,11 @@ export const protoApi = {
       formData.append('files', file, rel);
     });
     formData.append('relativePaths', JSON.stringify(rels));
+    if (extra) {
+      Object.entries(extra).forEach(([k, v]) => {
+        formData.append(k, v);
+      });
+    }
     
     return apiRequest('/api/protos/validate', {
       method: 'POST',
@@ -242,44 +259,36 @@ export const collectionProtobufApi = {
     scope: 'global' | 'collection';
     collectionId?: string;
   }) => {
-    const response = await fetch('/api/protos/register/collection', {
+    return apiRequest('/api/protos/register/collection', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!response.ok) throw new Error('Failed to register protobuf');
-    return response.json();
   },
 
   // List global protobuf descriptors
-  listGlobal: async () => {
-    const response = await fetch(`/api/protobufs`);
-    if (!response.ok) throw new Error('Failed to fetch global protobufs');
-    return response.json();
+  listGlobal: async () => apiRequest(`/api/protobufs`),
+
+  // Delete a global protobuf (soft delete). If version provided, deletes only that version.
+  deleteGlobal: async (name: string, version?: string) => {
+    const vq = version ? `?version=${encodeURIComponent(version)}` : '';
+    return apiRequest(`/api/protobufs/${encodeURIComponent(name)}${vq}`, { method: 'DELETE' });
   },
 
   // List all protobuf descriptors for a collection (including global ones)
-  listForCollection: async (collectionId: string) => {
-    const response = await fetch(`/api/collections/${collectionId}/protobufs`);
-    if (!response.ok) throw new Error('Failed to fetch collection protobufs');
-    return response.json();
-  },
+  listForCollection: async (collectionId: string) =>
+    apiRequest(`/api/collections/${collectionId}/protobufs`),
+
+  // Dependency check for a collection's protos against globals
+  checkForCollection: async (collectionId: string) =>
+    apiRequest(`/api/collections/${collectionId}/protobufs/check`),
 
   // Get message types for a collection (parsed from protobuf content)
-  getMessageTypes: async (collectionId: string) => {
-    const response = await fetch(`/api/collections/${collectionId}/messages`);
-    if (!response.ok) throw new Error('Failed to fetch collection message types');
-    return response.json();
-  },
+  getMessageTypes: async (collectionId: string) =>
+    apiRequest(`/api/collections/${collectionId}/messages`),
 
   // Delete a collection-specific protobuf descriptor
-  delete: async (collectionId: string, protoId: string) => {
-    const response = await fetch(`/api/collections/${collectionId}/protobufs/${protoId}`, {
-      method: 'DELETE',
-    });
-    if (!response.ok) throw new Error('Failed to delete protobuf');
-    return response.json();
-  },
+  delete: async (collectionId: string, protoId: string) =>
+    apiRequest(`/api/collections/${collectionId}/protobufs/${protoId}`, { method: 'DELETE' }),
 };
 
 export { ApiError };

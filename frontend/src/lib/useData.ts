@@ -219,3 +219,22 @@ export const useCollectionMessageTypes = (collectionId: string | null) => {
 export const useRunRequest = () => {
   return useMutation<RunResponse, ApiError, RunRequest>(runnerApi.run);
 };
+
+// Collection protobufs (lists; not message types)
+export const useCollectionProtobufs = (collectionId: string | null) => {
+  return useQuery<{ collection: any[]; global: any[] }, ApiError>(
+    ['collectionProtobufs', collectionId],
+    async () => {
+      if (!collectionId) return { collection: [], global: [] };
+      const [col, glob] = await Promise.all([
+        collectionProtobufApi.listForCollection(collectionId),
+        collectionProtobufApi.listGlobal(),
+      ]);
+      return {
+        collection: (col.collection ?? []),
+        global: (glob.global ?? []),
+      };
+    },
+    { enabled: !!collectionId }
+  );
+};
