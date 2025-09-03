@@ -18,26 +18,42 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
   const [showCollectionDropdown, setShowCollectionDropdown] = React.useState(false);
   const collectionDropdownRef = React.useRef<HTMLDivElement>(null);
 
-  const [registeredProtos, setRegisteredProtos] = React.useState<Array<{ id: number; name: string; updated_at?: string; updatedAt?: string }>>([]);
+  const [registeredProtos, setRegisteredProtos] = React.useState<Array<{ id: number; name: string; version?: string; updated_at?: string; updatedAt?: string }>>([]);
   const [registeredLoading, setRegisteredLoading] = React.useState<boolean>(false);
   const [searchTerm, setSearchTerm] = React.useState('');
-  const [page, setPage] = React.useState(1);
-  const pageSize = 10;
+  const [page, setPage] = React.useState(1); // legacy; no longer used for slicing
+  const pageSize = 10; // legacy; kept for unchanged UI spacing
+  const [cursor, setCursor] = React.useState<string | null>(null);
+  const [hasMore, setHasMore] = React.useState<boolean>(true);
+  const sentinelRef = React.useRef<HTMLDivElement | null>(null);
   const [collectionSearch, setCollectionSearch] = React.useState('');
-  const [depStatus, setDepStatus] = React.useState<{ ok: boolean; missing?: string[]; issues?: Array<{ File?: string; Type: string; Message?: string; Missing?: string; Location?: string; ConflictWith?: string }> } | null>(null);
+  const [depStatus, setDepStatus] = React.useState<{ ok: boolean; missing?: string[]; issues?: Array<{ File?: string; Type: string; Message?: string; Missing?: string; Location?: string; ConflictWith?: string }>; referencedGlobals?: Array<{ name: string; importPath?: string; version?: string }> } | null>(null);
   const [expandedIssueRows, setExpandedIssueRows] = React.useState<Record<string, boolean>>({});
 
   const [isActivityOpen, setIsActivityOpen] = React.useState(false);
   const [runningMessage, setRunningMessage] = React.useState<string | null>(null);
-  const [activity, setActivity] = React.useState<Array<{ id: number; ts: number; type: 'info'|'success'|'error'; message: string }>>([]);
+  const [activity, setActivity] = React.useState<Array<{ id: number; ts: number; type: 'info'|'success'|'error'; message: string; scope: 'global' | 'collection'; collectionName?: string }>>([]);
   const activityIdRef = React.useRef(0);
   const [banner, setBanner] = React.useState<{ type: 'success' | 'error' | 'warning' | 'info'; message: string } | null>(null);
+
+  // Confirm delete modal state
+  const [confirmDelete, setConfirmDelete] = React.useState<{ open: boolean; scope: 'collection' | 'global'; target?: { id?: number; name: string } }>({ open: false, scope: 'collection' });
+
+  // When scope changes, clear stale lists immediately to avoid flashes
+  React.useEffect(() => {
+    setRegisteredProtos([]);
+    if (scope === 'global') setDepStatus(null);
+  }, [scope]);
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const directoryInputRef = React.useRef<HTMLInputElement>(null);
 
   const pushActivity = (type: 'info'|'success'|'error', message: string) => {
-    setActivity(prev => [{ id: ++activityIdRef.current, ts: Date.now(), type, message }, ...prev].slice(0, 200));
+    const collectionName = selectedCollectionId ? (collections.find(c => c.id === selectedCollectionId)?.name || undefined) : undefined;
+    setActivity(prev => [
+      { id: ++activityIdRef.current, ts: Date.now(), type, message, scope, collectionName },
+      ...prev
+    ].slice(0, 300));
   };
 
   const showBanner = (type: 'success' | 'error' | 'warning' | 'info', message: string, timeoutMs = 5000) => {
@@ -58,17 +74,36 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
     const days = Math.floor(h / 24); return `${days}d ago`;
   };
 
-  const refreshRegisteredProtos = React.useCallback(async () => {
+  const fetchSeqRef = React.useRef(0);
+  const refreshRegisteredProtos = React.useCallback(async (overrideCollectionId?: string) => {
     try {
       setRegisteredLoading(true);
+      const seq = ++fetchSeqRef.current;
       if (scope === 'global') {
-        const res = await collectionProtobufApi.listGlobal();
-        setRegisteredProtos((res.global || []).map((p: any) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt || p.updated_at })));
-      } else if (scope === 'collection' && selectedCollectionId) {
-        const res = await collectionProtobufApi.listForCollection(selectedCollectionId);
-        setRegisteredProtos((res.collection || []).map((p: any) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt || p.updated_at })));
+        const res = await collectionProtobufApi.listGlobal({ limit: 50 });
+        if (seq === fetchSeqRef.current) {
+          setRegisteredProtos((res.global || []).map((p: any) => ({ id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt || p.updated_at })));
+          setCursor(res.nextCursor || null);
+          setHasMore(!!res.nextCursor);
+        }
+      } else if (scope === 'collection') {
+        const id = overrideCollectionId || selectedCollectionId;
+        if (id) {
+          const res = await collectionProtobufApi.listForCollection(id, { limit: 50 });
+          if (seq === fetchSeqRef.current) {
+            setRegisteredProtos((res.collection || []).map((p: any) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt || p.updated_at })));
+            setCursor(res.nextCursor || null);
+            setHasMore(!!res.nextCursor);
+          }
+        } else {
+          setRegisteredProtos([]);
+          setCursor(null);
+          setHasMore(false);
+        }
       } else {
         setRegisteredProtos([]);
+        setCursor(null);
+        setHasMore(false);
       }
     } finally {
       setRegisteredLoading(false);
@@ -76,10 +111,73 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
     }
   }, [scope, selectedCollectionId]);
 
+  const loadMore = React.useCallback(async () => {
+    if (registeredLoading || !hasMore) return;
+    const seq = ++fetchSeqRef.current;
+    try {
+      if (scope === 'global') {
+        const res = await collectionProtobufApi.listGlobal({ limit: 50, cursor: cursor || undefined });
+        if (seq !== fetchSeqRef.current) return;
+        const more = (res.global || []).map((p: any) => ({ id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt || p.updated_at }));
+        setRegisteredProtos(prev => [...prev, ...more]);
+        setCursor(res.nextCursor || null);
+        setHasMore(!!res.nextCursor);
+      } else if (scope === 'collection' && selectedCollectionId) {
+        const res = await collectionProtobufApi.listForCollection(selectedCollectionId, { limit: 50, cursor: cursor || undefined });
+        if (seq !== fetchSeqRef.current) return;
+        const more = (res.collection || []).map((p: any) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt || p.updated_at }));
+        setRegisteredProtos(prev => [...prev, ...more]);
+        setCursor(res.nextCursor || null);
+        setHasMore(!!res.nextCursor);
+      }
+    } catch {
+      // silently ignore; user can retry by scrolling again
+    }
+  }, [scope, selectedCollectionId, cursor, hasMore, registeredLoading]);
+
+  React.useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver((entries) => {
+      const entry = entries[0];
+      if (entry.isIntersecting) {
+        loadMore();
+      }
+    }, { root: null, rootMargin: '200px', threshold: 0 });
+    obs.observe(el);
+    return () => { obs.disconnect(); };
+  }, [loadMore, sentinelRef.current]);
+
   React.useEffect(() => {
     if (!isOpen) return;
-    refreshRegisteredProtos();
-  }, [isOpen, refreshRegisteredProtos]);
+    // Refresh whenever scope or selected collection changes
+    if (scope === 'global') {
+      refreshRegisteredProtos();
+      setDepStatus(null);
+    } else {
+      refreshRegisteredProtos(selectedCollectionId);
+    }
+  }, [isOpen, scope, selectedCollectionId, refreshRegisteredProtos]);
+
+  // Run dependency check whenever selected collection changes and scope is collection
+  React.useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      if (!isOpen || scope !== 'collection' || !selectedCollectionId) {
+        return;
+      }
+      try {
+        const res: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);
+        if (!cancelled) {
+          setDepStatus(res && typeof res.ok === 'boolean' ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals } : null);
+        }
+      } catch {
+        if (!cancelled) setDepStatus(null);
+      }
+    };
+    run();
+    return () => { cancelled = true; };
+  }, [isOpen, scope, selectedCollectionId]);
 
   React.useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -191,7 +289,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
         }
       }
 
-      pushActivity('success', `Registered ${files.length} file${files.length !== 1 ? 's' : ''}`);
+      pushActivity('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
       showBanner('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
       setRunningMessage(null);
       await refreshRegisteredProtos();
@@ -199,9 +297,10 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
       queryClient.refetchQueries('messageTypes');
       // Auto re-check dependencies if in collection scope
       if (scope === 'collection' && selectedCollectionId) {
+        pushActivity('info', 'Checking dependencies…');
         try {
           const res: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);
-          setDepStatus(res && typeof res.ok === 'boolean' ? { ok: !!res.ok, missing: res.missing, issues: res.issues } : null);
+          setDepStatus(res && typeof res.ok === 'boolean' ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals } : null);
           if (res?.ok) {
             pushActivity('success', 'All dependencies resolved');
           } else if (res?.missing?.length) {
@@ -222,7 +321,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
 
   return (
     <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 max-h-[92vh] flex flex-col">
+      <div className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] flex flex-col min-h-0 overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-border flex-shrink-0">
           <h2 className="text-lg font-semibold text-fg">Protobuf Registry</h2>
@@ -232,7 +331,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
         </div>
 
         {/* Workspace */}
-        <div className="flex-1 grid grid-cols-12">
+        <div className="flex-1 min-h-0 grid grid-cols-12">
           {/* Top banner */}
           {banner && (
             <div className={`col-span-12 px-4 py-2 ${banner.type === 'success' ? 'bg-success/15 border border-success/30 text-success-fg' : banner.type === 'error' ? 'bg-danger/15 border border-danger/30 text-danger-fg' : banner.type === 'warning' ? 'bg-warning/15 border border-warning/30 text-warning-fg' : 'bg-accent/10 border border-accent/30 text-accent'}`}> 
@@ -247,7 +346,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
             <div className="flex items-center space-x-2">
               <button
                 type="button"
-                onClick={() => { setScope('global'); refreshRegisteredProtos(); }}
+                onClick={() => { setScope('global'); setDepStatus(null); }}
                 className={`px-3 py-1.5 rounded-md text-sm border ${scope === 'global' ? 'bg-accent text-accent-contrast border-accent' : 'bg-card text-fg border-border'}`}
               >
                 Global
@@ -299,10 +398,11 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                               onClick={async () => {
                                 setSelectedCollectionId(collection.id);
                                 setShowCollectionDropdown(false);
-                                await refreshRegisteredProtos();
+                                await refreshRegisteredProtos(collection.id);
                                 try {
+                                  pushActivity('info', 'Checking dependencies…');
                                   const res: any = await collectionProtobufApi.checkForCollection(collection.id);
-                                  setDepStatus(res && typeof res.ok === 'boolean' ? { ok: !!res.ok, missing: res.missing, issues: res.issues } : null);
+                                  setDepStatus(res && typeof res.ok === 'boolean' ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals } : null);
                                   if (res && res.ok === false && res.missing && res.missing.length) {
                                     pushActivity('error', `Missing: ${res.missing.join(', ')}`);
                                   }
@@ -336,7 +436,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
 
           {/* Right Pane */}
           <section
-            className="col-span-8 lg:col-span-9 flex flex-col"
+            className="col-span-8 lg:col-span-9 flex flex-col min-h-0 overflow-hidden"
             onDragOver={(e) => { e.preventDefault(); }}
             onDrop={async (e) => {
               e.preventDefault();
@@ -361,7 +461,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
             }}
           >
             {/* Header */}
-            <div className="p-4 border-b border-border flex items-center justify-between">
+            <div className="p-4 border-b border-border flex items-center justify-between flex-shrink-0">
               <div className="flex items-center space-x-3">
                 <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${scope === 'global' ? 'bg-accent/10 text-accent border-accent/20' : 'bg-success/15 text-success-fg border-success/30'}`}>
                   {scope === 'global' ? '🌐 Global' : `📁 Collection`}
@@ -461,6 +561,10 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                           const parts = s.split(/[\\\/]/);
                           return parts[parts.length - 1] || s;
                         };
+                        const shortVersion = (s?: string) => {
+                          if (!s) return '—';
+                          return s.length > 12 ? `${s.slice(0, 10)}…` : s;
+                        };
                         const matchRow = (issue: any, name: string) => {
                           if (!issue || !name) return false;
                           const f = issue.File || '';
@@ -472,9 +576,9 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                         const filtered = registeredProtos
                           .filter(p => !searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase()));
                         filtered.sort((a, b) => (hasIssue(b.name) ? 1 : 0) - (hasIssue(a.name) ? 1 : 0));
-                        const paged = filtered.slice((page-1)*pageSize, (page-1)*pageSize + pageSize);
+                        const paged = filtered; // infinite list; no slicing
                         const anyMissing = !!(depStatus?.missing && depStatus.missing.length);
-                        return paged.map((p) => (
+                        const rows: React.ReactNode[] = paged.map((p) => (
                           <React.Fragment key={p.id}>
                           <tr className="border-t border-border hover:bg-accent/10">
                             <td
@@ -502,7 +606,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                             <td className="py-2 pr-4">
                               <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-success/20 text-success-fg border border-success/30 text-xs font-medium">Active</span>
                             </td>
-                            <td className="py-2 pr-4"><span className="px-2 py-0.5 rounded bg-card text-fg text-xs">—</span></td>
+                            <td className="py-2 pr-4"><span className="px-2 py-0.5 rounded bg-card text-fg text-xs">{p.version || '—'}</span></td>
                             <td className="py-2 pr-4 text-fg">{fromNow(p.updatedAt || p.updated_at)}</td>
                             <td className="py-2 pr-4">
                               <div className="flex items-center gap-2">
@@ -525,6 +629,13 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                                     input.onchange = async () => {
                                       const f = (input.files && input.files[0]) || null;
                                       if (!f) return;
+                                      // If filename differs from row, block and show error banner
+                                      if (f.name !== p.name) {
+                                        const msg = `Selected file "${f.name}" does not match row filename "${p.name}". Use a file with the same name to replace.`;
+                                        pushActivity('error', msg);
+                                        showBanner('error', msg);
+                                        return;
+                                      }
                                       await handleRegisterFiles([f]);
                                     };
                                     input.click();
@@ -536,46 +647,9 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                                   onClick={async () => {
                                     if (scope === 'collection') {
                                       if (!selectedCollectionId) return;
-                                      if (window.confirm(`Delete ${p.name}?`)) {
-                                        try {
-                                          const res: any = await collectionProtobufApi.delete(selectedCollectionId, String(p.id));
-                                          // Show dependency check results if present
-                                          if (res && res.dependencyCheck && res.dependencyCheck.ok === false) {
-                                            const missing = Array.isArray(res.dependencyCheck.missing) && res.dependencyCheck.missing.length > 0
-                                              ? `Missing: ${res.dependencyCheck.missing.join(', ')}`
-                                              : 'Dependencies may be broken';
-                                            pushActivity('error', missing);
-                                          } else {
-                                            pushActivity('success', `Deleted ${p.name}`);
-                                          }
-                                          await refreshRegisteredProtos();
-                                          // Re-check dependencies after delete
-                                          try {
-                                            const chk: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);
-                                            setDepStatus(chk && typeof chk.ok === 'boolean' ? { ok: !!chk.ok, missing: chk.missing, issues: chk.issues } : null);
-                                            if (chk?.ok) {
-                                              pushActivity('success', 'All dependencies resolved');
-                                            } else if (chk?.missing?.length) {
-                                              pushActivity('error', `Still missing: ${chk.missing.join(', ')}`);
-                                            }
-                                          } catch {}
-                                        } catch (e: any) {
-                                          pushActivity('error', e?.message || 'Delete failed');
-                                        }
-                                      }
+                                      setConfirmDelete({ open: true, scope: 'collection', target: { id: p.id, name: p.name } });
                                     } else {
-                                      // Global delete: soft delete all versions by filename
-                                      if (window.confirm(`Delete global proto ${p.name}?`)) {
-                                        try {
-                                          await collectionProtobufApi.deleteGlobal(p.name);
-                                          pushActivity('success', `Deleted global ${p.name}`);
-                                          await refreshRegisteredProtos();
-                                          queryClient.invalidateQueries('messageTypes');
-                                          queryClient.refetchQueries('messageTypes');
-                                        } catch (e: any) {
-                                          pushActivity('error', e?.message || 'Global delete failed');
-                                        }
-                                      }
+                                      setConfirmDelete({ open: true, scope: 'global', target: { name: p.name } });
                                     }
                                   }}
                                 >Delete</button>
@@ -605,20 +679,49 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                           )}
                           </React.Fragment>
                         ));
+
+                        // Append referenced globals section inside same table for aligned columns
+                        const refs = (depStatus?.referencedGlobals || []).filter(g => !searchTerm || g.name.toLowerCase().includes(searchTerm.toLowerCase()));
+                        if (scope === 'collection' && refs.length > 0) {
+                          rows.push(
+                            <tr key="ref-header" className="bg-card/30">
+                              <td colSpan={5} className="py-2 px-4 text-xs text-muted">Referenced from Global ({refs.length})</td>
+                            </tr>
+                          );
+                          refs.forEach((g, idx) => {
+                            rows.push(
+                              <tr key={`ref-${g.name}-${idx}`} className="border-t border-border opacity-80">
+                                <td className="py-2 pr-4 text-fg">
+                                  <span title="Managed in Global; shown because this collection imports it." className="inline-flex items-center gap-2">
+                                    {g.name}
+                                    <span className="ml-2 text-[11px] px-1.5 py-0.5 rounded-full border border-border text-muted">Global</span>
+                                  </span>
+                                </td>
+                                <td className="py-2 pr-4">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-card text-muted border border-border text-xs font-medium">Referenced</span>
+                                </td>
+                                <td className="py-2 pr-4">
+                                  <span className="px-2 py-0.5 rounded bg-card text-fg text-[11px]" title={g.version || ''}>{shortVersion(g.version)}</span>
+                                </td>
+                                <td className="py-2 pr-4 text-muted">—</td>
+                                <td className="py-2 pr-4 text-muted">—</td>
+                              </tr>
+                            );
+                          });
+                        }
+                        return rows;
                       })()}
                     </tbody>
                   </table>
-                  <div className="flex items-center justify-end mt-2 space-x-2">
-                    <button type="button" disabled={page === 1} onClick={() => setPage(p => Math.max(1, p-1))} className="px-2 py-1 text-xs border border-border rounded disabled:opacity-50 text-muted disabled:text-muted/50">Prev</button>
-                    <span className="text-xs text-muted">Page {page}</span>
-                    <button type="button" disabled={page*pageSize >= registeredProtos.filter(p => !searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase())).length} onClick={() => setPage(p => p+1)} className="px-2 py-1 text-xs border border-border rounded disabled:opacity-50 text-muted disabled:text-muted/50">Next</button>
+                  <div ref={sentinelRef} className="h-8 flex items-center justify-center text-xs text-muted">
+                    {registeredLoading ? 'Loading…' : hasMore ? 'Scroll to load more' : 'End of list'}
                   </div>
                 </div>
               )}
             </div>
 
             {/* Activity */}
-            <div className="border-t border-border p-3 flex items-center justify-between">
+            <div className="border-t border-border p-3 flex items-center justify-between flex-shrink-0">
               <div className="text-sm text-muted">
                 {runningMessage ? (<span>{runningMessage}</span>) : (<span>Idle</span>)}
               </div>
@@ -631,18 +734,83 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
               </button>
             </div>
             {isActivityOpen && (
-              <div className="border-t border-border p-3 max-h-40 overflow-auto">
+              <div className="border-t border-border p-3 max-h-40 overflow-auto flex-shrink-0">
                 <ul className="space-y-1 text-xs">
                   {activity.map(a => (
                     <li key={a.id} className="flex items-center justify-between">
-                      <span className={`${a.type === 'error' ? 'text-danger-fg' : a.type === 'success' ? 'text-success-fg' : 'text-muted'}`}>{a.message}</span>
-                      <span className="text-muted">{fromNow(a.ts)}</span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded border border-border ${a.scope === 'global' ? 'text-accent' : 'text-success-fg'}`}>
+                          {a.scope === 'global' ? 'Global' : `Collection${a.collectionName ? ` · ${a.collectionName}` : ''}`}
+                        </span>
+                        <span className={`truncate ${a.type === 'error' ? 'text-danger-fg' : a.type === 'success' ? 'text-success-fg' : 'text-muted'}`}>{a.message}</span>
+                      </div>
+                      <span className="text-muted" title={new Date(a.ts).toLocaleString()}>{fromNow(a.ts)}</span>
                     </li>
                   ))}
                 </ul>
               </div>
             )}
           </section>
+          {/* Confirm Delete Modal */}
+          {confirmDelete.open && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm">
+              <div className="bg-card rounded-lg shadow-lg w-[560px] p-5 border border-border" role="dialog" aria-modal="true">
+                <h3 className="text-base font-semibold text-fg mb-2">Delete file?</h3>
+                <p className="text-sm text-muted mb-4">Are you sure you want to delete “{confirmDelete.target?.name}” {confirmDelete.scope === 'global' ? 'from Global' : 'from this collection'}?</p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    className="px-3 py-1.5 rounded border text-sm"
+                    onClick={() => setConfirmDelete({ open: false, scope: confirmDelete.scope })}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="px-3 py-1.5 rounded bg-danger text-danger-contrast text-sm"
+                    onClick={async () => {
+                      try {
+                        if (confirmDelete.scope === 'collection') {
+                          if (!selectedCollectionId || !confirmDelete.target?.id) return;
+                          const res: any = await collectionProtobufApi.delete(selectedCollectionId, String(confirmDelete.target.id));
+                          if (res && res.dependencyCheck && res.dependencyCheck.ok === false) {
+                            const missing = Array.isArray(res.dependencyCheck.missing) && res.dependencyCheck.missing.length > 0
+                              ? `Missing: ${res.dependencyCheck.missing.join(', ')}`
+                              : 'Dependencies may be broken';
+                            pushActivity('error', missing);
+                          } else {
+                            pushActivity('success', `Deleted ${confirmDelete.target?.name}`);
+                          }
+                          await refreshRegisteredProtos();
+                          try {
+                            pushActivity('info', 'Checking dependencies…');
+                            const chk: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);
+                            setDepStatus(chk && typeof chk.ok === 'boolean' ? { ok: !!chk.ok, missing: chk.missing, issues: chk.issues, referencedGlobals: chk.referencedGlobals } : null);
+                            if (chk?.ok) {
+                              pushActivity('success', 'All dependencies resolved');
+                            } else if (chk?.missing?.length) {
+                              pushActivity('error', `Still missing: ${chk.missing.join(', ')}`);
+                            }
+                          } catch {}
+                        } else {
+                          if (!confirmDelete.target?.name) return;
+                          await collectionProtobufApi.deleteGlobal(confirmDelete.target.name);
+                          pushActivity('success', `Deleted global ${confirmDelete.target.name}`);
+                          await refreshRegisteredProtos();
+                          queryClient.invalidateQueries('messageTypes');
+                          queryClient.refetchQueries('messageTypes');
+                        }
+                      } catch (e: any) {
+                        pushActivity('error', e?.message || 'Delete failed');
+                      } finally {
+                        setConfirmDelete({ open: false, scope: confirmDelete.scope });
+                      }
+                    }}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -265,8 +265,15 @@ export const collectionProtobufApi = {
     });
   },
 
-  // List global protobuf descriptors
-  listGlobal: async () => apiRequest(`/api/protobufs`),
+  // List global protobuf descriptors (supports cursor pagination)
+  listGlobal: async (opts?: { cursor?: string; limit?: number; search?: string }) => {
+    const q = new URLSearchParams();
+    if (opts?.cursor) q.set('cursor', opts.cursor);
+    if (opts?.limit) q.set('limit', String(opts.limit));
+    if (opts?.search) q.set('search', opts.search);
+    const qs = q.toString();
+    return apiRequest(`/api/protobufs${qs ? `?${qs}` : ''}`);
+  },
 
   // Delete a global protobuf (soft delete). If version provided, deletes only that version.
   deleteGlobal: async (name: string, version?: string) => {
@@ -275,8 +282,14 @@ export const collectionProtobufApi = {
   },
 
   // List all protobuf descriptors for a collection (including global ones)
-  listForCollection: async (collectionId: string) =>
-    apiRequest(`/api/collections/${collectionId}/protobufs`),
+  listForCollection: async (collectionId: string, opts?: { cursor?: string; limit?: number; search?: string }) => {
+    const q = new URLSearchParams();
+    if (opts?.cursor) q.set('cursor', opts.cursor);
+    if (opts?.limit) q.set('limit', String(opts.limit));
+    if (opts?.search) q.set('search', opts.search);
+    const qs = q.toString();
+    return apiRequest(`/api/collections/${collectionId}/protobufs${qs ? `?${qs}` : ''}`);
+  },
 
   // Dependency check for a collection's protos against globals
   checkForCollection: async (collectionId: string) =>

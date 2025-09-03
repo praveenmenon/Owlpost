@@ -55,6 +55,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [requestHeight, setRequestHeight] = useState<number>(400); // Default height in pixels
   const [isResizingVertical, setIsResizingVertical] = useState<boolean>(false);
   const [hasUserResized, setHasUserResized] = useState<boolean>(false); // Track if user has used resize
+  const [showOverwriteModal, setShowOverwriteModal] = useState<boolean>(false);
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
@@ -268,9 +269,16 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const handleGenerateFromProtoClick = (fields: MessageField[]) => {
     if (!fields?.length) return;
-    const overwrite = body.length === 0 || window.confirm('Replace current body with fields from the selected proto?');
-    if (!overwrite) return;
+    if (body.length > 0) {
+      setPendingGeneratedFields(fields as any);
+      setShowOverwriteModal(true);
+      return;
+    }
+    applyGeneratedFields(fields);
+  };
 
+  const [pendingGeneratedFields, setPendingGeneratedFields] = useState<MessageField[] | null>(null);
+  const applyGeneratedFields = (fields: MessageField[]) => {
     const oneofPrefixes = new Set<string>();
     fields.forEach((f) => {
       if ((f as any).oneof && f.message && (f.path || f.name)) {
@@ -719,6 +727,23 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           isFlexibleHeight={!isBodyCollapsed && hasUserResized}
         />
       </div>
+
+      {/* Overwrite body confirm modal */}
+      {showOverwriteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm">
+          <div className="bg-card rounded-lg shadow-lg w-[560px] p-5" role="dialog" aria-modal="true">
+            <h3 className="text-base font-semibold text-fg mb-2">Replace current body?</h3>
+            <p className="text-sm text-muted mb-4">This will overwrite the existing body with fields from the selected proto.</p>
+            <div className="flex justify-end gap-2">
+              <button className="px-3 py-1.5 rounded border text-sm" onClick={() => { setShowOverwriteModal(false); setPendingGeneratedFields(null); }}>Cancel</button>
+              <button className="px-3 py-1.5 rounded bg-warning text-warning-fg text-sm"
+                onClick={() => { if (pendingGeneratedFields) applyGeneratedFields(pendingGeneratedFields); setShowOverwriteModal(false); setPendingGeneratedFields(null); }}>
+                Replace
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

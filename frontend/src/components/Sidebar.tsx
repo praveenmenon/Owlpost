@@ -49,6 +49,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [dontAskAgain, setDontAskAgain] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<{ collectionId: string; requestId: string } | null>(null);
   const [confirmDeletePref, setConfirmDeletePref] = useState<boolean>(true);
+  const [confirmDeleteCollection, setConfirmDeleteCollection] = useState<{ open: boolean; collectionId?: string; name?: string }>({ open: false });
 
   const pendingNames = React.useMemo(() => {
     if (!pendingDelete) return { collectionName: '', requestName: '' };
@@ -84,12 +85,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const handleCollectionDelete = async (collectionId: string) => {
-    if (window.confirm('Are you sure you want to delete this collection? This will also delete all requests within it.')) {
-      await deleteCollection.mutateAsync(collectionId);
-      if (selectedCollection?.id === collectionId) {
-        onCollectionSelect(null);
-      }
-    }
+    const col = collections.find(c => c.id === collectionId);
+    setConfirmDeleteCollection({ open: true, collectionId, name: col?.name });
   };
 
   const confirmAndDeleteRequest = async (collectionId: string, requestId: string) => {
@@ -424,6 +421,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   } finally {
                     setShowDeleteModal(false);
                     setPendingDelete(null);
+                  }
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Collection Confirm Modal */}
+      {confirmDeleteCollection.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm">
+          <div className="bg-card rounded-lg shadow-lg w-[560px] p-5" role="dialog" aria-modal="true">
+            <h3 className="text-base font-semibold text-fg mb-3">Delete collection?</h3>
+            <p className="text-sm text-muted mb-4">Are you sure you want to delete “{confirmDeleteCollection.name}”? This will also delete all requests within it.</p>
+            <div className="flex justify-end gap-2">
+              <button className="px-3 py-1.5 rounded border text-sm" onClick={() => setConfirmDeleteCollection({ open: false })}>Cancel</button>
+              <button
+                className="px-3 py-1.5 rounded bg-danger text-danger-contrast text-sm"
+                onClick={async () => {
+                  try {
+                    if (confirmDeleteCollection.collectionId) {
+                      await deleteCollection.mutateAsync(confirmDeleteCollection.collectionId);
+                      if (selectedCollection?.id === confirmDeleteCollection.collectionId) {
+                        onCollectionSelect(null);
+                      }
+                    }
+                  } finally {
+                    setConfirmDeleteCollection({ open: false });
                   }
                 }}
               >
