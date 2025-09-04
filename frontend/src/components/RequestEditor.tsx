@@ -294,6 +294,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const handleSend = async () => {
     if (!url.trim()) return;
+    // Ensure response section is visible for the user when sending
+    setResponseCollapsed(false);
     setIsLoading(true);
     setError(null);
     setResponse(null);

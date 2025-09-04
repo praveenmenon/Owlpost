@@ -77,9 +77,9 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
   };
 
   return (
-    <div className="space-y-3 text-fg">
+    <div className="space-y-4 text-fg">
       {/* Available Variables */}
-      <div>
+      <div className="pt-1">
         <h4 className="text-xs font-medium text-muted mb-1">Available Variables</h4>
         {Object.keys(variables).length === 0 ? (
           <p className="text-xs text-muted">No variables defined</p>
@@ -98,7 +98,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       </div>
 
       {/* URL Preview */}
-      <div>
+      <div className="pt-1">
         <h4 className="text-xs font-medium text-muted mb-1 flex items-center">
           <Eye className="h-3 w-3 mr-1" />
           Resolved URL
@@ -131,7 +131,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
       {/* Headers Preview */}
       {headers.length > 0 && (
-        <div>
+        <div className="pt-1">
           <h4 className="text-xs font-medium text-muted mb-1">Resolved Headers</h4>
           <div className="space-y-1">
             {resolvedHeaders.map((header, index) => (
@@ -157,7 +157,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
       {/* Body Preview (optional) */}
       {showResolvedBody && body.length > 0 && (
-        <div>
+        <div className="pt-1">
           <h4 className="text-xs font-medium text-muted mb-1">Resolved Body</h4>
           <div className="space-y-1">
             {resolvedBody.map((field, index) => (

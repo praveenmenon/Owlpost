@@ -117,10 +117,7 @@ export const HeadersEditor: React.FC<HeadersEditorProps> = ({ headers, onChange,
         </div>
       )}
 
-      <div className="text-xs text-muted">
-        <p>• Use {'{{variable}}'} syntax to reference environment or collection variables</p>
-        <p>• Content-Type and Accept headers will be set automatically for protobuf requests</p>
-      </div>
+      {/* Helper text removed per design request */}
     </div>
   );
 };
