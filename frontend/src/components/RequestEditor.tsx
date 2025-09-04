@@ -56,6 +56,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [isResizingVertical, setIsResizingVertical] = useState<boolean>(false);
   const [hasUserResized, setHasUserResized] = useState<boolean>(false); // Track if user has used resize
   const [showOverwriteModal, setShowOverwriteModal] = useState<boolean>(false);
+  const [responseCollapsed, setResponseCollapsed] = useState<boolean>(false);
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
@@ -512,11 +513,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       {/* Main - Request Section with conditional height control */}
       <div 
         ref={resizableAreaRef}
-        className={isBodyCollapsed ? "flex" : (hasUserResized ? "flex flex-shrink-0" : "flex-1 flex")}
-        style={isBodyCollapsed ? {} : (hasUserResized ? { height: `${requestHeight}px` } : {})}
+        className={responseCollapsed ? "flex-1 flex min-h-0" : (isBodyCollapsed ? "flex" : (hasUserResized ? "flex flex-shrink-0" : "flex-1 flex min-h-0"))}
+        style={responseCollapsed ? {} : (isBodyCollapsed ? {} : (hasUserResized ? { height: `${requestHeight}px` } : {}))}
       >
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          <div className={!isBodyCollapsed && hasUserResized ? 'flex flex-col flex-1 min-h-0' : ''}>
+          <div className={!isBodyCollapsed && (hasUserResized || responseCollapsed) ? 'flex flex-col flex-1 min-h-0' : ''}>
           {/* Tabs */}
           <div className="px-4 pt-2 mt-3 border-b border-border">
             <nav className="flex space-x-6">
@@ -630,7 +631,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 </span>
               </button>
               {!isBodyCollapsed && (
-                <div ref={requestBodyContentRef} className={`bg-card p-3 rounded-md custom-scrollbar ${hasUserResized ? 'flex-1 min-h-0 overflow-auto' : 'overflow-auto'}`} style={hasUserResized ? undefined : { maxHeight: '20rem' }}>
+                <div ref={requestBodyContentRef} className={`bg-card p-3 rounded-md custom-scrollbar ${(hasUserResized || responseCollapsed) ? 'flex-1 min-h-0 overflow-auto' : 'overflow-auto'}`} style={(hasUserResized || responseCollapsed) ? undefined : { maxHeight: '20rem' }}>
                   {messageFields?.length ? (
                     <NestedBodyEditor fields={messageFields} values={body} onChange={setBody} // @ts-ignore
                       schema={schema || undefined}
@@ -655,9 +656,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       </div>
 
-      {/* Vertical Resize Handle */}
+      {/* Vertical Resize Handle (thin line, consistent with side borders) */}
       <div
-        className="relative w-full h-2 bg-border hover:bg-muted cursor-row-resize flex items-center justify-center group"
+        className="relative w-full h-[1px] bg-border cursor-row-resize"
         onMouseDown={(e) => {
           e.preventDefault();
           setIsResizingVertical(true);
@@ -711,13 +712,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         }}
         title="Drag to resize request/response sections"
       >
-        {/* Visual indicator */}
-        <div className="absolute inset-x-0 top-1/2 transform -translate-y-1/2 h-[2px] bg-muted group-hover:bg-muted"></div>
-        <div className="w-8 h-1 bg-muted rounded-full group-hover:bg-muted opacity-60"></div>
+        {/* 1px line only for consistency with side borders */}
       </div>
 
       {/* Response Panel - Full Width - Conditional Height */}
-      <div className={`border-t border-border ${isBodyCollapsed ? 'flex-1' : (hasUserResized ? 'flex-1 min-h-0' : '')}`} style={!isBodyCollapsed && hasUserResized ? { minHeight: '200px' } : {}}>
+      <div
+        className={`border-t border-border ${responseCollapsed ? '' : (isBodyCollapsed ? 'flex-1' : (hasUserResized ? 'flex-1 min-h-0' : ''))}`}
+        style={responseCollapsed ? { minHeight: '36px' } : (!isBodyCollapsed && hasUserResized ? { minHeight: '200px' } : {})}
+      >
         <ResponsePanel
           response={response}
           isLoading={isLoading}
@@ -725,6 +727,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           durationMs={(response as any)?.__meta?.durationMs}
           sizeBytes={(response as any)?.__meta?.sizeBytes}
           isFlexibleHeight={!isBodyCollapsed && hasUserResized}
+          collapsed={responseCollapsed}
+          onCollapseChange={setResponseCollapsed}
         />
       </div>
 

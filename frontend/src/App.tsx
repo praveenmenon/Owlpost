@@ -203,7 +203,7 @@ function App() {
               document.removeEventListener('mouseup', onUp);
             };
             document.addEventListener('mousemove', onMove);
-            document.removeEventListener('mouseup', onUp);
+            document.addEventListener('mouseup', onUp);
           }}
           title="Drag to resize variables panel"
         >

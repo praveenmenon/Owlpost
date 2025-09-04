@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Copy, Check, AlertCircle, Clock, Globe, Code2, List } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Copy, Check, AlertCircle, Clock, Globe, Code2, List, ChevronDown, ChevronRight } from 'lucide-react';
 import { JsonViewer } from './JsonViewer';
 import clsx from 'clsx';
 
@@ -18,11 +18,22 @@ interface ResponsePanelProps {
   durationMs?: number;
   sizeBytes?: number;
   isFlexibleHeight?: boolean; // Whether to use flexible height mode
+  collapsed?: boolean;
+  onCollapseChange?: (collapsed: boolean) => void;
 }
 
-export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoading, error, durationMs, sizeBytes, isFlexibleHeight = false }) => {
+export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoading, error, durationMs, sizeBytes, isFlexibleHeight = false, collapsed, onCollapseChange }) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'decoded' | 'rawProto' | 'headers'>('decoded');
+  const [internalCollapsed, setInternalCollapsed] = useState<boolean>(false);
+  const isCollapsed = typeof collapsed === 'boolean' ? collapsed : internalCollapsed;
+  const setCollapsed = (v: boolean) => {
+    if (typeof collapsed === 'boolean') {
+      onCollapseChange && onCollapseChange(v);
+    } else {
+      setInternalCollapsed(v);
+    }
+  };
 
   const copyToClipboard = async (text: string, field: string) => {
     try {
@@ -67,20 +78,19 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
     try { return JSON.parse(jsonString); } catch { return jsonString; }
   };
 
+  let body: React.ReactNode;
   if (isLoading) {
-    return (
-      <div className="flex-1 min-h-0 flex items-center justify-center bg-card">
+    body = (
+      <div className="flex-1 min-h-0 flex items-center justify-center">
         <div className="text-center text-muted">
           <Clock className="h-8 w-8 mx-auto mb-2 animate-spin" />
           <p>Sending request...</p>
         </div>
       </div>
     );
-  }
-
-  if (error) {
-    return (
-      <div className="flex-1 min-h-0 flex items-center justify-center bg-card">
+  } else if (error) {
+    body = (
+      <div className="flex-1 min-h-0 flex items-center justify-center">
         <div className="text-center text-danger">
           <AlertCircle className="h-8 w-8 mx-auto mb-2" />
           <p className="text-sm font-medium">Request Failed</p>
@@ -88,11 +98,9 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
         </div>
       </div>
     );
-  }
-
-  if (!response) {
-    return (
-      <div className="flex-1 min-h-0 flex items-center justify-center bg-card">
+  } else if (!response) {
+    body = (
+      <div className="flex-1 min-h-0 flex items-center justify-center">
         <div className="text-center text-muted">
           <Globe className="h-8 w-8 mx-auto mb-2" />
           <p className="text-sm">No response yet</p>
@@ -102,8 +110,44 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
     );
   }
 
+  // Outer container with header always visible
+  if (body) {
+    return (
+      <div className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}>
+        <div className="px-4 pt-2 sticky top-0 bg-bg z-10">
+          <button type="button" onClick={() => setCollapsed(!isCollapsed)} className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5 py-0" aria-expanded={!isCollapsed}>
+            <h3 className="text-sm font-medium text-fg">Response</h3>
+            <span className="inline-flex items-center text-xs text-muted">{isCollapsed ? (<><ChevronRight className="h-4 w-4 mr-1" /> Expand</>) : (<><ChevronDown className="h-4 w-4 mr-1" /> Collapse</>)}</span>
+          </button>
+        </div>
+        {!isCollapsed && (
+          <div className={isFlexibleHeight ? 'flex-1 min-h-0' : ''}>{body}</div>
+        )}
+      </div>
+    );
+  }
+
+  // Render full response with tabs
   return (
-    <div className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'}`}>
+    <div className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}>
+      {/* Header always visible */}
+      <div className="px-4 pt-2 sticky top-0 bg-bg z-10">
+        <button
+          type="button"
+          onClick={() => setCollapsed(!isCollapsed)}
+          className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5 py-0"
+          aria-expanded={!isCollapsed}
+        >
+          <h3 className="text-sm font-medium text-fg">Response</h3>
+          <span className="inline-flex items-center text-xs text-muted">
+            {isCollapsed ? (<><ChevronRight className="h-4 w-4 mr-1" /> Expand</>) : (<><ChevronDown className="h-4 w-4 mr-1" /> Collapse</>)}
+          </span>
+        </button>
+      </div>
+
+      {!isCollapsed && (
+      <>
+      <div className={isFlexibleHeight ? 'flex-1 min-h-0 flex flex-col' : 'flex flex-col'}>
       {/* Optional decode error banner */}
       {response.decodeError && (
         <div className="border-b border-border p-4">
@@ -274,6 +318,9 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
           )}
         </div>
       </div>
+      </div>
+      </>
+      )}
     </div>
   );
 };
