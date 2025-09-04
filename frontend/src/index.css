@@ -132,6 +132,11 @@
   }
 }
 
+/* Global scale: render UI at ~80% without browser zoom */
+@layer base {
+  html { font-size: 80%; }
+}
+
 /* Normalize native inputs to our design tokens */
 @layer base {
   input, select, textarea {
