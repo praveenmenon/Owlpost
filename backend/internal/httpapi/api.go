@@ -90,6 +90,8 @@ func (api *API) SetupRoutes(router *gin.Engine) {
 		apiGroup.POST("/protos/register/collection", api.registerCollectionProtobuf)
 		apiGroup.GET("/collections/:id/protobufs", api.listCollectionProtobufs)
 		apiGroup.GET("/collections/:id/protobufs/check", api.checkCollectionProtobufs)
+		// Collection-scoped message types (with precedence over globals)
+		apiGroup.GET("/collections/:id/messages", api.listCollectionMessages)
 		apiGroup.DELETE("/collections/:id/protobufs/:protoId", api.deleteCollectionProtobuf)
 
 		// Global protobufs listing
@@ -508,11 +510,8 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 
 // List available message types
 func (api *API) listMessages(c *gin.Context) {
-	// Ensure registry is loaded from DB if available and empty in-memory state
-	if err := api.ensureRegistryLoaded(); err != nil {
-		api.logger.Error().Err(err).Msg("Failed to ensure registry is loaded")
-	}
-
+	// Return whatever is currently loaded in-memory. If empty, the UI can retry
+	// after registry loads from DB through other flows.
 	messageTypes, err := api.registry.ListMessageTypes()
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to list message types")
@@ -527,6 +526,31 @@ func (api *API) listMessages(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, messages)
+}
+
+// listCollectionMessages returns message FQNs with collection precedence for a given collection
+func (api *API) listCollectionMessages(c *gin.Context) {
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "collection id is required"})
+		return
+	}
+
+	// Ensure registry is loaded
+	if err := api.ensureRegistryLoaded(); err != nil {
+		api.logger.Error().Err(err).Msg("Failed to ensure registry is loaded")
+	}
+
+	// Ask registry for merged types with collection precedence
+	types, err := api.registry.GetMessageTypesWithPrecedence(id)
+	if err != nil {
+		api.logger.Error().Err(err).Str("collectionId", id).Msg("Failed to list collection messages")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Respond as an array of strings for simplicity (frontend maps to objects)
+	c.JSON(http.StatusOK, types)
 }
 
 // Get message field details

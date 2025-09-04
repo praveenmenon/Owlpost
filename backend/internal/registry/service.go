@@ -764,9 +764,6 @@ func (s *Service) LoadFromDatabase(ctx context.Context, name string) error {
 // GetMessageTypesWithPrecedence returns message types with collection precedence
 // Collection-specific protobufs take priority over global ones
 func (s *Service) GetMessageTypesWithPrecedence(collectionID string) ([]string, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	// Get collection-specific message types first (these take precedence)
 	collectionTypes, err := s.getCollectionMessageTypes(collectionID)
 	if err != nil {
@@ -809,49 +806,69 @@ func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, erro
 		return []string{}, nil
 	}
 
-	// Get collection protobufs from database
-	protos, err := s.repo.GetCollectionProtobufs(collectionID)
+	// Load collection protos
+	collectionProtos, err := s.repo.GetCollectionProtobufs(collectionID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get collection protobufs: %w", err)
 	}
-
-	if len(protos) == 0 {
+	if len(collectionProtos) == 0 {
 		return []string{}, nil
 	}
 
-	// Parse collection protobufs and extract message types
-	var messageTypes []string
-	seen := make(map[string]bool)
+	// Load globals and build a union with collection precedence
+	globals, err := s.repo.GetGlobalProtobufs()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get global protobufs: %w", err)
+	}
 
-	for _, proto := range protos {
-		// Parse the protobuf content
-		fileContents := map[string][]byte{
-			proto.Name: []byte(proto.Content),
-		}
+	fileContents := make(map[string][]byte)
+	collectionPathSet := make(map[string]bool)
+	collectionBaseSet := make(map[string]bool)
 
-		// Use virtual filesystem to parse
-		if err := s.RegisterFromVirtualFS(fileContents); err != nil {
-			s.logger.Warn().Err(err).Str("protoName", proto.Name).Msg("Failed to parse collection protobuf")
-			continue
-		}
-
-		// Extract message types from this protobuf
-		types, err := s.extractMessageTypesFromContent(proto.Content)
-		if err != nil {
-			s.logger.Warn().Err(err).Str("protoName", proto.Name).Msg("Failed to extract message types")
-			continue
-		}
-
-		// Add unique message types
-		for _, mt := range types {
-			if !seen[mt] {
-				seen[mt] = true
-				messageTypes = append(messageTypes, mt)
-			}
+	// Add collection files first (they take precedence)
+	for _, p := range collectionProtos {
+		key := filepath.ToSlash(p.Name)
+		fileContents[key] = []byte(p.Content)
+		collectionPathSet[key] = true
+		collectionBaseSet[filepath.Base(key)] = true
+	}
+	// Add globals only if not shadowed by collection
+	for _, g := range globals {
+		key := filepath.ToSlash(g.Name)
+		if _, exists := fileContents[key]; !exists {
+			fileContents[key] = []byte(g.Content)
 		}
 	}
 
-	return messageTypes, nil
+	if err := s.RegisterFromVirtualFS(fileContents); err != nil {
+		s.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to parse union of collection+global protobufs for message listing")
+		// Return empty collection types on failure; caller will still include globals
+		return []string{}, nil
+	}
+
+	// Extract FQNs only from collection-origin files
+	out := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, fd := range s.descFiles {
+		name := filepath.ToSlash(fd.GetName())
+		base := filepath.Base(name)
+		if !(collectionPathSet[name] || collectionBaseSet[base]) {
+			continue
+		}
+		pkg := fd.GetPackage()
+		if pkg == "" {
+			pkg = "default"
+		}
+		msgs := fd.GetMessageTypes()
+		for _, m := range msgs {
+			fqn := fmt.Sprintf("%s.%s", pkg, m.GetName())
+			if !seen[fqn] {
+				seen[fqn] = true
+				out = append(out, fqn)
+			}
+		}
+	}
+	return out, nil
 }
 
 // extractMessageTypesFromContent extracts message types from protobuf content
