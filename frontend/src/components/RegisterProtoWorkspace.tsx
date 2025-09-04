@@ -21,8 +21,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
   const [registeredProtos, setRegisteredProtos] = React.useState<Array<{ id: number; name: string; version?: string; updated_at?: string; updatedAt?: string }>>([]);
   const [registeredLoading, setRegisteredLoading] = React.useState<boolean>(false);
   const [searchTerm, setSearchTerm] = React.useState('');
-  const [page, setPage] = React.useState(1); // legacy; no longer used for slicing
-  const pageSize = 10; // legacy; kept for unchanged UI spacing
   const [cursor, setCursor] = React.useState<string | null>(null);
   const [hasMore, setHasMore] = React.useState<boolean>(true);
   const sentinelRef = React.useRef<HTMLDivElement | null>(null);
@@ -107,7 +105,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
       }
     } finally {
       setRegisteredLoading(false);
-      setPage(1);
+      // removed legacy setPage(1)
     }
   }, [scope, selectedCollectionId]);
 
@@ -475,7 +473,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                   type="text"
                   placeholder="Search files…"
                   value={searchTerm}
-                  onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
+                  onChange={(e) => { setSearchTerm(e.target.value); }}
                   className="px-2 py-1 text-sm border border-border rounded bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
                 />
                 <button
@@ -593,7 +591,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                               aria-expanded={!!expandedIssueRows[p.name]}
                             >
                               {p.name}
-                              {/* Warning badge if this row has an issue */}
                               {(depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) && (() => {
                                 const iss = depStatus.issues && depStatus.issues.find(i => matchRow(i, p.name));
                                 const title = iss && (iss.Missing ? `Missing: ${shortFile(iss.Missing)}` : (iss.Message || 'Dependency issue'))
@@ -610,7 +607,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                             <td className="py-2 pr-4 text-fg">{fromNow(p.updatedAt || p.updated_at)}</td>
                             <td className="py-2 pr-4">
                               <div className="flex items-center gap-2">
-                                {/* Expand issues toggle when applicable */}
                                 {(depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) && (
                                   <button
                                     type="button"
@@ -629,7 +625,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                                     input.onchange = async () => {
                                       const f = (input.files && input.files[0]) || null;
                                       if (!f) return;
-                                      // If filename differs from row, block and show error banner
                                       if (f.name !== p.name) {
                                         const msg = `Selected file "${f.name}" does not match row filename "${p.name}". Use a file with the same name to replace.`;
                                         pushActivity('error', msg);
@@ -656,7 +651,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                               </div>
                             </td>
                           </tr>
-                          {/* Inline expandable issues row */}
                           {expandedIssueRows[p.name] && (depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) && (
                             <tr className="bg-card/50">
                               <td colSpan={5} className="px-4 py-3">
@@ -680,7 +674,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
                           </React.Fragment>
                         ));
 
-                        // Append referenced globals section inside same table for aligned columns
                         const refs = (depStatus?.referencedGlobals || []).filter(g => !searchTerm || g.name.toLowerCase().includes(searchTerm.toLowerCase()));
                         if (scope === 'collection' && refs.length > 0) {
                           rows.push(
@@ -816,5 +809,3 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ 
     </div>
   );
 };
-
-

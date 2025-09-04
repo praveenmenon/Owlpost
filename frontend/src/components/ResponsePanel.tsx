@@ -1,5 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { Copy, Check, AlertCircle, Clock, Globe, Code2, List, ChevronDown, ChevronRight } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Copy,
+  Check,
+  AlertCircle,
+  Clock,
+  Globe,
+  Code2,
+  List,
+  ChevronDown,
+  ChevronRight,
+} from 'lucide-react';
 import { JsonViewer } from './JsonViewer';
 import clsx from 'clsx';
 
@@ -22,10 +32,20 @@ interface ResponsePanelProps {
   onCollapseChange?: (collapsed: boolean) => void;
 }
 
-export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoading, error, durationMs, sizeBytes, isFlexibleHeight = false, collapsed, onCollapseChange }) => {
+export const ResponsePanel: React.FC<ResponsePanelProps> = ({
+  response,
+  isLoading,
+  error,
+  durationMs,
+  sizeBytes,
+  isFlexibleHeight = false,
+  collapsed,
+  onCollapseChange,
+}) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'decoded' | 'rawProto' | 'headers'>('decoded');
   const [internalCollapsed, setInternalCollapsed] = useState<boolean>(false);
+
   const isCollapsed = typeof collapsed === 'boolean' ? collapsed : internalCollapsed;
   const setCollapsed = (v: boolean) => {
     if (typeof collapsed === 'boolean') {
@@ -55,29 +75,26 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
 
   const formatBytes = (bytes?: number) => {
     if (bytes === undefined || bytes === null || isNaN(bytes)) return '';
-    const units = ['B','KB','MB','GB'];
+    const units = ['B', 'KB', 'MB', 'GB'];
     let b = Math.max(0, bytes);
     let i = 0;
-    while (b >= 1024 && i < units.length - 1) { b /= 1024; i++; }
+    while (b >= 1024 && i < units.length - 1) {
+      b /= 1024;
+      i++;
+    }
     return `${b % 1 === 0 ? b : b.toFixed(1)} ${units[i]}`;
   };
 
-
-
-  // const formatJson = (jsonString: string) => {
-  //   try {
-  //     const parsed = JSON.parse(jsonString);
-  //     return JSON.stringify(parsed, null, 2);
-  //   } catch {
-  //     return jsonString;
-  //   }
-  // };
-
   const safeParse = (jsonString?: string) => {
     if (!jsonString) return null;
-    try { return JSON.parse(jsonString); } catch { return jsonString; }
+    try {
+      return JSON.parse(jsonString);
+    } catch {
+      return jsonString;
+    }
   };
 
+  // If loading / error / empty, show simple body with persistent header
   let body: React.ReactNode;
   if (isLoading) {
     body = (
@@ -110,26 +127,44 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
     );
   }
 
-  // Outer container with header always visible
+  // Outer container with header always visible for loading/error/empty
   if (body) {
     return (
-      <div className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}>
+      <div
+        className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}
+      >
         <div className="px-4 pt-2 sticky top-0 bg-bg z-10">
-          <button type="button" onClick={() => setCollapsed(!isCollapsed)} className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5 py-0" aria-expanded={!isCollapsed}>
+          <button
+            type="button"
+            onClick={() => setCollapsed(!isCollapsed)}
+            className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5 py-0"
+            aria-expanded={!isCollapsed}
+          >
             <h3 className="text-sm font-medium text-fg">Response</h3>
-            <span className="inline-flex items-center text-xs text-muted">{isCollapsed ? (<><ChevronRight className="h-4 w-4 mr-1" /> Expand</>) : (<><ChevronDown className="h-4 w-4 mr-1" /> Collapse</>)}</span>
+            <span className="inline-flex items-center text-xs text-muted">
+              {isCollapsed ? (
+                <>
+                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                </>
+              )}
+            </span>
           </button>
         </div>
-        {!isCollapsed && (
-          <div className={isFlexibleHeight ? 'flex-1 min-h-0' : ''}>{body}</div>
-        )}
+        {!isCollapsed && <div className={isFlexibleHeight ? 'flex-1 min-h-0' : ''}>{body}</div>}
       </div>
     );
   }
 
   // Render full response with tabs
+  const resp = response as ResponseData; // response is non-null here
   return (
-    <div className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}>
+    <div
+      className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}
+    >
       {/* Header always visible */}
       <div className="px-4 pt-2 sticky top-0 bg-bg z-10">
         <button
@@ -140,186 +175,190 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({ response, isLoadin
         >
           <h3 className="text-sm font-medium text-fg">Response</h3>
           <span className="inline-flex items-center text-xs text-muted">
-            {isCollapsed ? (<><ChevronRight className="h-4 w-4 mr-1" /> Expand</>) : (<><ChevronDown className="h-4 w-4 mr-1" /> Collapse</>)}
+            {isCollapsed ? (
+              <>
+                <ChevronRight className="h-4 w-4 mr-1" /> Expand
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+              </>
+            )}
           </span>
         </button>
       </div>
 
       {!isCollapsed && (
-      <>
-      <div className={isFlexibleHeight ? 'flex-1 min-h-0 flex flex-col' : 'flex flex-col'}>
-      {/* Optional decode error banner */}
-      {response.decodeError && (
-        <div className="border-b border-border p-4">
-          <div className="text-xs text-warning-fg bg-warning/20 border border-warning/30 rounded p-2">
-            Could not decode using the selected message type. Showing raw body.
-            <div className="mt-1 font-mono break-all">{response.decodeError}</div>
-          </div>
-        </div>
-      )}
-
-      {/* Response Content with Tabs */}
-      <div className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}>
-        {/* Tabs */}
-        <div className="px-4 pt-2 border-b border-border">
-          <div className="flex items-center justify-between">
-            <nav className="flex space-x-6">
-              <button
-                type="button"
-                onClick={() => setActiveTab('decoded')}
-                className={clsx(
-                  'pb-3 inline-flex items-center text-sm font-medium border-b-2',
-                  activeTab === 'decoded'
-                    ? 'border-accent text-accent'
-                    : 'border-transparent text-muted hover:text-fg hover:border-border'
-                )}
-              >
-                <Code2 className="h-4 w-4 mr-2" /> Decoded Response
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('rawProto')}
-                className={clsx(
-                  'pb-3 inline-flex items-center text-sm font-medium border-b-2',
-                  activeTab === 'rawProto'
-                    ? 'border-accent text-accent'
-                    : 'border-transparent text-muted hover:text-fg hover:border-border'
-                )}
-              >
-                <Code2 className="h-4 w-4 mr-2" /> Raw Proto Output
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('headers')}
-                className={clsx(
-                  'pb-3 inline-flex items-center text-sm font-medium border-b-2',
-                  activeTab === 'headers'
-                    ? 'border-accent text-accent'
-                    : 'border-transparent text-muted hover:text-fg hover:border-border'
-                )}
-              >
-                <List className="h-4 w-4 mr-1" /> Response Headers
-              </button>
-            </nav>
-            <div className="flex items-center space-x-3 flex-wrap gap-y-2">
-              <div className={`px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(response.status)}`}>
-                {response.status} {getStatusText(response.status)}
-              </div>
-              {typeof durationMs === 'number' && (
-                <div className="text-sm text-muted">{durationMs} ms</div>
-              )}
-              {typeof sizeBytes === 'number' && (
-                <div className="text-sm text-muted">{formatBytes(sizeBytes)}</div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Tab body */}
-        <div className={`p-4 ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}>
-          {activeTab === 'decoded' ? (
-            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : "flex flex-col h-full"}>
-              {response.decoded && (
-                <>
-                  <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-sm font-medium text-fg">Decoded Response (Protobuf → JSON)</h3>
-                    <button
-                      onClick={() => copyToClipboard(response.decoded!, 'decoded')}
-                      className="inline-flex items-center text-xs text-muted hover:text-fg transition-colors"
-                    >
-                      {copiedField === 'decoded' ? (
-                        <Check className="h-4 w-4 mr-1" />
-                      ) : (
-                        <Copy className="h-4 w-4 mr-1" />
-                      )}
-                      {copiedField === 'decoded' ? 'Copied!' : 'Copy'}
-                    </button>
-                  </div>
-                  <div 
-                    key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                    className="overflow-auto custom-scrollbar"
-                    style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { flex: '1 1 0' }}
-                  >
-                    <JsonViewer data={safeParse(response.decoded)} showLineNumbers defaultExpanded />
-                  </div>
-                </>
-              )}
-              {!response.decoded && (
-                <div className="h-full flex items-center justify-center text-muted">
-                  <div className="text-center">
-                    <p className="text-sm">No decoded response</p>
-                    <p className="text-xs">This response could not be decoded</p>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : activeTab === 'rawProto' ? (
-            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : "flex flex-col h-full"}>
-              {response.raw && (
-                <>
-                  <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-sm font-medium text-fg">Raw Proto Output</h3>
-                    <button
-                      onClick={() => copyToClipboard(response.raw!, 'raw')}
-                      className="inline-flex items-center text-xs text-muted hover:text-fg transition-colors"
-                    >
-                      {copiedField === 'raw' ? (
-                        <Check className="h-4 w-4 mr-1" />
-                      ) : (
-                        <Copy className="h-4 w-4 mr-1" />
-                      )}
-                      {copiedField === 'raw' ? 'Copied!' : 'Copy'}
-                    </button>
-                  </div>
-                  <div 
-                    key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                    className="overflow-auto custom-scrollbar"
-                    style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { flex: '1 1 0' }}
-                  >
-                    <JsonViewer data={response.raw} showLineNumbers defaultExpanded />
-                  </div>
-                </>
-              )}
-              {!response.raw && (
-                <div className="h-full flex items-center justify-center text-muted">
-                  <div className="text-center">
-                    <p className="text-sm">No raw response</p>
-                    <p className="text-xs">This response has no raw content</p>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className={isFlexibleHeight ? "flex flex-col h-full min-h-0" : "flex flex-col h-full"}>
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-sm font-medium text-fg">Response Headers</h3>
-              </div>
-              <div 
-                key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                className="bg-card border border-border p-3 rounded-md overflow-auto custom-scrollbar"
-                style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { maxHeight: '24rem' }}
-              >
-                {Object.entries(response.headers).map(([key, value]) => (
-                  <div key={key} className="text-xs mb-2">
-                    <div className="font-medium text-fg">{key}</div>
-                    <div className="text-muted break-all">{value}</div>
-                  </div>
-                ))}
-                {Object.keys(response.headers).length === 0 && (
-                  <div className="h-full flex items-center justify-center text-muted">
-                    <div className="text-center">
-                      <p className="text-sm">No headers received</p>
-                      <p className="text-xs">This response has no headers</p>
-                    </div>
-                  </div>
-                )}
+        <div className={isFlexibleHeight ? 'flex-1 min-h-0 flex flex-col' : 'flex flex-col'}>
+          {/* Optional decode error banner */}
+          {resp.decodeError && (
+            <div className="border-b border-border p-4">
+              <div className="text-xs text-warning-fg bg-warning/20 border border-warning/30 rounded p-2">
+                Could not decode using the selected message type. Showing raw body.
+                <div className="mt-1 font-mono break-all">{resp.decodeError}</div>
               </div>
             </div>
           )}
+
+          {/* Response Content with Tabs */}
+          <div className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}>
+            {/* Tabs */}
+            <div className="px-4 pt-2 border-b border-border">
+              <div className="flex items-center justify-between">
+                <nav className="flex space-x-6">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('decoded')}
+                    className={clsx(
+                      'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                      activeTab === 'decoded'
+                        ? 'border-accent text-accent'
+                        : 'border-transparent text-muted hover:text-fg hover:border-border'
+                    )}
+                  >
+                    <Code2 className="h-4 w-4 mr-2" /> Decoded Response
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('rawProto')}
+                    className={clsx(
+                      'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                      activeTab === 'rawProto'
+                        ? 'border-accent text-accent'
+                        : 'border-transparent text-muted hover:text-fg hover:border-border'
+                    )}
+                  >
+                    <Code2 className="h-4 w-4 mr-2" /> Raw Proto Output
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('headers')}
+                    className={clsx(
+                      'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                      activeTab === 'headers'
+                        ? 'border-accent text-accent'
+                        : 'border-transparent text-muted hover:text-fg hover:border-border'
+                    )}
+                  >
+                    <List className="h-4 w-4 mr-1" /> Response Headers
+                  </button>
+                </nav>
+                <div className="flex items-center space-x-3 flex-wrap gap-y-2">
+                  <div className={`px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(resp.status)}`}>
+                    {resp.status} {getStatusText(resp.status)}
+                  </div>
+                  {typeof durationMs === 'number' && (
+                    <div className="text-sm text-muted">{durationMs} ms</div>
+                  )}
+                  {typeof sizeBytes === 'number' && (
+                    <div className="text-sm text-muted">{formatBytes(sizeBytes)}</div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Tab body */}
+            <div className={`p-4 ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}>
+              {activeTab === 'decoded' ? (
+                <div className={isFlexibleHeight ? 'flex flex-col h-full min-h-0' : 'flex flex-col h-full'}>
+                  {resp.decoded ? (
+                    <>
+                      <div className="flex items-center justify-between mb-2">
+                        <h3 className="text-sm font-medium text-fg">Decoded Response (Protobuf → JSON)</h3>
+                        <button
+                          onClick={() => copyToClipboard(resp.decoded!, 'decoded')}
+                          className="inline-flex items-center text-xs text-muted hover:text-fg transition-colors"
+                        >
+                          {copiedField === 'decoded' ? (
+                            <Check className="h-4 w-4 mr-1" />
+                          ) : (
+                            <Copy className="h-4 w-4 mr-1" />
+                          )}
+                          {copiedField === 'decoded' ? 'Copied!' : 'Copy'}
+                        </button>
+                      </div>
+                      <div
+                        key={isFlexibleHeight ? 'flexible' : 'fixed'}
+                        className="overflow-auto custom-scrollbar"
+                        style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { flex: '1 1 0' }}
+                      >
+                        <JsonViewer data={safeParse(resp.decoded)} showLineNumbers defaultExpanded />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-muted">
+                      <div className="text-center">
+                        <p className="text-sm">No decoded response</p>
+                        <p className="text-xs">This response could not be decoded</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : activeTab === 'rawProto' ? (
+                <div className={isFlexibleHeight ? 'flex flex-col h-full min-h-0' : 'flex flex-col h-full'}>
+                  {resp.raw ? (
+                    <>
+                      <div className="flex items-center justify-between mb-2">
+                        <h3 className="text-sm font-medium text-fg">Raw Proto Output</h3>
+                        <button
+                          onClick={() => copyToClipboard(resp.raw!, 'raw')}
+                          className="inline-flex items-center text-xs text-muted hover:text-fg transition-colors"
+                        >
+                          {copiedField === 'raw' ? (
+                            <Check className="h-4 w-4 mr-1" />
+                          ) : (
+                            <Copy className="h-4 w-4 mr-1" />
+                          )}
+                          {copiedField === 'raw' ? 'Copied!' : 'Copy'}
+                        </button>
+                      </div>
+                      <div
+                        key={isFlexibleHeight ? 'flexible' : 'fixed'}
+                        className="overflow-auto custom-scrollbar"
+                        style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { flex: '1 1 0' }}
+                      >
+                        <JsonViewer data={resp.raw} showLineNumbers defaultExpanded />
+                      </div>
+                    </>
+                  ) : (
+                    <div className="h-full flex items-center justify-center text-muted">
+                      <div className="text-center">
+                        <p className="text-sm">No raw response</p>
+                        <p className="text-xs">This response has no raw content</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className={isFlexibleHeight ? 'flex flex-col h-full min-h-0' : 'flex flex-col h-full'}>
+                  <div className="flex items-center justify-between mb-2">
+                    <h3 className="text-sm font-medium text-fg">Response Headers</h3>
+                  </div>
+                  <div
+                    key={isFlexibleHeight ? 'flexible' : 'fixed'}
+                    className="bg-card border border-border p-3 rounded-md overflow-auto custom-scrollbar"
+                    style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { maxHeight: '24rem' }}
+                  >
+                    {Object.entries(resp.headers).map(([key, value]) => (
+                      <div key={key} className="text-xs mb-2">
+                        <div className="font-medium text-fg">{key}</div>
+                        <div className="text-muted break-all">{value}</div>
+                      </div>
+                    ))}
+                    {Object.keys(resp.headers).length === 0 && (
+                      <div className="h-full flex items-center justify-center text-muted">
+                        <div className="text-center">
+                          <p className="text-sm">No headers received</p>
+                          <p className="text-xs">This response has no headers</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
-      </div>
-      </div>
-      </>
       )}
     </div>
   );
@@ -340,7 +379,7 @@ function getStatusText(status: number): string {
     404: 'Not Found',
     500: 'Internal Server Error',
     502: 'Bad Gateway',
-    503: 'Service Unavailable'
+    503: 'Service Unavailable',
   };
   return statusTexts[status] || 'Unknown';
 }
