@@ -2,7 +2,7 @@
 // changed to a side-by-side label/field layout.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Save, Code2, List, ChevronDown, ChevronRight } from 'lucide-react';
+import { Play, Save, Code2, List } from 'lucide-react';
 import clsx from 'clsx';
 import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest } from '../lib/types';
 import { BodyEditor } from './BodyEditor';
@@ -50,11 +50,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [schema, setSchema] = useState<MessageSchemaMeta | null>(null);
   const [activeLeftTab, setActiveLeftTab] = useState<'proto' | 'headers'>('proto');
 
-  // Default: body expanded so both request and response are visible immediately
-  const [isBodyCollapsed, setIsBodyCollapsed] = useState<boolean>(false);
-  const [requestHeight, setRequestHeight] = useState<number>(400); // Default height in pixels
+  // Request area sizing
+  const [requestHeight, setRequestHeight] = useState<number>(400);
   const [isResizingVertical, setIsResizingVertical] = useState<boolean>(false);
-  const [hasUserResized, setHasUserResized] = useState<boolean>(false); // Track if user has used resize
+  const [hasUserResized, setHasUserResized] = useState<boolean>(false);
+  const [showOverwriteModal, setShowOverwriteModal] = useState<boolean>(false);
+  const [responseCollapsed, setResponseCollapsed] = useState<boolean>(false);
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
@@ -62,19 +63,27 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const resizableAreaRef = useRef<HTMLDivElement | null>(null);
   const initializedResizeRef = useRef<boolean>(false);
   const requestBodyContentRef = useRef<HTMLDivElement | null>(null);
-  const requestBodyHeaderRef = useRef<HTMLButtonElement | null>(null);
 
-  // Get collection-specific message types with precedence
   const { data: collectionMessageTypes } = useCollectionMessageTypes(collection?.id || null);
   
-  // Combine message types: collection ones take precedence over global ones
   const availableMessageTypes = React.useMemo(() => {
     if (!collectionMessageTypes) return messageTypes;
-    
-    // For now, return global messageTypes as a fallback
-    // In the future, we'll implement proper parsing of collection protobufs
-    // and merge them with global types, giving collection ones precedence
-    return messageTypes;
+    const collectionTypes = collectionMessageTypes || [];
+    const globalTypes = messageTypes || [];
+    const mergedTypes = [...collectionTypes];
+    globalTypes.forEach(globalType => {
+      const exists = collectionTypes.some((t: MessageType) => t.fqName === globalType.fqName);
+      if (!exists) mergedTypes.push(globalType);
+    });
+    mergedTypes.sort((a, b) => {
+      const packageA = a.package || '';
+      const packageB = b.package || '';
+      if (packageA !== packageB) return packageA.localeCompare(packageB);
+      const nameA = a.name || '';
+      const nameB = b.name || '';
+      return nameA.localeCompare(nameB);
+    });
+    return mergedTypes;
   }, [collectionMessageTypes, messageTypes]);
 
   useEffect(() => {
@@ -179,25 +188,20 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     setBody(generatedFields);
   }, [protoMessage, messageFields]);
 
-  // Notify parent component of request data changes
   useEffect(() => {
     if (onRequestDataChange) {
       onRequestDataChange({ url, headers, body });
     }
   }, [url, headers, body, onRequestDataChange]);
 
-  // When a saved request is opened, default to a 50/50 split and enable resize
   useEffect(() => {
-    // Reset the guard when request changes so we re-initialize
     initializedResizeRef.current = false;
   }, [requestId]);
 
   useEffect(() => {
     if (initializedResizeRef.current) return;
-    // Only run when we have a mounted area to measure
     const area = resizableAreaRef.current;
     if (!area) return;
-    // Wait for layout to settle
     requestAnimationFrame(() => {
       const availableHeight = area.clientHeight;
       if (availableHeight > 0) {
@@ -209,36 +213,45 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     });
   }, [collection, requestId]);
 
-  // When collapsing the body while in resized mode, snap the request section
-  // height to the natural content height so the handle sits right under the
-  // Request Body title.
   useEffect(() => {
     if (!hasUserResized) return;
     const area = resizableAreaRef.current;
     if (!area) return;
-    // Defer to after DOM updates; do a double RAF to ensure expanded content is laid out
     const measure = () => {
       const natural = area.scrollHeight;
       const parent = area.parentElement as HTMLElement | null;
       const available = parent ? parent.clientHeight : window.innerHeight;
       if (natural && Number.isFinite(natural)) {
-        // On expand, make sure we at least push to ~50% of available height
         const minTarget = Math.max(240, Math.floor(available * 0.5));
-        const target = isBodyCollapsed
-          ? natural
-          : Math.max(minTarget, natural);
+        const target = Math.max(minTarget, natural);
         const clamped = Math.max(160, Math.min(900, target));
         setRequestHeight(clamped);
       }
     };
     requestAnimationFrame(() => requestAnimationFrame(measure));
-  }, [isBodyCollapsed, hasUserResized]);
+  }, [hasUserResized]);
+
+  const showRequestBody = (method !== 'GET' || !!protoMessage);
+  const prevShowRef = useRef<boolean>(showRequestBody);
+  useEffect(() => {
+    if (showRequestBody && !prevShowRef.current) {
+      setResponseCollapsed(true);
+    }
+    prevShowRef.current = showRequestBody;
+  }, [showRequestBody]);
 
   const handleGenerateFromProtoClick = (fields: MessageField[]) => {
     if (!fields?.length) return;
-    const overwrite = body.length === 0 || window.confirm('Replace current body with fields from the selected proto?');
-    if (!overwrite) return;
+    if (body.length > 0) {
+      setPendingGeneratedFields(fields as any);
+      setShowOverwriteModal(true);
+      return;
+    }
+    applyGeneratedFields(fields);
+  };
 
+  const [pendingGeneratedFields, setPendingGeneratedFields] = useState<MessageField[] | null>(null);
+  const applyGeneratedFields = (fields: MessageField[]) => {
     const oneofPrefixes = new Set<string>();
     fields.forEach((f) => {
       if ((f as any).oneof && f.message && (f.path || f.name)) {
@@ -279,17 +292,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     }
   };
 
-    // const resolvedUrl = React.useMemo(() => {
-  //   let resolved = url || '';
-  //   const merged: Record<string, string> = {};
-  //   if (collection?.variables) Object.assign(merged, collection.variables);
-  //   if (environment?.variables) Object.assign(merged, environment.variables);
-  //   Object.entries(merged).forEach(([k, v]) => { resolved = resolved.replace(new RegExp(`{{${k}}}`, 'g'), v); });
-  //   return resolved;
-  // }, [url, environment, collection]);
-
   const handleSend = async () => {
     if (!url.trim()) return;
+    // Ensure response section is visible for the user when sending
+    setResponseCollapsed(false);
     setIsLoading(true);
     setError(null);
     setResponse(null);
@@ -389,8 +395,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   if (!collection) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="text-center text-gray-500 dark:text-gray-300">
+      <div className="flex-1 flex items-center justify-center bg-card">
+        <div className="text-center text-muted">
           <p className="text-lg">Select a collection to get started</p>
           <p className="text-sm">Or create a new collection to begin</p>
         </div>
@@ -399,9 +405,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   }
 
   return (
-    <div className={`flex-1 flex flex-col bg-white dark:bg-gray-800 dark:text-white ${isResizingVertical ? 'select-none' : ''}`}>
+    <div className={`flex-1 flex flex-col min-h-0 bg-bg text-fg ${isResizingVertical ? 'select-none' : ''}`}>
       {/* Header */}
-      <div className="border-b border-gray-200 dark:border-gray-700 p-4 pb-[9px] relative z-40">
+      <div className="border-b border-border p-4 pb-[9px] relative z-40">
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <input
@@ -409,12 +415,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               value={requestName}
               onChange={(e) => setRequestName(e.target.value)}
               placeholder="Request name"
-              className="w-64 border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              className="w-64 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
             />
             <button
               onClick={handleSave}
               disabled={!collection}
-              className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/40 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-colors disabled:opacity-50"
+              className="inline-flex items-center px-4 py-2 border border-border rounded-md text-sm font-medium text-fg bg-card hover:bg-card/70 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50"
             >
               <Save className="h-4 w-4 mr-2" /> Save
             </button>
@@ -427,24 +433,24 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 value={method}
                 onChange={setMethod}
                 labelClassName={
-                  method === 'GET' ? 'text-green-600 dark:text-green-400' :
-                  method === 'POST' ? 'text-blue-600 dark:text-blue-400' :
-                  method === 'PUT' ? 'text-amber-600 dark:text-amber-400' :
-                  method === 'PATCH' ? 'text-yellow-600 dark:text-yellow-400' :
-                  method === 'DELETE' ? 'text-red-600 dark:text-red-400' :
-                  method === 'HEAD' ? 'text-purple-600 dark:text-purple-400' :
-                  method === 'OPTIONS' ? 'text-cyan-600 dark:text-cyan-400' :
+                  method === 'GET' ? 'text-success' :
+                  method === 'POST' ? 'text-info' :
+                  method === 'PUT' ? 'text-warning' :
+                  method === 'PATCH' ? 'text-warning' :
+                  method === 'DELETE' ? 'text-danger' :
+                  method === 'HEAD' ? 'text-info' :
+                  method === 'OPTIONS' ? 'text-info' :
                   undefined
                 }
                 itemClassNameFn={(opt) => (
-                  opt.value === 'GET' ? 'text-green-600 dark:text-green-400' :
-                  opt.value === 'POST' ? 'text-blue-600 dark:text-blue-400' :
-                  opt.value === 'PUT' ? 'text-amber-600 dark:text-amber-400' :
-                  opt.value === 'PATCH' ? 'text-yellow-600 dark:text-yellow-400' :
-                  opt.value === 'DELETE' ? 'text-red-600 dark:text-red-400' :
-                  opt.value === 'HEAD' ? 'text-purple-600 dark:text-purple-400' :
-                  opt.value === 'OPTIONS' ? 'text-cyan-600 dark:text-cyan-400' :
-                  'text-gray-700 dark:text-gray-200'
+                  opt.value === 'GET' ? 'text-success' :
+                  opt.value === 'POST' ? 'text-info' :
+                  opt.value === 'PUT' ? 'text-warning' :
+                  opt.value === 'PATCH' ? 'text-warning' :
+                  opt.value === 'DELETE' ? 'text-danger' :
+                  opt.value === 'HEAD' ? 'text-info' :
+                  opt.value === 'OPTIONS' ? 'text-info' :
+                  'text-fg'
                 )}
               />
             </div>
@@ -460,7 +466,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             <button
               onClick={handleSend}
               disabled={runRequest.isLoading || !url.trim()}
-              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <Play className="h-4 w-4 mr-2" />
               {runRequest.isLoading ? 'Sending...' : 'Send'}
@@ -469,130 +475,127 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         </div>
       </div>
 
-      {/* Main - Request Section with conditional height control */}
+      {/* Main - Request Section (expands when response is collapsed) */}
       <div 
         ref={resizableAreaRef}
-        className={isBodyCollapsed ? "flex" : (hasUserResized ? "flex flex-shrink-0" : "flex-1 flex")}
-        style={isBodyCollapsed ? {} : (hasUserResized ? { height: `${requestHeight}px` } : {})}
+        className={responseCollapsed ? "flex-1 flex min-h-0" : "flex flex-shrink-0 overflow-hidden"}
+        style={responseCollapsed ? undefined : { height: `${requestHeight}px` }}
       >
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          <div className={!isBodyCollapsed && hasUserResized ? 'flex flex-col flex-1 min-h-0' : ''}>
-          {/* Tabs */}
-          <div className="px-4 pt-2 mt-3 border-b border-gray-200 dark:border-gray-700">
-            <nav className="flex space-x-6">
-              <button
-                type="button"
-                onClick={() => setActiveLeftTab('proto')}
-                className={clsx(
-                  'pb-3 inline-flex items-center text-sm font-medium border-b-2',
-                  activeLeftTab === 'proto'
-                    ? 'border-primary-600 text-primary-600 dark:text-white'
-                    : 'border-transparent text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-100 hover:border-gray-300'
-                )}
-              >
-                <Code2 className="h-4 w-4 mr-2" /> Protobuf Configuration
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveLeftTab('headers')}
-                className={clsx(
-                  'pb-3 inline-flex items-center text-sm font-medium border-b-2',
-                  activeLeftTab === 'headers'
-                    ? 'border-primary-600 text-primary-600 dark:text-white'
-                    : 'border-transparent text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-100 hover:border-gray-300'
-                )}
-              >
-                <List className="h-4 w-4 mr-2" /> Headers
-              </button>
-            </nav>
-          </div>
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          <div className="flex flex-col flex-1 min-h-0">
+            {/* Tabs */}
+            <div className="px-4 pt-2 mt-3 border-b border-border">
+              <nav className="flex space-x-6">
+                <button
+                  type="button"
+                  onClick={() => setActiveLeftTab('proto')}
+                  className={clsx(
+                    'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                    activeLeftTab === 'proto'
+                      ? 'border-accent text-accent'
+                      : 'border-transparent text-muted hover:text-fg hover:border-border'
+                  )}
+                >
+                  <Code2 className="h-4 w-4 mr-2" /> Protobuf Configuration
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveLeftTab('headers')}
+                  className={clsx(
+                    'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                    activeLeftTab === 'headers'
+                      ? 'border-accent text-accent'
+                      : 'border-transparent text-muted hover:text-fg hover:border-border'
+                  )}
+                >
+                  <List className="h-4 w-4 mr-2" /> Headers
+                </button>
+              </nav>
+            </div>
 
-          {/* Tab content */}
-          <div className="px-4 py-3">
-            {activeLeftTab === 'proto' ? (
-              <div className="space-y-3">
-                {/* Request */}
-                <div className="grid grid-cols-4 items-center gap-4">
-                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Request Message Type
-                  </label>
-                  <div className="col-span-3">
-                    <Dropdown
-                      options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
-                      value={protoMessage}
-                      onChange={setProtoMessage}
-                      placeholder="Select message type"
-                      className="w-full"
-                      searchable
-                      searchPlaceholder="Search message types..."
-                    />
+            {/* Tab content */}
+            <div className="px-4 py-3">
+              {activeLeftTab === 'proto' ? (
+                <div className="space-y-3">
+                  {/* Request */}
+                  <div className="grid grid-cols-4 items-center gap-4">
+                    <label className="text-sm font-medium text-fg">
+                      Request Message Type
+                    </label>
+                    <div className="col-span-3">
+                      <Dropdown
+                        options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
+                        value={protoMessage}
+                        onChange={setProtoMessage}
+                        placeholder="Select message type"
+                        className="w-full"
+                        searchable
+                        searchPlaceholder="Search message types..."
+                      />
+                    </div>
+                  </div>
+
+                  {/* Success */}
+                  <div className="grid grid-cols-4 items-center gap-4">
+                    <label className="text-sm font-medium text-fg">
+                      Success Response Message Type
+                    </label>
+                    <div className="col-span-3">
+                      <Dropdown
+                        options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
+                        value={responseType}
+                        onChange={setResponseType}
+                        placeholder="Select message type"
+                        className="w-full"
+                        searchable
+                        searchPlaceholder="Search message types..."
+                      />
+                    </div>
+                  </div>
+
+                  {/* Error */}
+                  <div className="grid grid-cols-4 items-center gap-4">
+                    <label className="text-sm font-medium text-fg">
+                      Error Response Message Type
+                    </label>
+                    <div className="col-span-3">
+                      <Dropdown
+                        options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
+                        value={errorResponseType}
+                        onChange={setErrorResponseType}
+                        placeholder="Select message type"
+                        className="w-full"
+                        searchable
+                        searchPlaceholder="Search message types..."
+                      />
+                    </div>
                   </div>
                 </div>
+              ) : (
+                <HeadersEditor
+                  headers={headers}
+                  onChange={setHeaders}
+                  variables={{ ...(collection?.variables || {}), ...(environment?.variables || {}) }}
+                />
+              )}
+            </div>
 
-                {/* Success */}
-                <div className="grid grid-cols-4 items-center gap-4">
-                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Success Response Message Type
-                  </label>
-                  <div className="col-span-3">
-                    <Dropdown
-                      options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
-                      value={responseType}
-                      onChange={setResponseType}
-                      placeholder="Select message type"
-                      className="w-full"
-                      searchable
-                      searchPlaceholder="Search message types..."
-                    />
-                  </div>
+            {/* Body */}
+            {showRequestBody && (
+              <div className="border-t border-border p-4 flex flex-col flex-1 min-h-0">
+                <div className="w-full flex items-center justify-between mb-2">
+                  <h3 className="text-sm font-medium text-fg">Request Body</h3>
                 </div>
-
-                {/* Error */}
-                <div className="grid grid-cols-4 items-center gap-4">
-                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                    Error Response Message Type
-                  </label>
-                  <div className="col-span-3">
-                    <Dropdown
-                      options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
-                      value={errorResponseType}
-                      onChange={setErrorResponseType}
-                      placeholder="Select message type"
-                      className="w-full"
-                      searchable
-                      searchPlaceholder="Search message types..."
-                    />
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <HeadersEditor
-                headers={headers}
-                onChange={setHeaders}
-                variables={{ ...(collection?.variables || {}), ...(environment?.variables || {}) }}
-              />
-            )}
-          </div>
-
-          {/* Body */}
-          {(method !== 'GET' || protoMessage) && (
-            <div className={clsx('border-t border-gray-200 dark:border-gray-700', isBodyCollapsed ? 'px-4 py-2' : 'p-4', (!isBodyCollapsed && hasUserResized) ? 'flex flex-col flex-1 min-h-0' : '')}>
-              <button
-                ref={requestBodyHeaderRef}
-                type="button"
-                onClick={() => setIsBodyCollapsed(v => !v)}
-                aria-expanded={!isBodyCollapsed}
-                className={clsx('w-full flex items-center justify-between text-left hover:bg-gray-50 dark:hover:bg-gray-700/40 rounded px-1.5 py-0', isBodyCollapsed ? 'mb-0' : 'mb-2')}
-              >
-                <h3 className="text-sm font-medium text-gray-900 dark:text-white">Request Body</h3>
-                <span className="inline-flex items-center text-xs text-gray-500 dark:text-gray-300">
-                  {isBodyCollapsed ? (<><ChevronRight className="h-4 w-4 mr-1" /> Expand</>) : (<><ChevronDown className="h-4 w-4 mr-1" /> Collapse</>)}
-                </span>
-              </button>
-              {!isBodyCollapsed && (
-                <div ref={requestBodyContentRef} className={`bg-gray-50 dark:bg-gray-900 p-3 rounded-md custom-scrollbar ${hasUserResized ? 'flex-1 min-h-0 overflow-auto' : 'overflow-auto'}`} style={hasUserResized ? undefined : { maxHeight: '20rem' }}>
+                <div
+                  ref={requestBodyContentRef}
+                  className="bg-card p-3 rounded-md custom-scrollbar flex-1 min-h-0 overflow-auto"
+                >
                   {messageFields?.length ? (
-                    <NestedBodyEditor fields={messageFields} values={body} onChange={setBody} // @ts-ignore
+                    <NestedBodyEditor
+                      fields={messageFields}
+                      values={body}
+                      onChange={setBody}
+                      // @ts-ignore
                       schema={schema || undefined}
                     />
                   ) : (
@@ -606,28 +609,24 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     />
                   )}
                 </div>
-              )}
-            </div>
-          )}
+              </div>
+            )}
           </div>
         </div>
-
-
       </div>
 
-      {/* Vertical Resize Handle */}
+      {/* Vertical Resize Handle (hidden when response is collapsed) */}
+      {!responseCollapsed && (
       <div
-        className="relative w-full h-2 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 cursor-row-resize flex items-center justify-center group"
+        className="relative w-full h-[1px] bg-border cursor-row-resize"
         onMouseDown={(e) => {
           e.preventDefault();
           setIsResizingVertical(true);
           
           const startY = e.clientY;
-          // Get the current actual height of the request section before switching modes
           const requestSection = e.currentTarget.previousElementSibling as HTMLElement;
           const currentHeight = requestSection ? requestSection.offsetHeight : requestHeight;
           
-          // Only switch to resize mode and set height after we have the current height
           if (!hasUserResized) {
             setRequestHeight(currentHeight);
             setHasUserResized(true);
@@ -635,26 +634,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           
           const startHeight = hasUserResized ? requestHeight : currentHeight;
           
-          const collapsedAtStart = isBodyCollapsed;
           const onMove = (ev: MouseEvent) => {
             const deltaY = ev.clientY - startY;
-            // Minimum height = distance from top of resizable area to bottom of the
-            // Request Body header button. This ensures the handle cannot go above the
-            // header (same as collapse position).
             const area = resizableAreaRef.current;
-            const headerEl = requestBodyHeaderRef.current;
-            let minSnap = 160; // fallback
-            if (area && headerEl) {
+            let minSnap = 160;
+            if (area) {
               const areaTop = area.getBoundingClientRect().top;
-              const headerBottom = headerEl.getBoundingClientRect().bottom;
-              const computed = Math.floor(headerBottom - areaTop);
-              if (Number.isFinite(computed) && computed > 120) minSnap = computed;
-            }
-
-            // If starting from collapsed and dragging downward, auto-expand and
-            // keep resizing in one fluid motion so the user sees the body appear.
-            if (collapsedAtStart && deltaY > 8) {
-              setIsBodyCollapsed(false);
+              const contentEl = requestBodyContentRef.current;
+              if (contentEl) {
+                const contentTop = contentEl.getBoundingClientRect().top;
+                const computed = Math.floor(contentTop - areaTop + 32);
+                if (Number.isFinite(computed) && computed > 120) minSnap = computed;
+              }
             }
             const newHeight = Math.max(minSnap, Math.min(800, startHeight + deltaY));
             setRequestHeight(newHeight);
@@ -670,23 +661,45 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           document.addEventListener('mouseup', onUp);
         }}
         title="Drag to resize request/response sections"
-      >
-        {/* Visual indicator */}
-        <div className="absolute inset-x-0 top-1/2 transform -translate-y-1/2 h-[2px] bg-gray-400 dark:bg-gray-500 group-hover:bg-gray-500 dark:group-hover:bg-gray-400"></div>
-        <div className="w-8 h-1 bg-gray-400 dark:bg-gray-500 rounded-full group-hover:bg-gray-500 dark:group-hover:bg-gray-400 opacity-60"></div>
-      </div>
+      />)}
 
-      {/* Response Panel - Full Width - Conditional Height */}
-      <div className={`border-t border-gray-200 dark:border-gray-700 ${isBodyCollapsed ? 'flex-1' : (hasUserResized ? 'flex-1 min-h-0' : '')}`} style={!isBodyCollapsed && hasUserResized ? { minHeight: '200px' } : {}}>
+      {/* Response Panel */}
+      <div
+        className={
+          responseCollapsed
+            ? 'border-t border-border h-[36px] flex-none overflow-hidden sticky bottom-0 z-20'
+            : 'border-t border-border flex-1 min-h-0'
+        }
+        style={responseCollapsed ? { bottom: 0 } : { minHeight: '200px' }}
+      >
         <ResponsePanel
           response={response}
           isLoading={isLoading}
           error={error || undefined}
           durationMs={(response as any)?.__meta?.durationMs}
           sizeBytes={(response as any)?.__meta?.sizeBytes}
-          isFlexibleHeight={!isBodyCollapsed && hasUserResized}
+          isFlexibleHeight={true}
+          collapsed={responseCollapsed}
+          onCollapseChange={setResponseCollapsed}
         />
       </div>
+
+      {/* Overwrite body confirm modal */}
+      {showOverwriteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm">
+          <div className="bg-card rounded-lg shadow-lg w-[560px] p-5" role="dialog" aria-modal="true">
+            <h3 className="text-base font-semibold text-fg mb-2">Replace current body?</h3>
+            <p className="text-sm text-muted mb-4">This will overwrite the existing body with fields from the selected proto.</p>
+            <div className="flex justify-end gap-2">
+              <button className="px-3 py-1.5 rounded border text-sm" onClick={() => { setShowOverwriteModal(false); setPendingGeneratedFields(null); }}>Cancel</button>
+              <button className="px-3 py-1.5 rounded bg-warning text-warning-fg text-sm"
+                onClick={() => { if (pendingGeneratedFields) applyGeneratedFields(pendingGeneratedFields); setShowOverwriteModal(false); setPendingGeneratedFields(null); }}>
+                Replace
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

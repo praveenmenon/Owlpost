@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -116,9 +117,7 @@ func (f *virtualFile) Read(b []byte) (int, error) {
 	return int(toRead), err
 }
 
-func (f *virtualFile) Close() error {
-	return nil
-}
+func (f *virtualFile) Close() error { return nil }
 
 // virtualFileInfo implements fs.FileInfo interface
 type virtualFileInfo struct {
@@ -132,6 +131,12 @@ func (fi *virtualFileInfo) Mode() fs.FileMode  { return 0644 }
 func (fi *virtualFileInfo) ModTime() time.Time { return time.Now() }
 func (fi *virtualFileInfo) IsDir() bool        { return false }
 func (fi *virtualFileInfo) Sys() interface{}   { return nil }
+
+// Minimal vendored WKT sources (vendor-lite to satisfy imports)
+var builtinWKT = map[string]string{
+	"google/protobuf/empty.proto":     "syntax=\"proto3\";package google.protobuf;message Empty{}",
+	"google/protobuf/timestamp.proto": "syntax=\"proto3\";package google.protobuf;message Timestamp{int64 seconds=1;int32 nanos=2;}",
+}
 
 // RegisterFromVirtualFS registers proto files using the virtual filesystem approach
 func (s *Service) RegisterFromVirtualFS(fileContents map[string][]byte) error {
@@ -173,23 +178,67 @@ func (s *Service) RegisterFromVirtualFS(fileContents map[string][]byte) error {
 	defer os.RemoveAll(tempDir)
 
 	var tempFileNames []string
+	// Map basename -> first full filename we wrote (for fallback resolution)
+	baseToFull := make(map[string]string)
 	for filename, content := range rewrittenContents {
 		tempFilePath := filepath.Join(tempDir, filename)
+		// Ensure parent directories exist
+		if err := os.MkdirAll(filepath.Dir(tempFilePath), 0o755); err != nil {
+			return fmt.Errorf("failed to create temp directory for %s: %w", filename, err)
+		}
 		if err := os.WriteFile(tempFilePath, content, 0644); err != nil {
 			return fmt.Errorf("failed to write temp file %s: %w", filename, err)
 		}
 		tempFileNames = append(tempFileNames, filename)
+		// Capture basename mapping
+		bn := filepath.Base(filename)
+		if _, exists := baseToFull[bn]; !exists {
+			baseToFull[bn] = filename
+		}
 		s.logger.Debug().Str("filename", filename).Str("tempPath", tempFilePath).Msg("Wrote rewritten file to temp directory")
 	}
 
-	// Create parser with temp directory - protoparse should find standard Google imports automatically
-	parser := &protoparse.Parser{
-		ImportPaths:           []string{tempDir}, // Only include our temp directory
-		IncludeSourceCodeInfo: true,
-		// Don't add any special handling - protoparse has built-in support for well-known types
+	// WKTs policy (defaults; can be wired to preferences)
+	useBuiltins := true
+	strictWKTs := true
+	if strictWKTs {
+		for filename := range rewrittenContents {
+			if strings.HasPrefix(filepath.ToSlash(filename), "google/protobuf/") {
+				return fmt.Errorf("overrides of built-in WKTs are not allowed: %s", filename)
+			}
+		}
 	}
 
-	// Parse all files with rewritten imports (using filenames, not full paths)
+	// Layered accessor: temp dir files first, then built-ins (with basename fallback)
+	fileAccessor := func(filename string) (io.ReadCloser, error) {
+		name := filepath.ToSlash(filename)
+		if f, err := os.Open(filepath.Join(tempDir, name)); err == nil {
+			return f, nil
+		}
+		// Basename fallback: if exact path not found, try known file with same basename
+		if bn := filepath.Base(name); bn != "" {
+			if full, ok := baseToFull[bn]; ok {
+				if f, err := os.Open(filepath.Join(tempDir, filepath.ToSlash(full))); err == nil {
+					return f, nil
+				}
+			}
+		}
+		if useBuiltins && strings.HasPrefix(name, "google/protobuf/") {
+			if src, ok := builtinWKT[name]; ok {
+				return io.NopCloser(strings.NewReader(src)), nil
+			}
+		}
+		return nil, fmt.Errorf("file not found: %s", name)
+	}
+
+	parser := &protoparse.Parser{
+		ImportPaths:           []string{tempDir},
+		IncludeSourceCodeInfo: true,
+		Accessor:              protoparse.FileAccessor(fileAccessor),
+	}
+
+	// Parse all files with rewritten imports in a deterministic order
+	sort.Strings(tempFileNames)
 	fileDescriptors, err := parser.ParseFiles(tempFileNames...)
 	if err != nil {
 		s.logger.Error().Err(err).Strs("files", tempFileNames).Str("tempDir", tempDir).Msg("Failed to parse proto files with rewritten imports")
@@ -299,6 +348,7 @@ func (s *Service) storeProtoparseDescriptors(fileDescriptors []*desc.FileDescrip
 	}
 	addWellKnown("google/protobuf/descriptor.proto")
 	addWellKnown("google/protobuf/timestamp.proto")
+	addWellKnown("google/protobuf/empty.proto")
 	if err := s.registerDescriptorSet(set); err != nil {
 		return fmt.Errorf("failed to register protoparse descriptors into registry: %w", err)
 	}

@@ -77,17 +77,17 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
   const httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white dark:bg-gray-800 text-gray-900 dark:text-white rounded-lg shadow-xl max-w-lg w-full mx-4 max-h-[90vh] overflow-y-auto custom-scrollbar">
+    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
+      <div className="bg-card text-fg rounded-lg shadow-xl max-w-lg w-full mx-4 max-h-[90vh] overflow-y-auto custom-scrollbar">
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-200">
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+        <div className="flex items-center justify-between p-6 border-b border-border">
+          <h2 className="text-lg font-semibold text-fg">
             Create New Request
           </h2>
           <button
             onClick={handleClose}
             disabled={isLoading}
-            className="text-gray-400 hover:text-gray-600 transition-colors disabled:opacity-50"
+            className="text-muted hover:text-fg transition-colors disabled:opacity-50"
           >
             <X className="h-5 w-5" />
           </button>
@@ -97,7 +97,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {/* Name */}
           <div>
-            <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-2">
+            <label htmlFor="name" className="block text-sm font-medium text-fg mb-2">
               Request Name *
             </label>
             <input
@@ -106,7 +106,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Create User"
-              className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
               required
             />
           </div>
@@ -114,17 +114,28 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
           {/* Method and URL */}
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label htmlFor="method" className="block text-sm font-medium text-gray-700 mb-2">
+              <label htmlFor="method" className="block text-sm font-medium text-fg mb-2">
                 Method *
               </label>
               <Dropdown
                 options={httpMethods.map(m => ({ label: m, value: m }))}
                 value={method}
                 onChange={setMethod}
+                usePortal={false}
+                itemClassNameFn={(opt) => (
+                  opt.value === 'GET' ? 'text-success-fg' :
+                  opt.value === 'POST' ? 'text-accent' :
+                  opt.value === 'PUT' ? 'text-warning-fg' :
+                  opt.value === 'PATCH' ? 'text-info-fg' :
+                  opt.value === 'DELETE' ? 'text-danger-fg' :
+                  opt.value === 'HEAD' ? 'text-muted' :
+                  opt.value === 'OPTIONS' ? 'text-muted' :
+                  'text-fg'
+                )}
               />
             </div>
             <div className="col-span-2">
-              <label htmlFor="url" className="block text-sm font-medium text-gray-700 mb-2">
+              <label htmlFor="url" className="block text-sm font-medium text-fg mb-2">
                 URL *
               </label>
               <input
@@ -133,7 +144,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="https://api.example.com/v1/users"
-                className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
                 required
               />
             </div>
@@ -142,7 +153,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
           {/* Protobuf Message Types */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label htmlFor="protoMessage" className="block text-sm font-medium text-gray-700 mb-2">
+              <label htmlFor="protoMessage" className="block text-sm font-medium text-fg mb-2">
                 Request Message Type
               </label>
               <input
@@ -151,14 +162,14 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
                 value={protoMessage}
                 onChange={(e) => setProtoMessage(e.target.value)}
                 placeholder="user.v1.CreateUserRequest"
-                className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
               />
-              <p className="text-xs text-gray-500 mt-1">
+              <p className="text-xs text-muted mt-1">
                 FQN of the request message type
               </p>
             </div>
             <div>
-              <label htmlFor="responseType" className="block text-sm font-medium text-gray-700 mb-2">
+              <label htmlFor="responseType" className="block text-sm font-medium text-fg mb-2">
                 Response Message Type
               </label>
               <input
@@ -167,15 +178,15 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
                 value={responseType}
                 onChange={(e) => setResponseType(e.target.value)}
                 placeholder="user.v1.CreateUserResponse"
-                className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
               />
-              <p className="text-xs text-gray-500 mt-1">
+              <p className="text-xs text-muted mt-1">
                 FQN of the response message type
               </p>
             </div>
           </div>
           <div>
-            <label htmlFor="errorResponseType" className="block text-sm font-medium text-gray-700 mb-2">
+            <label htmlFor="errorResponseType" className="block text-sm font-medium text-fg mb-2">
               Error Response Message Type
             </label>
             <input
@@ -183,17 +194,17 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
               id="errorResponseType"
               value={errorResponseType}
               onChange={(e) => setErrorResponseType(e.target.value)}
-              placeholder="payments.v1.ErrorResponse"
-              className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                              placeholder="payments.v1.ErrorResponse"
+                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
             />
-            <p className="text-xs text-gray-500 mt-1">
+            <p className="text-xs text-muted mt-1">
               FQN of the error response message type (used for non-2xx status)
             </p>
           </div>
 
           {/* Timeout */}
           <div>
-            <label htmlFor="timeoutSeconds" className="block text-sm font-medium text-gray-700 mb-2">
+            <label htmlFor="timeoutSeconds" className="block text-sm font-medium text-fg mb-2">
               Timeout (seconds)
             </label>
             <input
@@ -203,7 +214,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
               onChange={(e) => setTimeoutSeconds(parseInt(e.target.value) || 30)}
               min="1"
               max="300"
-              className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
             />
           </div>
 
@@ -213,14 +224,14 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
               type="button"
               onClick={handleClose}
               disabled={isLoading}
-              className="flex-1 px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700/40 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:opacity-50"
+              className="flex-1 px-4 py-2 border border-border rounded-md text-sm font-medium text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isLoading || !name.trim() || !url.trim()}
-              className="flex-1 px-4 py-2 border border-transparent rounded-md text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex-1 px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ring disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isLoading ? 'Creating...' : 'Create Request'}
             </button>

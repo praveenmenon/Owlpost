@@ -77,18 +77,18 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
   };
 
   return (
-    <div className="space-y-3 text-gray-900 dark:text-white">
+    <div className="space-y-4 text-fg">
       {/* Available Variables */}
-      <div>
-        <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Available Variables</h4>
+      <div className="pt-1">
+        <h4 className="text-xs font-medium text-muted mb-1">Available Variables</h4>
         {Object.keys(variables).length === 0 ? (
-          <p className="text-xs text-gray-500">No variables defined</p>
+          <p className="text-xs text-muted">No variables defined</p>
         ) : (
           <div className="space-y-1">
             {Object.entries(variables).map(([key, value]) => (
               <div key={key} className="flex justify-between text-xs">
-                <code className="text-primary-600 font-mono">{`{${key}}`}</code>
-                <span className="text-gray-600 truncate max-w-32" title={value}>
+                <code className="text-accent font-mono">{`{${key}}`}</code>
+                <span className="text-muted truncate max-w-32" title={value}>
                   {value}
                 </span>
               </div>
@@ -98,54 +98,54 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       </div>
 
       {/* URL Preview */}
-      <div>
-        <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1 flex items-center">
+      <div className="pt-1">
+        <h4 className="text-xs font-medium text-muted mb-1 flex items-center">
           <Eye className="h-3 w-3 mr-1" />
           Resolved URL
         </h4>
         {url ? (
           <div className="space-y-1">
-            <div className="text-xs text-gray-500 dark:text-gray-400">Template:</div>
-            <code className="block text-xs bg-gray-100 dark:bg-gray-700 dark:text-gray-100 p-2 rounded font-mono break-all">
+            <div className="text-xs text-muted">Template:</div>
+            <code className="block text-xs bg-card border border-border p-2 rounded font-mono break-all">
               {url}
             </code>
-            <div className="text-xs text-gray-500 dark:text-gray-400">Resolved:</div>
+            <div className="text-xs text-muted">Resolved:</div>
             <code className={`block text-xs p-2 rounded font-mono break-all ${
               hasUnresolvedVariables(resolvedUrl) 
-                ? 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200' 
-                : 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200'
+                ? 'bg-warning/20 text-warning-fg border border-warning/30' 
+                : 'bg-success/20 text-success-fg border border-success/30'
             }`}>
               {resolvedUrl || 'No URL specified'}
             </code>
             {hasUnresolvedVariables(resolvedUrl) && (
-              <div className="flex items-center text-xs text-yellow-600 dark:text-yellow-300">
+              <div className="flex items-center text-xs text-warning-fg">
                 <AlertCircle className="h-3 w-3 mr-1" />
                 Contains unresolved variables
               </div>
             )}
           </div>
         ) : (
-          <p className="text-xs text-gray-500">No URL specified</p>
+          <p className="text-xs text-muted">No URL specified</p>
         )}
       </div>
 
       {/* Headers Preview */}
       {headers.length > 0 && (
-        <div>
-          <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Resolved Headers</h4>
+        <div className="pt-1">
+          <h4 className="text-xs font-medium text-muted mb-1">Resolved Headers</h4>
           <div className="space-y-1">
             {resolvedHeaders.map((header, index) => (
               <div key={index} className="text-xs">
                 <div className="flex justify-between">
                   <span className="font-medium">{header.key || 'Unnamed'}</span>
                   {hasUnresolvedVariables(header.resolvedValue) && (
-                    <span className="text-yellow-600 dark:text-yellow-300 text-xs">Unresolved</span>
+                    <span className="text-warning-fg text-xs">Unresolved</span>
                   )}
                 </div>
                 <code className={`block text-xs p-1 rounded font-mono break-all ${
                   hasUnresolvedVariables(header.resolvedValue) 
-                    ? 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200' 
-                    : 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200'
+                    ? 'bg-warning/20 text-warning-fg border border-warning/30' 
+                    : 'bg-success/20 text-success-fg border border-success/30'
                 }`}>
                   {header.resolvedValue || '(empty)'}
                 </code>
@@ -157,21 +157,21 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
       {/* Body Preview (optional) */}
       {showResolvedBody && body.length > 0 && (
-        <div>
-          <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Resolved Body</h4>
+        <div className="pt-1">
+          <h4 className="text-xs font-medium text-muted mb-1">Resolved Body</h4>
           <div className="space-y-1">
             {resolvedBody.map((field, index) => (
               <div key={index} className="text-xs">
                 <div className="flex justify-between">
                   <span className="font-mono">{field.path || 'Unnamed'}</span>
                   {hasUnresolvedVariables(field.resolvedValue) && (
-                    <span className="text-yellow-600 dark:text-yellow-300 text-xs">Unresolved</span>
+                    <span className="text-warning-fg text-xs">Unresolved</span>
                   )}
                 </div>
                 <code className={`block text-xs p-1 rounded font-mono break-all ${
                   hasUnresolvedVariables(field.resolvedValue) 
-                    ? 'bg-yellow-100 dark:bg-yellow-900 text-yellow-800 dark:text-yellow-200' 
-                    : 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200'
+                    ? 'bg-warning/20 text-warning-fg border border-warning/30' 
+                    : 'bg-success/20 text-success-fg border border-success/30'
                 }`}>
                   {field.resolvedValue || '(empty)'}
                 </code>
@@ -182,9 +182,9 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       )}
 
       {/* Variable Precedence Info */}
-      <div className="bg-blue-50 dark:bg-blue-900 rounded-md p-2">
-        <h4 className="text-xs font-medium text-blue-700 dark:text-blue-200 mb-1">Variable Precedence</h4>
-        <div className="text-xs text-blue-600 dark:text-blue-300 space-y-0.5">
+      <div className="bg-accent/10 border border-accent/30 rounded-md p-2">
+        <h4 className="text-xs font-medium text-accent-fg mb-1">Variable Precedence</h4>
+        <div className="text-xs text-accent-fg space-y-0.5">
           <p>1. Environment variables (highest priority)</p>
           <p>2. Collection variables (base values)</p>
           <p>3. No variables (fallback)</p>

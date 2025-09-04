@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -211,53 +213,46 @@ func (s *Service) ListMessageTypes() ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	seen := make(map[string]bool)
 	var messageTypes []string
 
-	// First check if we have protoparse descriptors (from virtual filesystem)
+	// First, include any protoparse descriptors (virtual FS path)
 	if len(s.descFiles) > 0 {
 		for _, fd := range s.descFiles {
 			filePath := fd.GetName()
 			s.logger.Debug().Str("file", filePath).Msg("Scanning desc file for message types")
 
-			// Get package name
 			packageName := fd.GetPackage()
 			if packageName == "" {
 				packageName = "default"
 			}
-
-			// Get all message types
-			messages := fd.GetMessageTypes()
-			for _, msg := range messages {
+			for _, msg := range fd.GetMessageTypes() {
 				fqn := fmt.Sprintf("%s.%s", packageName, msg.GetName())
-				messageTypes = append(messageTypes, fqn)
-				s.logger.Trace().Str("message", fqn).Msg("Found message type from desc")
+				if !seen[fqn] {
+					seen[fqn] = true
+					messageTypes = append(messageTypes, fqn)
+				}
 			}
 		}
-	} else {
-		// Fallback to original protobuf registry approach
-		s.files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
-			// Get all message types in this file
-			filePath := fd.Path()
-			s.logger.Debug().Str("file", filePath).Msg("Scanning file for message types")
-
-			// Get package name
-			packageName := string(fd.Package())
-			if packageName == "" {
-				packageName = "default"
-			}
-
-			// Get all message types
-			messages := fd.Messages()
-			for i := 0; i < messages.Len(); i++ {
-				msg := messages.Get(i)
-				fqn := fmt.Sprintf("%s.%s", packageName, msg.Name())
-				messageTypes = append(messageTypes, fqn)
-				s.logger.Trace().Str("message", fqn).Msg("Found message type")
-			}
-
-			return true
-		})
 	}
+
+	// Then include from the main protoregistry (protoc-loaded path)
+	s.files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+		packageName := string(fd.Package())
+		if packageName == "" {
+			packageName = "default"
+		}
+		msgs := fd.Messages()
+		for i := 0; i < msgs.Len(); i++ {
+			m := msgs.Get(i)
+			fqn := fmt.Sprintf("%s.%s", packageName, m.Name())
+			if !seen[fqn] {
+				seen[fqn] = true
+				messageTypes = append(messageTypes, fqn)
+			}
+		}
+		return true
+	})
 
 	return messageTypes, nil
 }
@@ -769,9 +764,6 @@ func (s *Service) LoadFromDatabase(ctx context.Context, name string) error {
 // GetMessageTypesWithPrecedence returns message types with collection precedence
 // Collection-specific protobufs take priority over global ones
 func (s *Service) GetMessageTypesWithPrecedence(collectionID string) ([]string, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	// Get collection-specific message types first (these take precedence)
 	collectionTypes, err := s.getCollectionMessageTypes(collectionID)
 	if err != nil {
@@ -794,10 +786,10 @@ func (s *Service) GetMessageTypesWithPrecedence(collectionID string) ([]string, 
 
 	// Merge global types, but collection types take precedence
 	var result []string
-	
+
 	// Add collection types first (they have priority)
 	result = append(result, collectionTypes...)
-	
+
 	// Add global types, but skip any that are already defined in collection
 	for _, globalType := range globalTypes {
 		if !collectionMap[globalType] {
@@ -814,49 +806,69 @@ func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, erro
 		return []string{}, nil
 	}
 
-	// Get collection protobufs from database
-	protos, err := s.repo.GetCollectionProtobufs(collectionID)
+	// Load collection protos
+	collectionProtos, err := s.repo.GetCollectionProtobufs(collectionID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get collection protobufs: %w", err)
 	}
-
-	if len(protos) == 0 {
+	if len(collectionProtos) == 0 {
 		return []string{}, nil
 	}
 
-	// Parse collection protobufs and extract message types
-	var messageTypes []string
-	seen := make(map[string]bool)
+	// Load globals and build a union with collection precedence
+	globals, err := s.repo.GetGlobalProtobufs()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get global protobufs: %w", err)
+	}
 
-	for _, proto := range protos {
-		// Parse the protobuf content
-		fileContents := map[string][]byte{
-			proto.Name: []byte(proto.Content),
-		}
+	fileContents := make(map[string][]byte)
+	collectionPathSet := make(map[string]bool)
+	collectionBaseSet := make(map[string]bool)
 
-		// Use virtual filesystem to parse
-		if err := s.RegisterFromVirtualFS(fileContents); err != nil {
-			s.logger.Warn().Err(err).Str("protoName", proto.Name).Msg("Failed to parse collection protobuf")
-			continue
-		}
-
-		// Extract message types from this protobuf
-		types, err := s.extractMessageTypesFromContent(proto.Content)
-		if err != nil {
-			s.logger.Warn().Err(err).Str("protoName", proto.Name).Msg("Failed to extract message types")
-			continue
-		}
-
-		// Add unique message types
-		for _, mt := range types {
-			if !seen[mt] {
-				seen[mt] = true
-				messageTypes = append(messageTypes, mt)
-			}
+	// Add collection files first (they take precedence)
+	for _, p := range collectionProtos {
+		key := filepath.ToSlash(p.Name)
+		fileContents[key] = []byte(p.Content)
+		collectionPathSet[key] = true
+		collectionBaseSet[filepath.Base(key)] = true
+	}
+	// Add globals only if not shadowed by collection
+	for _, g := range globals {
+		key := filepath.ToSlash(g.Name)
+		if _, exists := fileContents[key]; !exists {
+			fileContents[key] = []byte(g.Content)
 		}
 	}
 
-	return messageTypes, nil
+	if err := s.RegisterFromVirtualFS(fileContents); err != nil {
+		s.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to parse union of collection+global protobufs for message listing")
+		// Return empty collection types on failure; caller will still include globals
+		return []string{}, nil
+	}
+
+	// Extract FQNs only from collection-origin files
+	out := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, fd := range s.descFiles {
+		name := filepath.ToSlash(fd.GetName())
+		base := filepath.Base(name)
+		if !(collectionPathSet[name] || collectionBaseSet[base]) {
+			continue
+		}
+		pkg := fd.GetPackage()
+		if pkg == "" {
+			pkg = "default"
+		}
+		msgs := fd.GetMessageTypes()
+		for _, m := range msgs {
+			fqn := fmt.Sprintf("%s.%s", pkg, m.GetName())
+			if !seen[fqn] {
+				seen[fqn] = true
+				out = append(out, fqn)
+			}
+		}
+	}
+	return out, nil
 }
 
 // extractMessageTypesFromContent extracts message types from protobuf content
@@ -867,21 +879,244 @@ func (s *Service) extractMessageTypesFromContent(content string) ([]string, erro
 	return []string{}, nil
 }
 
-// ReloadDescriptors reloads protobuf descriptors from the database
+func extractImports(content string) []string {
+	re := regexp.MustCompile(`(?m)^\s*import\s+"([^"]+)"\s*;`)
+	matches := re.FindAllStringSubmatch(content, -1)
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) > 1 {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
 func (s *Service) ReloadDescriptors() error {
 	if s.repo == nil {
 		return nil // No database connection, nothing to reload
 	}
 
-	// For now, this is a simple implementation that just clears the cache
-	// In a more sophisticated implementation, you might want to reload from database
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// Load persisted global protobuf sources
+	protos, err := s.repo.GetGlobalProtobufs()
+	if err != nil {
+		return fmt.Errorf("failed to load global protobufs: %w", err)
+	}
 
-	// Clear existing descriptors to force reload
-	s.descFiles = []*desc.FileDescriptor{}
+	// Reset caches
 	s.parsedCache = make(map[string]*protoregistry.Files)
 	s.lastSHA = ""
 
+	// Clear any stale protoparse descriptors so they don't shadow globals
+	s.mu.Lock()
+	s.descFiles = []*desc.FileDescriptor{}
+	// Keep s.files; it will be replaced by registerDescriptorSet below
+	s.mu.Unlock()
+
+	if len(protos) == 0 {
+		// Clear current registry
+		s.mu.Lock()
+		s.files = &protoregistry.Files{}
+		s.mu.Unlock()
+		return nil
+	}
+
+	// Write files to a temp dir and compile with protoc (robust WKT handling)
+	tempDir, err := os.MkdirTemp("", "reload_global_protos_*")
+	if err != nil {
+		return fmt.Errorf("failed to create temp dir: %w", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	var filenames []string
+	for _, p := range protos {
+		path := filepath.Join(tempDir, p.Name)
+		if err := os.WriteFile(path, []byte(p.Content), 0644); err != nil {
+			return fmt.Errorf("failed to write proto %s: %w", p.Name, err)
+		}
+		filenames = append(filenames, p.Name)
+	}
+
+	// alias missing import paths using basename map
+	err = aliasMissingImports(tempDir, map[string]string{})
+	if err != nil {
+		s.logger.Warn().Err(err).Str("tempDir", tempDir).Msg("Failed to alias missing imports")
+	}
+
+	if _, err := exec.LookPath("protoc"); err != nil {
+		return fmt.Errorf("protoc not found in PATH: %w", err)
+	}
+
+	cmd := exec.Command("protoc",
+		"--descriptor_set_out=/dev/stdout",
+		"--include_imports",
+		"-I", tempDir,
+	)
+	cmd.Args = append(cmd.Args, filenames...)
+
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		s.logger.Error().Err(err).Str("output", string(output)).Msg("protoc during reload failed")
+		return fmt.Errorf("protoc failed during reload: %w", err)
+	}
+
+	var descriptorSet descriptorpb.FileDescriptorSet
+	if err := proto.Unmarshal(output, &descriptorSet); err != nil {
+		return fmt.Errorf("failed to unmarshal descriptor set during reload: %w", err)
+	}
+
+	if err := s.registerDescriptorSet(&descriptorSet); err != nil {
+		return err
+	}
 	return nil
+}
+
+// SnapshotCollection compiles a descriptor image for a specific collection by
+// combining all collection-scoped protos with the currently persisted globals,
+// then persists the image to the registries table under name "collection:<id>".
+func (s *Service) SnapshotCollection(ctx context.Context, collectionID string) error {
+    if s.repo == nil {
+        return fmt.Errorf("repository not configured")
+    }
+
+    // Load protos
+    globals, err := s.repo.GetGlobalProtobufs()
+    if err != nil {
+        return fmt.Errorf("failed to load global protos: %w", err)
+    }
+    colls, err := s.repo.GetCollectionProtobufs(collectionID)
+    if err != nil {
+        return fmt.Errorf("failed to load collection protos: %w", err)
+    }
+
+    // Build union map with collection precedence on filename
+    union := make(map[string][]byte)
+    for _, g := range globals {
+        union[g.Name] = []byte(g.Content)
+    }
+    for _, cp := range colls {
+        union[cp.Name] = []byte(cp.Content)
+    }
+    if len(union) == 0 {
+        // Persist empty snapshot (or skip). We'll persist an empty descriptor set.
+        empty := &descriptorpb.FileDescriptorSet{}
+        bytes, err := proto.Marshal(empty)
+        if err != nil {
+            return fmt.Errorf("failed to marshal empty descriptor set: %w", err)
+        }
+        sum := sha256.Sum256(bytes)
+        sha := fmt.Sprintf("%x", sum[:])
+        return s.repo.UpsertRegistry(ctx, "collection:"+collectionID, bytes, sha)
+    }
+
+    // Write to temp dir and compile via protoc
+    tmpDir, err := os.MkdirTemp("", "snapshot_collection_*")
+    if err != nil {
+        return fmt.Errorf("failed to create temp dir: %w", err)
+    }
+    defer os.RemoveAll(tmpDir)
+
+    var filenames []string
+    for name, content := range union {
+        path := filepath.Join(tmpDir, name)
+        if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+            return fmt.Errorf("failed to create dir for %s: %w", name, err)
+        }
+        if err := os.WriteFile(path, content, 0644); err != nil {
+            return fmt.Errorf("failed to write proto %s: %w", name, err)
+        }
+        filenames = append(filenames, name)
+    }
+
+    // alias missing import paths using basename map
+    err = aliasMissingImports(tmpDir, map[string]string{})
+    if err != nil {
+        s.logger.Warn().Err(err).Str("tmpDir", tmpDir).Msg("Failed to alias missing imports for snapshot")
+    }
+
+    if _, err := exec.LookPath("protoc"); err != nil {
+        return fmt.Errorf("protoc not found in PATH: %w", err)
+    }
+
+    cmd := exec.Command("protoc",
+        "--descriptor_set_out=/dev/stdout",
+        "--include_imports",
+        "-I", tmpDir,
+    )
+    cmd.Args = append(cmd.Args, filenames...)
+
+    out, err := cmd.CombinedOutput()
+    if err != nil {
+        s.logger.Error().Err(err).Str("output", string(out)).Msg("protoc during snapshot failed")
+        return fmt.Errorf("protoc failed during snapshot: %w", err)
+    }
+
+    // Persist snapshot
+    sum := sha256.Sum256(out)
+    sha := fmt.Sprintf("%x", sum[:])
+    if err := s.repo.UpsertRegistry(ctx, "collection:"+collectionID, out, sha); err != nil {
+        return fmt.Errorf("failed to upsert collection snapshot: %w", err)
+    }
+    return nil
+}
+
+// aliasMissingImports creates alias files for imports that refer to nested paths
+// when only a flat filename exists in the workspace. It scans all .proto files
+// under tempDir, collects import statements, and if an imported path does not
+// exist, it will create a copy from a file with the same basename. When
+// nameToContent contains an entry for the basename, that content is used for
+// the alias, otherwise the existing file on disk is copied.
+func aliasMissingImports(tempDir string, nameToContent map[string]string) error {
+    // Build map of basename -> absolute path on disk for files we have
+    baseToPath := make(map[string]string)
+    err := filepath.WalkDir(tempDir, func(path string, d fs.DirEntry, walkErr error) error {
+        if walkErr != nil { return walkErr }
+        if d.IsDir() { return nil }
+        if !strings.HasSuffix(strings.ToLower(d.Name()), ".proto") { return nil }
+        base := filepath.Base(path)
+        baseToPath[base] = path
+        return nil
+    })
+    if err != nil { return err }
+
+    importRe := regexp.MustCompile(`import\s+"([^"]+)"`)
+
+    // Scan files for imports and materialize aliases if missing
+    err = filepath.WalkDir(tempDir, func(path string, d fs.DirEntry, walkErr error) error {
+        if walkErr != nil { return walkErr }
+        if d.IsDir() { return nil }
+        if !strings.HasSuffix(strings.ToLower(d.Name()), ".proto") { return nil }
+        data, rerr := os.ReadFile(path)
+        if rerr != nil { return nil }
+        matches := importRe.FindAllStringSubmatch(string(data), -1)
+        for _, m := range matches {
+            if len(m) < 2 { continue }
+            imp := filepath.FromSlash(strings.TrimSpace(m[1]))
+            aliasPath := filepath.Join(tempDir, imp)
+            if _, statErr := os.Stat(aliasPath); statErr == nil { continue }
+            // choose source by basename
+            base := filepath.Base(imp)
+            // Preferred: provided content
+            if content, ok := nameToContent[imp]; ok {
+                if mkErr := os.MkdirAll(filepath.Dir(aliasPath), 0755); mkErr == nil {
+                    _ = os.WriteFile(aliasPath, []byte(content), 0644)
+                }
+                continue
+            }
+            if content, ok := nameToContent[base]; ok {
+                if mkErr := os.MkdirAll(filepath.Dir(aliasPath), 0755); mkErr == nil {
+                    _ = os.WriteFile(aliasPath, []byte(content), 0644)
+                }
+                continue
+            }
+            if src, ok := baseToPath[base]; ok {
+                if b, rErr := os.ReadFile(src); rErr == nil {
+                    if mkErr := os.MkdirAll(filepath.Dir(aliasPath), 0755); mkErr == nil {
+                        _ = os.WriteFile(aliasPath, b, 0644)
+                    }
+                }
+            }
+        }
+        return nil
+    })
+    return err
 }

@@ -15,6 +15,7 @@ type RunReq struct {
 	Body            []types.BodyField     `json:"body"`
 	TimeoutSeconds  int                       `json:"timeoutSeconds"`
 	Variables       map[string]string         `json:"variables"`
+	CollectionId    string                    `json:"collectionId,omitempty"`
 }
 
 // RunRes represents the response from executing an HTTP request

@@ -1,0 +1,811 @@
+import React from 'react';
+import { X, FileText, FolderOpen, Upload } from 'lucide-react';
+import { useQueryClient } from 'react-query';
+import { collectionProtobufApi, protoApi } from '../lib/api';
+import { useCollections } from '../lib/useData';
+
+interface RegisterProtoWorkspaceProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({ isOpen, onClose }) => {
+  const queryClient = useQueryClient();
+  const { data: collections = [] } = useCollections();
+
+  const [scope, setScope] = React.useState<'global' | 'collection'>('global');
+  const [selectedCollectionId, setSelectedCollectionId] = React.useState<string>('');
+  const [showCollectionDropdown, setShowCollectionDropdown] = React.useState(false);
+  const collectionDropdownRef = React.useRef<HTMLDivElement>(null);
+
+  const [registeredProtos, setRegisteredProtos] = React.useState<Array<{ id: number; name: string; version?: string; updated_at?: string; updatedAt?: string }>>([]);
+  const [registeredLoading, setRegisteredLoading] = React.useState<boolean>(false);
+  const [searchTerm, setSearchTerm] = React.useState('');
+  const [cursor, setCursor] = React.useState<string | null>(null);
+  const [hasMore, setHasMore] = React.useState<boolean>(true);
+  const sentinelRef = React.useRef<HTMLDivElement | null>(null);
+  const [collectionSearch, setCollectionSearch] = React.useState('');
+  const [depStatus, setDepStatus] = React.useState<{ ok: boolean; missing?: string[]; issues?: Array<{ File?: string; Type: string; Message?: string; Missing?: string; Location?: string; ConflictWith?: string }>; referencedGlobals?: Array<{ name: string; importPath?: string; version?: string }> } | null>(null);
+  const [expandedIssueRows, setExpandedIssueRows] = React.useState<Record<string, boolean>>({});
+
+  const [isActivityOpen, setIsActivityOpen] = React.useState(false);
+  const [runningMessage, setRunningMessage] = React.useState<string | null>(null);
+  const [activity, setActivity] = React.useState<Array<{ id: number; ts: number; type: 'info'|'success'|'error'; message: string; scope: 'global' | 'collection'; collectionName?: string }>>([]);
+  const activityIdRef = React.useRef(0);
+  const [banner, setBanner] = React.useState<{ type: 'success' | 'error' | 'warning' | 'info'; message: string } | null>(null);
+
+  // Confirm delete modal state
+  const [confirmDelete, setConfirmDelete] = React.useState<{ open: boolean; scope: 'collection' | 'global'; target?: { id?: number; name: string } }>({ open: false, scope: 'collection' });
+
+  // When scope changes, clear stale lists immediately to avoid flashes
+  React.useEffect(() => {
+    setRegisteredProtos([]);
+    if (scope === 'global') setDepStatus(null);
+  }, [scope]);
+
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const directoryInputRef = React.useRef<HTMLInputElement>(null);
+
+  const pushActivity = (type: 'info'|'success'|'error', message: string) => {
+    const collectionName = selectedCollectionId ? (collections.find(c => c.id === selectedCollectionId)?.name || undefined) : undefined;
+    setActivity(prev => [
+      { id: ++activityIdRef.current, ts: Date.now(), type, message, scope, collectionName },
+      ...prev
+    ].slice(0, 300));
+  };
+
+  const showBanner = (type: 'success' | 'error' | 'warning' | 'info', message: string, timeoutMs = 5000) => {
+    setBanner({ type, message });
+    if (timeoutMs > 0) {
+      window.setTimeout(() => setBanner(null), timeoutMs);
+    }
+  };
+
+  const fromNow = (iso?: string | number) => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    const diff = Date.now() - d.getTime();
+    const s = Math.floor(diff / 1000);
+    if (s < 60) return `${s}s ago`;
+    const m = Math.floor(s / 60); if (m < 60) return `${m}m ago`;
+    const h = Math.floor(m / 60); if (h < 24) return `${h}h ago`;
+    const days = Math.floor(h / 24); return `${days}d ago`;
+  };
+
+  const fetchSeqRef = React.useRef(0);
+  const refreshRegisteredProtos = React.useCallback(async (overrideCollectionId?: string) => {
+    try {
+      setRegisteredLoading(true);
+      const seq = ++fetchSeqRef.current;
+      if (scope === 'global') {
+        const res = await collectionProtobufApi.listGlobal({ limit: 50 });
+        if (seq === fetchSeqRef.current) {
+          setRegisteredProtos((res.global || []).map((p: any) => ({ id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt || p.updated_at })));
+          setCursor(res.nextCursor || null);
+          setHasMore(!!res.nextCursor);
+        }
+      } else if (scope === 'collection') {
+        const id = overrideCollectionId || selectedCollectionId;
+        if (id) {
+          const res = await collectionProtobufApi.listForCollection(id, { limit: 50 });
+          if (seq === fetchSeqRef.current) {
+            setRegisteredProtos((res.collection || []).map((p: any) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt || p.updated_at })));
+            setCursor(res.nextCursor || null);
+            setHasMore(!!res.nextCursor);
+          }
+        } else {
+          setRegisteredProtos([]);
+          setCursor(null);
+          setHasMore(false);
+        }
+      } else {
+        setRegisteredProtos([]);
+        setCursor(null);
+        setHasMore(false);
+      }
+    } finally {
+      setRegisteredLoading(false);
+      // removed legacy setPage(1)
+    }
+  }, [scope, selectedCollectionId]);
+
+  const loadMore = React.useCallback(async () => {
+    if (registeredLoading || !hasMore) return;
+    const seq = ++fetchSeqRef.current;
+    try {
+      if (scope === 'global') {
+        const res = await collectionProtobufApi.listGlobal({ limit: 50, cursor: cursor || undefined });
+        if (seq !== fetchSeqRef.current) return;
+        const more = (res.global || []).map((p: any) => ({ id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt || p.updated_at }));
+        setRegisteredProtos(prev => [...prev, ...more]);
+        setCursor(res.nextCursor || null);
+        setHasMore(!!res.nextCursor);
+      } else if (scope === 'collection' && selectedCollectionId) {
+        const res = await collectionProtobufApi.listForCollection(selectedCollectionId, { limit: 50, cursor: cursor || undefined });
+        if (seq !== fetchSeqRef.current) return;
+        const more = (res.collection || []).map((p: any) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt || p.updated_at }));
+        setRegisteredProtos(prev => [...prev, ...more]);
+        setCursor(res.nextCursor || null);
+        setHasMore(!!res.nextCursor);
+      }
+    } catch {
+      // silently ignore; user can retry by scrolling again
+    }
+  }, [scope, selectedCollectionId, cursor, hasMore, registeredLoading]);
+
+  React.useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver((entries) => {
+      const entry = entries[0];
+      if (entry.isIntersecting) {
+        loadMore();
+      }
+    }, { root: null, rootMargin: '200px', threshold: 0 });
+    obs.observe(el);
+    return () => { obs.disconnect(); };
+  }, [loadMore, sentinelRef.current]);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    // Refresh whenever scope or selected collection changes
+    if (scope === 'global') {
+      refreshRegisteredProtos();
+      setDepStatus(null);
+    } else {
+      refreshRegisteredProtos(selectedCollectionId);
+    }
+  }, [isOpen, scope, selectedCollectionId, refreshRegisteredProtos]);
+
+  // Run dependency check whenever selected collection changes and scope is collection
+  React.useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      if (!isOpen || scope !== 'collection' || !selectedCollectionId) {
+        return;
+      }
+      try {
+        const res: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);
+        if (!cancelled) {
+          setDepStatus(res && typeof res.ok === 'boolean' ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals } : null);
+        }
+      } catch {
+        if (!cancelled) setDepStatus(null);
+      }
+    };
+    run();
+    return () => { cancelled = true; };
+  }, [isOpen, scope, selectedCollectionId]);
+
+  React.useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (collectionDropdownRef.current && !collectionDropdownRef.current.contains(event.target as Node)) {
+        setShowCollectionDropdown(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const openFilePicker = async () => {
+    if ('showOpenFilePicker' in window) {
+      try {
+        const fileHandles = await (window as any).showOpenFilePicker({
+          multiple: true,
+          types: [{ description: 'Protobuf files', accept: { 'text/plain': ['.proto'] } }]
+        });
+        const files: File[] = [];
+        for (const handle of fileHandles) {
+          const file = await handle.getFile();
+          files.push(file);
+        }
+        await handleRegisterFiles(files);
+        return;
+      } catch {
+        // User canceled or picker failed; do not trigger fallback
+        return;
+      }
+    }
+    if (fileInputRef.current) fileInputRef.current.click();
+  };
+
+  const openDirectoryPicker = async () => {
+    if ('showDirectoryPicker' in window) {
+      try {
+        const dirHandle = await (window as any).showDirectoryPicker();
+        const files: File[] = [];
+        async function collectFiles(dirHandle: any, relativePath = '') {
+          for await (const [name, handle] of dirHandle.entries()) {
+            const currentPath = relativePath ? `${relativePath}/${name}` : name;
+            if (handle.kind === 'file' && name.endsWith('.proto')) {
+              const file = await handle.getFile();
+              (file as any)._relativePath = currentPath;
+              files.push(file);
+            } else if (handle.kind === 'directory') {
+              await collectFiles(handle, currentPath);
+            }
+          }
+        }
+        await collectFiles(dirHandle);
+        await handleRegisterFiles(files);
+        return;
+      } catch {
+        // User canceled or picker failed; do not trigger fallback
+        return;
+      }
+    }
+    if (directoryInputRef.current) directoryInputRef.current.click();
+  };
+
+  const handleRegisterFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    if (scope === 'collection' && !selectedCollectionId) {
+      pushActivity('error', 'Select a collection before adding files');
+      showBanner('error', 'Select a collection before adding files');
+      return;
+    }
+    setRunningMessage(`Uploading ${files.length} file${files.length !== 1 ? 's' : ''}…`);
+    pushActivity('info', `Uploading ${files.length} file${files.length !== 1 ? 's' : ''}…`);
+    try {
+      const extra: Record<string, string> | undefined = (scope === 'collection' && selectedCollectionId) ? { collectionId: selectedCollectionId } : undefined;
+      const validation = await protoApi.validateFiles(files, extra);
+      const anyErrors = (validation.fileValidations || []).some((fv: any) => (fv.issues || []).some((i: any) => i.type === 'error'));
+      if (anyErrors) {
+        // Still attempt registration for files without blocking errors
+        pushActivity('error', 'Some files have blocking errors; registering valid files only');
+        showBanner('warning', 'Some files have blocking errors; registering valid files only');
+      }
+
+      let registeredCount = 0;
+      if (scope === 'global') {
+        // For global, proceed with all files; server will dedupe/handle
+        await protoApi.registerFromFiles(files);
+        registeredCount = files.length;
+      } else if (scope === 'collection' && selectedCollectionId) {
+        // Only register files that validated without blocking errors
+        const okList: string[] = (validation.fileValidations || [])
+          .filter((fv: any) => !fv.issues || !fv.issues.some((i: any) => i.type === 'error'))
+          .map((fv: any) => fv.fileName || '');
+        const okNames = new Set(okList);
+        const okBases = new Set(okList.map((n: string) => (n.split('/')?.pop() || n).split('\\')?.pop() || n));
+        const toRegister = files.filter(f => {
+          const rel = (f as any)._relativePath as string | undefined;
+          if (okNames.size === 0) return true;
+          if (rel && okNames.has(rel)) return true;
+          if (okNames.has(f.name)) return true;
+          if (rel) {
+            const base = (rel.split('/')?.pop() || rel).split('\\')?.pop() || rel;
+            if (okBases.has(base)) return true;
+          }
+          return okBases.has(f.name);
+        });
+        for (const f of toRegister) {
+          const content = await f.text();
+          const nameForStorage = ((f as any)._relativePath as string) || f.name;
+          await collectionProtobufApi.register({ name: nameForStorage, content, scope: 'collection', collectionId: selectedCollectionId });
+          registeredCount++;
+        }
+      }
+
+      pushActivity('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
+      showBanner('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
+      setRunningMessage(null);
+      await refreshRegisteredProtos();
+      queryClient.invalidateQueries('messageTypes');
+      queryClient.refetchQueries('messageTypes');
+      // Auto re-check dependencies if in collection scope
+      if (scope === 'collection' && selectedCollectionId) {
+        pushActivity('info', 'Checking dependencies…');
+        try {
+          const res: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);
+          setDepStatus(res && typeof res.ok === 'boolean' ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals } : null);
+          if (res?.ok) {
+            pushActivity('success', 'All dependencies resolved');
+          } else if (res?.missing?.length) {
+            pushActivity('error', `Still missing: ${res.missing.join(', ')}`);
+          }
+        } catch {
+          pushActivity('error', 'Dependency check failed');
+        }
+      }
+    } catch (e: any) {
+      pushActivity('error', e?.message || 'Registration failed');
+      showBanner('error', e?.message || 'Registration failed');
+      setRunningMessage(null);
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
+      <div className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] flex flex-col min-h-0 overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between p-6 border-b border-border flex-shrink-0">
+          <h2 className="text-lg font-semibold text-fg">Protobuf Registry</h2>
+          <button onClick={onClose} className="text-muted hover:text-fg transition-colors">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Workspace */}
+        <div className="flex-1 min-h-0 grid grid-cols-12">
+          {/* Top banner */}
+          {banner && (
+            <div className={`col-span-12 px-4 py-2 ${banner.type === 'success' ? 'bg-success/15 border border-success/30 text-success-fg' : banner.type === 'error' ? 'bg-danger/15 border border-danger/30 text-danger-fg' : banner.type === 'warning' ? 'bg-warning/15 border border-warning/30 text-warning-fg' : 'bg-accent/10 border border-accent/30 text-accent'}`}> 
+              <div className="flex items-center justify-between">
+                <span className="text-sm">{banner.message}</span>
+                <button type="button" className="text-xs underline" onClick={() => setBanner(null)}>Dismiss</button>
+              </div>
+            </div>
+          )}
+          {/* Sidebar */}
+          <aside className="col-span-4 lg:col-span-3 border-r border-border p-4 space-y-4">
+            <div className="flex items-center space-x-2">
+              <button
+                type="button"
+                onClick={() => { setScope('global'); setDepStatus(null); }}
+                className={`px-3 py-1.5 rounded-md text-sm border ${scope === 'global' ? 'bg-accent text-accent-contrast border-accent' : 'bg-card text-fg border-border'}`}
+              >
+                Global
+              </button>
+              <button
+                type="button"
+                onClick={() => { setScope('collection'); }}
+                className={`px-3 py-1.5 rounded-md text-sm border ${scope === 'collection' ? 'bg-accent text-accent-contrast border-accent' : 'bg-card text-fg border-border'}`}
+              >
+                Collections
+              </button>
+            </div>
+            {scope === 'global' ? (
+              <div className="bg-card border border-border rounded-lg p-3">
+                <div className="text-sm font-medium text-fg mb-1">Global Registry</div>
+                <div className="text-xs text-muted">{registeredProtos.length} files · {registeredLoading ? 'Loading…' : 'Ready'}</div>
+              </div>
+            ) : (
+              <div className="space-y-2" ref={collectionDropdownRef}>
+                <label className="block text-sm font-medium text-fg">Collection</label>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowCollectionDropdown(!showCollectionDropdown)}
+                    className="w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                  >
+                    <span className={!selectedCollectionId ? 'text-muted' : 'text-fg'}>
+                      {selectedCollectionId ? collections.find(c => c.id === selectedCollectionId)?.name : 'Choose a collection…'}
+                    </span>
+                  </button>
+                  {showCollectionDropdown && (
+                    <div className="absolute top-full left-0 right-0 mt-1 bg-bg border border-border rounded-md shadow-lg z-50">
+                      <div className="p-2 border-b border-border">
+                        <input
+                          type="text"
+                          autoFocus
+                          placeholder="Search collections…"
+                          value={collectionSearch}
+                          onChange={(e) => setCollectionSearch(e.target.value)}
+                          className="w-full px-2 py-1 text-sm border border-border rounded bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                        />
+                      </div>
+                      <div className="max-h-48 overflow-y-auto custom-scrollbar">
+                        {(collections.filter(c => c.name.toLowerCase().includes(collectionSearch.toLowerCase()))).map((collection) => (
+                          <div key={collection.id} className="flex items-center justify-between px-3 py-2 hover:bg-accent/10">
+                            <button
+                              type="button"
+                              className="text-left flex-1 text-sm text-fg"
+                              onClick={async () => {
+                                setSelectedCollectionId(collection.id);
+                                setShowCollectionDropdown(false);
+                                await refreshRegisteredProtos(collection.id);
+                                try {
+                                  pushActivity('info', 'Checking dependencies…');
+                                  const res: any = await collectionProtobufApi.checkForCollection(collection.id);
+                                  setDepStatus(res && typeof res.ok === 'boolean' ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals } : null);
+                                  if (res && res.ok === false && res.missing && res.missing.length) {
+                                    pushActivity('error', `Missing: ${res.missing.join(', ')}`);
+                                  }
+                                } catch {
+                                  setDepStatus(null);
+                                }
+                              }}
+                            >
+                              {collection.name}
+                            </button>
+                          </div>
+                        ))}
+                        {collections.filter(c => c.name.toLowerCase().includes(collectionSearch.toLowerCase())).length === 0 && (
+                          <div className="px-3 py-2 text-sm text-muted">No matches</div>
+                        )}
+                      </div>
+                      {collections.length === 0 && (
+                        <div className="px-3 py-2 text-sm text-muted">No collections available. Create a collection first.</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                {selectedCollectionId && (
+                  <div className="bg-card border border-border rounded-lg p-3">
+                    <div className="text-xs text-muted">{`${registeredProtos.length} files`}</div>
+                  </div>
+                )}
+              </div>
+            )}
+          </aside>
+
+          {/* Right Pane */}
+          <section
+            className="col-span-8 lg:col-span-9 flex flex-col min-h-0 overflow-hidden"
+            onDragOver={(e) => { e.preventDefault(); }}
+            onDrop={async (e) => {
+              e.preventDefault();
+              const dt = e.dataTransfer;
+              if (!dt) return;
+              const fileList: File[] = [];
+              if (dt.items) {
+                for (const item of Array.from(dt.items)) {
+                  if (item.kind === 'file') {
+                    const file = item.getAsFile();
+                    if (file && file.name.endsWith('.proto')) fileList.push(file);
+                  }
+                }
+              } else {
+                for (const f of Array.from(dt.files)) {
+                  if (f.name.endsWith('.proto')) fileList.push(f);
+                }
+              }
+              if (fileList.length > 0) {
+                await handleRegisterFiles(fileList);
+              }
+            }}
+          >
+            {/* Header */}
+            <div className="p-4 border-b border-border flex items-center justify-between flex-shrink-0">
+              <div className="flex items-center space-x-3">
+                <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${scope === 'global' ? 'bg-accent/10 text-accent border-accent/20' : 'bg-success/15 text-success-fg border-success/30'}`}>
+                  {scope === 'global' ? '🌐 Global' : `📁 Collection`}
+                </span>
+                {scope === 'collection' && selectedCollectionId && (
+                  <span className="text-sm text-muted">{collections.find(c => c.id === selectedCollectionId)?.name}</span>
+                )}
+              </div>
+              <div className="flex items-center space-x-2">
+                <input
+                  type="text"
+                  placeholder="Search files…"
+                  value={searchTerm}
+                  onChange={(e) => { setSearchTerm(e.target.value); }}
+                  className="px-2 py-1 text-sm border border-border rounded bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                />
+                <button
+                  type="button"
+                  onClick={openFilePicker}
+                  className="flex items-center space-x-2 px-3 py-1.5 bg-accent hover:bg-accent/90 text-accent-contrast rounded-md focus:outline-none focus:ring-2 focus:ring-accent/50"
+                >
+                  <FileText className="h-4 w-4" />
+                  <span className="text-sm">Add files</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openDirectoryPicker}
+                  className="flex items-center space-x-2 px-3 py-1.5 border border-border text-fg rounded-md hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50"
+                >
+                  <FolderOpen className="h-4 w-4" />
+                  <span className="text-sm">Add directory</span>
+                </button>
+                {/* Hidden inputs for fallback */}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".proto"
+                  onChange={async (e) => {
+                    const rawFiles = Array.from(e.target.files || []).filter(f => f.name.endsWith('.proto'));
+                    await handleRegisterFiles(rawFiles);
+                  }}
+                  style={{ position: 'absolute', left: '-9999px', opacity: 0 }}
+                />
+                <input
+                  ref={directoryInputRef}
+                  type="file"
+                  multiple
+                  onChange={async (e) => {
+                    const rawFiles = Array.from(e.target.files || []).filter(f => f.name.endsWith('.proto'));
+                    await handleRegisterFiles(rawFiles);
+                  }}
+                  style={{ position: 'absolute', left: '-9999px', opacity: 0 }}
+                  {...({ webkitdirectory: '', directory: '' } as any)}
+                />
+              </div>
+            </div>
+
+            {/* Table */}
+            <div className="flex-1 overflow-auto p-4">
+              {scope === 'collection' && selectedCollectionId && depStatus && depStatus.ok === false && (
+                <div className="mb-3 p-3 border border-warning bg-warning/15 rounded text-warning-fg text-sm">
+                  Dependency issues detected
+                </div>
+              )}
+              {scope === 'collection' && !selectedCollectionId ? (
+                <div className="text-sm text-muted">Select a collection to view and manage its protos.</div>
+              ) : registeredLoading ? (
+                <div className="text-sm text-muted">Loading…</div>
+              ) : registeredProtos.length === 0 ? (
+                <div className="border-2 border-dashed border-border rounded-lg p-12 text-center">
+                  <Upload className="w-12 h-12 text-muted mx-auto mb-3" />
+                  <div className="text-fg font-medium mb-1">No files yet</div>
+                  <div className="text-sm text-muted">Add files or drop a folder here. We resolve imports automatically.</div>
+                </div>
+              ) : (
+                <div className="overflow-auto">
+                  <table className="min-w-full text-sm">
+                    <thead>
+                      <tr className="text-left">
+                        <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Filename</th>
+                        <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Status</th>
+                        <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Version</th>
+                        <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Updated</th>
+                        <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(() => {
+                        const base = (s: string) => {
+                          if (!s) return s;
+                          const parts = s.split('/');
+                          return parts[parts.length - 1] || s;
+                        };
+                        const shortFile = (s?: string) => {
+                          if (!s) return '';
+                          const parts = s.split(/[\\\/]/);
+                          return parts[parts.length - 1] || s;
+                        };
+                        const shortVersion = (s?: string) => {
+                          if (!s) return '—';
+                          return s.length > 12 ? `${s.slice(0, 10)}…` : s;
+                        };
+                        const matchRow = (issue: any, name: string) => {
+                          if (!issue || !name) return false;
+                          const f = issue.File || '';
+                          if (!f) return false;
+                          const fb = base(f);
+                          return fb === name || f.endsWith('/' + name);
+                        };
+                        const hasIssue = (name: string) => !!(depStatus?.issues?.some(i => matchRow(i, name)));
+                        const filtered = registeredProtos
+                          .filter(p => !searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase()));
+                        filtered.sort((a, b) => (hasIssue(b.name) ? 1 : 0) - (hasIssue(a.name) ? 1 : 0));
+                        const paged = filtered; // infinite list; no slicing
+                        const anyMissing = !!(depStatus?.missing && depStatus.missing.length);
+                        const rows: React.ReactNode[] = paged.map((p) => (
+                          <React.Fragment key={p.id}>
+                          <tr className="border-t border-border hover:bg-accent/10">
+                            <td
+                              className={`py-2 pr-4 max-w-[420px] truncate text-fg ${(depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) ? 'cursor-pointer' : ''}`}
+                              title={p.name}
+                              onClick={() => {
+                                if ((depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing)) {
+                                  setExpandedIssueRows(prev => ({ ...prev, [p.name]: !prev[p.name] }));
+                                }
+                              }}
+                              role={(depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) ? 'button' : undefined}
+                              aria-expanded={!!expandedIssueRows[p.name]}
+                            >
+                              {p.name}
+                              {(depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) && (() => {
+                                const iss = depStatus.issues && depStatus.issues.find(i => matchRow(i, p.name));
+                                const title = iss && (iss.Missing ? `Missing: ${shortFile(iss.Missing)}` : (iss.Message || 'Dependency issue'))
+                                  || (depStatus.missing ? `Missing: ${depStatus.missing.map(shortFile).join(', ')}` : 'Dependency issue');
+                                return (
+                                  <span title={title} className="ml-2 inline-block align-middle text-warning" aria-label="Dependency issue">⚠️</span>
+                                );
+                              })()}
+                            </td>
+                            <td className="py-2 pr-4">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-success/20 text-success-fg border border-success/30 text-xs font-medium">Active</span>
+                            </td>
+                            <td className="py-2 pr-4"><span className="px-2 py-0.5 rounded bg-card text-fg text-xs">{p.version || '—'}</span></td>
+                            <td className="py-2 pr-4 text-fg">{fromNow(p.updatedAt || p.updated_at)}</td>
+                            <td className="py-2 pr-4">
+                              <div className="flex items-center gap-2">
+                                {(depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) && (
+                                  <button
+                                    type="button"
+                                    className="text-xs px-2 py-1 border border-border rounded hover:bg-accent/10"
+                                    onClick={() => setExpandedIssueRows(prev => ({ ...prev, [p.name]: !prev[p.name] }))}
+                                    title="Show dependency issues"
+                                  >Details</button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="text-xs px-2 py-1 border border-border rounded hover:bg-accent/10"
+                                  onClick={async () => {
+                                    const input = document.createElement('input');
+                                    input.type = 'file';
+                                    input.accept = '.proto';
+                                    input.onchange = async () => {
+                                      const f = (input.files && input.files[0]) || null;
+                                      if (!f) return;
+                                      if (f.name !== p.name) {
+                                        const msg = `Selected file "${f.name}" does not match row filename "${p.name}". Use a file with the same name to replace.`;
+                                        pushActivity('error', msg);
+                                        showBanner('error', msg);
+                                        return;
+                                      }
+                                      await handleRegisterFiles([f]);
+                                    };
+                                    input.click();
+                                  }}
+                                >Replace</button>
+                                <button
+                                  type="button"
+                                  className="text-xs px-2 py-1 border border-border rounded hover:bg-danger/10 text-danger"
+                                  onClick={async () => {
+                                    if (scope === 'collection') {
+                                      if (!selectedCollectionId) return;
+                                      setConfirmDelete({ open: true, scope: 'collection', target: { id: p.id, name: p.name } });
+                                    } else {
+                                      setConfirmDelete({ open: true, scope: 'global', target: { name: p.name } });
+                                    }
+                                  }}
+                                >Delete</button>
+                              </div>
+                            </td>
+                          </tr>
+                          {expandedIssueRows[p.name] && (depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) && (
+                            <tr className="bg-card/50">
+                              <td colSpan={5} className="px-4 py-3">
+                                <div className="space-y-2">
+                                  {((depStatus.issues || []).filter(i => matchRow(i, p.name))).map((iss, idx) => (
+                                    <div key={idx} className={`text-xs ${iss.Type === 'error' ? 'text-danger-fg' : iss.Type === 'warning' ? 'text-warning-fg' : 'text-muted'}`}>
+                                      {iss.Missing ? `Missing import: ${shortFile(iss.Missing)}` : (iss.Message || 'Issue')}
+                                      {iss.Location ? ` (${iss.Location})` : ''}
+                                      {iss.ConflictWith ? ` — conflicts with ${shortFile(iss.ConflictWith)}` : ''}
+                                    </div>
+                                  ))}
+                                  {(!depStatus?.issues || !(depStatus.issues || []).some(i => matchRow(i, p.name))) && anyMissing && (
+                                    <div className="text-xs text-warning-fg">
+                                      {`Missing imports: ${depStatus.missing!.map(shortFile).join(', ')}`}
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                          </React.Fragment>
+                        ));
+
+                        const refs = (depStatus?.referencedGlobals || []).filter(g => !searchTerm || g.name.toLowerCase().includes(searchTerm.toLowerCase()));
+                        if (scope === 'collection' && refs.length > 0) {
+                          rows.push(
+                            <tr key="ref-header" className="bg-card/30">
+                              <td colSpan={5} className="py-2 px-4 text-xs text-muted">Referenced from Global ({refs.length})</td>
+                            </tr>
+                          );
+                          refs.forEach((g, idx) => {
+                            rows.push(
+                              <tr key={`ref-${g.name}-${idx}`} className="border-t border-border opacity-80">
+                                <td className="py-2 pr-4 text-fg">
+                                  <span title="Managed in Global; shown because this collection imports it." className="inline-flex items-center gap-2">
+                                    {g.name}
+                                    <span className="ml-2 text-[11px] px-1.5 py-0.5 rounded-full border border-border text-muted">Global</span>
+                                  </span>
+                                </td>
+                                <td className="py-2 pr-4">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-card text-muted border border-border text-xs font-medium">Referenced</span>
+                                </td>
+                                <td className="py-2 pr-4">
+                                  <span className="px-2 py-0.5 rounded bg-card text-fg text-[11px]" title={g.version || ''}>{shortVersion(g.version)}</span>
+                                </td>
+                                <td className="py-2 pr-4 text-muted">—</td>
+                                <td className="py-2 pr-4 text-muted">—</td>
+                              </tr>
+                            );
+                          });
+                        }
+                        return rows;
+                      })()}
+                    </tbody>
+                  </table>
+                  <div ref={sentinelRef} className="h-8 flex items-center justify-center text-xs text-muted">
+                    {registeredLoading ? 'Loading…' : hasMore ? 'Scroll to load more' : 'End of list'}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Activity */}
+            <div className="border-t border-border p-3 flex items-center justify-between flex-shrink-0">
+              <div className="text-sm text-muted">
+                {runningMessage ? (<span>{runningMessage}</span>) : (<span>Idle</span>)}
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsActivityOpen(!isActivityOpen)}
+                className="text-sm text-accent hover:text-accent/90"
+              >
+                {isActivityOpen ? 'Hide Activity' : 'Show Activity'}
+              </button>
+            </div>
+            {isActivityOpen && (
+              <div className="border-t border-border p-3 max-h-40 overflow-auto flex-shrink-0">
+                <ul className="space-y-1 text-xs">
+                  {activity.map(a => (
+                    <li key={a.id} className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded border border-border ${a.scope === 'global' ? 'text-accent' : 'text-success-fg'}`}>
+                          {a.scope === 'global' ? 'Global' : `Collection${a.collectionName ? ` · ${a.collectionName}` : ''}`}
+                        </span>
+                        <span className={`truncate ${a.type === 'error' ? 'text-danger-fg' : a.type === 'success' ? 'text-success-fg' : 'text-muted'}`}>{a.message}</span>
+                      </div>
+                      <span className="text-muted" title={new Date(a.ts).toLocaleString()}>{fromNow(a.ts)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+          {/* Confirm Delete Modal */}
+          {confirmDelete.open && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm">
+              <div className="bg-card rounded-lg shadow-lg w-[560px] p-5 border border-border" role="dialog" aria-modal="true">
+                <h3 className="text-base font-semibold text-fg mb-2">Delete file?</h3>
+                <p className="text-sm text-muted mb-4">Are you sure you want to delete “{confirmDelete.target?.name}” {confirmDelete.scope === 'global' ? 'from Global' : 'from this collection'}?</p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    className="px-3 py-1.5 rounded border text-sm"
+                    onClick={() => setConfirmDelete({ open: false, scope: confirmDelete.scope })}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="px-3 py-1.5 rounded bg-danger text-danger-contrast text-sm"
+                    onClick={async () => {
+                      try {
+                        if (confirmDelete.scope === 'collection') {
+                          if (!selectedCollectionId || !confirmDelete.target?.id) return;
+                          const res: any = await collectionProtobufApi.delete(selectedCollectionId, String(confirmDelete.target.id));
+                          if (res && res.dependencyCheck && res.dependencyCheck.ok === false) {
+                            const missing = Array.isArray(res.dependencyCheck.missing) && res.dependencyCheck.missing.length > 0
+                              ? `Missing: ${res.dependencyCheck.missing.join(', ')}`
+                              : 'Dependencies may be broken';
+                            pushActivity('error', missing);
+                          } else {
+                            pushActivity('success', `Deleted ${confirmDelete.target?.name}`);
+                          }
+                          await refreshRegisteredProtos();
+                          try {
+                            pushActivity('info', 'Checking dependencies…');
+                            const chk: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);
+                            setDepStatus(chk && typeof chk.ok === 'boolean' ? { ok: !!chk.ok, missing: chk.missing, issues: chk.issues, referencedGlobals: chk.referencedGlobals } : null);
+                            if (chk?.ok) {
+                              pushActivity('success', 'All dependencies resolved');
+                            } else if (chk?.missing?.length) {
+                              pushActivity('error', `Still missing: ${chk.missing.join(', ')}`);
+                            }
+                          } catch {}
+                        } else {
+                          if (!confirmDelete.target?.name) return;
+                          await collectionProtobufApi.deleteGlobal(confirmDelete.target.name);
+                          pushActivity('success', `Deleted global ${confirmDelete.target.name}`);
+                          await refreshRegisteredProtos();
+                          queryClient.invalidateQueries('messageTypes');
+                          queryClient.refetchQueries('messageTypes');
+                        }
+                      } catch (e: any) {
+                        pushActivity('error', e?.message || 'Delete failed');
+                      } finally {
+                        setConfirmDelete({ open: false, scope: confirmDelete.scope });
+                      }
+                    }}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

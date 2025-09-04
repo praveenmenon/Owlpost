@@ -100,17 +100,17 @@ function App() {
 
   if (collectionsLoading || environmentsLoading || messageTypesLoading) {
     return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-800 flex items-center justify-center">
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto"></div>
-          <p className="mt-4 text-gray-600 dark:text-gray-400">Loading DataHopper...</p>
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
+          <p className="mt-4 text-muted">Loading DataHopper...</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="h-screen bg-gray-50 dark:bg-gray-800 dark:text-white flex flex-col overflow-hidden">
+    <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
       <TopBar 
         environments={environments}
         activeEnvironment={activeEnvironment}
@@ -122,9 +122,9 @@ function App() {
         showEnvironmentSelector={hasRestoredEnv}
       />
       
-      <div className={`flex flex-1 pt-16 pb-10 overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
+      <div className={`flex flex-1 pt-16 pb-8 overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
         <div
-          className={`relative transition-[width] duration-150 h-full`}
+          className={`relative transition-[width] duration-150 h-full bg-bg border-r border-border`}
           id="sidebar-width-wrapper"
           style={{ width: sidebarCollapsed ? 48 : sidebarWidth, minWidth: sidebarCollapsed ? 48 : 200, maxWidth: 600 }}
         >
@@ -133,10 +133,10 @@ function App() {
               <button
                 type="button"
                 onClick={() => setSidebarCollapsed(false)}
-                className="p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+                className="p-2 rounded hover:bg-accent/10"
                 title="Expand sidebar"
               >
-                <Archive className="h-5 w-5 text-gray-500 dark:text-gray-300" />
+                <Archive className="h-5 w-5 text-muted" />
               </button>
             </div>
           ) : (
@@ -154,7 +154,7 @@ function App() {
         </div>
         {/* Full-height vertical divider with drag handle */}
         <div
-          className="relative w-[1px] bg-gray-200 dark:bg-gray-700"
+          className="relative w-[1px] bg-border"
           onMouseDown={() => {
             setIsResizing(true);
             const onMove = (ev: MouseEvent) => {
@@ -188,7 +188,7 @@ function App() {
 
         {/* Variables Preview Right Sidebar Resize Handle */}
         <div
-          className="relative w-[1px] bg-gray-200 dark:bg-gray-700"
+          className="relative w-[1px] bg-border"
           onMouseDown={() => {
             setIsResizingVariables(true);
             const onMove = (ev: MouseEvent) => {
@@ -212,7 +212,7 @@ function App() {
 
         {/* Variables Preview Right Sidebar */}
         <div
-          className={`relative transition-[width] duration-150 h-full border-l border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800`}
+          className={`relative transition-[width] duration-150 h-full border-l border-border bg-card`}
           style={{ width: variablesPanelCollapsed ? 48 : variablesPanelWidth, minWidth: variablesPanelCollapsed ? 48 : 200, maxWidth: 500 }}
         >
           {variablesPanelCollapsed ? (
@@ -220,24 +220,24 @@ function App() {
               <button
                 type="button"
                 onClick={() => setVariablesPanelCollapsed(false)}
-                className="p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+                className="p-2 rounded hover:bg-accent/10"
                 title="Expand variables panel"
               >
-                <span className="font-mono text-lg text-gray-500 dark:text-gray-300">{`{}`}</span>
+                <span className="font-mono text-lg text-muted">{`{}`}</span>
               </button>
             </div>
           ) : (
             <div className="h-full flex flex-col">
               {/* Header */}
-              <div className="flex items-center justify-between p-3 border-b border-gray-200 dark:border-gray-700">
-                <h3 className="text-sm font-medium text-gray-900 dark:text-white">Variables Preview</h3>
+              <div className="flex items-center justify-between p-3 border-b border-border">
+                <h3 className="text-sm font-medium text-fg">Variables Preview</h3>
                 <button
                   type="button"
                   onClick={() => setVariablesPanelCollapsed(true)}
-                  className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+                  className="p-1 rounded hover:bg-accent/10"
                   title="Collapse variables panel"
                 >
-                  <span className="text-sm text-gray-400 dark:text-gray-500">×</span>
+                  <span className="text-sm text-muted">×</span>
                 </button>
               </div>
               
@@ -260,7 +260,7 @@ function App() {
         </div>
       </div>
 
-      <footer className="fixed bottom-0 left-0 right-0 px-4 py-2 text-xs text-gray-600 dark:text-gray-400 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 z-30">
+      <footer className="fixed bottom-0 left-0 right-0 px-4 py-2 text-xs text-muted border-t border-border bg-bg z-30">
         DataHopper — Ready
       </footer>
     </div>

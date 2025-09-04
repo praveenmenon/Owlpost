@@ -236,3 +236,8 @@ export interface ValidationResponse {
   fileValidations: FileValidationResult[];
   globalIssues?: ValidationIssue[];
 }
+
+export interface CollectionMessageTypesResponse {
+  collection: Array<{ id: number; name: string; content: string; createdAt: string; updatedAt: string; collectionId?: string }>;
+  global: Array<{ id: number; name: string; content: string; createdAt: string; updatedAt: string; collectionId?: string }>;
+}
