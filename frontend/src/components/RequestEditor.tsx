@@ -618,7 +618,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       {/* Vertical Resize Handle (hidden when response is collapsed) */}
       {!responseCollapsed && (
       <div
-        className="relative w-full h-[1px] bg-border cursor-row-resize"
+        className="relative w-full h-[1px] bg-border hover:bg-accent transition-colors cursor-row-resize"
         onMouseDown={(e) => {
           e.preventDefault();
           setIsResizingVertical(true);
