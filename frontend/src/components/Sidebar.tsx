@@ -1,11 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive } from 'lucide-react';
 import { Collection, Environment } from '../lib/types';
-import { useCreateCollection, useDeleteCollection, useDeleteRequest, useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment, useUpdateCollection } from '../lib/useData';
+import {
+  useCreateCollection,
+  useDeleteCollection,
+  useDeleteRequest,
+  useCreateEnvironment,
+  useUpdateEnvironment,
+  useDeleteEnvironment,
+  useUpdateCollection
+} from '../lib/useData';
 import { EnvironmentModal } from './EnvironmentModal';
 import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
-import { CollectionProtobufManager } from './CollectionProtobufManager';
+import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { preferencesApi } from '../lib/api';
 
 interface SidebarProps {
@@ -25,7 +33,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   selectedRequest,
   onRequestSelect,
   onCollectionSelect,
-
   onEnvironmentCreated,
   onCollapse,
 }) => {
@@ -69,11 +76,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const toggleCollection = (collectionId: string) => {
     const newExpanded = new Set(expandedCollections);
-    if (newExpanded.has(collectionId)) {
-      newExpanded.delete(collectionId);
-    } else {
-      newExpanded.add(collectionId);
-    }
+    if (newExpanded.has(collectionId)) newExpanded.delete(collectionId);
+    else newExpanded.add(collectionId);
     setExpandedCollections(newExpanded);
   };
 
@@ -91,9 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const confirmAndDeleteRequest = async (collectionId: string, requestId: string) => {
     await deleteRequest.mutateAsync({ collectionId, requestId });
-    if (selectedRequest === requestId) {
-      onRequestSelect(collectionId, '');
-    }
+    if (selectedRequest === requestId) onRequestSelect(collectionId, '');
   };
 
   const handleRequestDelete = async (collectionId: string, requestId: string) => {
@@ -130,13 +132,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Plus className="h-4 w-4" />
             </button>
           </div>
-          
         </div>
 
         {/* Collections List */}
         <div className="flex-1 overflow-y-auto custom-scrollbar pb-4">
-          
-
           {collections.length === 0 ? (
             <div className="p-4 text-center text-muted">
               <Folder className="h-12 w-12 mx-auto mb-2 text-muted" />
@@ -148,15 +147,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {collections.map((collection) => {
                 const isExpanded = expandedCollections.has(collection.id);
                 const isSelected = selectedCollection?.id === collection.id;
-                
+
                 return (
                   <div key={collection.id} className="mb-2">
                     {/* Collection Header */}
                     <div
                       className={`group flex items-center justify-between p-2 rounded-md cursor-pointer transition-colors ${
-                        isSelected 
-                          ? 'bg-accent/10 text-fg border border-border' 
-                          : 'hover:bg-accent/10'
+                        isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10'
                       }`}
                       onClick={() => onCollectionSelect(collection)}
                     >
@@ -168,11 +165,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           }}
                           className="p-1 hover:bg-accent/20 rounded transition-colors focus:bg-accent/10"
                         >
-                          {isExpanded ? (
-                            <ChevronDown className="h-4 w-4" />
-                          ) : (
-                            <ChevronRight className="h-4 w-4" />
-                          )}
+                          {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                         </button>
                         <Folder className="h-4 w-4 text-muted" />
                         <span className="text-sm font-medium truncate">{collection.name}</span>
@@ -182,7 +175,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           </span>
                         )}
                       </div>
-                      
+
                       <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
                         <button
                           onClick={(e) => {
@@ -234,9 +227,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           <div
                             key={request.id}
                             className={`group flex items-center justify-between p-2 rounded-md cursor-pointer transition-colors ${
-                              selectedRequest === request.id 
-                                ? 'bg-accent/10 text-fg' 
-                                : 'hover:bg-accent/10'
+                              selectedRequest === request.id ? 'bg-accent/10 text-fg' : 'hover:bg-accent/10'
                             }`}
                             onClick={() => onRequestSelect(collection.id, request.id)}
                           >
@@ -277,7 +268,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               })}
             </div>
           )}
-          
         </div>
       </div>
 
@@ -300,7 +290,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         isLoading={createCollection.isLoading}
       />
 
-      {/* Environment Modal (Create) */}
+      {/* Environment Modal (Create/Edit) */}
       <EnvironmentModal
         isOpen={showEnvModal}
         mode={editingEnv ? 'edit' : 'create'}
@@ -344,38 +334,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
         );
       })()}
 
-            {/* Collection Protobuf Manager Modal */}
-            {showProtobufManager && (() => {
+      {/* Collection Protobuf Manager Modal (no wrapper) */}
+      {showProtobufManager && (() => {
         const managingCollection = collections.find(c => c.id === showProtobufManager);
         if (!managingCollection) return null;
-        
+
         return (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm"
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') setShowProtobufManager(null);
-            }}
-          >
-            <div className="bg-card rounded-lg shadow-lg w-[800px] max-h-[90vh] overflow-hidden" role="dialog" aria-modal="true">
-              <div className="flex items-center justify-between p-6 border-b border-border">
-                <h2 className="text-lg font-semibold text-fg">Manage Protobufs</h2>
-                <button
-                  onClick={() => setShowProtobufManager(null)}
-                  className="text-muted hover:text-fg transition-colors"
-                >
-                  <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-              <div className="p-6 overflow-y-auto max-h-[calc(90vh-120px)] custom-scrollbar">
-                <CollectionProtobufManager
-                  collectionId={managingCollection.id}
-                  collectionName={managingCollection.name}
-                />
-              </div>
-            </div>
-          </div>
+          <RegisterProtoWorkspace
+            isOpen
+            onClose={() => setShowProtobufManager(null)}
+            fixedScope={{ type: 'collection', id: managingCollection.id }}
+            showScopeSidebar={false}
+            readOnlyGlobalRows
+            allowUploads
+          />
         );
       })()}
 
