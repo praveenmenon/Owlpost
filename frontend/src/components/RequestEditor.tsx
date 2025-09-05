@@ -63,6 +63,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const resizableAreaRef = useRef<HTMLDivElement | null>(null);
   const initializedResizeRef = useRef<boolean>(false);
   const requestBodyContentRef = useRef<HTMLDivElement | null>(null);
+  const initialRequestHeightRef = useRef<number | null>(null);
+  const lastExpandedHeightRef = useRef<number | null>(null);
+  const collapsedByDragRef = useRef<boolean>(false);
 
   const { data: collectionMessageTypes } = useCollectionMessageTypes(collection?.id || null);
   
@@ -207,6 +210,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       if (availableHeight > 0) {
         const half = Math.max(240, Math.floor((availableHeight - 2) / 2));
         setRequestHeight(half);
+        initialRequestHeightRef.current = half;
+        lastExpandedHeightRef.current = half;
         setHasUserResized(true);
         initializedResizeRef.current = true;
       }
@@ -618,7 +623,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       {/* Vertical Resize Handle (hidden when response is collapsed) */}
       {!responseCollapsed && (
       <div
-        className="relative w-full h-[1px] bg-border cursor-row-resize"
+        className="relative z-40 w-full h-3 cursor-row-resize group"
         onMouseDown={(e) => {
           e.preventDefault();
           setIsResizingVertical(true);
@@ -626,6 +631,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           const startY = e.clientY;
           const requestSection = e.currentTarget.previousElementSibling as HTMLElement;
           const currentHeight = requestSection ? requestSection.offsetHeight : requestHeight;
+          const containerEl = e.currentTarget.parentElement as HTMLElement | null;
+          const handleEl = e.currentTarget as HTMLElement;
           
           if (!hasUserResized) {
             setRequestHeight(currentHeight);
@@ -647,12 +654,55 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 if (Number.isFinite(computed) && computed > 120) minSnap = computed;
               }
             }
-            const newHeight = Math.max(minSnap, Math.min(800, startHeight + deltaY));
+            // Prevent dragging past the response header: keep a minimum response height
+            let maxRequest = 800;
+            if (area && containerEl) {
+              const areaRect = area.getBoundingClientRect();
+              const containerRect = containerEl.getBoundingClientRect();
+              const handleHeight = handleEl?.offsetHeight || 1;
+              const responseHeaderMin = 40; // keep at least header visible
+              const availableFromAreaTop = containerRect.bottom - areaRect.top;
+              const computedMax = Math.floor(availableFromAreaTop - (responseHeaderMin + handleHeight));
+              if (Number.isFinite(computedMax)) {
+                maxRequest = Math.max(minSnap, computedMax);
+              }
+            }
+            const targetHeight = startHeight + deltaY;
+            // If user drags to the bottom limit, snap to collapsed
+            const snapThreshold = 4; // px tolerance before snapping
+            if (targetHeight >= maxRequest - snapThreshold) {
+              setRequestHeight(maxRequest);
+              setResponseCollapsed(true);
+              collapsedByDragRef.current = true;
+              setIsResizingVertical(false);
+              document.removeEventListener('mousemove', onMove);
+              document.removeEventListener('mouseup', onUp);
+              return;
+            }
+            const newHeight = Math.max(minSnap, Math.min(maxRequest, targetHeight));
             setRequestHeight(newHeight);
+            lastExpandedHeightRef.current = newHeight;
           };
           
           const onUp = () => {
             setIsResizingVertical(false);
+            // Final clamp to avoid overshoot
+            const area = resizableAreaRef.current;
+            if (area && containerEl) {
+              const areaRect = area.getBoundingClientRect();
+              const containerRect = containerEl.getBoundingClientRect();
+              const handleHeight = handleEl?.offsetHeight || 1;
+              const responseHeaderMin = 40;
+              const availableFromAreaTop = containerRect.bottom - areaRect.top;
+              const computedMax = Math.floor(availableFromAreaTop - (responseHeaderMin + handleHeight));
+              if (Number.isFinite(computedMax)) {
+                setRequestHeight(h => {
+                  const clamped = Math.max(160, Math.min(computedMax, h));
+                  lastExpandedHeightRef.current = clamped;
+                  return clamped;
+                });
+              }
+            }
             document.removeEventListener('mousemove', onMove);
             document.removeEventListener('mouseup', onUp);
           };
@@ -660,15 +710,19 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           document.addEventListener('mousemove', onMove);
           document.addEventListener('mouseup', onUp);
         }}
+        role="separator"
+        aria-orientation="horizontal"
         title="Drag to resize request/response sections"
-      />)}
+      >
+        <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1px] bg-border group-hover:bg-accent transition-colors" />
+      </div>)}
 
       {/* Response Panel */}
       <div
         className={
           responseCollapsed
             ? 'border-t border-border h-[36px] flex-none overflow-hidden sticky bottom-0 z-20'
-            : 'border-t border-border flex-1 min-h-0'
+            : 'flex-1 min-h-0'
         }
         style={responseCollapsed ? { bottom: 0 } : { minHeight: '200px' }}
       >
@@ -680,7 +734,20 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           sizeBytes={(response as any)?.__meta?.sizeBytes}
           isFlexibleHeight={true}
           collapsed={responseCollapsed}
-          onCollapseChange={setResponseCollapsed}
+          onCollapseChange={(collapsed) => {
+            setResponseCollapsed(collapsed);
+            if (!collapsed) {
+              // If it collapsed due to drag-to-bottom, restore to initial loaded height.
+              // Otherwise restore to last expanded height.
+              const restore = collapsedByDragRef.current
+                ? (initialRequestHeightRef.current ?? lastExpandedHeightRef.current)
+                : (lastExpandedHeightRef.current ?? initialRequestHeightRef.current);
+              if (restore && Number.isFinite(restore)) {
+                setRequestHeight(restore);
+              }
+              collapsedByDragRef.current = false;
+            }
+          }}
         />
       </div>
 

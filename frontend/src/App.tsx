@@ -154,7 +154,7 @@ function App() {
         </div>
         {/* Full-height vertical divider with drag handle */}
         <div
-          className="relative w-[1px] bg-border"
+          className="relative w-[1px] bg-border hover:bg-accent transition-colors"
           onMouseDown={() => {
             setIsResizing(true);
             const onMove = (ev: MouseEvent) => {
@@ -188,7 +188,7 @@ function App() {
 
         {/* Variables Preview Right Sidebar Resize Handle */}
         <div
-          className="relative w-[1px] bg-border"
+          className="relative w-[1px] bg-border hover:bg-accent transition-colors"
           onMouseDown={() => {
             setIsResizingVariables(true);
             const onMove = (ev: MouseEvent) => {
@@ -230,7 +230,7 @@ function App() {
             <div className="h-full flex flex-col">
               {/* Header */}
               <div className="flex items-center justify-between p-3 border-b border-border">
-                <h3 className="text-sm font-medium text-fg">Variables Preview</h3>
+                <h3 className="text-lg font-semibold text-fg">Variables Preview</h3>
                 <button
                   type="button"
                   onClick={() => setVariablesPanelCollapsed(true)}
