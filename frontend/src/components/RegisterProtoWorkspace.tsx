@@ -18,7 +18,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
   onClose,
   fixedScope,
   showScopeSidebar = true,
-  readOnlyGlobalRows = false,
   allowUploads = true
 }) => {
   const queryClient = useQueryClient();
