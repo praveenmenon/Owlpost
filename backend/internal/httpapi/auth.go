@@ -39,6 +39,8 @@ func (api *API) setupAuth(router *gin.Engine) {
 		Secure:   secure,
 	})
 	router.Use(sessions.Sessions("dh_session", store))
+	// Make session profile available to downstream handlers
+	router.Use(api.sessionProfileMiddleware())
 
 	// Auth routes
 	router.GET("/login", api.authLogin)
@@ -170,7 +172,8 @@ func (api *API) authCallback(c *gin.Context) {
 			}
 			return nil
 		}(),
-		"exp": time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix(),
+		"exp":       time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix(),
+		"lastLogin": time.Now().Unix(),
 	}
 	if buf, err := json.Marshal(compact); err == nil {
 		sess.Set("uj", string(buf))
@@ -239,4 +242,37 @@ func (api *API) authMe(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusUnauthorized, gin.H{"authenticated": false})
+}
+
+// sessionProfileMiddleware puts a simple profile map into context for downstream handlers
+func (api *API) sessionProfileMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		sess := sessions.Default(c)
+		if v := sess.Get("uj"); v != nil {
+			var raw []byte
+			switch t := v.(type) {
+			case string:
+				raw = []byte(t)
+			case []byte:
+				raw = t
+			}
+			if len(raw) > 0 {
+				var u map[string]any
+				if err := json.Unmarshal(raw, &u); err == nil {
+					c.Set("session_profile", u)
+				}
+			}
+		} else if u, ok := sess.Get("u").(map[interface{}]interface{}); ok {
+			mu := map[string]any{}
+			for k, v := range u {
+				if ks, ok := k.(string); ok {
+					mu[ks] = v
+				}
+			}
+			c.Set("session_profile", mu)
+		} else if um, ok := sess.Get("user").(map[string]any); ok {
+			c.Set("session_profile", um)
+		}
+		c.Next()
+	}
 }
