@@ -14,7 +14,7 @@ import {
   ValidationResponse 
 } from './types';
 
-const API_BASE = (import.meta as any).env?.VITE_API_BASE || 'http://localhost:8088';
+const API_BASE = (import.meta as any).env?.VITE_API_BASE || '';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -42,6 +42,8 @@ async function apiRequest<T = any>(
     const response = await fetch(url, {
       ...options,
       headers,
+      // Send cookies for session-based auth
+      credentials: 'include',
       signal: controller.signal,
     });
 

@@ -9,6 +9,69 @@ import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
 
 function App() {
+  const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const resp = await fetch('/me', { credentials: 'include' });
+        const data = await resp.json();
+        setSession(data);
+      } catch {
+        setSession({ authenticated: false });
+      }
+    };
+    load();
+  }, []);
+
+  // Auth gate for homepage (App itself must not call data hooks)
+  if (!session) {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
+          <p className="mt-4 text-muted">Loading…</p>
+        </div>
+      </div>
+    );
+  }
+  if (!session.authenticated) {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+        <div className="text-center space-y-4">
+          <h1 className="text-2xl font-semibold">Welcome to DataHopper</h1>
+          <p className="text-muted">Sign in to continue</p>
+          <button
+            type="button"
+            className="px-4 py-2 rounded bg-accent text-accent-contrast focus-visible:ring-2 focus-visible:ring-accent/50"
+            onClick={async () => {
+              try {
+                const resp = await fetch('/login?returnTo=' + encodeURIComponent(window.location.origin), {
+                  redirect: 'manual',
+                  credentials: 'include',
+                });
+                const loc = resp.headers.get('Location');
+                if (resp.status === 302 && loc) {
+                  window.location.href = loc;
+                } else {
+                  window.location.href = '/login?returnTo=' + encodeURIComponent(window.location.origin);
+                }
+              } catch {
+                window.location.href = '/login?returnTo=' + encodeURIComponent(window.location.origin);
+              }
+            }}
+          >
+            Log in with Auth0
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return <MainArea />;
+}
+
+function MainArea() {
   const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
   const [activeEnvironment, setActiveEnvironment] = useState<string>('');
@@ -21,10 +84,10 @@ function App() {
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
 
-  // Data fetching
-  const { data: collections = [], isLoading: collectionsLoading } = useCollections();
-  const { data: environments = [], isLoading: environmentsLoading } = useEnvironments();
-  const { data: messageTypes = [], isLoading: messageTypesLoading } = useMessageTypes();
+  // Data fetching (always enabled here; we are past auth gate)
+  const { data: collections = [], isLoading: collectionsLoading } = useCollections(true);
+  const { data: environments = [], isLoading: environmentsLoading } = useEnvironments(true);
+  const { data: messageTypes = [], isLoading: messageTypesLoading } = useMessageTypes(true);
 
   const currentEnvironment = environments.find(env => env.name === activeEnvironment);
 
