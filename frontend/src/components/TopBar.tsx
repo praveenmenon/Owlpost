@@ -57,7 +57,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {/* Brand */}
           <div className="flex items-center space-x-3">
             <div className="flex items-center space-x-2">
-              <Zap className="h-8 w-8 text-accent" />
+              <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-8 w-8" />
               <h1 className="text-2xl font-bold text-fg">DataHopper</h1>
             </div>
             <span className="text-sm text-muted font-medium">
