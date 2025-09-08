@@ -38,7 +38,8 @@ export function initThemeEarly() {
       }
     } catch {}
   }
-  applyTheme(stored ?? 'system');
+  // Default to dark for developer-facing landing
+  applyTheme(stored ?? 'dark');
 }
 
 

@@ -1,0 +1,38 @@
+import React from 'react';
+import { cn } from '../../lib/cn';
+
+type Variant = 'primary' | 'secondary' | 'tertiary';
+
+interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: Variant;
+  as?: 'button' | 'a';
+  href?: string;
+  prefetch?: boolean; // future use
+}
+
+export const Button: React.FC<ButtonProps> = ({ variant = 'primary', as = 'button', className, children, href, ...rest }) => {
+  const base = 'inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 transition-colors';
+  const variants: Record<Variant, string> = {
+    primary: 'bg-accent text-accent-contrast hover:bg-accent/90',
+    secondary: 'bg-transparent text-fg ring-1 ring-border hover:bg-card/60',
+    tertiary: 'bg-transparent text-accent hover:underline px-0 py-0',
+  };
+
+  const classes = cn(base, variants[variant], className);
+
+  if (as === 'a' && href) {
+    return (
+      <a href={href} className={classes} {...(rest as any)}>
+        {children}
+      </a>
+    );
+  }
+
+  return (
+    <button className={classes} {...rest}>
+      {children}
+    </button>
+  );
+};
+
+

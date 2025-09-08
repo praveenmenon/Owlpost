@@ -62,6 +62,9 @@ func (api *API) SetupRoutes(router *gin.Engine) {
 	// Add CORS middleware
 	router.Use(api.corsMiddleware())
 
+	// Sessions + Auth routes (Auth0 Universal Login)
+	api.setupAuth(router)
+
 	// Add logging middleware
 	router.Use(api.loggingMiddleware())
 
@@ -251,12 +254,14 @@ func (api *API) corsMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
 		// Allow both common dev ports for frontend
-		if origin == "http://localhost:3000" || origin == "http://localhost:5173" {
+		if origin == "http://localhost:4000" || origin == "http://localhost:5173" || origin == "http://localhost:3000" {
 			c.Header("Access-Control-Allow-Origin", origin)
 		}
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization")
 		c.Header("Access-Control-Allow-Credentials", "true")
+		// Allow frontend to read redirect Location on manual fetch
+		c.Header("Access-Control-Expose-Headers", "Location")
 
 		if c.Request.Method == "OPTIONS" {
 			c.AbortWithStatus(http.StatusNoContent)

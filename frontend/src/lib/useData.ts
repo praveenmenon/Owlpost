@@ -21,8 +21,8 @@ import {
 } from './types';
 
 // Collections
-export const useCollections = () => {
-  return useQuery<Collection[], ApiError>('collections', collectionsApi.list);
+export const useCollections = (enabled: boolean = true) => {
+  return useQuery<Collection[], ApiError>('collections', collectionsApi.list, { enabled });
 };
 
 export const useCollection = (id: string) => {
@@ -119,8 +119,8 @@ export const useDeleteRequest = () => {
 };
 
 // Environments
-export const useEnvironments = () => {
-  return useQuery<Environment[], ApiError>('environments', environmentsApi.list);
+export const useEnvironments = (enabled: boolean = true) => {
+  return useQuery<Environment[], ApiError>('environments', environmentsApi.list, { enabled });
 };
 
 export const useCreateEnvironment = () => {
@@ -160,10 +160,11 @@ export const useDeleteEnvironment = () => {
 };
 
 // Protobuf Registry
-export const useMessageTypes = () => {
+export const useMessageTypes = (enabled: boolean = true) => {
   return useQuery<MessageType[], ApiError>('messageTypes', protoApi.listMessages, {
     staleTime: 0,
     cacheTime: 0,
+    enabled,
   });
 };
 

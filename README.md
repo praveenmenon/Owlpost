@@ -1,3 +1,61 @@
+## Auth0 Integration (Dev Setup)
+
+Frontend: `http://localhost:5173`
+Backend API: `http://localhost:4000`
+
+### Environment Variables (dev)
+
+Create a `.env` for backend and a `.env.local` for frontend.
+
+Backend (.env):
+
+```
+APP_URL=http://localhost:5173
+SESSION_SECRET=REDACTED
+AUTH0_DOMAIN=dev-cc8vqxxq8lg52105.us.auth0.com
+AUTH0_CLIENT_ID=YWEzmbpcwvBiO4yFNQKQg0xwgMnlrj13
+AUTH0_CLIENT_SECRET=REDACTED
+AUTH0_CALLBACK_URL=http://localhost:4000/callback
+# Optional when protecting APIs with RS256 tokens
+# AUTH0_AUDIENCE=https://datahopper.local/api
+```
+
+Frontend (.env.local):
+
+```
+VITE_API_BASE=http://localhost:4000
+VITE_AUTH0_DOMAIN=dev-cc8vqxxq8lg52105.us.auth0.com
+VITE_AUTH0_CLIENT_ID=YWEzmbpcwvBiO4yFNQKQg0xwgMnlrj13
+VITE_AUTH0_AUDIENCE=
+VITE_AUTH0_CALLBACK_URL=http://localhost:4000/callback
+```
+
+### Auth0 Dashboard Configuration
+
+- Application Type: Single Page Application
+- Allowed Callback URLs:
+  - `http://localhost:4000/callback`
+- Allowed Logout URLs (ReturnTo):
+  - `http://localhost:5173`
+  - `http://localhost:4000/logout`
+- Allowed Web Origins:
+  - `http://localhost:5173`
+  - `http://localhost:4000`
+- Allowed CORS Origins:
+  - `http://localhost:5173`
+
+### App Endpoints
+
+- Login: `GET http://localhost:3000/login`
+- Callback: `GET http://localhost:3000/callback`
+- Logout: `GET http://localhost:3000/logout` (redirects through Auth0 to `ReturnTo`)
+- Session status: `GET http://localhost:3000/me`
+
+### Notes
+
+- Sessions are cookie-based (HttpOnly, SameSite=Lax; Secure in prod when `APP_URL` is https).
+- Keep tokens out of localStorage. Frontend uses Universal Login; the backend stores tokens in the session. For API requests requiring Bearer tokens, configure `AUTH0_AUDIENCE` and add a JWT middleware to validate access tokens against JWKS (to be added in a subsequent step).
+
 # DataHopper 🚀
 
 > **Hop between APIs with protobuf speed**

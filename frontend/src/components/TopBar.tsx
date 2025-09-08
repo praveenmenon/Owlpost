@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Zap, Settings, Plus, Pencil, Trash2 } from 'lucide-react';
+import { Settings, Plus, Pencil, Trash2, User, Lock, Bell, Book, HelpCircle, LogOut } from 'lucide-react';
 import { Environment } from '../lib/types';
 import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { SettingsModal } from './SettingsModal';
@@ -25,6 +25,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [editingEnvironment, setEditingEnvironment] = useState<Environment | null>(null);
   const [showEnvDropdown, setShowEnvDropdown] = useState(false);
   const [theme, setThemeState] = useState<ThemeMode>(() => getStoredTheme() ?? 'system');
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [limitedAccess, setLimitedAccess] = useState(false);
 
   // Close dropdown when clicking outside
   React.useEffect(() => {
@@ -32,6 +34,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       const target = event.target as Element;
       if (!target.closest('.environment-dropdown')) {
         setShowEnvDropdown(false);
+      }
+      if (!target.closest('.profile-menu')) {
+        setShowProfileMenu(false);
       }
     };
 
@@ -52,7 +57,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {/* Brand */}
           <div className="flex items-center space-x-3">
             <div className="flex items-center space-x-2">
-              <Zap className="h-8 w-8 text-accent" />
+              <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-8 w-8" />
               <h1 className="text-2xl font-bold text-fg">DataHopper</h1>
             </div>
             <span className="text-sm text-muted font-medium">
@@ -86,20 +91,18 @@ export const TopBar: React.FC<TopBarProps> = ({
                       </svg>
                     </span>
                   </button>
-                  
-                  {/* Custom Environment Dropdown */}
                   {showEnvDropdown && (
                     <div className="absolute top-full left-0 right-0 mt-1 bg-card border border-border rounded-md shadow-lg z-50">
                       <div className="p-2 border-b border-border">
                         <div className="flex items-center justify-between">
                           <span className="text-sm font-medium text-fg">Environments</span>
-                                                      <button
-                              type="button"
-                              className="px-2 py-1 text-xs rounded bg-accent text-accent-contrast hover:bg-accent/90"
-                              onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowEnvModal(true); setShowEnvDropdown(false); }}
-                            >
-                              New
-                            </button>
+                          <button
+                            type="button"
+                            className="px-2 py-1 text-xs rounded bg-accent text-accent-contrast hover:bg-accent/90"
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowEnvModal(true); setShowEnvDropdown(false); }}
+                          >
+                            New
+                          </button>
                         </div>
                       </div>
                       <div className="max-h-48 overflow-y-auto custom-scrollbar">
@@ -116,9 +119,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                               <button
                                 type="button"
                                 className="p-1 text-muted hover:text-accent hover:bg-accent/10 rounded"
-                                onClick={(e) => { 
-                                  e.preventDefault(); 
-                                  e.stopPropagation(); 
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
                                   setEditingEnvironment(env);
                                   setShowEnvModal(true);
                                   setShowEnvDropdown(false);
@@ -154,10 +157,89 @@ export const TopBar: React.FC<TopBarProps> = ({
               Register .proto
             </button>
 
-            {/* Settings Button */}
-            <button className="p-2 text-muted hover:text-fg transition-colors" onClick={() => setShowSettings(true)}>
-              <Settings className="h-5 w-5" />
-            </button>
+            {/* Profile Menu */}
+            <div className="relative profile-menu">
+              <button
+                className="p-2 text-muted hover:text-fg transition-colors"
+                onClick={() => setShowProfileMenu(v => !v)}
+                title="Profile"
+              >
+                <User className="h-5 w-5" />
+              </button>
+              {showProfileMenu && (
+                <div className="absolute right-0 mt-2 w-72 bg-card border border-border rounded-md shadow-lg z-50 overflow-hidden">
+                  <div className="py-2">
+                    <button
+                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
+                      onClick={() => { window.location.hash = '#/profile'; setShowProfileMenu(false); }}
+                    >
+                      <User className="h-4 w-4" />
+                      <span>Account</span>
+                    </button>
+                    <button
+                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
+                      onClick={() => { setShowSettings(true); setShowProfileMenu(false); }}
+                    >
+                      <Settings className="h-4 w-4" />
+                      <span>Settings</span>
+                    </button>
+                    <button
+                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
+                      onClick={() => { setShowProfileMenu(false); alert('Privacy coming soon'); }}
+                    >
+                      <Lock className="h-4 w-4" />
+                      <span>Privacy</span>
+                    </button>
+                    <button
+                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
+                      onClick={() => { setShowProfileMenu(false); alert('Notifications coming soon'); }}
+                    >
+                      <Bell className="h-4 w-4" />
+                      <span>Notifications</span>
+                    </button>
+                    <div className="my-2 border-t border-border" />
+                    <button
+                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
+                      onClick={() => { setShowProfileMenu(false); window.open('https://docs.datahopper.app', '_blank'); }}
+                    >
+                      <Book className="h-4 w-4" />
+                      <span>Help Guide</span>
+                    </button>
+                    <button
+                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
+                      onClick={() => { setShowProfileMenu(false); window.open('https://support.datahopper.app', '_blank'); }}
+                    >
+                      <HelpCircle className="h-4 w-4" />
+                      <span>Help Center</span>
+                    </button>
+                    <div className="my-2 border-t border-border" />
+                    <div className="flex items-center justify-between px-3 py-2 text-sm">
+                      <div className="flex items-center gap-3">
+                        <span>Limited Access</span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-pressed={limitedAccess}
+                        onClick={() => setLimitedAccess(v => !v)}
+                        className="relative inline-flex h-5 w-9 items-center rounded-full border border-border"
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-fg transition-transform ${limitedAccess ? 'translate-x-4' : 'translate-x-0'}`}
+                        />
+                      </button>
+                    </div>
+                    <div className="my-2 border-t border-border" />
+                    <button
+                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm text-danger-fg hover:bg-danger/15"
+                      onClick={() => { window.location.href = '/logout?returnTo=' + encodeURIComponent(window.location.origin); }}
+                    >
+                      <LogOut className="h-4 w-4" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>

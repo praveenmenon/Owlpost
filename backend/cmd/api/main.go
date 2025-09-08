@@ -16,9 +16,13 @@ import (
 	"github.com/datahopper/backend/internal/workspace"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/joho/godotenv"
 )
 
 func main() {
+	// Load environment from config files (dev convenience)
+	_ = godotenv.Overload("etc/config/config.dev.env")
+	_ = godotenv.Overload("../etc/config/config.dev.env")
 	// Initialize logger
 	logger := obs.NewLogger()
 	logger.Info().Msg("Starting DataHopper backend...")
@@ -69,13 +73,13 @@ func main() {
 
 	// Create HTTP server
 	server := &http.Server{
-		Addr:    ":8088",
+		Addr:    ":4000",
 		Handler: router,
 	}
 
 	// Start server in goroutine
 	go func() {
-		logger.Info().Str("port", "8088").Msg("Starting HTTP server...")
+		logger.Info().Str("port", "4000").Msg("Starting HTTP server...")
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Fatal().Err(err).Msg("Failed to start server")
 		}
