@@ -52,7 +52,7 @@ export const CreateCollectionModal: React.FC<CreateCollectionModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-card text-fg rounded-lg shadow-xl max-w-md w-full mx-4">
+      <div className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-md w-full mx-4">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-border">
           <h2 className="text-lg font-semibold text-fg">
