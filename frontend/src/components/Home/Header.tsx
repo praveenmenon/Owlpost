@@ -2,6 +2,7 @@ import React from 'react';
 import { onLogin } from '../../lib/auth';
 import { Moon, Sun } from 'lucide-react';
 import { type ThemeMode, getStoredTheme, setTheme } from '../../lib/theme';
+import { Button } from './Button';
 
 export const Header: React.FC = () => {
   const [mode, setMode] = React.useState<ThemeMode>(() => getStoredTheme() ?? 'dark');
@@ -19,7 +20,6 @@ export const Header: React.FC = () => {
           <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-8 w-8" />
           <span className="text-lg font-semibold">DataHopper</span>
         </a>
-        {/* Nav removed per request */}
         <div className="flex items-center gap-3">
           <button
             className="p-2 rounded border border-border hover:bg-accent/10"
@@ -29,15 +29,9 @@ export const Header: React.FC = () => {
           >
             {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
-          <a href="#/docs" className="px-3 py-2 text-sm rounded border border-border hover:bg-accent/10">
-            Docs
-          </a>
-          <button className="px-3 py-2 text-sm rounded border border-border hover:bg-accent/10" onClick={onLogin}>
-            Log in
-          </button>
-          <button className="px-3 py-2 text-sm rounded bg-accent text-accent-contrast focus-visible:ring-2 focus-visible:ring-accent/50" onClick={onLogin}>
-            Get Started
-          </button>
+          <Button as="a" href="#/docs" variant="secondary">Docs</Button>
+          <Button variant="secondary" onClick={onLogin}>Log in</Button>
+          <Button variant="primary" onClick={onLogin}>Get Started</Button>
         </div>
       </div>
     </header>

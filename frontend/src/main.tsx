@@ -10,6 +10,7 @@ import { DemoPage } from './components/Home/DemoPage'
 import { DocsPage } from './components/Home/DocsPage'
 import { PrivacyPage } from './components/Home/PrivacyPage'
 import { TermsPage } from './components/Home/TermsPage'
+import { RoadmapPage } from './components/Home/RoadmapPage'
 
 // Apply theme on startup (system-aware)
 initThemeEarly()
@@ -44,6 +45,7 @@ const RootRouter: React.FC = () => {
   const isDocs = hash === '#/docs'
   const isPrivacy = hash === '#/privacy'
   const isTerms = hash === '#/terms'
+  const isRoadmap = hash === '#/roadmap'
   const isProfile = hash === '#/profile'
 
   useEffect(() => {
@@ -54,7 +56,7 @@ const RootRouter: React.FC = () => {
 
   return (
     <>
-      {isHome ? <Home /> : isPrivacy ? <PrivacyPage /> : isTerms ? <TermsPage /> : isDocs ? <DocsPage /> : isDemo ? <DemoPage /> : isApp ? <App /> : <App />}
+      {isHome ? <Home /> : isPrivacy ? <PrivacyPage /> : isTerms ? <TermsPage /> : isRoadmap ? <RoadmapPage /> : isDocs ? <DocsPage /> : isDemo ? <DemoPage /> : isApp ? <App /> : <App />}
       {isProfile && <ProfilePage />}
     </>
   )

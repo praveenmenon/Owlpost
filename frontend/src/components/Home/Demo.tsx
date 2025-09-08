@@ -18,7 +18,6 @@ export const Demo: React.FC = () => {
           )}
           <div className="mt-4 flex items-center justify-between">
             <div className="text-xs text-muted">Decoded Protobuf • Request Collections • Dependency Insights</div>
-            <a href="#/demo" className="px-3 py-2 rounded bg-accent text-accent-contrast">Play Demo</a>
           </div>
         </div>
       </div>
