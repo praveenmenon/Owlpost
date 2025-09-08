@@ -19,7 +19,7 @@ export const RoadmapPage: React.FC = () => {
         <p className="text-base md:text-lg text-muted mb-8">What’s coming next.</p>
         <ul className="space-y-3 text-base">
           <li>• Collaboration and shared collections</li>
-          <li>• Import/Export projects and environments</li>
+          <li>• Export projects and environments</li>
           <li>• Role-based access and organization workspaces</li>
           <li>• Keyboard shortcuts palette and quick actions</li>
         </ul>

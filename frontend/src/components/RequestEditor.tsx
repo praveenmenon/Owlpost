@@ -2,7 +2,7 @@
 // changed to a side-by-side label/field layout.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Save, Code2, List } from 'lucide-react';
+import { Play, Save, Code2, List, Check } from 'lucide-react';
 import clsx from 'clsx';
 import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest } from '../lib/types';
 import { BodyEditor } from './BodyEditor';
@@ -24,6 +24,7 @@ interface RequestEditorProps {
   messageTypes: MessageType[];
   onRequestRun: (response: any) => void;
   onRequestDataChange?: (data: { url: string; headers: HeaderKV[]; body: BodyField[] }) => void;
+  onSaved?: (collectionId: string, requestId: string) => void;
 }
 
 export const RequestEditor: React.FC<RequestEditorProps> = ({
@@ -32,9 +33,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   environment,
   messageTypes,
   onRequestRun,
-  onRequestDataChange
+  onRequestDataChange,
+  onSaved
 }) => {
   const [requestName, setRequestName] = useState('Untitled Request');
+  const [nameIsAuto, setNameIsAuto] = useState(true);
+  const lastAutoNameRef = useRef<string>('');
   const [method, setMethod] = useState('GET');
   const [url, setUrl] = useState('');
   const [protoMessage, setProtoMessage] = useState('');
@@ -69,6 +73,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const { data: collectionMessageTypes } = useCollectionMessageTypes(collection?.id || null);
   
+  // Track the original loaded values to detect real user edits
+  const originalRef = useRef<{
+    name: string;
+    method: string;
+    url: string;
+    protoMessage: string;
+    responseType: string;
+    errorResponseType: string;
+    headers: HeaderKV[];
+    body: BodyField[];
+  }>({ name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] });
+  
   const availableMessageTypes = React.useMemo(() => {
     if (!collectionMessageTypes) return messageTypes;
     const collectionTypes = collectionMessageTypes || [];
@@ -96,6 +112,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       const request = collection.requests.find(r => r.id === requestId);
       if (request) {
         setRequestName(request.name || 'Untitled Request');
+        setNameIsAuto(!request.name || request.name.trim().toLowerCase() === 'untitled request');
         setMethod(request.method);
         setUrl(request.url);
         setProtoMessage(request.protoMessage || '');
@@ -104,6 +121,16 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setTimeoutSeconds(request.timeoutSeconds || 30);
         setHeaders(request.headers || []);
         setBody(request.body || []);
+        originalRef.current = {
+          name: request.name || 'Untitled Request',
+          method: request.method,
+          url: request.url,
+          protoMessage: request.protoMessage || '',
+          responseType: request.responseType || '',
+          errorResponseType: request.errorResponseType || '',
+          headers: request.headers || [],
+          body: request.body || [],
+        };
         if ((request as any).lastResponse) {
           setResponse((request as any).lastResponse);
         } else {
@@ -118,23 +145,36 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         return;
       }
     }
-    if (collection && !requestId && lastId !== requestId) {
-      setRequestName('Untitled Request');
-      setMethod('GET');
-      setUrl('');
-      setProtoMessage('');
-      setResponseType('');
-      setErrorResponseType('');
-      setTimeoutSeconds(30);
-      setHeaders([]);
-      setBody([]);
-      setMessageFields([]);
-      setSchema(null);
-      setResponse(null);
-      lastRequestIdRef.current = requestId || null;
+    if (collection && !requestId) {
+      // If we're entering new-request mode for the first time in this session,
+      // record a sentinel to avoid subsequent resets when selection toggles.
+      if (lastId == null) {
+        lastRequestIdRef.current = '';
+        return;
+      }
+      if (lastId !== requestId) {
+        setRequestName('Untitled Request');
+        setNameIsAuto(true);
+        setMethod('GET');
+        setUrl('');
+        setProtoMessage('');
+        setResponseType('');
+        setErrorResponseType('');
+        setTimeoutSeconds(30);
+        setHeaders([]);
+        setBody([]);
+        setMessageFields([]);
+        setSchema(null);
+        setResponse(null);
+        originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
+        // Mark that we've initialized a new unsaved request for this collection
+        // so future collection refreshes don't re-run this block unnecessarily.
+        lastRequestIdRef.current = '';
+      }
     }
     if (!collection) {
       setRequestName('Untitled Request');
+      setNameIsAuto(true);
       setMethod('GET');
       setUrl('');
       setProtoMessage('');
@@ -146,6 +186,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setMessageFields([]);
       setSchema(null);
       setResponse(null);
+      originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
     }
   }, [collection, requestId]);
 
@@ -191,15 +232,52 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     setBody(generatedFields);
   }, [protoMessage, messageFields]);
 
+  // Auto-name when URL/verb change and the name hasn't been manually edited
+  useEffect(() => {
+    if (!nameIsAuto) return;
+    const u = (url || '').trim();
+    // Derive path from URL if present; otherwise fall back to collection name slug
+    let pathPart = '';
+    if (u) {
+      try {
+        const withoutQuery = u.split('?')[0].trim();
+        const base = withoutQuery.startsWith('http://') || withoutQuery.startsWith('https://')
+          ? (() => { try { return new URL(withoutQuery).pathname || '/'; } catch { return withoutQuery; } })()
+          : withoutQuery;
+        pathPart = (base.replace(/\/$/, '') || '/');
+      } catch { /* ignore */ }
+    }
+    if (!pathPart || pathPart === '/') {
+      const coll = (collection?.name || '').trim();
+      if (!coll) return;
+      const collSlug = coll.replace(/\s+/g, '-').toLowerCase();
+      pathPart = `/${collSlug}`;
+    }
+    const suggested = `${method} ${pathPart}`.trim();
+    if (suggested !== requestName) {
+      setRequestName(suggested);
+      lastAutoNameRef.current = suggested;
+      setNameIsAuto(true);
+    }
+  }, [url, method, collection?.name, nameIsAuto]);
+
+  // Clear request body and request message type for body-less methods
+  useEffect(() => {
+    if (method === 'GET' || method === 'HEAD') {
+      if (protoMessage || (body && body.length > 0)) {
+        setProtoMessage('');
+        setBody([]);
+        setMessageFields([]);
+        setSchema(null);
+      }
+    }
+  }, [method]);
+
   useEffect(() => {
     if (onRequestDataChange) {
       onRequestDataChange({ url, headers, body });
     }
   }, [url, headers, body, onRequestDataChange]);
-
-  useEffect(() => {
-    initializedResizeRef.current = false;
-  }, [requestId]);
 
   useEffect(() => {
     if (initializedResizeRef.current) return;
@@ -216,7 +294,25 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         initializedResizeRef.current = true;
       }
     });
-  }, [collection, requestId]);
+  }, [collection?.id]);
+
+  // Adjust request height automatically when the container resizes (e.g., checklist show/hide)
+  useEffect(() => {
+    const area = resizableAreaRef.current;
+    if (!area || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      // Respect user manual resize; only auto-balance when user hasn't dragged yet
+      if (!hasUserResized) {
+        const availableHeight = area.clientHeight;
+        if (availableHeight > 0) {
+          const half = Math.max(240, Math.floor((availableHeight - 2) / 2));
+          setRequestHeight(half);
+        }
+      }
+    });
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [hasUserResized]);
 
   useEffect(() => {
     if (!hasUserResized) return;
@@ -297,8 +393,46 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     }
   };
 
+  const requiresRequestType = !(method === 'GET' || method === 'HEAD');
+  const canSend = !!url.trim() && (!requiresRequestType || !!protoMessage);
+
+  const headersEqual = (a: HeaderKV[], b: HeaderKV[]) => {
+    if (a.length !== b.length) return false;
+    const norm = (x: HeaderKV[]) => x
+      .filter(h => h && typeof h.key === 'string')
+      .map(h => ({ key: h.key.trim(), value: (h.value ?? '') }))
+      .sort((x1, x2) => x1.key.localeCompare(x2.key));
+    const aa = norm(a); const bb = norm(b);
+    for (let i = 0; i < aa.length; i++) {
+      if (aa[i].key !== bb[i].key || String(aa[i].value) !== String(bb[i].value)) return false;
+    }
+    return true;
+  };
+  const bodyEqual = (a: BodyField[], b: BodyField[]) => {
+    if (a.length !== b.length) return false;
+    const na = [...a].sort((x, y) => (x.path || '').localeCompare(y.path || ''));
+    const nb = [...b].sort((x, y) => (x.path || '').localeCompare(y.path || ''));
+    for (let i = 0; i < na.length; i++) {
+      if ((na[i].path || '') !== (nb[i].path || '') || JSON.stringify(na[i].value) !== JSON.stringify(nb[i].value)) return false;
+    }
+    return true;
+  };
+  const original = originalRef.current;
+  const hasManualNameChange = !nameIsAuto && requestName.trim() !== (original.name || '').trim();
+  const hasChanges = (
+    (method !== original.method) ||
+    (url !== original.url) ||
+    (requiresRequestType ? (protoMessage !== original.protoMessage) : false) ||
+    (responseType !== original.responseType) ||
+    (errorResponseType !== original.errorResponseType) ||
+    (!headersEqual(headers, original.headers)) ||
+    (!bodyEqual(body, original.body)) ||
+    hasManualNameChange
+  );
+
   const handleSend = async () => {
     if (!url.trim()) return;
+    if (requiresRequestType && !protoMessage) return;
     // Ensure response section is visible for the user when sending
     setResponseCollapsed(false);
     setIsLoading(true);
@@ -393,6 +527,22 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
       queryClient.invalidateQueries('collections');
       if (collection.id) queryClient.invalidateQueries(['collection', collection.id]);
+      // Update original to the just-saved values
+      originalRef.current = {
+        name: requestName || 'Untitled Request',
+        method,
+        url,
+        protoMessage: protoMessage || '',
+        responseType: responseType || '',
+        errorResponseType: errorResponseType || '',
+        headers: headers || [],
+        body: body || [],
+      };
+      try {
+        const newReqId = String((saved as any)?.request?.id || requestId || '');
+        const colId = String((saved as any)?.collection?.id || collection.id || '');
+        if (onSaved && colId && newReqId) onSaved(colId, newReqId);
+      } catch {}
     } catch (e) {
       console.error('Failed to save request:', e);
     }
@@ -418,16 +568,27 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             <input
               type="text"
               value={requestName}
-              onChange={(e) => setRequestName(e.target.value)}
+              onChange={(e) => { setRequestName(e.target.value); setNameIsAuto(false); }}
               placeholder="Request name"
               className="w-64 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
             />
             <button
               onClick={handleSave}
               disabled={!collection}
-              className="inline-flex items-center px-4 py-2 border border-border rounded-md text-sm font-medium text-fg bg-card hover:bg-card/70 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50"
+              className="inline-flex items-center px-3 py-2 border border-border rounded-md text-sm font-medium text-muted bg-transparent hover:text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50"
             >
-              <Save className="h-4 w-4 mr-2" /> Save
+              {(() => {
+                return hasChanges ? (
+                  <span className="relative inline-flex items-center">
+                    <span className="mr-2 inline-block h-2 w-2 rounded-full bg-warning" />
+                    <Save className="h-4 w-4 mr-2" /> Save
+                  </span>
+                ) : (
+                  <span className="relative inline-flex items-center text-muted">
+                    <Check className="h-4 w-4 mr-2" /> Saved
+                  </span>
+                );
+              })()}
             </button>
           </div>
 
@@ -470,13 +631,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             </div>
             <button
               onClick={handleSend}
-              disabled={runRequest.isLoading || !url.trim()}
+              disabled={runRequest.isLoading || !canSend}
               className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <Play className="h-4 w-4 mr-2" />
-              {runRequest.isLoading ? 'Sending...' : 'Send'}
+              {runRequest.isLoading ? 'Sending...' : 'Send (⌘⏎)'}
             </button>
           </div>
+          {!canSend && (
+            <div className="mt-1 text-xs text-muted">
+              {(!url || !url.trim()) ? 'Add URL to enable Send.' : (requiresRequestType ? 'Add request type to enable Send.' : 'Add URL to enable Send.')}
+            </div>
+          )}
         </div>
       </div>
 
@@ -722,7 +888,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         className={
           responseCollapsed
             ? 'border-t border-border h-[36px] flex-none overflow-hidden sticky bottom-0 z-20'
-            : 'flex-1 min-h-0'
+            : 'flex-1 min-h-0 flex flex-col'
         }
         style={responseCollapsed ? { bottom: 0 } : { minHeight: '200px' }}
       >

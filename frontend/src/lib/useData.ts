@@ -239,3 +239,16 @@ export const useCollectionProtobufs = (collectionId: string | null) => {
     { enabled: !!collectionId }
   );
 };
+
+// Global protobufs count (for current user)
+export const useGlobalProtobufsCount = () => {
+  return useQuery<number, ApiError>(
+    'globalProtosCount',
+    async () => {
+      const res = await collectionProtobufApi.listGlobal({ limit: 1 });
+      const global = (res as any)?.global || [];
+      return Array.isArray(global) ? global.length : 0;
+    },
+    { staleTime: 30_000, cacheTime: 60_000 }
+  );
+};

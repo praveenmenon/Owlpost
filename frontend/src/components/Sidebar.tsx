@@ -74,6 +74,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
     })();
   }, []);
 
+  // Listen to app-level events to open modals from FirstRunChecklist
+  useEffect(() => {
+    const openCreateCollection = () => setShowCreateCollection(true);
+    const openCreateEnvironment = () => setShowEnvModal(true);
+    const openCreateRequest = () => {
+      const col = selectedCollection || collections[0] || null;
+      if (!col) return;
+      onCollectionSelect(col);
+      setExpandedCollections(prev => new Set([...Array.from(prev), col.id]));
+      onRequestSelect(col.id, '');
+    };
+    const openRegisterProtos = () => {
+      if (selectedCollection) {
+        setShowProtobufManager(selectedCollection.id);
+      } else if (collections.length > 0) {
+        setShowProtobufManager(collections[0].id);
+      } else {
+        // no collections; guide to create collection first
+        setShowCreateCollection(true);
+      }
+    };
+    window.addEventListener('dh:open:create-collection', openCreateCollection as any);
+    window.addEventListener('dh:open:create-environment', openCreateEnvironment as any);
+    window.addEventListener('dh:open:create-request', openCreateRequest as any);
+    window.addEventListener('dh:open:register-protos', openRegisterProtos as any);
+    return () => {
+      window.removeEventListener('dh:open:create-collection', openCreateCollection as any);
+      window.removeEventListener('dh:open:create-environment', openCreateEnvironment as any);
+      window.removeEventListener('dh:open:create-request', openCreateRequest as any);
+      window.removeEventListener('dh:open:register-protos', openRegisterProtos as any);
+    };
+  }, [selectedCollection]);
+
   const toggleCollection = (collectionId: string) => {
     const newExpanded = new Set(expandedCollections);
     if (newExpanded.has(collectionId)) newExpanded.delete(collectionId);
@@ -140,7 +173,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="p-4 text-center text-muted">
               <Folder className="h-12 w-12 mx-auto mb-2 text-muted" />
               <p className="text-sm">No collections yet</p>
-              <p className="text-xs">Create your first collection to get started</p>
+              <p className="text-xs mb-3">Create your first collection to get started.</p>
+              <div className="flex items-center justify-center gap-3">
+                <button
+                  type="button"
+                  className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
+                  onClick={() => setShowCreateCollection(true)}
+                >
+                  New collection
+                </button>
+                <button
+                  type="button"
+                  className="text-xs text-muted hover:text-fg underline"
+                  onClick={() => { window.location.hash = '#/docs'; }}
+                >
+                  What is a collection?
+                </button>
+              </div>
             </div>
           ) : (
             <div className="p-2">
@@ -305,7 +354,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               await deleteEnvironment.mutateAsync(editingEnv.name);
               await createEnvironment.mutateAsync(env as any);
             } else {
-              await updateEnvironment.mutateAsync({ name: env.name, data: env });
+              // Pass only fields that are meant to be updated to avoid server-side conflicts
+              await updateEnvironment.mutateAsync({ name: editingEnv.name, data: { variables: env.variables } });
             }
           } else {
             await createEnvironment.mutateAsync(env as any);
@@ -313,6 +363,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }
           setShowEnvModal(false);
           setEditingEnv(null);
+          // Emit event for checklist/progress
+          try { window.dispatchEvent(new CustomEvent('dh:firstRun:environment:saved')); } catch {}
         }}
       />
 
@@ -335,16 +387,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       })()}
 
       {/* Collection Protobuf Manager Modal (no wrapper) */}
-      {showProtobufManager && (() => {
+      {showProtobufManager !== null && (() => {
         const managingCollection = collections.find(c => c.id === showProtobufManager);
-        if (!managingCollection) return null;
+        if (!managingCollection && showProtobufManager) return null;
 
         return (
           <RegisterProtoWorkspace
             isOpen
             onClose={() => setShowProtobufManager(null)}
-            fixedScope={{ type: 'collection', id: managingCollection.id }}
-            showScopeSidebar={false}
+            {...(managingCollection ? { fixedScope: { type: 'collection', id: managingCollection.id } as any } : {})}
+            showScopeSidebar={!managingCollection}
             readOnlyGlobalRows
             allowUploads
           />

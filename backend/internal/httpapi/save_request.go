@@ -67,172 +67,130 @@ func (api *API) saveRequest(c *gin.Context) {
 	}
 
 	// Normalize maps
-	if payload.Request.Headers == nil {
-		payload.Request.Headers = map[string]any{}
-	}
-	if payload.Request.BodyModel == nil {
-		payload.Request.BodyModel = map[string]any{}
-	}
+	if payload.Request.Headers == nil { payload.Request.Headers = map[string]any{} }
+	if payload.Request.BodyModel == nil { payload.Request.BodyModel = map[string]any{} }
 
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to begin tx"})
-		return
-	}
+	if err != nil { c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to begin tx"}); return }
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// 1) Resolve/Upsert collection
-	var colID uuid.UUID
-	if payload.Collection.ID != nil {
-		// ID provided
-		row := tx.QueryRow(ctx, `SELECT id, name, description FROM collections WHERE id = $1`, payload.Collection.ID)
-		var id uuid.UUID
-		var name, desc sql.NullString
-		if err := row.Scan(&id, &name, &desc); err != nil {
-			if err == pgx.ErrNoRows {
-				c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection"})
-			return
-		}
-		// Optional update if name/description provided
-		if payload.Collection.Name != nil || payload.Collection.Description != nil {
-			// Keep existing values if field not provided
-			newName := name.String
-			newDesc := desc.String
-			if payload.Collection.Name != nil {
-				newName = *payload.Collection.Name
-			}
-			if payload.Collection.Description != nil {
-				newDesc = *payload.Collection.Description
-			}
-			row := tx.QueryRow(ctx, `UPDATE collections SET name=$2, description=$3 WHERE id=$1 RETURNING id`, id, newName, newDesc)
-			if err := row.Scan(&colID); err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection"})
-				return
-			}
-		} else {
-			colID = id
-		}
-	} else if payload.Collection.Name != nil {
-		// Name provided; try fetch by name
-		row := tx.QueryRow(ctx, `SELECT id FROM collections WHERE name = $1`, payload.Collection.Name)
-		if err := row.Scan(&colID); err != nil {
-			if err == pgx.ErrNoRows {
-				// Create new collection
-				colID = uuid.New()
-				desc := sql.NullString{}
-				if payload.Collection.Description != nil {
-					desc.String, desc.Valid = *payload.Collection.Description, true
-				}
-				_, err := tx.Exec(ctx, `INSERT INTO collections (id, name, description) VALUES ($1,$2,$3)`, colID, *payload.Collection.Name, desc)
-				if err != nil {
-					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"})
-					return
-				}
-			} else {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection by name"})
-				return
-			}
-		} else if payload.Collection.Description != nil {
-			// Update description only if provided
-			if _, err := tx.Exec(ctx, `UPDATE collections SET description=$2 WHERE id=$1`, colID, *payload.Collection.Description); err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection description"})
-				return
+	// Determine requesting user
+	uid, hasUID := api.getUserID(c)
+	var ownerSub string
+	if !hasUID {
+		if sp, ok := c.Get("session_profile"); ok {
+			if m, ok := sp.(map[string]any); ok {
+				if s, ok := m["sub"].(string); ok { ownerSub = strings.TrimSpace(s) }
 			}
 		}
-	} else {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "collection id or name required"})
-		return
 	}
 
-	// 2) Upsert request under collection
+	// 1) Resolve/Upsert collection under this owner only
+	var colID uuid.UUID
+	if payload.Collection.ID != nil {
+		// ID provided: must belong to owner
+		if hasUID {
+			row := tx.QueryRow(ctx, `SELECT id FROM collections WHERE id=$1 AND owner_id=$2`, payload.Collection.ID, uid)
+			if err := row.Scan(&colID); err != nil {
+				if err == pgx.ErrNoRows { c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"}); return }
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection"}); return
+			}
+		} else if ownerSub != "" {
+			row := tx.QueryRow(ctx, `SELECT id FROM collections WHERE id=$1 AND owner_sub=$2`, payload.Collection.ID, ownerSub)
+			if err := row.Scan(&colID); err != nil {
+				if err == pgx.ErrNoRows { c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"}); return }
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection"}); return
+			}
+		} else {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"}); return
+		}
+		// Optional update if name/description provided (still owner-scoped)
+		if payload.Collection.Name != nil || payload.Collection.Description != nil {
+			newName := payload.Collection.Name
+			newDesc := payload.Collection.Description
+			if newName != nil || newDesc != nil {
+				if _, err := tx.Exec(ctx, `UPDATE collections SET name=COALESCE($2,name), description=COALESCE($3,description) WHERE id=$1`, colID, newName, newDesc); err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection"}); return
+				}
+			}
+		}
+	} else if payload.Collection.Name != nil {
+		// Resolve by (owner, name) or create
+		if hasUID {
+			row := tx.QueryRow(ctx, `SELECT id FROM collections WHERE owner_id=$1 AND name=$2`, uid, payload.Collection.Name)
+			if err := row.Scan(&colID); err != nil {
+				if err == pgx.ErrNoRows {
+					colID = uuid.New()
+					desc := sql.NullString{}
+					if payload.Collection.Description != nil { desc.String, desc.Valid = *payload.Collection.Description, true }
+					if _, err := tx.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id) VALUES ($1,$2,$3,$4)`, colID, *payload.Collection.Name, desc, uid); err != nil {
+						c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"}); return
+					}
+				} else { c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection by name"}); return }
+			}
+		} else if ownerSub != "" {
+			row := tx.QueryRow(ctx, `SELECT id FROM collections WHERE owner_sub=$1 AND name=$2`, ownerSub, payload.Collection.Name)
+			if err := row.Scan(&colID); err != nil {
+				if err == pgx.ErrNoRows {
+					colID = uuid.New()
+					desc := sql.NullString{}
+					if payload.Collection.Description != nil { desc.String, desc.Valid = *payload.Collection.Description, true }
+					if _, err := tx.Exec(ctx, `INSERT INTO collections (id, name, description, owner_sub) VALUES ($1,$2,$3,$4)`, colID, *payload.Collection.Name, desc, ownerSub); err != nil {
+						c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"}); return
+					}
+				} else { c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection by name"}); return }
+			}
+		} else {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"}); return
+		}
+	} else {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "collection id or name required"}); return
+	}
+
+	// 2) Upsert request under collection (owner already verified)
 	var reqID uuid.UUID
 	if payload.Request.ID != nil {
-		// Fetch existing
 		var existingColID uuid.UUID
 		row := tx.QueryRow(ctx, `SELECT id, collection_id FROM requests WHERE id=$1`, payload.Request.ID)
 		if err := row.Scan(&reqID, &existingColID); err != nil {
-			if err == pgx.ErrNoRows {
-				c.JSON(http.StatusNotFound, gin.H{"error": "request not found"})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch request by id"})
-			return
+			if err == pgx.ErrNoRows { c.JSON(http.StatusNotFound, gin.H{"error": "request not found"}); return }
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch request by id"}); return
 		}
-		if existingColID != colID {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "request does not belong to the provided collection"})
-			return
-		}
-		// Update
+		if existingColID != colID { c.JSON(http.StatusBadRequest, gin.H{"error": "request does not belong to the provided collection"}); return }
 		_, err := tx.Exec(ctx, `UPDATE requests SET name=$2, verb=$3, url=$4, headers=$5, body_model=$6, proto_message_fqmn=$7, response_message_fqmn=$8, error_response_message_fqmn=$9, timeout_ms=$10, updated_at=NOW() WHERE id=$1`,
 			reqID, payload.Request.Name, verb, payload.Request.URL, payload.Request.Headers, payload.Request.BodyModel, payload.Request.ProtoMessageFQMN, payload.Request.ResponseMessageFQMN, payload.Request.ErrorResponseMessageFQMN, payload.Request.TimeoutMS,
 		)
 		if err != nil {
-			if pgErr, ok := err.(*pgconn.PgError); ok && pgErr.ConstraintName == "requests_collection_id_name_key" {
-				c.JSON(http.StatusConflict, gin.H{"error": "request name already exists in this collection"})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update request"})
-			return
+			if pgErr, ok := err.(*pgconn.PgError); ok && pgErr.ConstraintName == "requests_collection_id_name_key" { c.JSON(http.StatusConflict, gin.H{"error": "request name already exists in this collection"}); return }
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update request"}); return
 		}
 	} else {
-		// Try by (collection_id, name)
 		row := tx.QueryRow(ctx, `SELECT id FROM requests WHERE collection_id=$1 AND name=$2`, colID, payload.Request.Name)
 		if err := row.Scan(&reqID); err != nil {
 			if err == pgx.ErrNoRows {
-				// Create new
 				reqID = uuid.New()
 				_, err := tx.Exec(ctx, `INSERT INTO requests (id, collection_id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, timeout_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 					reqID, colID, payload.Request.Name, verb, payload.Request.URL, payload.Request.Headers, payload.Request.BodyModel, payload.Request.ProtoMessageFQMN, payload.Request.ResponseMessageFQMN, payload.Request.ErrorResponseMessageFQMN, payload.Request.TimeoutMS,
 				)
 				if err != nil {
-					if pgErr, ok := err.(*pgconn.PgError); ok && pgErr.ConstraintName == "requests_collection_id_name_key" {
-						c.JSON(http.StatusConflict, gin.H{"error": "request name already exists in this collection"})
-						return
-					}
-					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create request"})
-					return
+					if pgErr, ok := err.(*pgconn.PgError); ok && pgErr.ConstraintName == "requests_collection_id_name_key" { c.JSON(http.StatusConflict, gin.H{"error": "request name already exists in this collection"}); return }
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create request"}); return
 				}
-			} else {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch existing request"})
-				return
-			}
+			} else { c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch existing request"}); return }
 		} else {
-			// Update existing by name
 			_, err := tx.Exec(ctx, `UPDATE requests SET verb=$2, url=$3, headers=$4, body_model=$5, proto_message_fqmn=$6, response_message_fqmn=$7, error_response_message_fqmn=$8, timeout_ms=$9, updated_at=NOW() WHERE id=$1`,
 				reqID, verb, payload.Request.URL, payload.Request.Headers, payload.Request.BodyModel, payload.Request.ProtoMessageFQMN, payload.Request.ResponseMessageFQMN, payload.Request.ErrorResponseMessageFQMN, payload.Request.TimeoutMS,
 			)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update request"})
-				return
-			}
+			if err != nil { c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update request"}); return }
 		}
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to commit transaction"})
-		return
-	}
+	if err := tx.Commit(ctx); err != nil { c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to commit transaction"}); return }
 
-	// Build response objects
 	resp := SaveRequestResponse{
-		Collection: map[string]any{
-			"id": colID,
-		},
-		Request: map[string]any{
-			"id":               reqID,
-			"collectionId":     colID,
-			"name":             payload.Request.Name,
-			"verb":             verb,
-			"url":              payload.Request.URL,
-			"headers":          payload.Request.Headers,
-			"bodyModel":        payload.Request.BodyModel,
-			"protoMessageFqmn": payload.Request.ProtoMessageFQMN,
-			"timeoutMs":        payload.Request.TimeoutMS,
-		},
+		Collection: map[string]any{ "id": colID },
+		Request: map[string]any{ "id": reqID, "collectionId": colID, "name": payload.Request.Name, "verb": verb, "url": payload.Request.URL, "headers": payload.Request.Headers, "bodyModel": payload.Request.BodyModel, "protoMessageFqmn": payload.Request.ProtoMessageFQMN, "timeoutMs": payload.Request.TimeoutMS },
 	}
 	c.JSON(http.StatusOK, resp)
 }

@@ -17,33 +17,26 @@ export const CreateCollectionModal: React.FC<CreateCollectionModalProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [protoRoots, setProtoRoots] = useState('');
+  
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-
-    const protoRootsArray = protoRoots.trim() 
-      ? protoRoots.split(',').map(p => p.trim()).filter(Boolean)
-      : [];
-
     onCreate({
       name: name.trim(),
       description: description.trim() || undefined,
-      protoRoots: protoRootsArray
     });
 
     // Reset form
     setName('');
     setDescription('');
-    setProtoRoots('');
+    try { window.dispatchEvent(new CustomEvent('dh:firstRun:collection:created')); } catch {}
   };
 
   const handleClose = () => {
     if (!isLoading) {
       setName('');
       setDescription('');
-      setProtoRoots('');
       onClose();
     }
   };
@@ -100,23 +93,7 @@ export const CreateCollectionModal: React.FC<CreateCollectionModalProps> = ({
               />
           </div>
 
-          {/* Proto Roots */}
-          <div>
-            <label htmlFor="protoRoots" className="block text-sm font-medium text-fg mb-2">
-              Proto File Paths
-            </label>
-                          <input
-                type="text"
-                id="protoRoots"
-                value={protoRoots}
-                onChange={(e) => setProtoRoots(e.target.value)}
-                placeholder="/path/to/proto1,/path/to/proto2"
-                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-ring focus:border-transparent"
-              />
-            <p className="text-xs text-muted mt-1">
-              Comma-separated list of .proto file paths for this collection
-            </p>
-          </div>
+          
 
           {/* Actions */}
           <div className="flex space-x-3 pt-4">

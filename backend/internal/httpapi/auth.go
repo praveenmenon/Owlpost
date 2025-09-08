@@ -12,6 +12,8 @@ import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // setupAuth configures session store and auth routes for Auth0 Universal Login
@@ -152,7 +154,46 @@ func (api *API) authCallback(c *gin.Context) {
 	var user map[string]any
 	_ = json.NewDecoder(uiResp.Body).Decode(&user)
 
-	// Persist compact session payload as JSON
+	// Resolve or create internal user and identity
+	var pool = apiRunnerPool
+	var userID uuid.UUID
+	if pool != nil {
+		ctx := c
+		rawSub, _ := user["sub"].(string)
+		prov := rawSub
+		subj := rawSub
+		if i := strings.Index(rawSub, "|"); i > 0 {
+			prov = rawSub[:i]
+			subj = rawSub[i+1:]
+		}
+		// Pull profile fields from userinfo
+		var nameVal *string
+		if v, ok := user["name"].(string); ok && strings.TrimSpace(v) != "" { nv := v; nameVal = &nv }
+		var emailVal *string
+		if v, ok := user["email"].(string); ok && strings.TrimSpace(v) != "" { ev := v; emailVal = &ev }
+		var avatarVal *string
+		if v, ok := user["picture"].(string); ok && strings.TrimSpace(v) != "" { av := v; avatarVal = &av }
+
+		// try find identity
+		row := pool.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE provider=$1 AND subject=$2`, prov, subj)
+		if err := row.Scan(&userID); err != nil {
+			if err == pgx.ErrNoRows {
+				userID = uuid.New()
+				// Create user with captured fields
+				_, _ = pool.Exec(ctx, `INSERT INTO users(id, display_name, primary_email, avatar_url, status) VALUES($1,$2,$3,$4,'active')`, userID, nameVal, emailVal, avatarVal)
+				// Create identity
+				_, _ = pool.Exec(ctx, `INSERT INTO user_identities(id, user_id, provider, subject, email, last_login_at) VALUES($1,$2,$3,$4,$5,NOW())`, uuid.New(), userID, prov, subj, emailVal)
+			} else {
+				// treat other errors as transient
+			}
+		} else {
+			// Identity exists: update identity and user profile fields (non-destructive)
+			_, _ = pool.Exec(ctx, `UPDATE user_identities SET email=$3, last_login_at=NOW(), updated_at=NOW() WHERE provider=$1 AND subject=$2`, prov, subj, emailVal)
+			_, _ = pool.Exec(ctx, `UPDATE users SET display_name=COALESCE($2, display_name), primary_email=COALESCE($3, primary_email), avatar_url=COALESCE($4, avatar_url), status='active', updated_at=NOW() WHERE id=$1`, userID, nameVal, emailVal, avatarVal)
+		}
+	}
+
+	// Persist compact session payload as JSON + user_id
 	compact := map[string]any{
 		"sub": func() string {
 			if s, ok := user["sub"].(string); ok {
@@ -177,6 +218,9 @@ func (api *API) authCallback(c *gin.Context) {
 	}
 	if buf, err := json.Marshal(compact); err == nil {
 		sess.Set("uj", string(buf))
+		if userID != uuid.Nil {
+			sess.Set("user_id", userID.String())
+		}
 		_ = sess.Save()
 	}
 
@@ -259,6 +303,10 @@ func (api *API) sessionProfileMiddleware() gin.HandlerFunc {
 			if len(raw) > 0 {
 				var u map[string]any
 				if err := json.Unmarshal(raw, &u); err == nil {
+					// attach user_id if present
+					if uid, ok := sess.Get("user_id").(string); ok && uid != "" {
+						u["user_id"] = uid
+					}
 					c.Set("session_profile", u)
 				}
 			}
@@ -269,8 +317,14 @@ func (api *API) sessionProfileMiddleware() gin.HandlerFunc {
 					mu[ks] = v
 				}
 			}
+			if uid, ok := sess.Get("user_id").(string); ok && uid != "" {
+				mu["user_id"] = uid
+			}
 			c.Set("session_profile", mu)
 		} else if um, ok := sess.Get("user").(map[string]any); ok {
+			if uid, ok := sess.Get("user_id").(string); ok && uid != "" {
+				um["user_id"] = uid
+			}
 			c.Set("session_profile", um)
 		}
 		c.Next()

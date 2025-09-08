@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
-import { useCollections, useEnvironments, useMessageTypes } from './lib/useData';
+import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount } from './lib/useData';
 import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
+import { FirstRunChecklist } from './components/FirstRunChecklist';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
@@ -68,10 +69,11 @@ function App() {
     );
   }
 
-  return <MainArea />;
+  const userKey = (session.user && typeof session.user.sub === 'string' ? session.user.sub : 'anon');
+  return <MainArea userKey={userKey} />;
 }
 
-function MainArea() {
+function MainArea({ userKey }: { userKey: string }) {
   const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
   const [activeEnvironment, setActiveEnvironment] = useState<string>('');
@@ -83,13 +85,109 @@ function MainArea() {
   const [variablesPanelWidth, setVariablesPanelWidth] = useState<number>(320);
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
+  const [showSetupToast, setShowSetupToast] = useState<boolean>(false);
 
   // Data fetching (always enabled here; we are past auth gate)
   const { data: collections = [], isLoading: collectionsLoading } = useCollections(true);
   const { data: environments = [], isLoading: environmentsLoading } = useEnvironments(true);
   const { data: messageTypes = [], isLoading: messageTypesLoading } = useMessageTypes(true);
+  const { data: collectionProtoLists } = useCollectionProtobufs(selectedCollection ? selectedCollection.id : null);
+  const { data: globalProtoCount = 0 } = useGlobalProtobufsCount();
 
   const currentEnvironment = environments.find(env => env.name === activeEnvironment);
+
+  // First-run completion rules
+  const collectionsDone = useMemo(() => (collections?.length || 0) > 0, [collections]);
+  const protosDone = useMemo(() => {
+    // Consider user-scoped protos only: global protos for this user or any collection-scoped protos
+    const colCount = selectedCollection ? (((collectionProtoLists?.collection?.length) || 0) + ((collectionProtoLists?.global?.length) || 0)) : 0;
+    const hasUserProtos = (globalProtoCount > 0) || (colCount > 0);
+    return collectionsDone && hasUserProtos;
+  }, [collectionsDone, selectedCollection, collectionProtoLists, globalProtoCount]);
+  const environmentDone = useMemo(() => !!currentEnvironment || (environments?.length || 0) > 0, [currentEnvironment, environments]);
+  const requiredComplete = protosDone && collectionsDone;
+
+  const [firstRunCollapsed, setFirstRunCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem(`dh:firstRun:collapsed:${userKey}`) === 'true'; } catch { return false; }
+  });
+  const [envSkipped, setEnvSkipped] = useState<boolean>(() => {
+    try { return localStorage.getItem(`dh:firstRun:envSkipped:${userKey}`) === 'true'; } catch { return false; }
+  });
+  const setupDismissed = requiredComplete && (envSkipped || environmentDone);
+  const prevSetupDismissedRef = useRef<boolean>(setupDismissed);
+
+  // Visual statuses for checklist steps
+  const [protosStatus, setProtosStatus] = useState<'ready' | 'inprogress' | 'done' | 'error' | 'skipped'>('ready');
+  const [collectionStatus, setCollectionStatus] = useState<'ready' | 'inprogress' | 'done' | 'error' | 'skipped'>('ready');
+  const [environmentStatus, setEnvironmentStatus] = useState<'ready' | 'inprogress' | 'done' | 'error' | 'skipped'>('ready');
+
+  useEffect(() => {
+    // Collapse only after both required steps are done AND environment is done or skipped
+    if (setupDismissed && !firstRunCollapsed) {
+      setFirstRunCollapsed(true);
+      try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, 'true'); } catch {}
+    }
+  }, [setupDismissed, userKey]);
+
+  // When setup just completed, show a brief toast and open a new request
+  useEffect(() => {
+    // rising edge detection: previously not dismissed, now dismissed
+    if (setupDismissed && !prevSetupDismissedRef.current) {
+      setShowSetupToast(true);
+      // Ensure a collection is selected
+      if (!selectedCollection && collections.length > 0) {
+        setSelectedCollection(collections[0]);
+      }
+      // After a short delay, open a new request (only if one isn't already open)
+      const t = window.setTimeout(() => {
+        if (!selectedCollection || selectedRequest === null) {
+          try { window.dispatchEvent(new CustomEvent('dh:open:create-request')); } catch {}
+        }
+        setShowSetupToast(false);
+      }, 1500);
+      return () => window.clearTimeout(t);
+    }
+    prevSetupDismissedRef.current = setupDismissed;
+  }, [setupDismissed, selectedCollection, selectedRequest, collections.length]);
+
+  // Ensure banner is open for truly new users (no protos and no collections)
+  useEffect(() => {
+    if (!protosDone && !collectionsDone && firstRunCollapsed) {
+      setFirstRunCollapsed(false);
+      try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, 'false'); } catch {}
+    }
+  }, [protosDone, collectionsDone, userKey]);
+
+  // Demote TopBar "Register protos" button when checklist expanded
+  useEffect(() => {
+    const btn = document.querySelector('button[data-dh-register-protos]') as HTMLButtonElement | null;
+    if (!btn) return;
+    if (!firstRunCollapsed && !requiredComplete) {
+      btn.className = 'inline-flex items-center px-0 py-0 border-0 text-sm font-medium rounded-md text-accent hover:text-accent/90 focus:outline-none underline';
+    } else {
+      btn.className = 'inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ring transition-colors shadow-sm';
+    }
+  }, [firstRunCollapsed, requiredComplete]);
+
+  // Promote to done when derived data indicates completion
+  useEffect(() => {
+    if (protosDone) setProtosStatus('done');
+    else if (protosStatus === 'done') setProtosStatus('ready');
+  }, [protosDone]);
+  useEffect(() => {
+    if (collectionsDone) setCollectionStatus('done');
+    else if (collectionStatus === 'done') setCollectionStatus('ready');
+  }, [collectionsDone]);
+  useEffect(() => {
+    if (environmentDone) setEnvironmentStatus('done');
+    else if (environmentStatus === 'done' && !envSkipped) setEnvironmentStatus('ready');
+  }, [environmentDone, envSkipped]);
+
+  const handleToggleFirstRun = () => {
+    const next = !firstRunCollapsed;
+    setFirstRunCollapsed(next);
+    try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, next ? 'true' : 'false'); } catch {}
+  };
 
   // Restore previously selected environment on first load (backend pref first, then local)
   useEffect(() => {
@@ -99,9 +197,9 @@ function MainArea() {
       try {
         const pref = await preferencesApi.get();
         const fromBackend = pref?.activeEnvironment as string | undefined;
-        candidate = fromBackend || localStorage.getItem('activeEnvironment') || '';
+        candidate = fromBackend || localStorage.getItem(`activeEnvironment:${userKey}`) || '';
       } catch {
-        candidate = localStorage.getItem('activeEnvironment') || '';
+        candidate = localStorage.getItem(`activeEnvironment:${userKey}`) || '';
       }
               if (candidate && environments.length > 0 && environments.find(env => env.name === candidate)) {
         setActiveEnvironment(candidate);
@@ -109,20 +207,20 @@ function MainArea() {
       // Mark restore complete only after we have considered preferences/local and envs are available
       setHasRestoredEnv(true);
     })();
-  }, [environmentsLoading, environments]);
+  }, [environmentsLoading, environments, userKey]);
 
   // Persist active environment selection (only after initial restore completes)
   useEffect(() => {
     if (!hasRestoredEnv) return;
     if (activeEnvironment) {
-      localStorage.setItem('activeEnvironment', activeEnvironment);
+      localStorage.setItem(`activeEnvironment:${userKey}`, activeEnvironment);
       // Best-effort sync to backend
       try { preferencesApi.update({ activeEnvironment }); } catch {}
     } else {
-      localStorage.removeItem('activeEnvironment');
+      localStorage.removeItem(`activeEnvironment:${userKey}`);
       try { preferencesApi.update({ activeEnvironment: '' }); } catch {}
     }
-  }, [activeEnvironment, hasRestoredEnv]);
+  }, [activeEnvironment, hasRestoredEnv, userKey]);
 
   // If the stored/active environment no longer exists, clear it.
   // After restore finishes, if nothing is set, default to first environment.
@@ -132,12 +230,12 @@ function MainArea() {
       setActiveEnvironment('');
     }
     // If nothing restored and nothing in localStorage, default to first env
-    if (hasRestoredEnv && !activeEnvironment && environments.length > 0 && !localStorage.getItem('activeEnvironment')) {
+    if (hasRestoredEnv && !activeEnvironment && environments.length > 0 && !localStorage.getItem(`activeEnvironment:${userKey}`)) {
       const first = environments[0].name;
       setActiveEnvironment(first);
       try { preferencesApi.update({ activeEnvironment: first }); } catch {}
     }
-  }, [environmentsLoading, environments, activeEnvironment, hasRestoredEnv]);
+  }, [environmentsLoading, environments, activeEnvironment, hasRestoredEnv, userKey]);
 
   // Keep selected collection reference in sync with refreshed query data
   useEffect(() => {
@@ -146,8 +244,37 @@ function MainArea() {
       if (updated && updated !== selectedCollection) {
         setSelectedCollection(updated);
       }
+      // If the previously selected collection no longer exists (deleted), clear and allow restore logic to run
+      if (!updated) {
+        setSelectedCollection(null);
+        try { localStorage.removeItem(`lastCollectionId:${userKey}`); } catch {}
+      }
     }
-  }, [collections, selectedCollection]);
+  }, [collections, selectedCollection, userKey]);
+
+  // Persist last-opened collection id
+  useEffect(() => {
+    if (selectedCollection && selectedCollection.id) {
+      try { localStorage.setItem(`lastCollectionId:${userKey}`, selectedCollection.id); } catch {}
+    }
+  }, [selectedCollection?.id, userKey]);
+
+  // Restore last-opened collection, or auto-select when only one exists
+  useEffect(() => {
+    if (collectionsLoading) return;
+    if (!selectedCollection) {
+      let lastId = '';
+      try { lastId = localStorage.getItem(`lastCollectionId:${userKey}`) || ''; } catch {}
+      const fromLast = lastId ? collections.find(c => c.id === lastId) : null;
+      if (fromLast) {
+        setSelectedCollection(fromLast);
+        return;
+      }
+      if (collections.length === 1) {
+        setSelectedCollection(collections[0]);
+      }
+    }
+  }, [collectionsLoading, collections, selectedCollection, userKey]);
 
   const handleRequestSelect = (collectionId: string, requestId: string) => {
     const collection = collections.find(c => c.id === collectionId);
@@ -160,6 +287,21 @@ function MainArea() {
   const handleRequestRun = () => {
     // Response handling can be added here in the future
   };
+
+  // Listen to checklist events to update visual statuses
+  useEffect(() => {
+    const onProtosUpdated = () => setProtosStatus('done');
+    const onCollectionCreated = () => setCollectionStatus('done');
+    const onEnvironmentSaved = () => setEnvironmentStatus('done');
+    window.addEventListener('dh:firstRun:protos:updated', onProtosUpdated as any);
+    window.addEventListener('dh:firstRun:collection:created', onCollectionCreated as any);
+    window.addEventListener('dh:firstRun:environment:saved', onEnvironmentSaved as any);
+    return () => {
+      window.removeEventListener('dh:firstRun:protos:updated', onProtosUpdated as any);
+      window.removeEventListener('dh:firstRun:collection:created', onCollectionCreated as any);
+      window.removeEventListener('dh:firstRun:environment:saved', onEnvironmentSaved as any);
+    };
+  }, []);
 
   if (collectionsLoading || environmentsLoading || messageTypesLoading) {
     return (
@@ -179,10 +321,11 @@ function MainArea() {
         activeEnvironment={activeEnvironment}
         onEnvironmentChange={(name) => {
           setActiveEnvironment(name);
-          if (name) localStorage.setItem('activeEnvironment', name);
+          if (name) localStorage.setItem(`activeEnvironment:${userKey}`, name);
           try { preferencesApi.update({ activeEnvironment: name }); } catch {}
         }}
         showEnvironmentSelector={hasRestoredEnv}
+        hasProtos={protosDone}
       />
       
       <div className={`flex flex-1 pt-16 pb-8 overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
@@ -210,7 +353,7 @@ function MainArea() {
               onRequestSelect={handleRequestSelect}
               onCollectionSelect={setSelectedCollection}
               environments={environments}
-              onEnvironmentCreated={(name) => { setActiveEnvironment(name); localStorage.setItem('activeEnvironment', name); }}
+              onEnvironmentCreated={(name) => { setActiveEnvironment(name); localStorage.setItem(`activeEnvironment:${userKey}`, name); try { preferencesApi.update({ activeEnvironment: name }); } catch {} }}
               onCollapse={() => setSidebarCollapsed(true)}
             />
           )}
@@ -239,15 +382,75 @@ function MainArea() {
         </div>
         
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          <RequestEditor 
-            collection={selectedCollection}
-            requestId={selectedRequest}
-            environment={currentEnvironment || null}
-            messageTypes={messageTypes}
-            onRequestRun={handleRequestRun}
-            onRequestDataChange={setCurrentRequestData}
-          />
+          {/* First-run Checklist banner */}
+          {!setupDismissed && (
+            <FirstRunChecklist
+              protosDone={protosDone}
+              collectionsDone={collectionsDone}
+              environmentDone={environmentDone}
+              envSkipped={envSkipped}
+              collapsed={firstRunCollapsed}
+              onToggleCollapsed={handleToggleFirstRun}
+              protosStatus={protosStatus}
+              collectionStatus={collectionStatus}
+              environmentStatus={environmentStatus}
+              onOpenRegisterProtos={() => {
+                // Emit a custom event listened by Sidebar to open proto manager for collection if selected, else global
+                setProtosStatus('inprogress');
+                window.dispatchEvent(new CustomEvent('dh:open:register-protos'));
+              }}
+              onOpenCreateCollection={() => {
+                setCollectionStatus('inprogress');
+                window.dispatchEvent(new CustomEvent('dh:open:create-collection'));
+              }}
+              onOpenCreateEnvironment={() => {
+                setEnvironmentStatus('inprogress');
+                window.dispatchEvent(new CustomEvent('dh:open:create-environment'));
+              }}
+              onSkipEnvironment={() => {
+                setEnvSkipped(true);
+                try { localStorage.setItem(`dh:firstRun:envSkipped:${userKey}`, 'true'); } catch {}
+                // Auto-collapse banner and persist intent
+                setFirstRunCollapsed(true);
+                try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, 'true'); } catch {}
+                // If no collection selected, select the first available collection
+                if (!selectedCollection && collections.length > 0) {
+                  setSelectedCollection(collections[0]);
+                }
+                // Fast-track: open new request only if none is already open
+                if (!selectedCollection || selectedRequest === null) {
+                  try { window.dispatchEvent(new CustomEvent('dh:open:create-request')); } catch {}
+                }
+              }}
+            />
+          )}
+
+          {/* Center canvas: keep editor mounted to avoid reset; hide visually if setup banner is expanded and required steps incomplete */}
+          <div className={firstRunCollapsed === false && (!requiredComplete) ? 'hidden' : ''}>
+            <RequestEditor 
+              collection={selectedCollection}
+              requestId={selectedRequest}
+              environment={currentEnvironment || null}
+              messageTypes={messageTypes}
+              onRequestRun={handleRequestRun}
+              onRequestDataChange={setCurrentRequestData}
+              onSaved={(colId, reqId) => {
+                const col = collections.find(c => c.id === colId) || null;
+                if (col) setSelectedCollection(col);
+                setSelectedRequest(reqId);
+              }}
+            />
+          </div>
         </div>
+
+        {/* Completion Toast */}
+        {showSetupToast && (
+          <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50">
+            <div className="pointer-events-auto rounded-md border border-border bg-card px-4 py-2 shadow-sm text-sm text-fg">
+              You're all set! Opening a new request…
+            </div>
+          </div>
+        )}
 
         {/* Variables Preview Right Sidebar Resize Handle */}
         <div
@@ -315,6 +518,9 @@ function MainArea() {
                     body={currentRequestData.body}
                     showResolvedBody={false}
                     variablesOverride={(currentEnvironment?.variables || selectedCollection?.variables) ? { ...(selectedCollection?.variables || {}), ...(currentEnvironment?.variables || {}) } : undefined}
+                    onCreateEnvironment={() => {
+                      window.dispatchEvent(new CustomEvent('dh:open:create-environment'));
+                    }}
                   />
                 )}
               </div>

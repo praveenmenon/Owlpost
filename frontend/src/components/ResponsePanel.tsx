@@ -201,7 +201,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
           )}
 
           {/* Response Content with Tabs */}
-          <div className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}>
+          <div className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`} style={{ minHeight: '300px' }}>
             {/* Tabs */}
             <div className="px-4 pt-2 border-b border-border">
               <div className="flex items-center justify-between">
@@ -258,7 +258,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
             </div>
 
             {/* Tab body */}
-            <div className={`p-4 ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}>
+            <div className={`p-4 ${isFlexibleHeight ? 'flex-1 min-h-0 flex flex-col' : 'flex-1 flex flex-col'}`}>
               {activeTab === 'decoded' ? (
                 <div className={isFlexibleHeight ? 'flex flex-col h-full min-h-0' : 'flex flex-col h-full'}>
                   {resp.decoded ? (
@@ -279,8 +279,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                       </div>
                       <div
                         key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                        className="overflow-auto custom-scrollbar"
-                        style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { flex: '1 1 0' }}
+                        className="overflow-auto custom-scrollbar flex-1 min-h-0"
+                        style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
                       >
                         <JsonViewer data={safeParse(resp.decoded)} showLineNumbers defaultExpanded />
                       </div>
@@ -314,8 +314,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                       </div>
                       <div
                         key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                        className="overflow-auto custom-scrollbar"
-                        style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { flex: '1 1 0' }}
+                        className="overflow-auto custom-scrollbar flex-1 min-h-0"
+                        style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
                       >
                         <JsonViewer data={resp.raw} showLineNumbers defaultExpanded />
                       </div>
@@ -336,8 +336,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                   </div>
                   <div
                     key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                    className="bg-card border border-border p-3 rounded-md overflow-auto custom-scrollbar"
-                    style={isFlexibleHeight ? { flex: '1 1 0', minHeight: 0 } : { maxHeight: '24rem' }}
+                    className="bg-card border border-border p-3 rounded-md overflow-auto custom-scrollbar flex-1 min-h-0"
+                    style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { maxHeight: '24rem', minHeight: '200px' }}
                   >
                     {Object.entries(resp.headers).map(([key, value]) => (
                       <div key={key} className="text-xs mb-2">

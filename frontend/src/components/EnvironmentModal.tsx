@@ -25,7 +25,17 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
     if (isOpen) {
       const base = initial ?? { name: '', variables: {} };
       setName(base.name || '');
-      const entries = Object.entries(base.variables || {}).map(([k, v]) => ({ key: k, value: v }));
+      let entries = Object.entries(base.variables || {}).map(([k, v]) => ({ key: k, value: v as string }));
+      // Prefill from last suggestion if available (from Variables Preview ghost rows)
+      try {
+        const raw = localStorage.getItem('dh:lastEnvSuggestion');
+        if (raw && !base.name && (!entries || entries.length === 0 || (entries.length === 1 && !entries[0].key))) {
+          const s = JSON.parse(raw);
+          if (s && s.key) {
+            entries = [{ key: s.key, value: String(s.value ?? '') }];
+          }
+        }
+      } catch {}
       setRows(entries.length ? entries : [{ key: '', value: '' }]);
     }
   }, [isOpen, initial]);
@@ -41,13 +51,9 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
   const removeRow = (i: number) => setRows((r) => r.filter((_, idx) => idx !== i));
 
   const canSave = useMemo(() => {
-    if (!name.trim()) return false;
-    // allow empty variables, but if filled, require non-empty key
-    for (const { key } of rows) {
-      if (key.trim() === '' && rows.length > 1) return false;
-    }
-    return true;
-  }, [name, rows]);
+    // Name must be present; allow blank variable rows (we filter them on save)
+    return !!name.trim();
+  }, [name]);
 
   const handleSave = async () => {
     if (!canSave) return;
@@ -59,6 +65,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
     });
     await Promise.resolve(onSave({ name: name.trim(), variables }));
     setSaving(false);
+    try { window.dispatchEvent(new CustomEvent('dh:firstRun:environment:saved')); } catch {}
   };
 
   if (!isOpen) return null;

@@ -10,6 +10,7 @@ interface VariablesPreviewProps {
   body: BodyField[];
   showResolvedBody?: boolean; // new optional flag
   variablesOverride?: Record<string, string>;
+  onCreateEnvironment?: () => void;
 }
 
 export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
@@ -20,6 +21,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
   body,
   showResolvedBody = true,
   variablesOverride,
+  onCreateEnvironment,
 }) => {
   const getVariables = () => {
     if (variablesOverride) return variablesOverride;
@@ -78,6 +80,51 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
   return (
     <div className="space-y-4 text-fg">
+      {/* Empty state when no active environment */}
+      {!environment && (
+        <div className="rounded-md border border-border bg-bg p-3">
+          <div className="text-sm text-fg">No active environment.</div>
+          <div className="text-xs text-muted mb-2">Using Collection and Local variables only.</div>
+          <div className="flex items-center gap-3" role="group" aria-label="Empty environment actions">
+            <button
+              type="button"
+              onClick={() => onCreateEnvironment && onCreateEnvironment()}
+              className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
+            >
+              Create environment
+            </button>
+            <button
+              type="button"
+              onClick={() => { window.location.hash = '#/docs'; }}
+              className="text-xs text-muted hover:text-fg underline"
+              aria-label="Learn variable precedence"
+            >
+              Learn variable precedence
+            </button>
+          </div>
+          {/* Ghost example rows */}
+          <div className="mt-3 space-y-1">
+            {[
+              { key: 'base_url', value: 'https://localhost:8080' },
+              { key: 'auth_token', value: 'secret' },
+            ].map((row) => (
+              <button
+                key={row.key}
+                type="button"
+                onClick={() => {
+                  // Signal to prefill via a lightweight event; modal can read last suggestion
+                  try { localStorage.setItem('dh:lastEnvSuggestion', JSON.stringify(row)); } catch {}
+                  onCreateEnvironment && onCreateEnvironment();
+                }}
+                className="w-full text-left text-xs text-muted hover:text-fg hover:bg-accent/10 rounded px-2 py-1 font-mono"
+                title="Prefill example in new environment"
+              >
+                {row.key} = {row.value}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {/* Available Variables */}
       <div className="pt-1">
         <h4 className="text-xs font-medium text-muted mb-1">Available Variables</h4>
