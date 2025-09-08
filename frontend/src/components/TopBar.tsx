@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Zap, Settings, Plus, Pencil, Trash2, User, Lock, Bell, Book, HelpCircle, LogOut } from 'lucide-react';
+import { Settings, Plus, Pencil, Trash2, User, Lock, Bell, Book, HelpCircle, LogOut } from 'lucide-react';
 import { Environment } from '../lib/types';
 import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { SettingsModal } from './SettingsModal';

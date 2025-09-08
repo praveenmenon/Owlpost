@@ -25,9 +25,7 @@ export const ProfilePage: React.FC = () => {
     })();
   }, []);
 
-  const logout = () => {
-    window.location.href = '/logout?returnTo=' + encodeURIComponent(window.location.origin);
-  };
+  // logout handled from profile dropdown; keep function removed to satisfy build
 
   const formatLastLogin = (ts?: number) => {
     if (!ts) return undefined;
