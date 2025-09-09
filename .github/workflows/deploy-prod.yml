@@ -1,4 +1,3 @@
-# .github/workflows/deploy-prod.yml
 name: Deploy PROD
 
 on:
@@ -35,7 +34,6 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-
       - id: auth
         name: "Auth with WIF (access token for Docker login)"
         uses: google-github-actions/auth@v2
@@ -44,14 +42,12 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
           token_format: access_token
-
       - name: "Login to Artifact Registry"
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGION }}-docker.pkg.dev
           username: oauth2accesstoken
           password: ${{ steps.auth.outputs.access_token }}
-
       - name: "Build & push"
         uses: docker/build-push-action@v5
         with:
@@ -75,14 +71,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-
       - name: "Auth to GCP (WIF)"
         uses: google-github-actions/auth@v2
         with:
           project_id: ${{ env.PROJECT_ID }}
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-
       - uses: google-github-actions/setup-gcloud@v2
 
       - name: "Preflight: ensure required env vars exist"
@@ -91,21 +85,13 @@ jobs:
           RUNTIME_SA: ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
           CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
         run: |
-          if [ -z "$CLOUD_RUN_SERVICE" ]; then
-            echo "CLOUD_RUN_SERVICE is not set (Settings → Environments → prod → Variables)."
-            exit 1
-          fi
-          if [ -z "$RUNTIME_SA" ]; then
-            echo "RUNTIME_SERVICE_ACCOUNT is not set (Settings → Environments → prod → Variables)."
-            exit 1
-          fi
-          if [ -z "$CLOUDSQL_CONNECTION_NAME" ]; then
-            echo "CLOUDSQL_CONNECTION_NAME is not set (Settings → Environments → prod → Variables)."
-            exit 1
-          fi
-          echo "Deploying: $CLOUD_RUN_SERVICE"
-          echo "Runtime SA: $RUNTIME_SA"
-          echo "Cloud SQL:  $CLOUDSQL_CONNECTION_NAME"
+          for v in CLOUD_RUN_SERVICE RUNTIME_SA CLOUDSQL_CONNECTION_NAME; do
+            if [ -z "${!v}" ]; then
+              echo "$v is not set (Settings → Environments → prod → Variables)."
+              exit 1
+            fi
+          done
+          echo "Deploying: $CLOUD_RUN_SERVICE with SA: $RUNTIME_SA (Cloud SQL: $CLOUDSQL_CONNECTION_NAME)"
 
       - name: "Deploy API"
         env:
@@ -131,7 +117,7 @@ jobs:
             --platform managed --allow-unauthenticated --quiet \
             --service-account "$RUNTIME_SA" \
             --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
-            --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
+            --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=6 \
             --set-env-vars="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CLIENT_SECRET=$AUTH0_CLIENT_SECRET,AUTH0_CALLBACK_URL=$AUTH0_CALLBACK_URL" \
             --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest"
 
