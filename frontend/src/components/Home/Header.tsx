@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { onLogin } from '../../lib/auth';
 import { Moon, Sun } from 'lucide-react';
 import { type ThemeMode, getStoredTheme, setTheme } from '../../lib/theme';
@@ -16,10 +17,10 @@ export const Header: React.FC = () => {
   return (
     <header className="bg-bg text-fg border-b border-border">
       <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
-        <a href="#/home" className="flex items-center gap-2">
+        <Link to="/home" className="flex items-center gap-2">
           <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-8 w-8" />
           <span className="text-lg font-semibold">DataHopper</span>
-        </a>
+        </Link>
         <div className="flex items-center gap-3">
           <button
             className="p-2 rounded border border-border hover:bg-accent/10"
@@ -29,7 +30,7 @@ export const Header: React.FC = () => {
           >
             {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
-          <Button as="a" href="#/docs" variant="secondary">Docs</Button>
+          <Button as={Link} to="/docs" variant="secondary">Docs</Button>
           <Button variant="secondary" onClick={onLogin}>Log in</Button>
           <Button variant="primary" onClick={onLogin}>Get Started</Button>
         </div>
@@ -37,5 +38,3 @@ export const Header: React.FC = () => {
     </header>
   );
 };
-
-
