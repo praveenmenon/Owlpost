@@ -81,6 +81,7 @@ jobs:
         env:
           CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
           RUNTIME_SA: ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
+          CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}   # NEW
         run: |
           if [ -z "$CLOUD_RUN_SERVICE" ]; then
             echo "CLOUD_RUN_SERVICE is not set (Settings → Environments → dev → Variables)."
@@ -90,7 +91,13 @@ jobs:
             echo "RUNTIME_SERVICE_ACCOUNT is not set (Settings → Environments → dev → Variables)."
             exit 1
           fi
-          echo "Deploying service: $CLOUD_RUN_SERVICE with runtime SA: $RUNTIME_SA"
+          if [ -z "$CLOUDSQL_CONNECTION_NAME" ]; then
+            echo "CLOUDSQL_CONNECTION_NAME is not set (Settings → Environments → dev → Variables)."
+            exit 1
+          fi
+          echo "Deploying: $CLOUD_RUN_SERVICE"
+          echo "Runtime SA: $RUNTIME_SA"
+          echo "Cloud SQL:  $CLOUDSQL_CONNECTION_NAME"
 
       - name: "Deploy API"
         env:
@@ -102,12 +109,14 @@ jobs:
           JWT_SECRET: ${{ vars.JWT_SECRET_NAME }}
           CORS_SECRET: ${{ vars.CORS_SECRET_NAME }}
           RUNTIME_SA: ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
+          CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}  # NEW
         run: |
           gcloud run deploy "$CLOUD_RUN_SERVICE" \
             --image "$IMAGE" \
             --region "$GCP_REGION" --project "$GCP_PROJECT" \
             --platform managed --allow-unauthenticated --quiet \
             --service-account "$RUNTIME_SA" \
+            --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="GIN_MODE=release" \
             --set-secrets="DB_DSN=${DB_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest"
