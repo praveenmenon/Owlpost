@@ -76,12 +76,21 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
+      # Ensure the Cloud Run service name is provided via Environment Variables
+      - name: Preflight: ensure CLOUD_RUN_SERVICE is set
+        run: |
+          if [ -z "${{ vars.CLOUD_RUN_SERVICE }}" ]; then
+            echo "CLOUD_RUN_SERVICE is not set in this GitHub Environment (Settings → Environments → dev → Variables)."
+            exit 1
+          fi
+          echo "Deploying service: ${{ vars.CLOUD_RUN_SERVICE }}"
+
       - name: Deploy API
         run: |
-          gcloud run deploy "${{ secrets.CLOUD_RUN_SERVICE }}" \
+          gcloud run deploy "${{ vars.CLOUD_RUN_SERVICE }}" \
             --image "${{ needs.build-image.outputs.image }}" \
             --region "$REGION" --project "$PROJECT_ID" \
-            --allow-unauthenticated \
+            --platform managed --allow-unauthenticated --quiet \
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="GIN_MODE=release" \
             --set-secrets="DATABASE_URL=${{ vars.DATABASE_SECRET_NAME }}:latest,JWT_SECRET=${{ vars.JWT_SECRET_NAME }}:latest,CORS_ALLOWED_ORIGINS=${{ vars.CORS_SECRET_NAME }}:latest"
