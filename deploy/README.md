@@ -32,7 +32,17 @@ Create **dev**, **test**, **prod** (Settings → Environments).
 - `DATABASE_SECRET_NAME` → e.g. `dh-db-url-<env>`  
 - `JWT_SECRET_NAME` → e.g. `dh-jwt-<env>`  
 - `CORS_SECRET_NAME` → e.g. `dh-cors-<env>`  
+- `SESSION_SECRET_NAME` → e.g. `dh-session-secret-<env>`  
 - `FIREBASE_SITE` *(optional; set to enable frontend deploy)*
+- `RUNTIME_SERVICE_ACCOUNT` → e.g. `dh-runtime-<env>@<PROJECT_ID>.iam.gserviceaccount.com`
+- `CLOUDSQL_CONNECTION_NAME` → e.g. `dh-sql-<env>`
+- **Auth0 Configuration:**
+  - `AUTH0_DOMAIN` → Your Auth0 domain
+  - `AUTH0_CLIENT_ID` → Your Auth0 client ID
+  - `AUTH0_CLIENT_SECRET` → Your Auth0 client secret
+  - `AUTH0_CALLBACK_URL` → `https://your-api-<env>.run.app/callback`
+- **App Configuration:**
+  - `APP_URL` → `https://your-api-<env>.run.app`
 
 ---
 
@@ -57,6 +67,15 @@ for env in dev test prod; do
   for role in roles/run.admin roles/artifactregistry.writer roles/iam.serviceAccountUser; do
     gcloud projects add-iam-policy-binding <PROJECT_ID> --member="serviceAccount:$SA" --role="$role"
   done
+done
+```
+
+### Runtime Service Accounts (one per env)
+```bash
+for env in dev test prod; do
+  gcloud iam service-accounts create dh-runtime-$env --display-name="Runtime ($env)" || true
+  SA="dh-runtime-$env@<PROJECT_ID>.iam.gserviceaccount.com"
+  gcloud projects add-iam-policy-binding <PROJECT_ID> --member="serviceAccount:$SA" --role="roles/secretmanager.secretAccessor"
 done
 ```
 
@@ -92,6 +111,7 @@ for env in dev test prod; do
   gcloud secrets create dh-db-url-$env --replication-policy=automatic || true
   gcloud secrets create dh-jwt-$env    --replication-policy=automatic || true
   gcloud secrets create dh-cors-$env   --replication-policy=automatic || true
+  gcloud secrets create dh-session-secret-$env --replication-policy=automatic || true
   # Add versions with your real values:
   # gcloud secrets versions add dh-db-url-$env --data-file=-
 done
@@ -116,3 +136,4 @@ done
 - **Build fails** → confirm Docker builds with repo-root context and Dockerfile path is correct.  
 - **Secret not found** → ensure Secret Manager names match your environment variables.  
 - **Cloud Run errors** → check Cloud Logging for the service/revision.
+- **Configuration errors** → check that all required environment variables are set in GitHub Environments.
