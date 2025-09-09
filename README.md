@@ -1,7 +1,7 @@
 ## Auth0 Integration (Dev Setup)
 
 Frontend: `http://localhost:5173`
-Backend API: `http://localhost:4000`
+Backend API: `http://localhost:8080`
 
 ### Environment Variables (dev)
 
@@ -15,7 +15,7 @@ SESSION_SECRET=REDACTED
 AUTH0_DOMAIN=dev-cc8vqxxq8lg52105.us.auth0.com
 AUTH0_CLIENT_ID=YWEzmbpcwvBiO4yFNQKQg0xwgMnlrj13
 AUTH0_CLIENT_SECRET=REDACTED
-AUTH0_CALLBACK_URL=http://localhost:4000/callback
+AUTH0_CALLBACK_URL=http://localhost:8080/callback
 # Optional when protecting APIs with RS256 tokens
 # AUTH0_AUDIENCE=https://datahopper.local/api
 ```
@@ -23,24 +23,24 @@ AUTH0_CALLBACK_URL=http://localhost:4000/callback
 Frontend (.env.local):
 
 ```
-VITE_API_BASE=http://localhost:4000
+VITE_API_BASE=http://localhost:8080
 VITE_AUTH0_DOMAIN=dev-cc8vqxxq8lg52105.us.auth0.com
 VITE_AUTH0_CLIENT_ID=YWEzmbpcwvBiO4yFNQKQg0xwgMnlrj13
 VITE_AUTH0_AUDIENCE=
-VITE_AUTH0_CALLBACK_URL=http://localhost:4000/callback
+VITE_AUTH0_CALLBACK_URL=http://localhost:8080/callback
 ```
 
 ### Auth0 Dashboard Configuration
 
 - Application Type: Single Page Application
 - Allowed Callback URLs:
-  - `http://localhost:4000/callback`
+  - `http://localhost:8080/callback`
 - Allowed Logout URLs (ReturnTo):
   - `http://localhost:5173`
-  - `http://localhost:4000/logout`
+  - `http://localhost:8080/logout`
 - Allowed Web Origins:
   - `http://localhost:5173`
-  - `http://localhost:4000`
+  - `http://localhost:8080`
 - Allowed CORS Origins:
   - `http://localhost:5173`
 
