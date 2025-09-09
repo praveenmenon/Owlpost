@@ -47,7 +47,7 @@ function App() {
             className="px-4 py-2 rounded bg-accent text-accent-contrast focus-visible:ring-2 focus-visible:ring-accent/50"
             onClick={async () => {
               try {
-                const resp = await fetch('/login?returnTo=' + encodeURIComponent(window.location.origin + '/#/app'), {
+                const resp = await fetch('/login?returnTo=' + encodeURIComponent(window.location.origin + '/app'), {
                   redirect: 'manual',
                   credentials: 'include',
                 });
@@ -58,7 +58,7 @@ function App() {
                   window.location.href = '/login?returnTo=' + encodeURIComponent(window.location.origin);
                 }
               } catch {
-                window.location.href = '/login?returnTo=' + encodeURIComponent(window.location.origin + '/#/app');
+                window.location.href = '/login?returnTo=' + encodeURIComponent(window.location.origin + '/app');
               }
             }}
           >

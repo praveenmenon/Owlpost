@@ -1,67 +1,58 @@
-import React, { useEffect, useMemo, useState } from 'react';
-
-type SessionProfile = {
-  authenticated: boolean;
-  user?: {
-    sub?: string;
-    name?: string;
-    email?: string;
-    lastLogin?: number;
-  };
-};
+import { useEffect, useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { User, Mail, Calendar, LogOut } from 'lucide-react';
 
 export const ProfilePage: React.FC = () => {
-  const [profile, setProfile] = useState<SessionProfile | null>(null);
+  const navigate = useNavigate();
+  const [user, setUser] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    (async () => {
+    const loadUser = async () => {
       try {
         const resp = await fetch('/me', { credentials: 'include' });
         const data = await resp.json();
-        setProfile(data);
+        setUser(data.user);
       } catch {
-        setProfile({ authenticated: false });
+        setUser(null);
+      } finally {
+        setLoading(false);
       }
-    })();
+    };
+    loadUser();
   }, []);
 
-  // logout handled from profile dropdown; keep function removed to satisfy build
+  const userInfo = useMemo(() => {
+    if (!user) return null;
+    
+    return {
+      name: user.name || user.nickname || 'Unknown',
+      email: user.email || 'No email',
+      picture: user.picture || null,
+      sub: user.sub || 'Unknown',
+      lastLogin: user.updated_at ? new Date(user.updated_at).toLocaleDateString() : 'Unknown'
+    };
+  }, [user]);
 
-  const formatLastLogin = (ts?: number) => {
-    if (!ts) return undefined;
-    try {
-      return new Date(ts * 1000).toLocaleString();
-    } catch {
-      return undefined;
-    }
-  };
-
-  // Compute derived values via hooks BEFORE any early returns to keep hook order stable
-  const user = profile?.user;
-  const initials = useMemo(() => {
-    const source = user?.name || user?.email || '';
-    const parts = source.trim().split(/\s+/).slice(0, 2);
-    const chars = parts.map((p) => p.charAt(0).toUpperCase()).join('');
-    return chars || 'U';
-  }, [user?.name, user?.email]);
-
-  if (!profile) {
+  if (loading) {
     return (
       <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
         <div className="bg-card border border-border rounded-lg p-6 text-fg w-[520px]">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent" />
+          <div className="flex items-center justify-center">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent"></div>
+          </div>
         </div>
       </div>
     );
   }
 
-  if (!profile.authenticated) {
+  if (!userInfo) {
     return (
       <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
         <div className="bg-card border border-border rounded-lg p-6 text-fg w-[520px]">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-semibold">Profile</h2>
-            <button className="text-muted hover:text-fg" onClick={() => { window.location.hash = '#/app'; }} aria-label="Close">
+            <button className="text-muted hover:text-fg" onClick={() => navigate('/app')} aria-label="Close">
               ✕
             </button>
           </div>
@@ -74,59 +65,77 @@ export const ProfilePage: React.FC = () => {
   return (
     <div
       className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50"
-      onClick={() => { window.location.hash = '#/app'; }}
+      onClick={() => navigate('/app')}
     >
       <div
-        className="w-full max-w-2xl mx-4 bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)]"
+        className="bg-card border border-border rounded-lg p-6 text-fg w-[520px] max-h-[80vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
       >
-        <div className="flex items-center justify-between p-5 border-b border-border">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-full bg-accent text-accent-contrast flex items-center justify-center text-sm font-medium select-none">
-              {initials}
-            </div>
-            <div>
-              <h2 className="text-lg font-semibold">Profile</h2>
-              <p className="text-xs text-muted">Your account details</p>
-            </div>
-          </div>
-          <button className="text-muted hover:text-fg" onClick={() => { window.location.hash = '#/app'; }} aria-label="Close">✕</button>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-lg font-semibold">Profile</h2>
+          <button className="text-muted hover:text-fg" onClick={() => navigate('/app')} aria-label="Close">✕</button>
         </div>
+        
         <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="space-y-3">
-            {user?.name && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              {userInfo.picture ? (
+                <img
+                  src={userInfo.picture}
+                  alt={userInfo.name}
+                  className="w-12 h-12 rounded-full"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-full bg-accent/20 flex items-center justify-center">
+                  <User className="h-6 w-6 text-accent" />
+                </div>
+              )}
               <div>
-                <div className="text-xs text-muted">Name</div>
-                <div className="text-sm">{user.name}</div>
+                <h3 className="font-medium">{userInfo.name}</h3>
+                <p className="text-sm text-muted">Active user</p>
               </div>
-            )}
-            {user?.email && (
-              <div>
-                <div className="text-xs text-muted">Email</div>
-                <div className="text-sm">{user.email}</div>
+            </div>
+            
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 text-sm">
+                <Mail className="h-4 w-4 text-muted" />
+                <span>{userInfo.email}</span>
               </div>
-            )}
-            {user?.lastLogin && (
-              <div>
-                <div className="text-xs text-muted">Last login</div>
-                <div className="text-sm">{formatLastLogin(user.lastLogin)}</div>
+              
+              <div className="flex items-center gap-2 text-sm">
+                <Calendar className="h-4 w-4 text-muted" />
+                <span>Last login: {userInfo.lastLogin}</span>
               </div>
-            )}
+              
+              <div className="text-xs text-muted font-mono bg-card p-2 rounded">
+                ID: {userInfo.sub}
+              </div>
+            </div>
           </div>
-          <div className="space-y-3">
-            {user?.sub && (
-              <div>
-                <div className="text-xs text-muted">Auth0 ID (sub)</div>
-                <div className="text-[11px] md:text-xs font-mono break-words">{user.sub}</div>
+          
+          <div className="space-y-4">
+            <div>
+              <h4 className="font-medium text-sm mb-2">Account Actions</h4>
+              <div className="space-y-2">
+                <button
+                  onClick={async () => {
+                    try {
+                      await fetch('/logout', { method: 'POST', credentials: 'include' });
+                      window.location.href = '/';
+                    } catch {
+                      window.location.href = '/';
+                    }
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-danger hover:bg-danger/10 rounded-md transition-colors"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Sign Out
+                </button>
               </div>
-            )}
+            </div>
           </div>
         </div>
       </div>
     </div>
   );
 };
-
-
