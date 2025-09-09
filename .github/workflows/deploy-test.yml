@@ -3,16 +3,23 @@ name: Deploy TEST
 
 on:
   push:
-    branches: [ "test" ]
-  workflow_dispatch: {}
+    branches: [test]
+  workflow_dispatch:
+    inputs:
+      env:
+        description: "Environment to deploy"
+        type: choice
+        required: true
+        options: [test]
 
 env:
-  PROJECT_ID: "data-hopper"
-  REGION: "us-central1"
-  ARTIFACT_REPO: "dh-artifacts"
-  IMAGE_NAME: "dh-api"
+  PROJECT_ID: data-hopper
+  REGION: us-central1
+  ARTIFACT_REPO: dh-artifacts
+  API_DIR: ./api
   APP_PATH: "./backend/cmd/api"
-  FRONTEND_DIR: "./frontend" 
+  FRONTEND_DIR: ./frontend
+  IMAGE_NAME: dh-api
 
 concurrency:
   group: deploy-test
@@ -20,8 +27,9 @@ concurrency:
 
 jobs:
   build-image:
-    environment: test
+    name: Build & Push API image
     runs-on: ubuntu-latest
+    environment: test
     permissions:
       id-token: write
       contents: read
@@ -108,8 +116,14 @@ jobs:
           DB_SECRET: ${{ vars.DATABASE_SECRET_NAME }}
           JWT_SECRET: ${{ vars.JWT_SECRET_NAME }}
           CORS_SECRET: ${{ vars.CORS_SECRET_NAME }}
+          SESSION_SECRET: ${{ vars.SESSION_SECRET_NAME }}
           RUNTIME_SA: ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
           CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
+          AUTH0_DOMAIN: ${{ vars.AUTH0_DOMAIN }}
+          AUTH0_CLIENT_ID: ${{ vars.AUTH0_CLIENT_ID }}
+          AUTH0_CLIENT_SECRET: ${{ vars.AUTH0_CLIENT_SECRET }}
+          AUTH0_CALLBACK_URL: ${{ vars.AUTH0_CALLBACK_URL }}
+          APP_URL: ${{ vars.APP_URL }}
         run: |
           gcloud run deploy "$CLOUD_RUN_SERVICE" \
             --image "$IMAGE" \
@@ -118,10 +132,10 @@ jobs:
             --service-account "$RUNTIME_SA" \
             --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
-            --set-env-vars="GIN_MODE=release" \
-            --set-secrets="DB_DSN=${DB_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest"
+            --set-env-vars="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CLIENT_SECRET=$AUTH0_CLIENT_SECRET,AUTH0_CALLBACK_URL=$AUTH0_CALLBACK_URL" \
+            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest"
 
-      - name: Deploy Frontend (optional)
+      - name: Deploy Frontend
         if: ${{ vars.FIREBASE_SITE != '' }}
         env:
           FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
@@ -129,16 +143,13 @@ jobs:
           FRONTEND_DIR: ${{ env.FRONTEND_DIR }}
           PROJECT_ID: ${{ env.PROJECT_ID }}
         run: |
-          # Skip cleanly if the folder doesn't exist
           if [ ! -d "$FRONTEND_DIR" ]; then
             echo "Frontend dir '$FRONTEND_DIR' not found — skipping Hosting deploy."
             exit 0
           fi
-      
           npm i -g firebase-tools
           npm --prefix "$FRONTEND_DIR" ci
           npm --prefix "$FRONTEND_DIR" run build
-      
           EXTRA=""
           if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
           firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
