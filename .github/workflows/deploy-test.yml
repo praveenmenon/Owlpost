@@ -1,9 +1,9 @@
-# .github/workflows/deploy-dev.yml
-name: Deploy DEV
+# .github/workflows/deploy-test.yml
+name: Deploy TEST
 
 on:
   push:
-    branches: [ "dev" ]
+    branches: [ "test" ]
   workflow_dispatch: {}
 
 env:
@@ -15,12 +15,14 @@ env:
   FRONTEND_DIR: "./web"
 
 concurrency:
-  group: deploy-dev
+  group: deploy-test
   cancel-in-progress: true
 
 jobs:
   build-image:
-    environment: dev
+    # extra guard so this job never runs on the wrong branch
+    if: github.ref == 'refs/heads/test' || github.event_name == 'workflow_dispatch'
+    environment: test
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -59,7 +61,8 @@ jobs:
       image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
 
   deploy:
-    environment: dev
+    if: github.ref == 'refs/heads/test' || github.event_name == 'workflow_dispatch'
+    environment: test
     needs: build-image
     runs-on: ubuntu-latest
     permissions:
@@ -83,11 +86,11 @@ jobs:
           RUNTIME_SA: ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
         run: |
           if [ -z "$CLOUD_RUN_SERVICE" ]; then
-            echo "CLOUD_RUN_SERVICE is not set (Settings → Environments → dev → Variables)."
+            echo "CLOUD_RUN_SERVICE is not set (Settings → Environments → test → Variables)."
             exit 1
           fi
           if [ -z "$RUNTIME_SA" ]; then
-            echo "RUNTIME_SERVICE_ACCOUNT is not set (Settings → Environments → dev → Variables)."
+            echo "RUNTIME_SERVICE_ACCOUNT is not set (Settings → Environments → test → Variables)."
             exit 1
           fi
           echo "Deploying service: $CLOUD_RUN_SERVICE with runtime SA: $RUNTIME_SA"
