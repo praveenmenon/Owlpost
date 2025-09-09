@@ -22,13 +22,24 @@ export function onSignUp(): void {
 }
 
 export function loginViaBackend(returnTo: string = '/app') {
-  // Use the API base so we don't hit the SPA catch-all on Firebase Hosting
-  const apiBase = (import.meta as any).env?.VITE_API_URL as string;
+  let apiBase =
+    (import.meta as any).env?.VITE_API_BASE ??
+    (import.meta as any).env?.VITE_API_URL;
+  
+    if (!apiBase && (location.hostname === 'localhost' || location.hostname.startsWith('127.'))) {
+      apiBase = 'http://localhost:8080'; // dev-only safe default
+    }
   const appReturnTo = new URL(returnTo, window.location.origin).toString();
+
   if (!apiBase) {
-    // Fallback to relative, but prefer apiBase when set
-    window.location.assign(`/login?returnTo=${encodeURIComponent(appReturnTo)}`);
-    return;
+    console.error('[Auth] API base not set (VITE_API_BASE / VITE_API_URL).');
+    return; // prevent infinite /login reloads on Hosting
   }
-  window.location.assign(`${apiBase}/login?returnTo=${encodeURIComponent(appReturnTo)}`);
+
+  const loginPath =
+    (import.meta as any).env?.VITE_LOGIN_PATH || '/login';
+
+  window.location.assign(
+    `${apiBase}${loginPath}?returnTo=${encodeURIComponent(appReturnTo)}`
+  );
 }
