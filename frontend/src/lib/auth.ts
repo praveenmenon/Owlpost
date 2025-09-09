@@ -20,3 +20,15 @@ export function onSignUp(): void {
     // no-op stub
   }
 }
+
+export function loginViaBackend(returnTo: string = '/app') {
+  // Use the API base so we don't hit the SPA catch-all on Firebase Hosting
+  const apiBase = (import.meta as any).env?.VITE_API_URL as string;
+  const appReturnTo = new URL(returnTo, window.location.origin).toString();
+  if (!apiBase) {
+    // Fallback to relative, but prefer apiBase when set
+    window.location.assign(`/login?returnTo=${encodeURIComponent(appReturnTo)}`);
+    return;
+  }
+  window.location.assign(`${apiBase}/login?returnTo=${encodeURIComponent(appReturnTo)}`);
+}
