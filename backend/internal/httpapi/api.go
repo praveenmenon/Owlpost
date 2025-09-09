@@ -24,6 +24,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rs/zerolog"
 )
 
@@ -149,15 +150,22 @@ func (api *API) getPreferences(c *gin.Context) {
 		return
 	}
 	ctx := context.Background()
-	row := apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE key='confirm_delete_request'`)
+	uid, hasUID := api.getUserID(c)
 	var v sql.NullBool
-	if err := row.Scan(&v); err != nil {
-		// default if missing
-		v.Bool = true
-		v.Valid = true
+	if hasUID {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE owner_id=$1 AND key='confirm_delete_request'`, uid).Scan(&v)
+	} else {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE key='confirm_delete_request'`).Scan(&v)
+	}
+	if !v.Valid {
+		v.Bool, v.Valid = true, true
 	}
 	var active sql.NullString
-	_ = apiRunnerPool.QueryRow(ctx, `SELECT text_value FROM preferences WHERE key='active_environment'`).Scan(&active)
+	if hasUID {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT text_value FROM preferences WHERE owner_id=$1 AND key='active_environment'`, uid).Scan(&active)
+	} else {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT text_value FROM preferences WHERE key='active_environment'`).Scan(&active)
+	}
 	var ae *string
 	if active.Valid && strings.TrimSpace(active.String) != "" {
 		s := active.String
@@ -165,17 +173,29 @@ func (api *API) getPreferences(c *gin.Context) {
 	}
 	// WKT preferences (with defaults)
 	var useWKTs sql.NullBool
-	_ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE key='proto_use_builtin_wkts'`).Scan(&useWKTs)
+	if hasUID {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE owner_id=$1 AND key='proto_use_builtin_wkts'`, uid).Scan(&useWKTs)
+	} else {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE key='proto_use_builtin_wkts'`).Scan(&useWKTs)
+	}
 	if !useWKTs.Valid {
 		useWKTs.Bool, useWKTs.Valid = true, true
 	}
 	var strict sql.NullBool
-	_ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE key='proto_wkt_strict'`).Scan(&strict)
+	if hasUID {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE owner_id=$1 AND key='proto_wkt_strict'`, uid).Scan(&strict)
+	} else {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE key='proto_wkt_strict'`).Scan(&strict)
+	}
 	if !strict.Valid {
 		strict.Bool, strict.Valid = true, true
 	}
 	var ver sql.NullString
-	_ = apiRunnerPool.QueryRow(ctx, `SELECT text_value FROM preferences WHERE key='proto_wkt_version'`).Scan(&ver)
+	if hasUID {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT text_value FROM preferences WHERE owner_id=$1 AND key='proto_wkt_version'`, uid).Scan(&ver)
+	} else {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT text_value FROM preferences WHERE key='proto_wkt_version'`).Scan(&ver)
+	}
 	if !ver.Valid {
 		ver.String, ver.Valid = "v25.1", true
 	}
@@ -199,55 +219,70 @@ func (api *API) updatePreferences(c *gin.Context) {
 		return
 	}
 	ctx := context.Background()
+	uid, hasUID := api.getUserID(c)
 	if p.ConfirmDeleteRequest != nil {
-		_, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('confirm_delete_request',$1)
-            ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ConfirmDeleteRequest)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to update preferences")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update preferences"})
-			return
+		if hasUID {
+			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,'confirm_delete_request',$2)
+				ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, uid, *p.ConfirmDeleteRequest)
+		} else {
+			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('confirm_delete_request',$1)
+				ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ConfirmDeleteRequest)
 		}
 	}
 	if p.ActiveEnvironment != nil {
-		_, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,text_value) VALUES('active_environment',$1)
-            ON CONFLICT (key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, *p.ActiveEnvironment)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to update active_environment preference")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update preferences"})
-			return
+		if hasUID {
+			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,text_value) VALUES($1,'active_environment',$2)
+				ON CONFLICT (owner_id, key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, uid, *p.ActiveEnvironment)
+		} else {
+			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,text_value) VALUES('active_environment',$1)
+				ON CONFLICT (key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, *p.ActiveEnvironment)
 		}
 	}
 	if p.ProtoUseBuiltinWKTs != nil {
-		_, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('proto_use_builtin_wkts',$1)
-            ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ProtoUseBuiltinWKTs)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to update proto_use_builtin_wkts")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update preferences"})
-			return
+		if hasUID {
+			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,'proto_use_builtin_wkts',$2)
+				ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, uid, *p.ProtoUseBuiltinWKTs)
+		} else {
+			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('proto_use_builtin_wkts',$1)
+				ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ProtoUseBuiltinWKTs)
 		}
 	}
 	if p.ProtoWKTStrict != nil {
-		_, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('proto_wkt_strict',$1)
-            ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ProtoWKTStrict)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to update proto_wkt_strict")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update preferences"})
-			return
+		if hasUID {
+			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,'proto_wkt_strict',$2)
+				ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, uid, *p.ProtoWKTStrict)
+		} else {
+			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('proto_wkt_strict',$1)
+				ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ProtoWKTStrict)
 		}
 	}
 	if p.ProtoWKTVersion != nil {
-		_, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,text_value) VALUES('proto_wkt_version',$1)
-            ON CONFLICT (key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, *p.ProtoWKTVersion)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to update proto_wkt_version")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update preferences"})
-			return
+		if hasUID {
+			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,text_value) VALUES($1,'proto_wkt_version',$2)
+				ON CONFLICT (owner_id, key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, uid, *p.ProtoWKTVersion)
+		} else {
+			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,text_value) VALUES('proto_wkt_version',$1)
+				ON CONFLICT (key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, *p.ProtoWKTVersion)
 		}
 	}
 	c.JSON(http.StatusOK, p)
 }
 
 func ptrBool(b bool) *bool { return &b }
+
+// getUserID extracts UUID from session_profile.user_id if available
+func (api *API) getUserID(c *gin.Context) (uuid.UUID, bool) {
+	if sp, ok := c.Get("session_profile"); ok {
+		if m, ok := sp.(map[string]any); ok {
+			if s, ok := m["user_id"].(string); ok {
+				if id, err := uuid.Parse(strings.TrimSpace(s)); err == nil {
+					return id, true
+				}
+			}
+		}
+	}
+	return uuid.Nil, false
+}
 
 // CORS middleware
 func (api *API) corsMiddleware() gin.HandlerFunc {
@@ -448,6 +483,7 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 
 	// Persist uploaded protos as GLOBAL versioned records with content hash dedupe
 	if apiRunnerPool != nil {
+		uid, hasUID := api.getUserID(c)
 		persisted := 0
 		for name, raw := range fileContents {
 			if !strings.HasSuffix(strings.ToLower(name), ".proto") {
@@ -460,19 +496,33 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 				lp = filepath.ToSlash(lp)
 				importPath = &lp
 			}
-			// Does an identical version already exist?
+			// Does an identical version already exist (scoped by owner)?
 			var existing struct {
 				ID      int
 				Version string
 				Active  bool
 			}
-			err := apiRunnerPool.QueryRow(c, `
-				SELECT id, version, active FROM protobufs
-				WHERE name=$1 AND content_sha256=$2 AND deleted_at IS NULL
-				LIMIT 1`, name, hash).Scan(&existing.ID, &existing.Version, &existing.Active)
+			var row pgx.Row
+			if hasUID {
+				row = apiRunnerPool.QueryRow(c, `
+					SELECT id, version, active FROM protobufs
+					WHERE name=$1 AND content_sha256=$2 AND (owner_id=$3) AND deleted_at IS NULL
+					LIMIT 1`, name, hash, uid)
+			} else {
+				row = apiRunnerPool.QueryRow(c, `
+					SELECT id, version, active FROM protobufs
+					WHERE name=$1 AND content_sha256=$2 AND owner_id IS NULL AND deleted_at IS NULL
+					LIMIT 1`, name, hash)
+			}
+			err := row.Scan(&existing.ID, &existing.Version, &existing.Active)
 			if err == nil {
 				if !existing.Active {
-					_, _ = apiRunnerPool.Exec(c, `UPDATE protobufs SET active=FALSE WHERE name=$1`, name)
+					_, _ = apiRunnerPool.Exec(c, `UPDATE protobufs SET active=FALSE WHERE name=$1 AND ((owner_id=$2) OR (owner_id IS NULL AND $2 IS NULL))`, name, func() any {
+						if hasUID {
+							return uid
+						}
+						return nil
+					}())
 					_, _ = apiRunnerPool.Exec(c, `UPDATE protobufs SET active=TRUE, updated_at=NOW() WHERE id=$1`, existing.ID)
 				} else {
 					_, _ = apiRunnerPool.Exec(c, `UPDATE protobufs SET updated_at=NOW() WHERE id=$1`, existing.ID)
@@ -480,26 +530,41 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 				continue
 			}
 			version := generateVersionString()
-			_, ierr := apiRunnerPool.Exec(c, `
-				INSERT INTO protobufs (name, content, version, active, content_sha256, import_path)
-				VALUES ($1, $2, $3, TRUE, $4, $5)
-				ON CONFLICT (name) DO UPDATE
-				SET content=EXCLUDED.content,
-					content_sha256=EXCLUDED.content_sha256,
-					version=EXCLUDED.version,
-					import_path=EXCLUDED.import_path,
-					active=TRUE,
-					deleted_at=NULL,
-					updated_at=NOW()`, name, string(canon), version, hash, importPath)
-			if ierr != nil {
-				api.logger.Warn().Err(ierr).Str("name", name).Msg("Failed to persist or upsert global protobuf version")
-				continue
+			if hasUID {
+				_, _ = apiRunnerPool.Exec(c, `
+					INSERT INTO protobufs (name, content, version, active, content_sha256, import_path, owner_id)
+					VALUES ($1, $2, $3, TRUE, $4, $5, $6)
+					ON CONFLICT (name) DO UPDATE
+					SET content=EXCLUDED.content,
+						content_sha256=EXCLUDED.content_sha256,
+						version=EXCLUDED.version,
+						import_path=EXCLUDED.import_path,
+						active=TRUE,
+						deleted_at=NULL,
+						updated_at=NOW()`, name, string(canon), version, hash, importPath, uid)
+			} else {
+				_, _ = apiRunnerPool.Exec(c, `
+					INSERT INTO protobufs (name, content, version, active, content_sha256, import_path)
+					VALUES ($1, $2, $3, TRUE, $4, $5)
+					ON CONFLICT (name) DO UPDATE
+					SET content=EXCLUDED.content,
+						content_sha256=EXCLUDED.content_sha256,
+						version=EXCLUDED.version,
+						import_path=EXCLUDED.import_path,
+						active=TRUE,
+						deleted_at=NULL,
+						updated_at=NOW()`, name, string(canon), version, hash, importPath)
 			}
-			_, _ = apiRunnerPool.Exec(c, `UPDATE protobufs SET active=FALSE WHERE name=$1 AND content_sha256<>$2`, name, hash)
+			_, _ = apiRunnerPool.Exec(c, `UPDATE protobufs SET active=FALSE WHERE name=$1 AND content_sha256<>$2 AND ((owner_id=$3) OR (owner_id IS NULL AND $3 IS NULL))`, name, hash, func() any {
+				if hasUID {
+					return uid
+				}
+				return nil
+			}())
 			persisted++
 		}
 
-		api.logger.Info().Int("persistedCount", persisted).Msg("Persisted uploaded global protobufs to database (versioned, hash-deduped, paths)")
+		api.logger.Info().Int("persistedCount", persisted).Msg("Persisted uploaded global protobufs to database (versioned, hash-deduped, paths, owner scoped)")
 
 		if err := api.registry.ReloadDescriptors(); err != nil {
 			api.logger.Warn().Err(err).Msg("ReloadDescriptors after upload failed")
@@ -724,7 +789,27 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 func (api *API) listCollections(c *gin.Context) {
 	if apiRunnerPool != nil {
 		ctx := context.Background()
-		rows, err := apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
+		// Filter by owner_id if present; fall back to owner_sub for legacy
+		uid, ok := api.getUserID(c)
+		var rows pgx.Rows
+		var err error
+		if ok {
+			rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
+		} else {
+			var ownerSub string
+			if sp, ok := c.Get("session_profile"); ok {
+				if m, ok := sp.(map[string]any); ok {
+					if s, ok := m["sub"].(string); ok {
+						ownerSub = strings.TrimSpace(s)
+					}
+				}
+			}
+			if ownerSub != "" {
+				rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
+			} else {
+				rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
+			}
+		}
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to query collections")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list collections"})
@@ -818,7 +903,26 @@ func (api *API) createCollection(c *gin.Context) {
 		if strings.TrimSpace(req.Description) != "" {
 			desc = sql.NullString{String: req.Description, Valid: true}
 		}
-		_, err := apiRunnerPool.Exec(ctx, `INSERT INTO collections (id, name, description) VALUES ($1,$2,$3)`, id, req.Name, desc)
+		uid, has := api.getUserID(c)
+		var err error
+		if has {
+			_, err = apiRunnerPool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id) VALUES ($1,$2,$3,$4)`, id, req.Name, desc, uid)
+		} else {
+			// legacy fallback to owner_sub
+			var ownerSub string
+			if sp, ok := c.Get("session_profile"); ok {
+				if m, ok := sp.(map[string]any); ok {
+					if s, ok := m["sub"].(string); ok {
+						ownerSub = strings.TrimSpace(s)
+					}
+				}
+			}
+			if ownerSub != "" {
+				_, err = apiRunnerPool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_sub) VALUES ($1,$2,$3,$4)`, id, req.Name, desc, ownerSub)
+			} else {
+				_, err = apiRunnerPool.Exec(ctx, `INSERT INTO collections (id, name, description) VALUES ($1,$2,$3)`, id, req.Name, desc)
+			}
+		}
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to insert collection")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"})
@@ -1000,6 +1104,29 @@ func (api *API) createRequest(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid collection ID"})
 			return
 		}
+		// Ownership check
+		uid, hasUID := api.getUserID(c)
+		var okOwner bool
+		if hasUID {
+			_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_id=$2)`, collectionUUID, uid).Scan(&okOwner)
+		} else {
+			var ownerSub string
+			if sp, ok := c.Get("session_profile"); ok {
+				if m, ok := sp.(map[string]any); ok {
+					if s, ok := m["sub"].(string); ok {
+						ownerSub = strings.TrimSpace(s)
+					}
+				}
+			}
+			if ownerSub != "" {
+				_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_sub=$2)`, collectionUUID, ownerSub).Scan(&okOwner)
+			}
+		}
+		if !okOwner {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
+			return
+		}
+
 		id := uuid.New()
 		var url sql.NullString
 		if strings.TrimSpace(req.URL) != "" {
@@ -1037,17 +1164,30 @@ func (api *API) getRequest(c *gin.Context) {
 		ctx := context.Background()
 		var uuidID uuid.UUID
 		var rname, verb, url string
-		row := apiRunnerPool.QueryRow(ctx, `SELECT id, name, verb, url FROM requests WHERE id=$1 AND collection_id=$2`, requestID, collectionID)
+		uid, hasUID := api.getUserID(c)
+		var row pgx.Row
+		if hasUID {
+			row = apiRunnerPool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3`, requestID, collectionID, uid)
+		} else {
+			var ownerSub string
+			if sp, ok := c.Get("session_profile"); ok {
+				if m, ok := sp.(map[string]any); ok {
+					if s, ok := m["sub"].(string); ok {
+						ownerSub = strings.TrimSpace(s)
+					}
+				}
+			}
+			if ownerSub != "" {
+				row = apiRunnerPool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3`, requestID, collectionID, ownerSub)
+			} else {
+				row = apiRunnerPool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r WHERE r.id=$1 AND r.collection_id=$2`, requestID, collectionID)
+			}
+		}
 		if err := row.Scan(&uuidID, &rname, &verb, &url); err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
 			return
 		}
-		c.JSON(http.StatusOK, &types.Request{
-			ID:     uuidID.String(),
-			Name:   rname,
-			Method: verb,
-			URL:    url,
-		})
+		c.JSON(http.StatusOK, &types.Request{ID: uuidID.String(), Name: rname, Method: verb, URL: url})
 		return
 	}
 
@@ -1070,6 +1210,29 @@ func (api *API) updateRequest(c *gin.Context) {
 
 	if apiRunnerPool != nil {
 		ctx := context.Background()
+		// Ownership pre-check
+		uid, hasUID := api.getUserID(c)
+		var allowed bool
+		if hasUID {
+			_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3)`, requestID, collectionID, uid).Scan(&allowed)
+		} else {
+			var ownerSub string
+			if sp, ok := c.Get("session_profile"); ok {
+				if m, ok := sp.(map[string]any); ok {
+					if s, ok := m["sub"].(string); ok {
+						ownerSub = strings.TrimSpace(s)
+					}
+				}
+			}
+			if ownerSub != "" {
+				_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3)`, requestID, collectionID, ownerSub).Scan(&allowed)
+			}
+		}
+		if !allowed {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
+			return
+		}
+
 		var url sql.NullString
 		if strings.TrimSpace(req.URL) != "" {
 			url = sql.NullString{String: req.URL, Valid: true}
@@ -1084,12 +1247,7 @@ func (api *API) updateRequest(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
 			return
 		}
-		c.JSON(http.StatusOK, &types.Request{
-			ID:     requestID,
-			Name:   req.Name,
-			Method: req.Method,
-			URL:    req.URL,
-		})
+		c.JSON(http.StatusOK, &types.Request{ID: requestID, Name: req.Name, Method: req.Method, URL: req.URL})
 		return
 	}
 
@@ -1107,6 +1265,29 @@ func (api *API) deleteRequest(c *gin.Context) {
 	requestID := c.Param("requestId")
 	if apiRunnerPool != nil {
 		ctx := context.Background()
+		// Ownership pre-check
+		uid, hasUID := api.getUserID(c)
+		var allowed bool
+		if hasUID {
+			_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3)`, requestID, collectionID, uid).Scan(&allowed)
+		} else {
+			var ownerSub string
+			if sp, ok := c.Get("session_profile"); ok {
+				if m, ok := sp.(map[string]any); ok {
+					if s, ok := m["sub"].(string); ok {
+						ownerSub = strings.TrimSpace(s)
+					}
+				}
+			}
+			if ownerSub != "" {
+				_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3)`, requestID, collectionID, ownerSub).Scan(&allowed)
+			}
+		}
+		if !allowed {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
+			return
+		}
+
 		ct, err := apiRunnerPool.Exec(ctx, `DELETE FROM requests WHERE id=$1 AND collection_id=$2`, requestID, collectionID)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to delete request")
@@ -1133,7 +1314,26 @@ func (api *API) deleteRequest(c *gin.Context) {
 func (api *API) listEnvironments(c *gin.Context) {
 	if apiRunnerPool != nil {
 		ctx := context.Background()
-		rows, err := apiRunnerPool.Query(ctx, `SELECT name, variables FROM environments ORDER BY name`)
+		uid, ok := api.getUserID(c)
+		var rows pgx.Rows
+		var err error
+		if ok {
+			rows, err = apiRunnerPool.Query(ctx, `SELECT name, variables FROM environments WHERE owner_id=$1 ORDER BY name`, uid)
+		} else {
+			var ownerSub string
+			if sp, ok := c.Get("session_profile"); ok {
+				if m, ok := sp.(map[string]any); ok {
+					if s, ok := m["sub"].(string); ok {
+						ownerSub = strings.TrimSpace(s)
+					}
+				}
+			}
+			if ownerSub != "" {
+				rows, err = apiRunnerPool.Query(ctx, `SELECT name, variables FROM environments WHERE owner_sub=$1 ORDER BY name`, ownerSub)
+			} else {
+				rows, err = apiRunnerPool.Query(ctx, `SELECT name, variables FROM environments ORDER BY name`)
+			}
+		}
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to query environments")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list environments"})
@@ -1177,7 +1377,25 @@ func (api *API) createEnvironment(c *gin.Context) {
 			env.Variables = map[string]string{}
 		}
 		buf, _ := json.Marshal(env.Variables)
-		_, err := apiRunnerPool.Exec(ctx, `INSERT INTO environments(name, variables) VALUES ($1,$2) ON CONFLICT (name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf)
+		uid, has := api.getUserID(c)
+		var err error
+		if has {
+			_, err = apiRunnerPool.Exec(ctx, `INSERT INTO environments(name, variables, owner_id) VALUES ($1,$2,$3) ON CONFLICT (owner_id, name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf, uid)
+		} else {
+			var ownerSub string
+			if sp, ok := c.Get("session_profile"); ok {
+				if m, ok := sp.(map[string]any); ok {
+					if s, ok := m["sub"].(string); ok {
+						ownerSub = strings.TrimSpace(s)
+					}
+				}
+			}
+			if ownerSub != "" {
+				_, err = apiRunnerPool.Exec(ctx, `INSERT INTO environments(name, variables, owner_sub) VALUES ($1,$2,$3) ON CONFLICT (owner_sub, name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf, ownerSub)
+			} else {
+				_, err = apiRunnerPool.Exec(ctx, `INSERT INTO environments(name, variables) VALUES ($1,$2) ON CONFLICT (name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf)
+			}
+		}
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to upsert environment")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save environment"})
@@ -1211,7 +1429,26 @@ func (api *API) updateEnvironment(c *gin.Context) {
 			env.Variables = map[string]string{}
 		}
 		buf, _ := json.Marshal(env.Variables)
-		ct, err := apiRunnerPool.Exec(ctx, `UPDATE environments SET variables=$2, updated_at=NOW() WHERE name=$1`, name, buf)
+		uid, has := api.getUserID(c)
+		var ct pgconn.CommandTag
+		var err error
+		if has {
+			ct, err = apiRunnerPool.Exec(ctx, `UPDATE environments SET variables=$3, updated_at=NOW() WHERE name=$1 AND owner_id=$2`, name, uid, buf)
+		} else {
+			var ownerSub string
+			if sp, ok := c.Get("session_profile"); ok {
+				if m, ok := sp.(map[string]any); ok {
+					if s, ok := m["sub"].(string); ok {
+						ownerSub = strings.TrimSpace(s)
+					}
+				}
+			}
+			if ownerSub != "" {
+				ct, err = apiRunnerPool.Exec(ctx, `UPDATE environments SET variables=$3, updated_at=NOW() WHERE name=$1 AND owner_sub=$2`, name, ownerSub, buf)
+			} else {
+				ct, err = apiRunnerPool.Exec(ctx, `UPDATE environments SET variables=$2, updated_at=NOW() WHERE name=$1`, name, buf)
+			}
+		}
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to update environment")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update environment"})
@@ -1427,23 +1664,43 @@ func (api *API) listGlobalProtobufs(c *gin.Context) {
 		}
 	}
 
-	// Order by updated desc, name asc for stable cursor
+	// Scope by owner_id; legacy rows with NULL owner_id are considered global (visible to everyone or only to users without owner_id? We will show only user-owned rows for now.)
+	uid, hasUID := api.getUserID(c)
 	var rows pgx.Rows
 	var err error
-	if !lastUpdated.IsZero() || lastName != "" {
-		rows, err = apiRunnerPool.Query(c,
-			`SELECT id, name, content, version, import_path, created_at, updated_at
-             FROM protobufs
-             WHERE deleted_at IS NULL AND (updated_at, name) < ($1, $2)
-             ORDER BY updated_at DESC, name ASC
-             LIMIT $3`, lastUpdated, lastName, limit+1)
+	if hasUID {
+		if !lastUpdated.IsZero() || lastName != "" {
+			rows, err = apiRunnerPool.Query(c,
+				`SELECT id, name, content, version, import_path, created_at, updated_at
+				 FROM protobufs
+				 WHERE deleted_at IS NULL AND owner_id=$1 AND (updated_at, name) < ($2, $3)
+				 ORDER BY updated_at DESC, name ASC
+				 LIMIT $4`, uid, lastUpdated, lastName, limit+1)
+		} else {
+			rows, err = apiRunnerPool.Query(c,
+				`SELECT id, name, content, version, import_path, created_at, updated_at
+				 FROM protobufs
+				 WHERE deleted_at IS NULL AND owner_id=$1
+				 ORDER BY updated_at DESC, name ASC
+				 LIMIT $2`, uid, limit+1)
+		}
 	} else {
-		rows, err = apiRunnerPool.Query(c,
-			`SELECT id, name, content, version, import_path, created_at, updated_at
-             FROM protobufs
-             WHERE deleted_at IS NULL
-             ORDER BY updated_at DESC, name ASC
-             LIMIT $1`, limit+1)
+		// No user_id; return only legacy global rows with NULL owner_id
+		if !lastUpdated.IsZero() || lastName != "" {
+			rows, err = apiRunnerPool.Query(c,
+				`SELECT id, name, content, version, import_path, created_at, updated_at
+				 FROM protobufs
+				 WHERE deleted_at IS NULL AND owner_id IS NULL AND (updated_at, name) < ($1, $2)
+				 ORDER BY updated_at DESC, name ASC
+				 LIMIT $3`, lastUpdated, lastName, limit+1)
+		} else {
+			rows, err = apiRunnerPool.Query(c,
+				`SELECT id, name, content, version, import_path, created_at, updated_at
+				 FROM protobufs
+				 WHERE deleted_at IS NULL AND owner_id IS NULL
+				 ORDER BY updated_at DESC, name ASC
+				 LIMIT $1`, limit+1)
+		}
 	}
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to query global protobufs")
@@ -1755,7 +2012,13 @@ func (api *API) checkCollectionProtobufs(c *gin.Context) {
 		Version       *string
 	}
 	globals := make([]globalMeta, 0)
-	if grows, gerr := apiRunnerPool.Query(c, `SELECT name, content, import_path, version FROM protobufs WHERE deleted_at IS NULL`); gerr == nil {
+	// Get current user ID to filter global protobufs
+	uid, hasUID := api.getUserID(c)
+	if !hasUID {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
+		return
+	}
+	if grows, gerr := apiRunnerPool.Query(c, `SELECT name, content, import_path, version FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); gerr == nil {
 		defer grows.Close()
 		for grows.Next() {
 			var name, content string

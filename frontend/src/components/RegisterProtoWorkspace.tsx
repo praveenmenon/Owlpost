@@ -224,50 +224,12 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
   }, []);
 
   const openFilePicker = async () => {
-    if ('showOpenFilePicker' in window) {
-      try {
-        const fileHandles = await (window as any).showOpenFilePicker({
-          multiple: true,
-          types: [{ description: 'Protobuf files', accept: { 'text/plain': ['.proto'] } }]
-        });
-        const files: File[] = [];
-        for (const handle of fileHandles) {
-          const file = await handle.getFile();
-          files.push(file);
-        }
-        await handleRegisterFiles(files);
-        return;
-      } catch {
-        return;
-      }
-    }
+    // Use hidden input to keep UX consistent and avoid browser permission popups
     if (fileInputRef.current) fileInputRef.current.click();
   };
 
   const openDirectoryPicker = async () => {
-    if ('showDirectoryPicker' in window) {
-      try {
-        const dirHandle = await (window as any).showDirectoryPicker();
-        const files: File[] = [];
-        async function collectFiles(dirHandle: any, relativePath = '') {
-          for await (const [name, handle] of dirHandle.entries()) {
-            const currentPath = relativePath ? `${relativePath}/${name}` : name;
-            if (handle.kind === 'file' && name.endsWith('.proto')) {
-              const file = await handle.getFile();
-              (file as any)._relativePath = currentPath;
-              files.push(file);
-            } else if (handle.kind === 'directory') {
-              await collectFiles(handle, currentPath);
-            }
-          }
-        }
-        await collectFiles(dirHandle);
-        await handleRegisterFiles(files);
-        return;
-      } catch {
-        return;
-      }
-    }
+    // Use hidden input with webkitdirectory to avoid native permission prompt
     if (directoryInputRef.current) directoryInputRef.current.click();
   };
 
@@ -324,6 +286,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
       await refreshRegisteredProtos();
       queryClient.invalidateQueries('messageTypes');
       queryClient.refetchQueries('messageTypes');
+      try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated')); } catch {}
 
       if (scope === 'collection' && selectedCollectionId) {
         pushActivity('info', 'Checking dependencies…');
@@ -600,7 +563,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
 
             {/* Table */}
             <div className="flex-1 overflow-auto p-4">
-              {scope === 'collection' && selectedCollectionId && depStatus && depStatus.ok === false && (
+              {scope === 'collection' && selectedCollectionId && depStatus && depStatus.ok === false && registeredProtos.length > 0 && (
                 <div className="mb-3 p-3 border border-warning bg-warning/15 rounded text-warning-fg text-sm">Dependency issues detected</div>
               )}
               {scope === 'collection' && !selectedCollectionId ? (
@@ -895,6 +858,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                           await refreshRegisteredProtos();
                           queryClient.invalidateQueries('messageTypes');
                           queryClient.refetchQueries('messageTypes');
+                          try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated')); } catch {}
                         }
                       } catch (e: any) {
                         pushActivity('error', e?.message || 'Delete failed');

@@ -61,7 +61,7 @@ export const ProfilePage: React.FC = () => {
         <div className="bg-card border border-border rounded-lg p-6 text-fg w-[520px]">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-semibold">Profile</h2>
-            <button className="text-muted hover:text-fg" onClick={() => { window.location.hash = ''; }} aria-label="Close">
+            <button className="text-muted hover:text-fg" onClick={() => { window.location.hash = '#/app'; }} aria-label="Close">
               ✕
             </button>
           </div>
@@ -74,7 +74,7 @@ export const ProfilePage: React.FC = () => {
   return (
     <div
       className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50"
-      onClick={() => { window.location.hash = ''; }}
+      onClick={() => { window.location.hash = '#/app'; }}
     >
       <div
         className="w-full max-w-2xl mx-4 bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)]"
@@ -92,7 +92,7 @@ export const ProfilePage: React.FC = () => {
               <p className="text-xs text-muted">Your account details</p>
             </div>
           </div>
-          <button className="text-muted hover:text-fg" onClick={() => { window.location.hash = ''; }} aria-label="Close">✕</button>
+          <button className="text-muted hover:text-fg" onClick={() => { window.location.hash = '#/app'; }} aria-label="Close">✕</button>
         </div>
         <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="space-y-3">

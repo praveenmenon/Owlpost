@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
-import { Settings, Plus, Pencil, Trash2, User, Lock, Bell, Book, HelpCircle, LogOut } from 'lucide-react';
+import { Settings, Pencil, Trash2, User, Lock, Bell, Book, HelpCircle, LogOut } from 'lucide-react';
 import { Environment } from '../lib/types';
 import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { SettingsModal } from './SettingsModal';
 import { type ThemeMode, setTheme as persistTheme, getStoredTheme } from '../lib/theme';
 import { EnvironmentModal } from './EnvironmentModal';
+import { useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment } from '../lib/useData';
 
 interface TopBarProps {
   environments: Environment[];
   activeEnvironment: string;
   onEnvironmentChange: (env: string) => void;
   showEnvironmentSelector?: boolean;
+  hasProtos?: boolean;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -18,6 +20,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeEnvironment,
   onEnvironmentChange,
   showEnvironmentSelector = true,
+  hasProtos = false,
 }) => {
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -27,6 +30,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [theme, setThemeState] = useState<ThemeMode>(() => getStoredTheme() ?? 'system');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [limitedAccess, setLimitedAccess] = useState(false);
+
+  // Environment mutations (wire TopBar modal to backend)
+  const createEnvironment = useCreateEnvironment();
+  const updateEnvironment = useUpdateEnvironment();
+  const deleteEnvironment = useDeleteEnvironment();
 
   // Close dropdown when clicking outside
   React.useEffect(() => {
@@ -148,13 +156,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               </div>
             )}
 
-            {/* Register .proto Button */}
+            {/* Register/Manage protos Button (style can be downgraded by app when checklist is expanded) */}
             <button
               onClick={() => setShowRegisterModal(true)}
+              data-dh-register-protos
               className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ring transition-colors shadow-sm"
             >
-              <Plus className="h-4 w-4 mr-2" />
-              Register .proto
+              {hasProtos ? 'Manage protos' : 'Register protos'}
             </button>
 
             {/* Profile Menu */}
@@ -263,9 +271,25 @@ export const TopBar: React.FC<TopBarProps> = ({
           setShowEnvModal(false);
           setEditingEnvironment(null);
         }}
-        onSave={async () => {
-          setShowEnvModal(false);
-          setEditingEnvironment(null);
+        onSave={async (env) => {
+          try {
+            if (editingEnvironment) {
+              if (env.name !== editingEnvironment.name) {
+                await deleteEnvironment.mutateAsync(editingEnvironment.name);
+                await createEnvironment.mutateAsync(env as any);
+                onEnvironmentChange(env.name);
+              } else {
+                await updateEnvironment.mutateAsync({ name: editingEnvironment.name, data: { variables: env.variables } });
+              }
+            } else {
+              await createEnvironment.mutateAsync(env as any);
+              onEnvironmentChange(env.name);
+            }
+            try { window.dispatchEvent(new CustomEvent('dh:firstRun:environment:saved')); } catch {}
+          } finally {
+            setShowEnvModal(false);
+            setEditingEnvironment(null);
+          }
         }}
       />
     </>
