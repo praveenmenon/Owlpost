@@ -1,42 +1,32 @@
-# Multi-stage build for production-ready Go API
+# ---- Build stage ----
 FROM golang:1.22-alpine AS builder
+WORKDIR /src
 
-# Install git and ca-certificates for go mod download
-RUN apk add --no-cache git ca-certificates tzdata
+# Tools needed only at build time
+RUN apk add --no-cache ca-certificates git protobuf
 
-# Set working directory
-WORKDIR /app
-
-# Copy go mod files
-COPY go.mod go.sum ./
-
-# Download dependencies
+# Copy only go.mod first (no go.sum required)
+COPY go.mod ./
 RUN go mod download
 
-# Copy source code
+# Now copy the rest of the source
 COPY . .
 
-# Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build \
-    -ldflags="-s -w" \
-    -o /bin/app \
-    ./cmd/api
+# Build a static Linux binary
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /bin/app ./cmd/api
 
-# Final stage - minimal distroless image
+# ---- Runtime stage ----
 FROM gcr.io/distroless/static:nonroot
 
-# Copy the binary from builder stage
-COPY --from=builder /bin/app /app
-
-# Set environment variables
+# Cloud Run uses $PORT; keep a default
 ENV PORT=8080
 ENV GIN_MODE=release
 
-# Expose port
-EXPOSE 8080
+# Copy the binary from builder
+COPY --from=builder /bin/app /app
 
-# Use non-root user
+# Run as non-root
 USER nonroot:nonroot
-
-# Set entrypoint
+EXPOSE 8080
 ENTRYPOINT ["/app"]
+    
