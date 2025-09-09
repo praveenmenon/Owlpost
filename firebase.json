@@ -1,36 +1,20 @@
 {
-  "hosting": {
-    "public": "web/dist",
-    "ignore": [
-      "firebase.json",
-      "**/.*",
-      "**/node_modules/**"
-    ],
-    "rewrites": [
+    "hosting": [
       {
-        "source": "**",
-        "destination": "/index.html"
-      }
-    ],
-    "headers": [
-      {
-        "source": "**/*.@(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)",
-        "headers": [
-          {
-            "key": "Cache-Control",
-            "value": "max-age=31536000"
-          }
-        ]
+        "site": "dh-web-dev",
+        "public": "frontend/dist",
+        "ignore": ["**/.*", "**/node_modules/**"]
       },
       {
-        "source": "**/*.@(html|json)",
-        "headers": [
-          {
-            "key": "Cache-Control",
-            "value": "max-age=0"
-          }
-        ]
+        "site": "dh-web-test",
+        "public": "frontend/dist",
+        "ignore": ["**/.*", "**/node_modules/**"]
+      },
+      {
+        "site": "dh-web-prod",
+        "public": "frontend/dist",
+        "ignore": ["**/.*", "**/node_modules/**"]
       }
     ]
   }
-}
+  
