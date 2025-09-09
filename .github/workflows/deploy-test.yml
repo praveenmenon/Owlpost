@@ -12,7 +12,7 @@ env:
   ARTIFACT_REPO: "dh-artifacts"
   IMAGE_NAME: "dh-api"
   APP_PATH: "./backend/cmd/api"
-  FRONTEND_DIR: "./web"
+  FRONTEND_DIR: "./frontend" 
 
 concurrency:
   group: deploy-test
@@ -121,18 +121,24 @@ jobs:
             --set-env-vars="GIN_MODE=release" \
             --set-secrets="DB_DSN=${DB_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest"
 
-      - name: "Deploy Frontend (optional)"
+      - name: Deploy Frontend (optional)
         if: ${{ vars.FIREBASE_SITE != '' }}
         env:
           FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
           FRONTEND_DIR: ${{ env.FRONTEND_DIR }}
-          GCP_PROJECT: ${{ env.PROJECT_ID }}
+          PROJECT_ID: ${{ env.PROJECT_ID }}
         run: |
+          # Skip cleanly if the folder doesn't exist
+          if [ ! -d "$FRONTEND_DIR" ]; then
+            echo "Frontend dir '$FRONTEND_DIR' not found — skipping Hosting deploy."
+            exit 0
+          fi
+      
           npm i -g firebase-tools
-          cd "$FRONTEND_DIR"
-          npm ci
-          npm run build
+          npm --prefix "$FRONTEND_DIR" ci
+          npm --prefix "$FRONTEND_DIR" run build
+      
           EXTRA=""
           if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
-          firebase deploy --only hosting:"$FIREBASE_SITE" --project "$GCP_PROJECT" $EXTRA
+          firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
