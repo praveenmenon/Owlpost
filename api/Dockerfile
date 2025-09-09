@@ -1,31 +1,24 @@
 # ---- Build stage ----
-FROM golang:1.22-alpine AS builder
-WORKDIR /src
+FROM golang:1.23-alpine AS builder
+WORKDIR /src/backend
+RUN apk add --no-cache ca-certificates git
 
-# Tools needed only at build time
-RUN apk add --no-cache ca-certificates git protobuf
-
-# Copy only go.mod first (no go.sum required)
-COPY go.mod ./
+# Copy the module manifest from backend/ and download deps
+COPY backend/go.mod ./go.mod
+# (Optional: if you have backend/go.sum, uncomment next line to cache deps better)
+# COPY backend/go.sum ./go.sum
 RUN go mod download
 
-# Now copy the rest of the source
-COPY . .
+# Copy only the backend module sources
+COPY backend/ ./
 
-# Build a static Linux binary
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /bin/app ./cmd/api
+# Build static Linux binary (main at backend/cmd/api)
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -ldflags="-s -w" -o /bin/app ./cmd/api
 
 # ---- Runtime stage ----
 FROM gcr.io/distroless/static:nonroot
-
-# Cloud Run uses $PORT; keep a default
-ENV PORT=8080
-ENV GIN_MODE=release
-
-# Copy the binary from builder
+ENV PORT=8080 GIN_MODE=release
 COPY --from=builder /bin/app /app
-
-# Run as non-root
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/app"]

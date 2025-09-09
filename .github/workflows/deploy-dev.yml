@@ -1,0 +1,80 @@
+name: Deploy DEV
+
+on:
+  push:
+    branches: [ "dev" ]
+  workflow_dispatch: {}
+
+env:
+  PROJECT_ID: "data-hopper"
+  REGION: "us-central1"
+  ARTIFACT_REPO: "dh-artifacts"
+  IMAGE_NAME: "dh-api"
+  APP_PATH: "./backend/cmd/api"   # path to your main package (relative to repo root)
+  FRONTEND_DIR: "./web"
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: true
+
+jobs:
+  build-image:
+    runs-on: ubuntu-latest
+    permissions: { id-token: write, contents: read }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: gcloud auth configure-docker $REGION-docker.pkg.dev
+      - name: Build & push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./api/Dockerfile
+          build-args: |
+            APP_PATH=${{ env.APP_PATH }}
+          push: true
+          tags: |
+            ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+            ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:latest
+    outputs:
+      image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+
+  deploy:
+    environment: dev
+    needs: build-image
+    runs-on: ubuntu-latest
+    permissions: { id-token: write, contents: read }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Deploy API
+        run: |
+          gcloud run deploy "${{ secrets.CLOUD_RUN_SERVICE }}" \
+            --image "${{ needs.build-image.outputs.image }}" \
+            --region "$REGION" --project "$PROJECT_ID" \
+            --allow-unauthenticated \
+            --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
+            --set-env-vars="GIN_MODE=release" \
+            --set-secrets="DATABASE_URL=${{ vars.DATABASE_SECRET_NAME }}:latest,JWT_SECRET=${{ vars.JWT_SECRET_NAME }}:latest,CORS_ALLOWED_ORIGINS=${{ vars.CORS_SECRET_NAME }}:latest"
+      - name: Deploy Frontend (optional)
+        if: ${{ vars.FIREBASE_SITE != '' }}
+        env:
+          FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          FRONTEND_DIR: ${{ env.FRONTEND_DIR }}
+          PROJECT_ID: ${{ env.PROJECT_ID }}
+        run: |
+          npm i -g firebase-tools
+          cd "$FRONTEND_DIR"
+          npm ci
+          npm run build
+          EXTRA=""
+          if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
+          firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
