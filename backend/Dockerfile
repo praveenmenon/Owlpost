@@ -1,32 +1,35 @@
+# ---- Build stage ----
 FROM golang:1.22-alpine AS builder
+WORKDIR /src
 
-WORKDIR /app
+# Optional build tools (protoc only needed if you generate code at build time)
+RUN apk add --no-cache ca-certificates git protobuf
 
-# Install protoc
-RUN apk add --no-cache protobuf
-
-# Copy go mod files
-COPY go.mod go.sum ./
+# 1) Copy only go.mod first (go.sum might not exist yet) and download deps
+COPY go.mod ./
 RUN go mod download
 
-# Copy source code
+# 2) Copy the rest of the source
 COPY . .
 
-# Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o main ./cmd/api
+# 3) Build static binary for Linux
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /bin/app ./cmd/api
 
-# Final stage
-FROM alpine:latest
+# ---- Runtime stage ----
+# Distroless for minimal, non-root runtime
+FROM gcr.io/distroless/static:nonroot
 
-RUN apk --no-cache add ca-certificates protobuf
+# Cloud Run defaults to $PORT; set a sane default (your app should read PORT)
+ENV PORT=8080
 
-WORKDIR /root/
+# Copy the binary from the builder
+COPY --from=builder /bin/app /app
 
-# Copy the binary from builder stage
-COPY --from=builder /app/main .
+# Run as non-root (already default in this image)
+USER nonroot:nonroot
 
-# Expose port
-EXPOSE 8088
+# (EXPOSE is optional; Cloud Run ignores it, but it's fine to keep)
+EXPOSE 8080
 
-# Run the binary
-CMD ["./main"]
+ENTRYPOINT ["/app"]
+    
