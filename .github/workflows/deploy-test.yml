@@ -1,9 +1,9 @@
-# .github/workflows/deploy-test.yml
-name: Deploy TEST
+# .github/workflows/deploy-dev.yml
+name: Deploy DEV
 
 on:
   push:
-    branches: [ "test" ]
+    branches: [ "dev" ]
   workflow_dispatch: {}
 
 env:
@@ -15,12 +15,12 @@ env:
   FRONTEND_DIR: "./web"
 
 concurrency:
-  group: deploy-test
+  group: deploy-dev
   cancel-in-progress: true
 
 jobs:
   build-image:
-    environment: test
+    environment: dev
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -59,7 +59,7 @@ jobs:
       image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
 
   deploy:
-    environment: test
+    environment: dev
     needs: build-image
     runs-on: ubuntu-latest
     permissions:
@@ -77,15 +77,20 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
-      - name: "Preflight: ensure CLOUD_RUN_SERVICE is set"
+      - name: "Preflight: ensure required env vars exist"
         env:
           CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+          RUNTIME_SA: ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
         run: |
           if [ -z "$CLOUD_RUN_SERVICE" ]; then
-            echo "CLOUD_RUN_SERVICE is not set (Settings → Environments → test → Variables)."
+            echo "CLOUD_RUN_SERVICE is not set (Settings → Environments → dev → Variables)."
             exit 1
           fi
-          echo "Deploying: $CLOUD_RUN_SERVICE"
+          if [ -z "$RUNTIME_SA" ]; then
+            echo "RUNTIME_SERVICE_ACCOUNT is not set (Settings → Environments → dev → Variables)."
+            exit 1
+          fi
+          echo "Deploying service: $CLOUD_RUN_SERVICE with runtime SA: $RUNTIME_SA"
 
       - name: "Deploy API"
         env:
@@ -96,11 +101,13 @@ jobs:
           DB_SECRET: ${{ vars.DATABASE_SECRET_NAME }}
           JWT_SECRET: ${{ vars.JWT_SECRET_NAME }}
           CORS_SECRET: ${{ vars.CORS_SECRET_NAME }}
+          RUNTIME_SA: ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
         run: |
           gcloud run deploy "$CLOUD_RUN_SERVICE" \
             --image "$IMAGE" \
             --region "$GCP_REGION" --project "$GCP_PROJECT" \
             --platform managed --allow-unauthenticated --quiet \
+            --service-account "$RUNTIME_SA" \
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="GIN_MODE=release" \
             --set-secrets="DATABASE_URL=${DB_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest"
