@@ -1,3 +1,4 @@
+# .github/workflows/deploy-test.yml
 name: Deploy TEST
 
 on:
@@ -28,6 +29,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - id: auth
+        name: "Auth with WIF (access token for Docker login)"
         uses: google-github-actions/auth@v2
         with:
           project_id: ${{ env.PROJECT_ID }}
@@ -35,14 +37,14 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
           token_format: access_token
 
-      - name: Login to Artifact Registry
+      - name: "Login to Artifact Registry"
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGION }}-docker.pkg.dev
           username: oauth2accesstoken
           password: ${{ steps.auth.outputs.access_token }}
 
-      - name: Build & push
+      - name: "Build & push"
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -66,24 +68,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Auth to GCP (WIF)
+      - name: "Auth to GCP (WIF)"
         uses: google-github-actions/auth@v2
         with:
-          project_id: ${{ env.PROJECT_ID }}
+          project_id: ${{ env.Project_ID }}
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
       - uses: google-github-actions/setup-gcloud@v2
 
-      - name: Preflight: ensure CLOUD_RUN_SERVICE is set
+      - name: "Preflight: ensure CLOUD_RUN_SERVICE is set"
         run: |
           if [ -z "${{ vars.CLOUD_RUN_SERVICE }}" ]; then
-            echo "CLOUD_RUN_SERVICE is not set in this GitHub Environment (Settings → Environments → test → Variables)."
+            echo "CLOUD_RUN_SERVICE is not set in this GitHub Environment (Settings -> Environments -> test -> Variables)."
             exit 1
           fi
           echo "Deploying service: ${{ vars.CLOUD_RUN_SERVICE }}"
 
-      - name: Deploy API
+      - name: "Deploy API"
         run: |
           gcloud run deploy "${{ vars.CLOUD_RUN_SERVICE }}" \
             --image "${{ needs.build-image.outputs.image }}" \
@@ -93,7 +95,7 @@ jobs:
             --set-env-vars="GIN_MODE=release" \
             --set-secrets="DATABASE_URL=${{ vars.DATABASE_SECRET_NAME }}:latest,JWT_SECRET=${{ vars.JWT_SECRET_NAME }}:latest,CORS_ALLOWED_ORIGINS=${{ vars.CORS_SECRET_NAME }}:latest"
 
-      - name: Deploy Frontend (optional)
+      - name: "Deploy Frontend (optional)"
         if: ${{ vars.FIREBASE_SITE != '' }}
         env:
           FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
