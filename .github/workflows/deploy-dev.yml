@@ -1,3 +1,4 @@
+# .github/workflows/deploy-dev.yml
 name: Deploy DEV
 
 on:
@@ -27,7 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Auth with WIF and get an access token for Docker login
       - id: auth
         name: "Auth with WIF (access token for Docker login)"
         uses: google-github-actions/auth@v2
@@ -77,24 +77,33 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
-      # Ensure the Cloud Run service name is provided via Environment Variables
       - name: "Preflight: ensure CLOUD_RUN_SERVICE is set"
+        env:
+          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
         run: |
-          if [ -z "${{ vars.CLOUD_RUN_SERVICE }}" ]; then
-            echo "CLOUD_RUN_SERVICE is not set in this GitHub Environment (Settings -> Environments -> dev -> Variables)."
+          if [ -z "$CLOUD_RUN_SERVICE" ]; then
+            echo "CLOUD_RUN_SERVICE is not set (Settings → Environments → dev → Variables)."
             exit 1
           fi
-          echo "Deploying service: ${{ vars.CLOUD_RUN_SERVICE }}"
+          echo "Deploying: $CLOUD_RUN_SERVICE"
 
       - name: "Deploy API"
+        env:
+          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+          IMAGE: ${{ needs.build-image.outputs.image }}
+          GCP_PROJECT: ${{ env.PROJECT_ID }}
+          GCP_REGION: ${{ env.REGION }}
+          DB_SECRET: ${{ vars.DATABASE_SECRET_NAME }}
+          JWT_SECRET: ${{ vars.JWT_SECRET_NAME }}
+          CORS_SECRET: ${{ vars.CORS_SECRET_NAME }}
         run: |
-          gcloud run deploy "${{ vars.CLOUD_RUN_SERVICE }}" \
-            --image "${{ needs.build-image.outputs.image }}" \
-            --region "$REGION" --project "$PROJECT_ID" \
+          gcloud run deploy "$CLOUD_RUN_SERVICE" \
+            --image "$IMAGE" \
+            --region "$GCP_REGION" --project "$GCP_PROJECT" \
             --platform managed --allow-unauthenticated --quiet \
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="GIN_MODE=release" \
-            --set-secrets="DATABASE_URL=${{ vars.DATABASE_SECRET_NAME }}:latest,JWT_SECRET=${{ vars.JWT_SECRET_NAME }}:latest,CORS_ALLOWED_ORIGINS=${{ vars.CORS_SECRET_NAME }}:latest"
+            --set-secrets="DATABASE_URL=${DB_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest"
 
       - name: "Deploy Frontend (optional)"
         if: ${{ vars.FIREBASE_SITE != '' }}
@@ -102,7 +111,7 @@ jobs:
           FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
           FRONTEND_DIR: ${{ env.FRONTEND_DIR }}
-          PROJECT_ID: ${{ env.PROJECT_ID }}
+          GCP_PROJECT: ${{ env.PROJECT_ID }}
         run: |
           npm i -g firebase-tools
           cd "$FRONTEND_DIR"
@@ -110,4 +119,4 @@ jobs:
           npm run build
           EXTRA=""
           if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
-          firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
+          firebase deploy --only hosting:"$FIREBASE_SITE" --project "$GCP_PROJECT" $EXTRA
