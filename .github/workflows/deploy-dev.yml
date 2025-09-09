@@ -19,15 +19,23 @@ concurrency:
 
 jobs:
   build-image:
+    environment: dev   # <-- NEW: lets this job read dev environment secrets
     runs-on: ubuntu-latest
     permissions: { id-token: write, contents: read }
     steps:
       - uses: actions/checkout@v4
-      - uses: google-github-actions/auth@v2
+
+      - name: Auth to GCP (WIF)
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}   # <-- NEW: impersonate dev deploy SA
+
       - uses: google-github-actions/setup-gcloud@v2
-      - run: gcloud auth configure-docker $REGION-docker.pkg.dev
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker $REGION-docker.pkg.dev
+
       - name: Build & push
         uses: docker/build-push-action@v5
         with:
@@ -49,11 +57,15 @@ jobs:
     permissions: { id-token: write, contents: read }
     steps:
       - uses: actions/checkout@v4
-      - uses: google-github-actions/auth@v2
+
+      - name: Auth to GCP (WIF)
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
       - uses: google-github-actions/setup-gcloud@v2
+
       - name: Deploy API
         run: |
           gcloud run deploy "${{ secrets.CLOUD_RUN_SERVICE }}" \
@@ -63,6 +75,7 @@ jobs:
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="GIN_MODE=release" \
             --set-secrets="DATABASE_URL=${{ vars.DATABASE_SECRET_NAME }}:latest,JWT_SECRET=${{ vars.JWT_SECRET_NAME }}:latest,CORS_ALLOWED_ORIGINS=${{ vars.CORS_SECRET_NAME }}:latest"
+
       - name: Deploy Frontend (optional)
         if: ${{ vars.FIREBASE_SITE != '' }}
         env:
