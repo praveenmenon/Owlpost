@@ -16,7 +16,7 @@ env:
   REGION: us-central1
   ARTIFACT_REPO: dh-artifacts
   API_DIR: ./api
-  APP_PATH: "./backend/cmd/api"
+  APP_PATH: "./cmd/api"            # <-- FIXED
   FRONTEND_DIR: ./frontend
   IMAGE_NAME: dh-api
 
@@ -78,7 +78,6 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v2
-
       - name: "Preflight: ensure required env vars exist"
         env:
           CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
