@@ -33,10 +33,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: google-github-actions/auth@v2
+      - name: Auth to GCP (WIF)
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          # service_account not required for AR push when using WIF provider-wide auth
+          # Optional: if you have a repo-level SA for builds, set service_account here.
 
       - uses: google-github-actions/setup-gcloud@v2
 
@@ -66,11 +67,15 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: google-github-actions/auth@v2
+
+      - name: Auth to GCP (WIF)
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
       - uses: google-github-actions/setup-gcloud@v2
+
       - name: Deploy API (DEV)
         run: |
           gcloud run deploy "${{ secrets.CLOUD_RUN_SERVICE }}" \
@@ -80,14 +85,22 @@ jobs:
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="GIN_MODE=release" \
             --set-secrets="DATABASE_URL=${{ vars.DATABASE_SECRET_NAME }}:latest,JWT_SECRET=${{ vars.JWT_SECRET_NAME }}:latest,CORS_ALLOWED_ORIGINS=${{ vars.CORS_SECRET_NAME }}:latest"
+
       - name: Deploy Frontend (DEV)
-        if: ${{ secrets.FIREBASE_SITE != '' }}
+        if: ${{ vars.FIREBASE_SITE != '' }}
+        env:
+          FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          FRONTEND_DIR: ${{ env.FRONTEND_DIR }}
+          PROJECT_ID: ${{ env.PROJECT_ID }}
         run: |
           npm i -g firebase-tools
           cd "$FRONTEND_DIR"
           npm ci
           npm run build
-          firebase deploy --only hosting:${{ secrets.FIREBASE_SITE }} --project "$PROJECT_ID" ${{ secrets.FIREBASE_TOKEN && '--token ' || '' }}${{ secrets.FIREBASE_TOKEN }}
+          EXTRA=""
+          if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
+          firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
 
   deploy-test:
     name: Deploy to TEST
@@ -100,11 +113,15 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: google-github-actions/auth@v2
+
+      - name: Auth to GCP (WIF)
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
       - uses: google-github-actions/setup-gcloud@v2
+
       - name: Deploy API (TEST)
         run: |
           gcloud run deploy "${{ secrets.CLOUD_RUN_SERVICE }}" \
@@ -114,14 +131,22 @@ jobs:
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="GIN_MODE=release" \
             --set-secrets="DATABASE_URL=${{ vars.DATABASE_SECRET_NAME }}:latest,JWT_SECRET=${{ vars.JWT_SECRET_NAME }}:latest,CORS_ALLOWED_ORIGINS=${{ vars.CORS_SECRET_NAME }}:latest"
+
       - name: Deploy Frontend (TEST)
-        if: ${{ secrets.FIREBASE_SITE != '' }}
+        if: ${{ vars.FIREBASE_SITE != '' }}
+        env:
+          FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          FRONTEND_DIR: ${{ env.FRONTEND_DIR }}
+          PROJECT_ID: ${{ env.PROJECT_ID }}
         run: |
           npm i -g firebase-tools
           cd "$FRONTEND_DIR"
           npm ci
           npm run build
-          firebase deploy --only hosting:${{ secrets.FIREBASE_SITE }} --project "$PROJECT_ID" ${{ secrets.FIREBASE_TOKEN && '--token ' || '' }}${{ secrets.FIREBASE_TOKEN }}
+          EXTRA=""
+          if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
+          firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
 
   deploy-prod:
     name: Deploy to PROD
@@ -134,11 +159,15 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: google-github-actions/auth@v2
+
+      - name: Auth to GCP (WIF)
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
       - uses: google-github-actions/setup-gcloud@v2
+
       - name: Deploy API (PROD)
         run: |
           gcloud run deploy "${{ secrets.CLOUD_RUN_SERVICE }}" \
@@ -148,11 +177,19 @@ jobs:
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="GIN_MODE=release" \
             --set-secrets="DATABASE_URL=${{ vars.DATABASE_SECRET_NAME }}:latest,JWT_SECRET=${{ vars.JWT_SECRET_NAME }}:latest,CORS_ALLOWED_ORIGINS=${{ vars.CORS_SECRET_NAME }}:latest"
+
       - name: Deploy Frontend (PROD)
-        if: ${{ secrets.FIREBASE_SITE != '' }}
+        if: ${{ vars.FIREBASE_SITE != '' }}
+        env:
+          FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          FRONTEND_DIR: ${{ env.FRONTEND_DIR }}
+          PROJECT_ID: ${{ env.PROJECT_ID }}
         run: |
           npm i -g firebase-tools
           cd "$FRONTEND_DIR"
           npm ci
           npm run build
-          firebase deploy --only hosting:${{ secrets.FIREBASE_SITE }} --project "$PROJECT_ID" ${{ secrets.FIREBASE_TOKEN && '--token ' || '' }}${{ secrets.FIREBASE_TOKEN }}
+          EXTRA=""
+          if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
+          firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
