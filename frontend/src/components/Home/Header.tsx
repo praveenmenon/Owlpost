@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { onLogin } from '../../lib/auth';
+import { loginViaBackend } from '../../lib/auth';
 import { Moon, Sun } from 'lucide-react';
 import { type ThemeMode, getStoredTheme, setTheme } from '../../lib/theme';
 import { Button } from './Button';
@@ -31,8 +31,8 @@ export const Header: React.FC = () => {
             {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
           <Button as={Link} to="/docs" variant="secondary">Docs</Button>
-          <Button variant="secondary" onClick={onLogin}>Log in</Button>
-          <Button variant="primary" onClick={onLogin}>Get Started</Button>
+          <Button variant="secondary" onClick={() => loginViaBackend('/app')}>Log in</Button>
+          <Button variant="primary" onClick={() => loginViaBackend('/app')}>Get Started</Button>
         </div>
       </div>
     </header>

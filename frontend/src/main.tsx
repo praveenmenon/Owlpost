@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+ import React, { useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from 'react-query'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
@@ -12,6 +12,7 @@ import { DocsPage } from './components/Home/DocsPage'
 import { PrivacyPage } from './components/Home/PrivacyPage'
 import { TermsPage } from './components/Home/TermsPage'
 import { RoadmapPage } from './components/Home/RoadmapPage'
+import LoginRedirect from './components/LoginRedirect'
 
 // Apply theme on startup (system-aware)
 initThemeEarly()
@@ -43,6 +44,7 @@ const RootRouter: React.FC = () => {
         <Route path="/roadmap" element={<RoadmapPage />} />
         <Route path="/app" element={<App />} />
         <Route path="/profile" element={<ProfilePage />} />
+        <Route path="/login" element={<LoginRedirect />} />
         {/* Fallback to app for any unmatched routes */}
         <Route path="*" element={<App />} />
       </Routes>
