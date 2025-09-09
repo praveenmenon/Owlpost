@@ -73,13 +73,13 @@ func main() {
 
 	// Create HTTP server
 	server := &http.Server{
-		Addr:    ":4000",
+		Addr:    ":8080",
 		Handler: router,
 	}
 
 	// Start server in goroutine
 	go func() {
-		logger.Info().Str("port", "4000").Msg("Starting HTTP server...")
+		logger.Info().Str("port", "8080").Msg("Starting HTTP server...")
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Fatal().Err(err).Msg("Failed to start server")
 		}

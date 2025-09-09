@@ -289,7 +289,7 @@ func (api *API) corsMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
 		// Allow both common dev ports for frontend
-		if origin == "http://localhost:4000" || origin == "http://localhost:5173" || origin == "http://localhost:3000" {
+		if origin == "http://localhost:8080" || origin == "http://localhost:5173" || origin == "http://localhost:3000" {
 			c.Header("Access-Control-Allow-Origin", origin)
 		}
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
