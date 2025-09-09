@@ -8,14 +8,22 @@ import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
 import { FirstRunChecklist } from './components/FirstRunChecklist';
+import { loginViaBackend } from './lib/auth'; // <-- added
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
 
+  // Prefer an absolute API base (injected at build); fall back to relative for local dev proxy
+  const API_BASE: string =
+    ((import.meta as any).env?.VITE_API_BASE as string | undefined) ??
+    ((import.meta as any).env?.VITE_API_URL as string | undefined) ??
+    '';
+
   useEffect(() => {
     const load = async () => {
       try {
-        const resp = await fetch('/me', { credentials: 'include' });
+        const meUrl = API_BASE ? `${API_BASE}/me` : '/me';
+        const resp = await fetch(meUrl, { credentials: 'include' });
         const data = await resp.json();
         setSession(data);
       } catch {
@@ -23,7 +31,7 @@ function App() {
       }
     };
     load();
-  }, []);
+  }, [API_BASE]);
 
   // Auth gate for homepage (App itself must not call data hooks)
   if (!session) {
@@ -45,22 +53,7 @@ function App() {
           <button
             type="button"
             className="px-4 py-2 rounded bg-accent text-accent-contrast focus-visible:ring-2 focus-visible:ring-accent/50"
-            onClick={async () => {
-              try {
-                const resp = await fetch('/login?returnTo=' + encodeURIComponent(window.location.origin + '/app'), {
-                  redirect: 'manual',
-                  credentials: 'include',
-                });
-                const loc = resp.headers.get('Location');
-                if (resp.status === 302 && loc) {
-                  window.location.href = loc;
-                } else {
-                  window.location.href = '/login?returnTo=' + encodeURIComponent(window.location.origin);
-                }
-              } catch {
-                window.location.href = '/login?returnTo=' + encodeURIComponent(window.location.origin + '/app');
-              }
-            }}
+            onClick={() => loginViaBackend('/app')} // <-- changed
           >
             Log in with Auth0
           </button>
@@ -201,7 +194,7 @@ function MainArea({ userKey }: { userKey: string }) {
       } catch {
         candidate = localStorage.getItem(`activeEnvironment:${userKey}`) || '';
       }
-              if (candidate && environments.length > 0 && environments.find(env => env.name === candidate)) {
+      if (candidate && environments.length > 0 && environments.find(env => env.name === candidate)) {
         setActiveEnvironment(candidate);
       }
       // Mark restore complete only after we have considered preferences/local and envs are available
@@ -226,7 +219,7 @@ function MainArea({ userKey }: { userKey: string }) {
   // After restore finishes, if nothing is set, default to first environment.
   useEffect(() => {
     if (environmentsLoading) return;
-            if (activeEnvironment && !environments.find(env => env.name === activeEnvironment)) {
+    if (activeEnvironment && !environments.find(env => env.name === activeEnvironment)) {
       setActiveEnvironment('');
     }
     // If nothing restored and nothing in localStorage, default to first env

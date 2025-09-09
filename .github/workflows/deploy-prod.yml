@@ -16,7 +16,7 @@ env:
   REGION: us-central1
   ARTIFACT_REPO: dh-artifacts
   API_DIR: ./api
-  APP_PATH: "./cmd/api"            # <-- FIXED
+  APP_PATH: "./cmd/api"
   FRONTEND_DIR: ./frontend
   IMAGE_NAME: dh-api
 
@@ -35,20 +35,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: auth
-        name: "Auth with WIF (access token for Docker login)"
+        name: Auth with WIF (access token for Docker login)
         uses: google-github-actions/auth@v2
         with:
           project_id: ${{ env.PROJECT_ID }}
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
           token_format: access_token
-      - name: "Login to Artifact Registry"
+      - name: Login to Artifact Registry
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGION }}-docker.pkg.dev
           username: oauth2accesstoken
           password: ${{ steps.auth.outputs.access_token }}
-      - name: "Build & push"
+      - name: Build & push
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -63,6 +63,7 @@ jobs:
       image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
 
   deploy:
+    name: Deploy API + Frontend
     environment: prod
     needs: build-image
     runs-on: ubuntu-latest
@@ -71,13 +72,14 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: "Auth to GCP (WIF)"
+      - name: Auth to GCP (WIF)
         uses: google-github-actions/auth@v2
         with:
           project_id: ${{ env.PROJECT_ID }}
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: google-github-actions/setup-gcloud@v2
+
       - name: "Preflight: ensure required env vars exist"
         env:
           CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
@@ -90,9 +92,8 @@ jobs:
               exit 1
             fi
           done
-          echo "Deploying: $CLOUD_RUN_SERVICE with SA: $RUNTIME_SA (Cloud SQL: $CLOUDSQL_CONNECTION_NAME)"
 
-      - name: "Deploy API"
+      - name: Deploy API (Cloud Run)
         env:
           CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
           IMAGE: ${{ needs.build-image.outputs.image }}
@@ -116,25 +117,47 @@ jobs:
             --platform managed --allow-unauthenticated --quiet \
             --service-account "$RUNTIME_SA" \
             --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
-            --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=6 \
+            --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CLIENT_SECRET=$AUTH0_CLIENT_SECRET,AUTH0_CALLBACK_URL=$AUTH0_CALLBACK_URL" \
             --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest"
 
-      - name: Deploy Frontend
+      - name: Get Cloud Run URL
+        id: apiurl
+        env:
+          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+        run: |
+          URL=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --region "${{ env.REGION }}" --project "${{ env.PROJECT_ID }}" \
+            --format='value(status.url)')
+          if [ -z "$URL" ]; then echo "API URL not found"; exit 1; fi
+          echo "url=$URL" >> $GITHUB_OUTPUT
+          echo "API URL: $URL"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: ${{ env.FRONTEND_DIR }}/package-lock.json
+
+      - name: Build Frontend (inject API base)
+        working-directory: ${{ env.FRONTEND_DIR }}
+        env:
+          VITE_API_BASE: ${{ steps.apiurl.outputs.url }}
+          VITE_API_URL:  ${{ steps.apiurl.outputs.url }}
+        run: |
+          if [ -z "$VITE_API_BASE" ]; then echo "VITE_API_BASE is empty"; exit 1; fi
+          npm ci
+          npm run build
+
+      - name: Deploy Frontend (Firebase Hosting)
         if: ${{ vars.FIREBASE_SITE != '' }}
         env:
           FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
-          FRONTEND_DIR: ${{ env.FRONTEND_DIR }}
           PROJECT_ID: ${{ env.PROJECT_ID }}
         run: |
-          if [ ! -d "$FRONTEND_DIR" ]; then
-            echo "Frontend dir '$FRONTEND_DIR' not found — skipping Hosting deploy."
-            exit 0
-          fi
           npm i -g firebase-tools
-          npm --prefix "$FRONTEND_DIR" ci
-          npm --prefix "$FRONTEND_DIR" run build
           EXTRA=""
           if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
           firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
