@@ -51,11 +51,24 @@ func (api *API) setupAuth(router *gin.Engine) {
 	router.GET("/me", api.authMe)
 }
 
+func computeCallbackURL(c *gin.Context) string {
+	if v := os.Getenv("AUTH0_CALLBACK_URL"); strings.TrimSpace(v) != "" {
+		return v
+	}
+	// Derive from the incoming request so host always matches where the cookie was set
+	scheme := c.Request.Header.Get("X-Forwarded-Proto")
+	if scheme == "" {
+		scheme = "https" // Cloud Run is HTTPS
+	}
+	host := c.Request.Host
+	return scheme + "://" + host + "/callback"
+}
+
 func (api *API) authLogin(c *gin.Context) {
 	// Build Auth0 authorize URL
 	domain := strings.TrimSpace(os.Getenv("AUTH0_DOMAIN"))
 	clientID := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_ID"))
-	cb := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL"))
+	cb := computeCallbackURL(c)
 	audience := strings.TrimSpace(os.Getenv("AUTH0_AUDIENCE"))
 	if domain == "" || clientID == "" || cb == "" {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "auth0 not configured"})
@@ -93,7 +106,7 @@ func (api *API) authCallback(c *gin.Context) {
 	domain := strings.TrimSpace(os.Getenv("AUTH0_DOMAIN"))
 	clientID := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_ID"))
 	clientSecret := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_SECRET"))
-	cb := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL"))
+	cb := computeCallbackURL(c)
 	appURL := strings.TrimSpace(os.Getenv("APP_URL"))
 	if appURL == "" {
 		appURL = "http://localhost:3000"
@@ -168,11 +181,20 @@ func (api *API) authCallback(c *gin.Context) {
 		}
 		// Pull profile fields from userinfo
 		var nameVal *string
-		if v, ok := user["name"].(string); ok && strings.TrimSpace(v) != "" { nv := v; nameVal = &nv }
+		if v, ok := user["name"].(string); ok && strings.TrimSpace(v) != "" {
+			nv := v
+			nameVal = &nv
+		}
 		var emailVal *string
-		if v, ok := user["email"].(string); ok && strings.TrimSpace(v) != "" { ev := v; emailVal = &ev }
+		if v, ok := user["email"].(string); ok && strings.TrimSpace(v) != "" {
+			ev := v
+			emailVal = &ev
+		}
 		var avatarVal *string
-		if v, ok := user["picture"].(string); ok && strings.TrimSpace(v) != "" { av := v; avatarVal = &av }
+		if v, ok := user["picture"].(string); ok && strings.TrimSpace(v) != "" {
+			av := v
+			avatarVal = &av
+		}
 
 		// try find identity
 		row := pool.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE provider=$1 AND subject=$2`, prov, subj)
