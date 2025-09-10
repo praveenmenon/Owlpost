@@ -61,19 +61,19 @@ func NewAPI(registry *registry.Service, workspace *workspace.Service, runner *ru
 // SetupRoutes sets up all the API routes
 func (api *API) SetupRoutes(router *gin.Engine) {
 	api.logger.Info().Msg("Setting up API routes")
-	// Add CORS middleware
-	router.Use(api.corsMiddleware())
 
-	api.SetupSessions(router)
+	// Sessions MUST be installed first so /login and /callback share the same store/cookie
+	InstallSessions(router)
+
+	// Make compact session profile available everywhere (so /me and others can read it)
+	router.Use(api.sessionProfileMiddleware())
+
+	router.Use(api.corsMiddleware())
+	router.Use(api.loggingMiddleware())
+	router.Use(api.errorHandler())
 
 	// Sessions + Auth routes (Auth0 Universal Login)
 	api.setupAuth(router)
-
-	// Add logging middleware
-	router.Use(api.loggingMiddleware())
-
-	// Add error handler
-	router.Use(api.errorHandler())
 
 	// Test endpoint for multipart debugging
 	router.POST("/api/test/multipart", api.testMultipart)
