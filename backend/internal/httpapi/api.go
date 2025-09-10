@@ -15,6 +15,7 @@ import (
 	"database/sql"
 
 	"encoding/base64"
+	"os"
 	"strconv"
 
 	"github.com/datahopper/backend/internal/registry"
@@ -284,21 +285,54 @@ func (api *API) getUserID(c *gin.Context) (uuid.UUID, bool) {
 	return uuid.Nil, false
 }
 
-// CORS middleware
+// CORS middleware (env-driven allowlist)
 func (api *API) corsMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		origin := c.Request.Header.Get("Origin")
-		// Allow both common dev ports for frontend
-		if origin == "http://localhost:8080" || origin == "http://localhost:5173" || origin == "http://localhost:3000" {
-			c.Header("Access-Control-Allow-Origin", origin)
-		}
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization")
-		c.Header("Access-Control-Allow-Credentials", "true")
-		// Allow frontend to read redirect Location on manual fetch
-		c.Header("Access-Control-Expose-Headers", "Location")
+	// Comma-separated list; example:
+	// CORS_ALLOWED_ORIGINS="http://localhost:5173, https://dh-web-dev.web.app, https://dh-web-dev.firebaseapp.com"
+	allowedCSV := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
 
-		if c.Request.Method == "OPTIONS" {
+	allowed := map[string]struct{}{}
+	for _, o := range strings.Split(allowedCSV, ",") {
+		o = strings.TrimSpace(o)
+		if o != "" {
+			allowed[o] = struct{}{}
+		}
+	}
+	// Safe dev fallback if env var isn’t set
+	if len(allowed) == 0 {
+		for _, o := range []string{
+			"http://localhost:5173",
+			"http://localhost:3000",
+			"http://localhost:8080",
+		} {
+			allowed[o] = struct{}{}
+		}
+	}
+
+	return func(c *gin.Context) {
+		origin := c.GetHeader("Origin")
+
+		if origin != "" {
+			if _, ok := allowed[origin]; ok {
+				c.Header("Access-Control-Allow-Origin", origin) // exact echo
+				c.Header("Vary", "Origin")
+				c.Header("Access-Control-Allow-Credentials", "true")
+				c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization")
+				c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+				// allow frontend to read redirect Location on manual fetch
+				c.Header("Access-Control-Expose-Headers", "Location")
+
+				if c.Request.Method == http.MethodOptions {
+					c.AbortWithStatus(http.StatusNoContent)
+					return
+				}
+			} else if c.Request.Method == http.MethodOptions {
+				// Unknown origin preflight: end quickly without CORS headers
+				c.AbortWithStatus(http.StatusNoContent)
+				return
+			}
+		} else if c.Request.Method == http.MethodOptions {
+			// No Origin (non-CORS) preflight — just 204
 			c.AbortWithStatus(http.StatusNoContent)
 			return
 		}
