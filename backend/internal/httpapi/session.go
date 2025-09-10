@@ -1,44 +1,58 @@
+// backend/internal/httpapi/sessions.go
 package httpapi
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
 )
 
-// SetupSessions applies the session store and the profile middleware globally.
-func (api *API) SetupSessions(r *gin.Engine) {
-	store := buildSessionStore()
-	r.Use(sessions.Sessions("dh_session", store))
-	r.Use(api.sessionProfileMiddleware())
-}
+const sessionCookieName = "dh-session"
 
-func buildSessionStore() sessions.Store {
-	secret := os.Getenv("SESSION_SECRET")
+// BuildSessionStore constructs the cookie store with env-aware options.
+// Local dev (APP_URL starts with http://): SameSite=Lax, Secure=false
+// Hosted/Cloud Run (APP_URL starts with https://): SameSite=None, Secure=true
+// (needed for cross-site requests from your web app to the API)
+func BuildSessionStore() sessions.Store {
+	secret := strings.TrimSpace(os.Getenv("SESSION_SECRET"))
+	if secret == "" {
+		// Safe dev fallback to avoid empty secret in local runs
+		buf := make([]byte, 32)
+		_, _ = rand.Read(buf)
+		secret = "dev-" + hex.EncodeToString(buf)
+	}
+
 	store := cookie.NewStore([]byte(secret))
 
-	// Default for local
-	secure := false
-	sameSite := http.SameSiteLaxMode
+	appURL := strings.ToLower(strings.TrimSpace(os.Getenv("APP_URL")))
+	secure := strings.HasPrefix(appURL, "https://")
 
-	appURL := os.Getenv("APP_URL") // e.g. https://dh-web-dev.web.app
-	if strings.HasPrefix(appURL, "https://") {
-		// Cloud Run / Firebase Hosting → cross-site OAuth flow
-		secure = true
+	// Local (http) => Lax so redirects work; Hosted (https) => None so XHR/fetch with credentials works cross-site
+	sameSite := http.SameSiteLaxMode
+	if secure {
 		sameSite = http.SameSiteNoneMode
 	}
 
 	store.Options(sessions.Options{
 		Path:     "/",
-		MaxAge:   86400 * 7, // 7 days
+		MaxAge:   int((7 * 24 * time.Hour).Seconds()),
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: sameSite,
-		// Domain: leave empty so the cookie is host-only for the API domain
+		// Domain intentionally left empty so cookie is host-only
 	})
+
 	return store
+}
+
+// InstallSessions must be called BEFORE any routes that use sessions (including /login and /callback).
+func InstallSessions(r *gin.Engine) {
+	r.Use(sessions.Sessions(sessionCookieName, BuildSessionStore()))
 }
