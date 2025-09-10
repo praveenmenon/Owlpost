@@ -64,6 +64,8 @@ func (api *API) SetupRoutes(router *gin.Engine) {
 	// Add CORS middleware
 	router.Use(api.corsMiddleware())
 
+	api.SetupSessions(router)
+
 	// Sessions + Auth routes (Auth0 Universal Login)
 	api.setupAuth(router)
 
