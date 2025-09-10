@@ -287,56 +287,46 @@ func (api *API) getUserID(c *gin.Context) (uuid.UUID, bool) {
 
 // CORS middleware (env-driven allowlist)
 func (api *API) corsMiddleware() gin.HandlerFunc {
-	// Comma-separated list; example:
-	// CORS_ALLOWED_ORIGINS="http://localhost:5173, https://dh-web-dev.web.app, https://dh-web-dev.firebaseapp.com"
-	allowedCSV := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS"))
-
+	// Build an allowlist from env + common localhost ports
 	allowed := map[string]struct{}{}
-	for _, o := range strings.Split(allowedCSV, ",") {
-		o = strings.TrimSpace(o)
+
+	// From secret-backed env var: "https://dh-web-dev.web.app,https://dh-web-dev.firebaseapp.com,http://localhost:5173"
+	for _, raw := range strings.Split(os.Getenv("CORS_ALLOWED_ORIGINS"), ",") {
+		o := strings.TrimSpace(raw)
 		if o != "" {
 			allowed[o] = struct{}{}
 		}
 	}
-	// Safe dev fallback if env var isn’t set
-	if len(allowed) == 0 {
-		for _, o := range []string{
-			"http://localhost:5173",
-			"http://localhost:3000",
-			"http://localhost:8080",
-		} {
-			allowed[o] = struct{}{}
-		}
+
+	// Always allow local dev
+	for _, o := range []string{
+		"http://localhost:5173",
+		"http://localhost:3000",
+		"http://localhost:8080",
+		"http://127.0.0.1:5173",
+		"http://127.0.0.1:3000",
+		"http://127.0.0.1:8080",
+	} {
+		allowed[o] = struct{}{}
 	}
 
 	return func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
-
 		if origin != "" {
 			if _, ok := allowed[origin]; ok {
-				c.Header("Access-Control-Allow-Origin", origin) // exact echo
-				c.Header("Vary", "Origin")
-				c.Header("Access-Control-Allow-Credentials", "true")
-				c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization")
-				c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-				// allow frontend to read redirect Location on manual fetch
-				c.Header("Access-Control-Expose-Headers", "Location")
+				h := c.Writer.Header()
+				h.Set("Access-Control-Allow-Origin", origin) // reflect exact origin (not "*")
+				h.Add("Vary", "Origin")
+				h.Set("Access-Control-Allow-Credentials", "true")
+				h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 
 				if c.Request.Method == http.MethodOptions {
 					c.AbortWithStatus(http.StatusNoContent)
 					return
 				}
-			} else if c.Request.Method == http.MethodOptions {
-				// Unknown origin preflight: end quickly without CORS headers
-				c.AbortWithStatus(http.StatusNoContent)
-				return
 			}
-		} else if c.Request.Method == http.MethodOptions {
-			// No Origin (non-CORS) preflight — just 204
-			c.AbortWithStatus(http.StatusNoContent)
-			return
 		}
-
 		c.Next()
 	}
 }
