@@ -14,7 +14,9 @@ import {
   ValidationResponse 
 } from './types';
 
-const API_BASE = (import.meta as any).env?.VITE_API_BASE || '';
+const API_BASE_RAW = (import.meta as any).env?.VITE_API_BASE || '';
+const API_BASE = API_BASE_RAW.replace(/\/+$/, ''); // trim trailing slash
+
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
