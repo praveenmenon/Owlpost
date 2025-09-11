@@ -105,6 +105,12 @@ func (api *API) authLogin(c *gin.Context) {
 	clientID := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_ID"))
 	audience := strings.TrimSpace(os.Getenv("AUTH0_AUDIENCE"))
 	cb := computeCallbackURL(c)
+	api.logger.Info().
+		Str("host", c.Request.Host).
+		Str("xfwd-host", c.GetHeader("X-Forwarded-Host")).
+		Str("xfwd-proto", c.GetHeader("X-Forwarded-Proto")).
+		Str("callback_url", cb).
+		Msg("building Auth0 authorize redirect")
 
 	if domain == "" || clientID == "" || cb == "" {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "auth0 not configured"})
@@ -178,6 +184,14 @@ func (api *API) authCallback(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "state mismatch"})
 		return
 	}
+
+	// check state
+	api.logger.Info().
+		Str("host", c.Request.Host).
+		Str("xfwd-host", c.GetHeader("X-Forwarded-Host")).
+		Str("got_state", gotState).
+		Str("want_state", wantState).
+		Msg("Auth0 callback state check")
 
 	// Exchange code for tokens
 	form := url.Values{}
