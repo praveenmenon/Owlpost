@@ -46,7 +46,7 @@ func BuildSessionStore() sessions.Store {
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: sameSite,
-		Domain:   ".us-central1.run.app", // Set explicit domain for cross-subdomain access
+		// Domain intentionally left empty so cookie is host-only
 	})
 
 	return store
