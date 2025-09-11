@@ -1,37 +1,57 @@
-//delegate to the API-based flow (NO relative /login)
+// frontend/src/lib/auth.ts
+
+// Always redirect the browser to the API's /login so the session cookie
+// is set on the very same host the /callback will use.
 export function onLogin(): void {
-  loginViaBackend('/app');
+  loginViaBackend("/app");
 }
 
 export function onSignUp(): void {
-  // If you later want a signup screen: add &screen_hint=signup on the backend.
-  loginViaBackend('/app');
+  // (If you want signup UI later, add &screen_hint=signup on the backend.)
+  loginViaBackend("/app");
 }
-
-// Auth0 integration stubs used by the landing page CTAs.
-// Always redirect to the API /login on the API origin so it can set the session cookie.
 
 function resolveApiBase(): string | null {
+  const anyImportMeta: any = import.meta as any;
+
   let apiBase =
-    (import.meta as any).env?.VITE_API_BASE ??
-    (import.meta as any).env?.VITE_API_URL ?? null;
+    anyImportMeta?.env?.VITE_API_BASE ??
+    anyImportMeta?.env?.VITE_API_URL ??
+    null;
 
   // Local dev fallback
-  if (!apiBase && (location.hostname === 'localhost' || location.hostname.startsWith('127.'))) {
-    apiBase = 'http://localhost:8080';
+  if (
+    !apiBase &&
+    (location.hostname === "localhost" || location.hostname.startsWith("127."))
+  ) {
+    apiBase = "http://localhost:8080";
   }
-  return apiBase ? apiBase.replace(/\/+$/, '') : null; // trim trailing slash
+
+  return apiBase ? apiBase.replace(/\/+$/, "") : null; // trim trailing slash
 }
 
-export function loginViaBackend(returnTo: string = '/app') {
+export function loginViaBackend(returnTo: string = "/app") {
   const apiBase = resolveApiBase();
   const appReturnTo = new URL(returnTo, window.location.origin).toString();
 
   if (!apiBase) {
-    console.error('[Auth] API base not set (VITE_API_BASE / VITE_API_URL).');
+    console.error("[Auth] API base not set (VITE_API_BASE / VITE_API_URL).");
     return;
   }
+  window.location.assign(
+    `${apiBase}/login?returnTo=${encodeURIComponent(appReturnTo)}`
+  );
+}
 
-  const loginPath = (import.meta as any).env?.VITE_LOGIN_PATH || '/login';
-  window.location.assign(`${apiBase}${loginPath}?returnTo=${encodeURIComponent(appReturnTo)}`);
+export function logoutViaBackend(returnTo: string = "/app") {
+  const apiBase = resolveApiBase();
+  const appReturnTo = new URL(returnTo, window.location.origin).toString();
+
+  if (!apiBase) {
+    console.error("[Auth] API base not set (VITE_API_BASE / VITE_API_URL).");
+    return;
+  }
+  window.location.assign(
+    `${apiBase}/logout?returnTo=${encodeURIComponent(appReturnTo)}`
+  );
 }
