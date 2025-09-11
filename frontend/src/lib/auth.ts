@@ -26,6 +26,10 @@ function resolveApiBase(): string | null {
   ) {
     apiBase = "http://localhost:8080";
   }
+  // Production fallback (temporary)
+  if (!apiBase && location.hostname === "dh-web-dev.web.app") {
+    apiBase = "https://dh-api-dev-938280005764.us-central1.run.app";
+  }
 
   return apiBase ? apiBase.replace(/\/+$/, "") : null; // trim trailing slash
 }
