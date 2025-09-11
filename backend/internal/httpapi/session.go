@@ -46,7 +46,7 @@ func BuildSessionStore() sessions.Store {
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: sameSite,
-		// Domain intentionally left empty so cookie is host-only
+		Domain:   "dh-api-dev-938280005764.us-central1.run.app", // Set explicit domain
 	})
 
 	return store
