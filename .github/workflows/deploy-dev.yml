@@ -162,10 +162,7 @@ jobs:
           GCP_PROJECT:       ${{ env.PROJECT_ID }}
           GCP_REGION:        ${{ env.REGION }}
         run: |
-          URL=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
-            --region "$GCP_REGION" --project "$GCP_PROJECT" \
-            --format='value(status.url)')
-          if [ -z "$URL" ]; then echo "API URL not found"; exit 1; fi
+          URL="https://dh-api-dev-938280005764.us-central1.run.app"
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "API URL: $URL"
 
