@@ -126,7 +126,28 @@ jobs:
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "callback=$CB" >> "$GITHUB_OUTPUT"
           echo "Using AUTH0_CALLBACK_URL=$CB"
-
+      - name: Run Database Migrations
+        env:
+          DB_SECRET: ${{ vars.DATABASE_SECRET_NAME }}
+          CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
+          GCP_PROJECT: ${{ env.PROJECT_ID }}
+          GCP_REGION: ${{ env.REGION }}
+        run: |
+          # Get the database DSN from Secret Manager
+          DB_DSN=$(gcloud secrets versions access latest --secret="$DB_SECRET" --project="$GCP_PROJECT")
+          
+          # Install psql client
+          apt-get update && apt-get install -y postgresql-client
+          
+          # Run migrations in order
+          echo "Running database migrations..."
+          for migration in migrations/*.sql; do
+            if [ -f "$migration" ]; then
+              echo "Running migration: $migration"
+              PGPASSWORD=$(echo "$DB_DSN" | sed -n 's/.*:\([^@]*\)@.*/\1/p') psql "$DB_DSN" -f "$migration"
+            fi
+          done
+          echo "Database migrations completed successfully"
       - name: Deploy API (Cloud Run)
         env:
           CLOUD_RUN_SERVICE:        ${{ vars.CLOUD_RUN_SERVICE }}
