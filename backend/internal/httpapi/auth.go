@@ -26,17 +26,69 @@ func (api *API) setupAuth(router *gin.Engine) {
 }
 
 // computeCallbackURL returns AUTH0_CALLBACK_URL if set, otherwise derives from the request.
+// On Cloud Run, prefer X-Forwarded-Proto/Host or RFC 7239 Forwarded header.
 func computeCallbackURL(c *gin.Context) string {
 	if v := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL")); v != "" {
 		return v
 	}
-	scheme := c.Request.Header.Get("X-Forwarded-Proto")
+
+	// scheme: X-Forwarded-Proto -> Forwarded proto= -> default https
+	scheme := strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Proto"))
 	if scheme == "" {
-		// Cloud Run is always HTTPS to the client
+		if f := c.Request.Header.Get("Forwarded"); f != "" {
+			if p := parseForwardedParam(f, "proto"); p != "" {
+				scheme = p
+			}
+		}
+	}
+	if scheme == "" {
 		scheme = "https"
 	}
-	host := c.Request.Host
+
+	// host: X-Forwarded-Host (first, if CSV) -> Forwarded host= -> fallback Host
+	host := firstCSV(strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Host")))
+	if host == "" {
+		if f := c.Request.Header.Get("Forwarded"); f != "" {
+			if h := parseForwardedParam(f, "host"); h != "" {
+				host = h
+			}
+		}
+	}
+	if host == "" {
+		host = c.Request.Host
+	}
+
 	return scheme + "://" + host + "/callback"
+}
+
+// firstCSV returns the first value before a comma (for headers like X-Forwarded-Host)
+func firstCSV(s string) string {
+	if idx := strings.IndexByte(s, ','); idx >= 0 {
+		return strings.TrimSpace(s[:idx])
+	}
+	return strings.TrimSpace(s)
+}
+
+// parseForwardedParam extracts a param (e.g., host/proto) from an RFC 7239 Forwarded header.
+func parseForwardedParam(fwd, key string) string {
+	// Forwarded: for=1.2.3.4;proto=https;host=example.com, for=...
+	for _, part := range strings.Split(fwd, ",") {
+		for _, kv := range strings.Split(part, ";") {
+			kv = strings.TrimSpace(kv)
+			if kv == "" {
+				continue
+			}
+			if i := strings.IndexByte(kv, '='); i > 0 {
+				k := strings.ToLower(strings.TrimSpace(kv[:i]))
+				v := strings.TrimSpace(kv[i+1:])
+				v = strings.Trim(v, `"`) // remove optional quotes
+				if k == key && v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func randomString(n int) (string, error) {
@@ -118,6 +170,11 @@ func (api *API) authCallback(c *gin.Context) {
 	sess := sessions.Default(c)
 	wantState, _ := sess.Get("oauth_state").(string)
 	if wantState == "" || wantState != gotState {
+		api.logger.Warn().
+			Str("expected", wantState).
+			Str("got", gotState).
+			Bool("hadCookie", c.Request.Header.Get("Cookie") != "").
+			Msg("state mismatch on /callback")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "state mismatch"})
 		return
 	}
@@ -248,7 +305,11 @@ func (api *API) authCallback(c *gin.Context) {
 		// clear one-time state
 		sess.Delete("oauth_state")
 		sess.Delete("nonce")
-		_ = sess.Save()
+		if err := sess.Save(); err != nil {
+			api.logger.Error().Err(err).Msg("session save failed in /callback")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "session save failed"})
+			return
+		}
 	}
 
 	// Redirect back to the SPA
