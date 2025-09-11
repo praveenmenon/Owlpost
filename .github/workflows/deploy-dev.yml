@@ -92,7 +92,7 @@ jobs:
           CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
           AUTH0_DOMAIN: ${{ vars.AUTH0_DOMAIN }}
           AUTH0_CLIENT_ID: ${{ vars.AUTH0_CLIENT_ID }}
-          AUTH0_CLIENT_SECRET: ${{ vars.AUTH0_CLIENT_SECRET }}
+          AUTH0_CLIENT_SECRET: ${{ vars.AUTH0_CLIENT_SECRET }}  # secret name
           APP_URL: ${{ vars.APP_URL }}
         run: |
           for v in CLOUD_RUN_SERVICE RUNTIME_SA CLOUDSQL_CONNECTION_NAME AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET APP_URL; do
@@ -104,18 +104,6 @@ jobs:
           echo "Deploying: $CLOUD_RUN_SERVICE"
           echo "Runtime SA: $RUNTIME_SA"
           echo "Cloud SQL:  $CLOUDSQL_CONNECTION_NAME"
-
-      - name: Compute AUTH0 callback URL
-        id: cb
-        env:
-          PROJECT_ID: ${{ env.PROJECT_ID }}
-          REGION: ${{ env.REGION }}
-          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
-        run: |
-          PN=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
-          CB="https://${CLOUD_RUN_SERVICE}-${PN}.${REGION}.run.app/callback"
-          echo "callback=$CB" >> "$GITHUB_OUTPUT"
-          echo "Computed AUTH0_CALLBACK_URL=$CB"
 
       - name: Deploy API (Cloud Run)
         env:
@@ -131,11 +119,9 @@ jobs:
           CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
           AUTH0_DOMAIN: ${{ vars.AUTH0_DOMAIN }}
           AUTH0_CLIENT_ID: ${{ vars.AUTH0_CLIENT_ID }}
-          AUTH0_CLIENT_SECRET: ${{ vars.AUTH0_CLIENT_SECRET }}
+          AUTH0_CLIENT_SECRET: ${{ vars.AUTH0_CLIENT_SECRET }}  # secret name
           APP_URL: ${{ vars.APP_URL }}
-          AUTH0_CALLBACK_URL: ${{ steps.cb.outputs.callback }}
         run: |
-          if [ -z "$AUTH0_CALLBACK_URL" ]; then echo "AUTH0_CALLBACK_URL empty"; exit 1; fi
           gcloud run deploy "$CLOUD_RUN_SERVICE" \
             --image "$IMAGE" \
             --region "$GCP_REGION" --project "$GCP_PROJECT" \
@@ -143,8 +129,8 @@ jobs:
             --service-account "$RUNTIME_SA" \
             --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
-            --set-env-vars="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CLIENT_SECRET=$AUTH0_CLIENT_SECRET,AUTH0_CALLBACK_URL=$AUTH0_CALLBACK_URL" \
-            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest"
+            --set-env-vars="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=" \
+            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET}:latest"
 
       - name: Get Cloud Run URL
         id: apiurl
