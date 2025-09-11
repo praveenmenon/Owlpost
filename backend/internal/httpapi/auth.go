@@ -221,6 +221,7 @@ func (api *API) authCallback(c *gin.Context) {
 		Str("got_state", gotState).
 		Str("want_state", wantState).
 		Str("cookie", c.Request.Header.Get("Cookie")).
+		Interface("oauth_state", sess.Get("oauth_state")).
 		Msg("AUTH callback: comparing state")
 
 	if wantState == "" || wantState != gotState {
@@ -406,6 +407,14 @@ func (api *API) authLogout(c *gin.Context) {
 
 func (api *API) authMe(c *gin.Context) {
 	sess := sessions.Default(c)
+
+	// Debug logging
+	api.logger.Info().
+		Str("cookie", c.Request.Header.Get("Cookie")).
+		Interface("uj", sess.Get("uj")).
+		Interface("user", sess.Get("user")).
+		Interface("user_id", sess.Get("user_id")).
+		Msg("DEBUG /me session check")
 
 	// Preferred JSON-packed form
 	if v := sess.Get("uj"); v != nil {
