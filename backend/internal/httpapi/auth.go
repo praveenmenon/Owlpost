@@ -23,6 +23,32 @@ func (api *API) setupAuth(router *gin.Engine) {
 	router.GET("/callback", api.authCallback)
 	router.GET("/logout", api.authLogout)
 	router.GET("/me", api.authMe)
+
+	// TEMP: enable deep session introspection only when DEBUG_AUTH=1
+	// if strings.TrimSpace(os.Getenv("DEBUG_AUTH")) == "1" {
+	router.GET("/debug/session", api.debugSession)
+	// }
+}
+
+// debugSession is a TEMP endpoint to inspect cookie + session keys.
+// Enable only with DEBUG_AUTH=1.
+func (api *API) debugSession(c *gin.Context) {
+	sess := sessions.Default(c)
+	payload := gin.H{
+		"host":   c.Request.Host,
+		"proto":  c.Request.Header.Get("X-Forwarded-Proto"),
+		"cookie": c.Request.Header.Get("Cookie"),
+		// Only the keys we care about:
+		"session": gin.H{
+			"oauth_state": sess.Get("oauth_state"),
+			"nonce":       sess.Get("nonce"),
+			"returnTo":    sess.Get("returnTo"),
+			"user_id":     sess.Get("user_id"),
+			"uj_present":  func() bool { return sess.Get("uj") != nil }(),
+		},
+	}
+	api.logger.Info().Interface("debug_session", payload).Msg("DEBUG /debug/session")
+	c.JSON(http.StatusOK, payload)
 }
 
 // computeCallbackURL returns AUTH0_CALLBACK_URL if set, otherwise derives from the request.
@@ -139,6 +165,20 @@ func (api *API) authLogin(c *gin.Context) {
 		return
 	}
 
+	api.logger.Info().
+		Str("host", c.Request.Host).
+		Str("proto", c.Request.Header.Get("X-Forwarded-Proto")).
+		Str("cb", cb).
+		Str("state", state).
+		Str("nonce", nonce).
+		Str("returnTo", func() string {
+			if rt := sess.Get("returnTo"); rt != nil {
+				return rt.(string)
+			}
+			return ""
+		}()).
+		Msg("AUTH login: issued state + saved to session")
+
 	q := url.Values{}
 	q.Set("response_type", "code")
 	q.Set("client_id", clientID)
@@ -175,6 +215,14 @@ func (api *API) authCallback(c *gin.Context) {
 
 	sess := sessions.Default(c)
 	wantState, _ := sess.Get("oauth_state").(string)
+	api.logger.Info().
+		Str("host", c.Request.Host).
+		Str("proto", c.Request.Header.Get("X-Forwarded-Proto")).
+		Str("got_state", gotState).
+		Str("want_state", wantState).
+		Str("cookie", c.Request.Header.Get("Cookie")).
+		Msg("AUTH callback: comparing state")
+
 	if wantState == "" || wantState != gotState {
 		api.logger.Warn().
 			Str("expected", wantState).
