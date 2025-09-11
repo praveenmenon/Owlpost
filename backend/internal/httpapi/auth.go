@@ -221,6 +221,7 @@ func (api *API) authCallback(c *gin.Context) {
 		Str("got_state", gotState).
 		Str("want_state", wantState).
 		Str("cookie", c.Request.Header.Get("Cookie")).
+		Interface("oauth_state", sess.Get("oauth_state")).
 		Msg("AUTH callback: comparing state")
 
 	if wantState == "" || wantState != gotState {
