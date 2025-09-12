@@ -191,10 +191,15 @@ jobs:
           GCP_PROJECT: ${{ env.PROJECT_ID }}
         run: |
           set -euo pipefail
-          gcloud secrets describe "$DB_SECRET" --project "$GCP_PROJECT" >/dev/null
-          DB_DSN="$(gcloud secrets versions access latest --secret="$DB_SECRET" --project="$GCP_PROJECT")"
+
+          # 1) Fetch DSN from Secret Manager (no 'describe' -> no secrets.get required)
+          DB_DSN="$(gcloud secrets versions access latest --secret="$DB_SECRET" --project="$GCP_PROJECT" | tr -d '\n')"
+
+          # 2) Install psql
           sudo apt-get update
           sudo apt-get install -y postgresql-client curl
+
+          # 3) Start Cloud SQL Proxy
           PROXY_VER=2.11.3
           curl -sSL -o cloud-sql-proxy "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VER}/cloud-sql-proxy.linux.amd64"
           chmod +x cloud-sql-proxy
@@ -202,11 +207,15 @@ jobs:
           ./cloud-sql-proxy --unix-socket /cloudsql "$CLOUDSQL_CONNECTION_NAME" >/dev/null 2>&1 &
           PROXY_PID=$!
           trap 'kill $PROXY_PID || true' EXIT
+
+          # Wait for socket
           for i in {1..30}; do
             [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] && break
             sleep 1
           done
           [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] || { echo "Cloud SQL Proxy socket not ready"; exit 1; }
+
+          # 4) Run migrations
           echo "Running database migrations..."
           shopt -s nullglob
           for migration in migrations/*.sql; do
@@ -214,6 +223,7 @@ jobs:
             psql "$DB_DSN" -f "$migration"
           done
           echo "Migrations finished."
+
 
       - name: Deploy API (Cloud Run)
         env:
