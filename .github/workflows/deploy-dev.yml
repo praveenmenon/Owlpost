@@ -35,6 +35,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # ---- NEW: validate secrets before auth ----
+      - name: Validate WIF secrets (dev)
+        env:
+          WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SA:  ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          [[ -n "${WIP// }" && -n "${SA// }" ]] || { echo "::error::Missing GCP WIF secrets"; exit 1; }
+          if [[ "$WIP" =~ ^https:// ]]; then
+            echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER must be a resource name (no https://)"; exit 1;
+          fi
+          if [[ ! "$WIP" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[^/]+/providers/[^/]+$ ]]; then
+            echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER format invalid"; exit 1;
+          fi
+          if [[ ! "$SA" =~ @data-hopper\.iam\.gserviceaccount\.com$ ]]; then
+            echo "::error::GCP_SERVICE_ACCOUNT must be a service account in data-hopper"; exit 1;
+          fi
+          echo "WIF secrets look OK."
+
+      # (handy to see what claims GitHub will send)
+      - name: Show repo/ref for WIF
+        run: |
+          echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY"
+          echo "GITHUB_REF=$GITHUB_REF"
+
       - id: auth
         name: Auth with WIF (access token for Docker login)
         uses: google-github-actions/auth@v2
@@ -43,6 +68,9 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
           token_format: access_token
+
+      - name: Who am I?
+        run: gcloud config list account
 
       - name: Login to Artifact Registry
         uses: docker/login-action@v3
@@ -76,12 +104,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # ---- NEW: validate secrets before auth ----
+      - name: Validate WIF secrets (dev)
+        env:
+          WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SA:  ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          [[ -n "${WIP// }" && -n "${SA// }" ]] || { echo "::error::Missing GCP WIF secrets"; exit 1; }
+          if [[ "$WIP" =~ ^https:// ]]; then
+            echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER must be a resource name (no https://)"; exit 1;
+          fi
+          if [[ ! "$WIP" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[^/]+/providers/[^/]+$ ]]; then
+            echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER format invalid"; exit 1;
+          fi
+          if [[ ! "$SA" =~ @data-hopper\.iam\.gserviceaccount\.com$ ]]; then
+            echo "::error::GCP_SERVICE_ACCOUNT must be a service account in data-hopper"; exit 1;
+          fi
+          echo "WIF secrets look OK."
+
+      - name: Show repo/ref for WIF
+        run: |
+          echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY"
+          echo "GITHUB_REF=$GITHUB_REF"
+
       - name: Auth to GCP (WIF)
         uses: google-github-actions/auth@v2
         with:
           project_id: ${{ env.PROJECT_ID }}
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+
+      - name: Who am I?
+        run: gcloud config list account
 
       - uses: google-github-actions/setup-gcloud@v2
 
@@ -92,7 +148,7 @@ jobs:
           CLOUDSQL_CONNECTION_NAME:  ${{ vars.CLOUDSQL_CONNECTION_NAME }}
           AUTH0_DOMAIN:              ${{ vars.AUTH0_DOMAIN }}
           AUTH0_CLIENT_ID:           ${{ vars.AUTH0_CLIENT_ID }}
-          AUTH0_CLIENT_SECRET_NAME:  ${{ vars.AUTH0_CLIENT_SECRET_NAME }}   # Secret Manager name
+          AUTH0_CLIENT_SECRET_NAME:  ${{ vars.AUTH0_CLIENT_SECRET_NAME }}
           APP_URL:                   ${{ vars.APP_URL }}
           DATABASE_SECRET_NAME:      ${{ vars.DATABASE_SECRET_NAME }}
           JWT_SECRET_NAME:           ${{ vars.JWT_SECRET_NAME }}
@@ -126,43 +182,31 @@ jobs:
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "callback=$CB" >> "$GITHUB_OUTPUT"
           echo "Using AUTH0_CALLBACK_URL=$CB"
+
       - name: Run Database Migrations
-        working-directory: .   # repo root, where migrations/ lives
+        working-directory: .
         env:
           DB_SECRET: ${{ vars.DATABASE_SECRET_NAME }}
-          CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}  # e.g. data-hopper:us-central1:dh-postgres
+          CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
           GCP_PROJECT: ${{ env.PROJECT_ID }}
         run: |
           set -euo pipefail
-      
-          # 1) Fetch DSN from Secret Manager
           gcloud secrets describe "$DB_SECRET" --project "$GCP_PROJECT" >/dev/null
           DB_DSN="$(gcloud secrets versions access latest --secret="$DB_SECRET" --project="$GCP_PROJECT")"
-      
-          # 2) Install psql (needs sudo on GitHub runners)
           sudo apt-get update
           sudo apt-get install -y postgresql-client curl
-      
-          # 3) Start Cloud SQL Proxy (required because your DSN uses /cloudsql/...)
           PROXY_VER=2.11.3
           curl -sSL -o cloud-sql-proxy "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VER}/cloud-sql-proxy.linux.amd64"
           chmod +x cloud-sql-proxy
-      
-          sudo mkdir -p /cloudsql
-          sudo chown "$USER":"$USER" /cloudsql
-      
+          sudo mkdir -p /cloudsql && sudo chown "$USER":"$USER" /cloudsql
           ./cloud-sql-proxy --unix-socket /cloudsql "$CLOUDSQL_CONNECTION_NAME" >/dev/null 2>&1 &
           PROXY_PID=$!
           trap 'kill $PROXY_PID || true' EXIT
-      
-          # Wait for the socket to appear
           for i in {1..30}; do
             [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] && break
             sleep 1
           done
           [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] || { echo "Cloud SQL Proxy socket not ready"; exit 1; }
-      
-          # 4) Run migrations (lexicographic order: 0001_, 0002_, ...)
           echo "Running database migrations..."
           shopt -s nullglob
           for migration in migrations/*.sql; do
@@ -170,7 +214,7 @@ jobs:
             psql "$DB_DSN" -f "$migration"
           done
           echo "Migrations finished."
-        
+
       - name: Deploy API (Cloud Run)
         env:
           CLOUD_RUN_SERVICE:        ${{ vars.CLOUD_RUN_SERVICE }}
@@ -181,7 +225,7 @@ jobs:
           CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
           AUTH0_DOMAIN:             ${{ vars.AUTH0_DOMAIN }}
           AUTH0_CLIENT_ID:          ${{ vars.AUTH0_CLIENT_ID }}
-          AUTH0_CLIENT_SECRET_NAME: ${{ vars.AUTH0_CLIENT_SECRET_NAME }}     # secret name only
+          AUTH0_CLIENT_SECRET_NAME: ${{ vars.AUTH0_CLIENT_SECRET_NAME }}
           APP_URL:                  ${{ vars.APP_URL }}
           DB_SECRET:                ${{ vars.DATABASE_SECRET_NAME }}
           JWT_SECRET:               ${{ vars.JWT_SECRET_NAME }}
@@ -225,19 +269,9 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf dist
-          echo "Building with:"
-          echo "  VITE_API_BASE=$VITE_API_BASE"
-          echo "  VITE_API_URL=$VITE_API_URL"
-
-          # Hard-inject so Vite definitely sees them (and override any .env.* in repo)
           printf "VITE_API_BASE=%s\nVITE_API_URL=%s\n" "$VITE_API_BASE" "$VITE_API_URL" > .env.production
-          echo "Written ./frontend/.env.production:"
-          cat .env.production
-
           npm ci
           npm run build
-
-          # Sanity check: ensure the API URL string is present in built assets
           if ! grep -R "$VITE_API_BASE" dist >/dev/null 2>&1; then
             echo "FATAL: built bundle does not contain VITE_API_BASE string."
             exit 1
