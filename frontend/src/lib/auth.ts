@@ -36,15 +36,20 @@ function resolveApiBase(): string | null {
 
 export function loginViaBackend(returnTo: string = "/app") {
   const apiBase = resolveApiBase();
+  console.log("API Base:", apiBase); // Add this line
+  
   const appReturnTo = new URL(returnTo, window.location.origin).toString();
+  console.log("Return To:", appReturnTo); // Add this line
 
   if (!apiBase) {
     console.error("[Auth] API base not set (VITE_API_BASE / VITE_API_URL).");
     return;
   }
-  window.location.assign(
-    `${apiBase}/login?returnTo=${encodeURIComponent(appReturnTo)}`
-  );
+  
+  const loginUrl = `${apiBase}/login?returnTo=${encodeURIComponent(appReturnTo)}`;
+  console.log("Login URL:", loginUrl); // Add this line
+  
+  window.location.assign(loginUrl);
 }
 
 export function logoutViaBackend(returnTo: string = "/app") {
