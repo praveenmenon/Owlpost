@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ---- NEW: validate secrets before auth ----
+      # ---- validate WIF secrets ----
       - name: Validate WIF secrets (dev)
         env:
           WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -54,7 +54,6 @@ jobs:
           fi
           echo "WIF secrets look OK."
 
-      # (handy to see what claims GitHub will send)
       - name: Show repo/ref for WIF
         run: |
           echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY"
@@ -104,7 +103,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ---- NEW: validate secrets before auth ----
+      # ---- validate WIF secrets ----
       - name: Validate WIF secrets (dev)
         env:
           WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -183,7 +182,7 @@ jobs:
           echo "callback=$CB" >> "$GITHUB_OUTPUT"
           echo "Using AUTH0_CALLBACK_URL=$CB"
 
-      - name: Run Database Migrations
+      - name: Run Database Migrations (RESET + migrate)
         working-directory: backend
         env:
           DB_SECRET: ${{ vars.DATABASE_SECRET_NAME }}
@@ -191,36 +190,37 @@ jobs:
           GCP_PROJECT: ${{ env.PROJECT_ID }}
         run: |
           set -euo pipefail
-
-          # 1) Fetch DSN from Secret Manager (no 'describe' -> no secrets.get required)
+          # 1) DB DSN (socket-style)
           DB_DSN="$(gcloud secrets versions access latest --secret="$DB_SECRET" --project="$GCP_PROJECT" | tr -d '\n')"
 
-          # 2) Install golang-migrate
+          # 2) Tools
+          sudo apt-get update && sudo apt-get install -y postgresql-client curl
+          PROXY_VER=2.11.3
+          curl -sSL -o cloud-sql-proxy "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VER}/cloud-sql-proxy.linux.amd64"
+          chmod +x cloud-sql-proxy
           MIGRATE_VER=4.17.0
           curl -L "https://github.com/golang-migrate/migrate/releases/download/v${MIGRATE_VER}/migrate.linux-amd64.tar.gz" | tar xvz
           sudo mv migrate /usr/local/bin/migrate
 
-          # 3) Start Cloud SQL Proxy
-          PROXY_VER=2.11.3
-          curl -sSL -o cloud-sql-proxy "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VER}/cloud-sql-proxy.linux.amd64"
-          chmod +x cloud-sql-proxy
+          # 3) Proxy
           sudo mkdir -p /cloudsql && sudo chown "$USER":"$USER" /cloudsql
           ./cloud-sql-proxy --unix-socket /cloudsql "$CLOUDSQL_CONNECTION_NAME" >/dev/null 2>&1 &
           PROXY_PID=$!
           trap 'kill $PROXY_PID || true' EXIT
-
-          # Wait for socket
           for i in {1..30}; do
             [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] && break
             sleep 1
           done
           [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] || { echo "Cloud SQL Proxy socket not ready"; exit 1; }
 
-          # 4) Run migrations using golang-migrate
-          echo "Running database migrations..."
-          migrate -path migrations -database "$DB_DSN" up
-          echo "Migrations completed successfully."
+          # 4) DANGER (dev only): reset schema to ensure clean baseline
+          echo "Resetting schema (dev only)…"
+          psql "$DB_DSN" -v ON_ERROR_STOP=1 -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
 
+          # 5) Run migrations
+          echo "Running database migrations…"
+          migrate -path migrations -database "$DB_DSN" -verbose up
+          echo "Migrations completed."
 
       - name: Deploy API (Cloud Run)
         env:
