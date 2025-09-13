@@ -40,13 +40,16 @@ func BuildSessionStore() sessions.Store {
 		sameSite = http.SameSiteNoneMode
 	}
 
+	// Get domain from environment variable, empty for localhost
+	domain := strings.TrimSpace(os.Getenv("SESSION_COOKIE_DOMAIN"))
+
 	store.Options(sessions.Options{
 		Path:     "/",
 		MaxAge:   int((7 * 24 * time.Hour).Seconds()),
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: sameSite,
-		Domain:   "dh-api-dev-938280005764.us-central1.run.app", // Set explicit domain
+		Domain:   domain, // Use env var, empty for localhost
 	})
 
 	return store

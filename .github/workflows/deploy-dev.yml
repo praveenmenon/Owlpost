@@ -184,7 +184,7 @@ jobs:
           echo "Using AUTH0_CALLBACK_URL=$CB"
 
       - name: Run Database Migrations
-        working-directory: .
+        working-directory: backend
         env:
           DB_SECRET: ${{ vars.DATABASE_SECRET_NAME }}
           CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
@@ -195,9 +195,10 @@ jobs:
           # 1) Fetch DSN from Secret Manager (no 'describe' -> no secrets.get required)
           DB_DSN="$(gcloud secrets versions access latest --secret="$DB_SECRET" --project="$GCP_PROJECT" | tr -d '\n')"
 
-          # 2) Install psql
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client curl
+          # 2) Install golang-migrate
+          MIGRATE_VER=4.17.0
+          curl -L "https://github.com/golang-migrate/migrate/releases/download/v${MIGRATE_VER}/migrate.linux-amd64.tar.gz" | tar xvz
+          sudo mv migrate /usr/local/bin/migrate
 
           # 3) Start Cloud SQL Proxy
           PROXY_VER=2.11.3
@@ -215,14 +216,10 @@ jobs:
           done
           [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] || { echo "Cloud SQL Proxy socket not ready"; exit 1; }
 
-          # 4) Run migrations
+          # 4) Run migrations using golang-migrate
           echo "Running database migrations..."
-          shopt -s nullglob
-          for migration in migrations/*.sql; do
-            echo "  -> $migration"
-            psql "$DB_DSN" -f "$migration"
-          done
-          echo "Migrations finished."
+          migrate -path migrations -database "$DB_DSN" up
+          echo "Migrations completed successfully."
 
 
       - name: Deploy API (Cloud Run)
