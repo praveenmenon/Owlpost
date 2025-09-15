@@ -640,11 +640,11 @@ func (api *API) listCollectionMessages(c *gin.Context) {
 	// Ask registry for merged types with collection precedence
 	types, err := api.registry.GetMessageTypesWithPrecedence(id)
 	if err != nil {
-		api.logger.Error().Err(err).Str("collectionId", id).Msg("Failed to list collection messages")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		// For new collections with no protobufs, return empty array instead of error
+		api.logger.Info().Err(err).Str("collectionId", id).Msg("No protobufs found for collection, returning empty array")
+		c.JSON(http.StatusOK, []string{})
 		return
 	}
-
 	// Respond as an array of strings for simplicity (frontend maps to objects)
 	c.JSON(http.StatusOK, types)
 }
