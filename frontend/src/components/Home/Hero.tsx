@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { onLogin } from '../../lib/auth';
 
 const H1 = 'Test and manage your Protobuf APIs with ease';
@@ -23,9 +24,9 @@ export const Hero: React.FC = () => {
             <button className="px-4 py-2 rounded bg-accent text-accent-contrast focus-visible:ring-2 focus-visible:ring-accent/50" onClick={onLogin}>
               Get Started
             </button>
-            <a href="#/demo" className="inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium bg-transparent text-fg ring-1 ring-border hover:bg-card/60">
+            <Link to="/demo" className="inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium bg-transparent text-fg ring-1 ring-border hover:bg-card/60">
               Watch 60-sec Demo
-            </a>
+            </Link>
           </div>
           <div className="mt-8 flex items-center gap-2 text-xs text-muted">
             <a href="#features" className="inline-flex items-center gap-2 rounded-full px-3 py-1 bg-card text-fg ring-1 ring-border hover:bg-card/80">gRPC-native</a>
@@ -76,10 +77,8 @@ export const Hero: React.FC = () => {
         <div className="rounded-2xl bg-card p-4 shadow-md">• Environment-safe, team-ready collections.</div>
       </div>
       <div className="mx-auto max-w-7xl px-6 mt-4">
-        <a href="#/roadmap" className="inline-flex items-center text-sm text-accent hover:underline">On the roadmap →</a>
+        <Link to="/roadmap" className="inline-flex items-center text-sm text-accent hover:underline">On the roadmap →</Link>
       </div>
     </section>
   );
 };
-
-

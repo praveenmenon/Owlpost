@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,69 +12,172 @@ import (
 	"time"
 
 	"github.com/gin-contrib/sessions"
-	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
-// setupAuth configures session store and auth routes for Auth0 Universal Login
+// setupAuth registers auth routes. Session middleware should be applied globally in session.go.
 func (api *API) setupAuth(router *gin.Engine) {
-	// Session store
-	secret := strings.TrimSpace(os.Getenv("SESSION_SECRET"))
-	if secret == "" {
-		// In dev, generate a temp secret if not provided
-		secret = "dev-insecure-session-secret-please-set-env-CHANGE-ME"
-	}
-	store := cookie.NewStore([]byte(secret))
-	// Dynamic cookie policy: local dev uses Lax over http; prod uses None+Secure
-	appURL := strings.ToLower(strings.TrimSpace(os.Getenv("APP_URL")))
-	isLocalHTTP := strings.HasPrefix(appURL, "http://localhost") || strings.HasPrefix(appURL, "http://127.0.0.1")
-	sameSite := http.SameSiteNoneMode
-	secure := true
-	if isLocalHTTP {
-		sameSite = http.SameSiteLaxMode
-		secure = false
-	}
-	store.Options(sessions.Options{
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: sameSite,
-		Secure:   secure,
-	})
-	router.Use(sessions.Sessions("dh_session", store))
-	// Make session profile available to downstream handlers
-	router.Use(api.sessionProfileMiddleware())
-
-	// Auth routes
 	router.GET("/login", api.authLogin)
 	router.GET("/callback", api.authCallback)
 	router.GET("/logout", api.authLogout)
 	router.GET("/me", api.authMe)
+
+	// TEMP: enable deep session introspection only when DEBUG_AUTH=1
+	// if strings.TrimSpace(os.Getenv("DEBUG_AUTH")) == "1" {
+	router.GET("/debug/session", api.debugSession)
+	// }
+}
+
+// debugSession is a TEMP endpoint to inspect cookie + session keys.
+// Enable only with DEBUG_AUTH=1.
+func (api *API) debugSession(c *gin.Context) {
+	sess := sessions.Default(c)
+	payload := gin.H{
+		"host":   c.Request.Host,
+		"proto":  c.Request.Header.Get("X-Forwarded-Proto"),
+		"cookie": c.Request.Header.Get("Cookie"),
+		// Only the keys we care about:
+		"session": gin.H{
+			"oauth_state": sess.Get("oauth_state"),
+			"nonce":       sess.Get("nonce"),
+			"returnTo":    sess.Get("returnTo"),
+			"user_id":     sess.Get("user_id"),
+			"uj_present":  func() bool { return sess.Get("uj") != nil }(),
+		},
+	}
+	api.logger.Info().Interface("debug_session", payload).Msg("DEBUG /debug/session")
+	c.JSON(http.StatusOK, payload)
+}
+
+// computeCallbackURL returns AUTH0_CALLBACK_URL if set, otherwise derives from the request.
+// On Cloud Run, prefer X-Forwarded-Proto/Host or RFC 7239 Forwarded header.
+func computeCallbackURL(c *gin.Context) string {
+	if v := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL")); v != "" {
+		return v
+	}
+
+	// scheme: X-Forwarded-Proto -> Forwarded proto= -> default https
+	scheme := strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Proto"))
+	if scheme == "" {
+		if f := c.Request.Header.Get("Forwarded"); f != "" {
+			if p := parseForwardedParam(f, "proto"); p != "" {
+				scheme = p
+			}
+		}
+	}
+	if scheme == "" {
+		scheme = "https"
+	}
+
+	// host: X-Forwarded-Host (first, if CSV) -> Forwarded host= -> fallback Host
+	host := firstCSV(strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Host")))
+	if host == "" {
+		if f := c.Request.Header.Get("Forwarded"); f != "" {
+			if h := parseForwardedParam(f, "host"); h != "" {
+				host = h
+			}
+		}
+	}
+	if host == "" {
+		host = c.Request.Host
+	}
+
+	return scheme + "://" + host + "/callback"
+}
+
+// firstCSV returns the first value before a comma (for headers like X-Forwarded-Host)
+func firstCSV(s string) string {
+	if idx := strings.IndexByte(s, ','); idx >= 0 {
+		return strings.TrimSpace(s[:idx])
+	}
+	return strings.TrimSpace(s)
+}
+
+// parseForwardedParam extracts a param (e.g., host/proto) from an RFC 7239 Forwarded header.
+func parseForwardedParam(fwd, key string) string {
+	// Forwarded: for=1.2.3.4;proto=https;host=example.com, for=...
+	for _, part := range strings.Split(fwd, ",") {
+		for _, kv := range strings.Split(part, ";") {
+			kv = strings.TrimSpace(kv)
+			if kv == "" {
+				continue
+			}
+			if i := strings.IndexByte(kv, '='); i > 0 {
+				k := strings.ToLower(strings.TrimSpace(kv[:i]))
+				v := strings.TrimSpace(kv[i+1:])
+				v = strings.Trim(v, `"`) // remove optional quotes
+				if k == key && v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func randomString(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	// URL-safe
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 func (api *API) authLogin(c *gin.Context) {
-	// Build Auth0 authorize URL
 	domain := strings.TrimSpace(os.Getenv("AUTH0_DOMAIN"))
 	clientID := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_ID"))
-	cb := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL"))
 	audience := strings.TrimSpace(os.Getenv("AUTH0_AUDIENCE"))
+	cb := computeCallbackURL(c)
+	api.logger.Info().
+		Str("host", c.Request.Host).
+		Str("xfwd-host", c.GetHeader("X-Forwarded-Host")).
+		Str("xfwd-proto", c.GetHeader("X-Forwarded-Proto")).
+		Str("callback_url", cb).
+		Msg("building Auth0 authorize redirect")
+
 	if domain == "" || clientID == "" || cb == "" {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "auth0 not configured"})
 		return
 	}
 
-	state := fmt.Sprintf("st_%d", time.Now().UnixNano())
-	nonce := fmt.Sprintf("nn_%d", time.Now().UnixNano())
+	state, err := randomString(32)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "state generation failed"})
+		return
+	}
+	nonce, err := randomString(32)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "nonce generation failed"})
+		return
+	}
+
 	sess := sessions.Default(c)
-	sess.Set("state", state)
+	sess.Set("oauth_state", state) // use a dedicated key to avoid collisions
 	sess.Set("nonce", nonce)
-	// optional returnTo
-	returnTo := c.Query("returnTo")
-	if rt := strings.TrimSpace(returnTo); rt != "" {
+	if rt := strings.TrimSpace(c.Query("returnTo")); rt != "" {
 		sess.Set("returnTo", rt)
 	}
-	_ = sess.Save()
+	if err := sess.Save(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "session save failed"})
+		return
+	}
+
+	api.logger.Info().
+		Str("host", c.Request.Host).
+		Str("proto", c.Request.Header.Get("X-Forwarded-Proto")).
+		Str("cb", cb).
+		Str("state", state).
+		Str("nonce", nonce).
+		Str("returnTo", func() string {
+			if rt := sess.Get("returnTo"); rt != nil {
+				return rt.(string)
+			}
+			return ""
+		}()).
+		Msg("AUTH login: issued state + saved to session")
 
 	q := url.Values{}
 	q.Set("response_type", "code")
@@ -84,34 +189,60 @@ func (api *API) authLogin(c *gin.Context) {
 	if audience != "" {
 		q.Set("audience", audience)
 	}
-	redir := fmt.Sprintf("https://%s/authorize?%s", domain, q.Encode())
-	c.Redirect(http.StatusFound, redir)
+
+	redirectURL := fmt.Sprintf("https://%s/authorize?%s", domain, q.Encode())
+	c.Redirect(http.StatusFound, redirectURL)
 }
 
 func (api *API) authCallback(c *gin.Context) {
-	// Exchange code for tokens
 	domain := strings.TrimSpace(os.Getenv("AUTH0_DOMAIN"))
 	clientID := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_ID"))
 	clientSecret := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_SECRET"))
-	cb := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL"))
+	cb := computeCallbackURL(c)
+
 	appURL := strings.TrimSpace(os.Getenv("APP_URL"))
 	if appURL == "" {
+		// fallback for local DX
 		appURL = "http://localhost:3000"
 	}
 
 	code := c.Query("code")
-	retState := c.Query("state")
-	if code == "" || retState == "" {
+	gotState := c.Query("state")
+	if code == "" || gotState == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid callback"})
 		return
 	}
+
 	sess := sessions.Default(c)
-	savedState, _ := sess.Get("state").(string)
-	if savedState == "" || savedState != retState {
+	wantState, _ := sess.Get("oauth_state").(string)
+	api.logger.Info().
+		Str("host", c.Request.Host).
+		Str("proto", c.Request.Header.Get("X-Forwarded-Proto")).
+		Str("got_state", gotState).
+		Str("want_state", wantState).
+		Str("cookie", c.Request.Header.Get("Cookie")).
+		Interface("oauth_state", sess.Get("oauth_state")).
+		Msg("AUTH callback: comparing state")
+
+	if wantState == "" || wantState != gotState {
+		api.logger.Warn().
+			Str("expected", wantState).
+			Str("got", gotState).
+			Bool("hadCookie", c.Request.Header.Get("Cookie") != "").
+			Msg("state mismatch on /callback")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "state mismatch"})
 		return
 	}
 
+	// check state
+	api.logger.Info().
+		Str("host", c.Request.Host).
+		Str("xfwd-host", c.GetHeader("X-Forwarded-Host")).
+		Str("got_state", gotState).
+		Str("want_state", wantState).
+		Msg("Auth0 callback state check")
+
+	// Exchange code for tokens
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
 	form.Set("client_id", clientID)
@@ -119,9 +250,10 @@ func (api *API) authCallback(c *gin.Context) {
 	form.Set("code", code)
 	form.Set("redirect_uri", cb)
 
-	endpoint := fmt.Sprintf("https://%s/oauth/token", domain)
-	req, _ := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	tokenEndpoint := fmt.Sprintf("https://%s/oauth/token", domain)
+	req, _ := http.NewRequest(http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "token exchange failed"})
@@ -132,6 +264,7 @@ func (api *API) authCallback(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "token exchange error"})
 		return
 	}
+
 	var tok struct {
 		AccessToken string `json:"access_token"`
 		IDToken     string `json:"id_token"`
@@ -142,6 +275,7 @@ func (api *API) authCallback(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "bad token response"})
 		return
 	}
+
 	// Fetch userinfo
 	uiReq, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://%s/userinfo", domain), nil)
 	uiReq.Header.Set("Authorization", "Bearer "+tok.AccessToken)
@@ -151,45 +285,54 @@ func (api *API) authCallback(c *gin.Context) {
 		return
 	}
 	defer uiResp.Body.Close()
+
 	var user map[string]any
 	_ = json.NewDecoder(uiResp.Body).Decode(&user)
 
-	// Resolve or create internal user and identity
-	var pool = apiRunnerPool
+	// Resolve or create internal user & identity
+	pool := apiRunnerPool
 	var userID uuid.UUID
 	if pool != nil {
-		ctx := c
+		ctx := c.Request.Context()
+
 		rawSub, _ := user["sub"].(string)
-		prov := rawSub
-		subj := rawSub
+		prov, subj := rawSub, rawSub
 		if i := strings.Index(rawSub, "|"); i > 0 {
 			prov = rawSub[:i]
 			subj = rawSub[i+1:]
 		}
-		// Pull profile fields from userinfo
-		var nameVal *string
-		if v, ok := user["name"].(string); ok && strings.TrimSpace(v) != "" { nv := v; nameVal = &nv }
-		var emailVal *string
-		if v, ok := user["email"].(string); ok && strings.TrimSpace(v) != "" { ev := v; emailVal = &ev }
-		var avatarVal *string
-		if v, ok := user["picture"].(string); ok && strings.TrimSpace(v) != "" { av := v; avatarVal = &av }
 
-		// try find identity
+		var nameVal *string
+		if v, ok := user["name"].(string); ok && strings.TrimSpace(v) != "" {
+			nv := v
+			nameVal = &nv
+		}
+		var emailVal *string
+		if v, ok := user["email"].(string); ok && strings.TrimSpace(v) != "" {
+			ev := v
+			emailVal = &ev
+		}
+		var avatarVal *string
+		if v, ok := user["picture"].(string); ok && strings.TrimSpace(v) != "" {
+			av := v
+			avatarVal = &av
+		}
+
 		row := pool.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE provider=$1 AND subject=$2`, prov, subj)
 		if err := row.Scan(&userID); err != nil {
 			if err == pgx.ErrNoRows {
 				userID = uuid.New()
-				// Create user with captured fields
-				_, _ = pool.Exec(ctx, `INSERT INTO users(id, display_name, primary_email, avatar_url, status) VALUES($1,$2,$3,$4,'active')`, userID, nameVal, emailVal, avatarVal)
-				// Create identity
-				_, _ = pool.Exec(ctx, `INSERT INTO user_identities(id, user_id, provider, subject, email, last_login_at) VALUES($1,$2,$3,$4,$5,NOW())`, uuid.New(), userID, prov, subj, emailVal)
-			} else {
-				// treat other errors as transient
+				_, _ = pool.Exec(ctx, `INSERT INTO users(id, display_name, primary_email, avatar_url, status) VALUES($1,$2,$3,$4,'active')`,
+					userID, nameVal, emailVal, avatarVal)
+				_, _ = pool.Exec(ctx, `INSERT INTO user_identities(id, user_id, provider, subject, email, last_login_at) VALUES($1,$2,$3,$4,$5,NOW())`,
+					uuid.New(), userID, prov, subj, emailVal)
 			}
+			// other errors: ignore for login continuity
 		} else {
-			// Identity exists: update identity and user profile fields (non-destructive)
-			_, _ = pool.Exec(ctx, `UPDATE user_identities SET email=$3, last_login_at=NOW(), updated_at=NOW() WHERE provider=$1 AND subject=$2`, prov, subj, emailVal)
-			_, _ = pool.Exec(ctx, `UPDATE users SET display_name=COALESCE($2, display_name), primary_email=COALESCE($3, primary_email), avatar_url=COALESCE($4, avatar_url), status='active', updated_at=NOW() WHERE id=$1`, userID, nameVal, emailVal, avatarVal)
+			_, _ = pool.Exec(ctx, `UPDATE user_identities SET email=$3, last_login_at=NOW(), updated_at=NOW() WHERE provider=$1 AND subject=$2`,
+				prov, subj, emailVal)
+			_, _ = pool.Exec(ctx, `UPDATE users SET display_name=COALESCE($2, display_name), primary_email=COALESCE($3, primary_email), avatar_url=COALESCE($4, avatar_url), status='active', updated_at=NOW() WHERE id=$1`,
+				userID, nameVal, emailVal, avatarVal)
 		}
 	}
 
@@ -216,15 +359,23 @@ func (api *API) authCallback(c *gin.Context) {
 		"exp":       time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix(),
 		"lastLogin": time.Now().Unix(),
 	}
+
 	if buf, err := json.Marshal(compact); err == nil {
 		sess.Set("uj", string(buf))
 		if userID != uuid.Nil {
 			sess.Set("user_id", userID.String())
 		}
-		_ = sess.Save()
+		// clear one-time state
+		sess.Delete("oauth_state")
+		sess.Delete("nonce")
+		if err := sess.Save(); err != nil {
+			api.logger.Error().Err(err).Msg("session save failed in /callback")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "session save failed"})
+			return
+		}
 	}
 
-	// Redirect back to app
+	// Redirect back to the SPA
 	if rt, ok := sess.Get("returnTo").(string); ok && strings.HasPrefix(rt, "http") {
 		c.Redirect(http.StatusFound, rt)
 		return
@@ -242,18 +393,30 @@ func (api *API) authLogout(c *gin.Context) {
 			returnTo = "http://localhost:3000"
 		}
 	}
+
 	// Clear session
 	sess := sessions.Default(c)
 	sess.Clear()
 	_ = sess.Save()
+
 	// Redirect through Auth0 logout to clear IdP session as well
-	logoutURL := fmt.Sprintf("https://%s/v2/logout?client_id=%s&returnTo=%s", domain, url.QueryEscape(clientID), url.QueryEscape(returnTo))
+	logoutURL := fmt.Sprintf("https://%s/v2/logout?client_id=%s&returnTo=%s",
+		domain, url.QueryEscape(clientID), url.QueryEscape(returnTo))
 	c.Redirect(http.StatusFound, logoutURL)
 }
 
 func (api *API) authMe(c *gin.Context) {
 	sess := sessions.Default(c)
-	// Prefer JSON form
+
+	// Debug logging
+	api.logger.Info().
+		Str("cookie", c.Request.Header.Get("Cookie")).
+		Interface("uj", sess.Get("uj")).
+		Interface("user", sess.Get("user")).
+		Interface("user_id", sess.Get("user_id")).
+		Msg("DEBUG /me session check")
+
+	// Preferred JSON-packed form
 	if v := sess.Get("uj"); v != nil {
 		var raw []byte
 		switch t := v.(type) {
@@ -270,7 +433,8 @@ func (api *API) authMe(c *gin.Context) {
 			}
 		}
 	}
-	// Legacy map formats
+
+	// Legacy maps
 	if u, ok := sess.Get("u").(map[interface{}]interface{}); ok && u != nil {
 		mu := map[string]any{}
 		for k, v := range u {
@@ -285,10 +449,12 @@ func (api *API) authMe(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"authenticated": true, "user": user})
 		return
 	}
+
 	c.JSON(http.StatusUnauthorized, gin.H{"authenticated": false})
 }
 
-// sessionProfileMiddleware puts a simple profile map into context for downstream handlers
+// If you moved this to session.go, you can delete it here.
+// Keeping it here is harmless if session.go doesn't call it.
 func (api *API) sessionProfileMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		sess := sessions.Default(c)
@@ -303,7 +469,6 @@ func (api *API) sessionProfileMiddleware() gin.HandlerFunc {
 			if len(raw) > 0 {
 				var u map[string]any
 				if err := json.Unmarshal(raw, &u); err == nil {
-					// attach user_id if present
 					if uid, ok := sess.Get("user_id").(string); ok && uid != "" {
 						u["user_id"] = uid
 					}

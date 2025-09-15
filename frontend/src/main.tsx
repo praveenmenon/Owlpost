@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react'
+ import React, { useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from 'react-query'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import App from './App.tsx'
 import './index.css'
 import { initThemeEarly, setTheme } from './lib/theme'
@@ -11,6 +12,7 @@ import { DocsPage } from './components/Home/DocsPage'
 import { PrivacyPage } from './components/Home/PrivacyPage'
 import { TermsPage } from './components/Home/TermsPage'
 import { RoadmapPage } from './components/Home/RoadmapPage'
+import LoginRedirect from './components/LoginRedirect'
 
 // Apply theme on startup (system-aware)
 initThemeEarly()
@@ -24,41 +26,29 @@ const queryClient = new QueryClient({
   },
 })
 
-// (reserved) hash hook removed for now
-
 const RootRouter: React.FC = () => {
-  const [hash, setHash] = useState<string>(() => (typeof window !== 'undefined' ? window.location.hash : ''))
   useEffect(() => {
-    // Default to landing page when visiting localhost:3000 with no hash
-    if (typeof window !== 'undefined' && (!window.location.hash || window.location.hash === '#')) {
-      window.location.replace('#/home')
-      return
-    }
-    const onHash = () => setHash(typeof window !== 'undefined' ? window.location.hash : '')
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    // Force dark theme for landing pages
+    setTheme('dark')
   }, [])
 
-  const isHome = hash === '#/home' || hash === '#/' || hash === '' || hash === '#'
-  const isApp = hash === '#/app'
-  const isDemo = hash === '#/demo'
-  const isDocs = hash === '#/docs'
-  const isPrivacy = hash === '#/privacy'
-  const isTerms = hash === '#/terms'
-  const isRoadmap = hash === '#/roadmap'
-  const isProfile = hash === '#/profile'
-
-  useEffect(() => {
-    if (isHome || isDemo) {
-      setTheme('dark')
-    }
-  }, [isHome, isDemo])
-
   return (
-    <>
-      {isHome ? <Home /> : isPrivacy ? <PrivacyPage /> : isTerms ? <TermsPage /> : isRoadmap ? <RoadmapPage /> : isDocs ? <DocsPage /> : isDemo ? <DemoPage /> : isApp ? <App /> : <App />}
-      {isProfile && <ProfilePage />}
-    </>
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<Navigate to="/home" replace />} />
+        <Route path="/home" element={<Home />} />
+        <Route path="/demo" element={<DemoPage />} />
+        <Route path="/docs" element={<DocsPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
+        <Route path="/roadmap" element={<RoadmapPage />} />
+        <Route path="/app" element={<App />} />
+        <Route path="/profile" element={<ProfilePage />} />
+        <Route path="/login" element={<LoginRedirect />} />
+        {/* Fallback to app for any unmatched routes */}
+        <Route path="*" element={<App />} />
+      </Routes>
+    </BrowserRouter>
   )
 }
 

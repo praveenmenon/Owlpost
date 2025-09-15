@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Settings, Pencil, Trash2, User, Lock, Bell, Book, HelpCircle, LogOut } from 'lucide-react';
 import { Environment } from '../lib/types';
 import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
@@ -22,6 +23,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   showEnvironmentSelector = true,
   hasProtos = false,
 }) => {
+  const navigate = useNavigate();
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showEnvModal, setShowEnvModal] = useState(false);
@@ -179,7 +181,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <div className="py-2">
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { window.location.hash = '#/profile'; setShowProfileMenu(false); }}
+                      onClick={() => { navigate('/profile'); setShowProfileMenu(false); }}
                     >
                       <User className="h-4 w-4" />
                       <span>Account</span>

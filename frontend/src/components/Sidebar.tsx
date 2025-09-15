@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive } from 'lucide-react';
 import { Collection, Environment } from '../lib/types';
 import {
@@ -36,6 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onEnvironmentCreated,
   onCollapse,
 }) => {
+  const navigate = useNavigate();
   const [expandedCollections, setExpandedCollections] = useState<Set<string>>(new Set());
   const [showCreateCollection, setShowCreateCollection] = useState(false);
 
@@ -185,7 +187,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   className="text-xs text-muted hover:text-fg underline"
-                  onClick={() => { window.location.hash = '#/docs'; }}
+                  onClick={() => { navigate('/docs'); }}
                 >
                   What is a collection?
                 </button>

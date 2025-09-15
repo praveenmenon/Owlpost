@@ -1,0 +1,22 @@
+{
+  "hosting": [
+    {
+      "site": "dh-web-dev",
+      "public": "frontend/dist",
+      "ignore": ["**/.*", "**/node_modules/**"],
+      "rewrites": [{ "source": "**", "destination": "/index.html" }]
+    },
+    {
+      "site": "dh-web-test",
+      "public": "frontend/dist",
+      "ignore": ["**/.*", "**/node_modules/**"],
+      "rewrites": [{ "source": "**", "destination": "/index.html" }]
+    },
+    {
+      "site": "dh-web-prod",
+      "public": "frontend/dist",
+      "ignore": ["**/.*", "**/node_modules/**"],
+      "rewrites": [{ "source": "**", "destination": "/index.html" }]
+    }
+  ]
+}

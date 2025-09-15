@@ -1,16 +1,18 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { cn } from '../../lib/cn';
 
 type Variant = 'primary' | 'secondary' | 'tertiary';
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
-  as?: 'button' | 'a';
+  as?: 'button' | 'a' | typeof Link;
   href?: string;
+  to?: string;
   prefetch?: boolean; // future use
 }
 
-export const Button: React.FC<ButtonProps> = ({ variant = 'primary', as = 'button', className, children, href, ...rest }) => {
+export const Button: React.FC<ButtonProps> = ({ variant = 'primary', as = 'button', className, children, href, to, ...rest }) => {
   const base = 'inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 transition-colors';
   const variants: Record<Variant, string> = {
     primary: 'bg-accent text-accent-contrast hover:bg-accent/90',
@@ -28,11 +30,17 @@ export const Button: React.FC<ButtonProps> = ({ variant = 'primary', as = 'butto
     );
   }
 
+  if (as === Link && to) {
+    return (
+      <Link to={to} className={classes} {...(rest as any)}>
+        {children}
+      </Link>
+    );
+  }
+
   return (
     <button className={classes} {...rest}>
       {children}
     </button>
   );
 };
-
-

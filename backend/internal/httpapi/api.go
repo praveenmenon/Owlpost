@@ -15,6 +15,7 @@ import (
 	"database/sql"
 
 	"encoding/base64"
+	"os"
 	"strconv"
 
 	"github.com/datahopper/backend/internal/registry"
@@ -60,17 +61,19 @@ func NewAPI(registry *registry.Service, workspace *workspace.Service, runner *ru
 // SetupRoutes sets up all the API routes
 func (api *API) SetupRoutes(router *gin.Engine) {
 	api.logger.Info().Msg("Setting up API routes")
-	// Add CORS middleware
+
+	// Sessions MUST be installed first so /login and /callback share the same store/cookie
+	InstallSessions(router)
+
+	// Make compact session profile available everywhere (so /me and others can read it)
+	router.Use(api.sessionProfileMiddleware())
+
 	router.Use(api.corsMiddleware())
+	router.Use(api.loggingMiddleware())
+	router.Use(api.errorHandler())
 
 	// Sessions + Auth routes (Auth0 Universal Login)
 	api.setupAuth(router)
-
-	// Add logging middleware
-	router.Use(api.loggingMiddleware())
-
-	// Add error handler
-	router.Use(api.errorHandler())
 
 	// Test endpoint for multipart debugging
 	router.POST("/api/test/multipart", api.testMultipart)
@@ -284,25 +287,48 @@ func (api *API) getUserID(c *gin.Context) (uuid.UUID, bool) {
 	return uuid.Nil, false
 }
 
-// CORS middleware
+// CORS middleware (env-driven allowlist)
 func (api *API) corsMiddleware() gin.HandlerFunc {
+	// Build an allowlist from env + common localhost ports
+	allowed := map[string]struct{}{}
+
+	// From secret-backed env var: "https://dh-web-dev.web.app,https://dh-web-dev.firebaseapp.com,http://localhost:5173"
+	for _, raw := range strings.Split(os.Getenv("CORS_ALLOWED_ORIGINS"), ",") {
+		o := strings.TrimSpace(raw)
+		if o != "" {
+			allowed[o] = struct{}{}
+		}
+	}
+
+	// Always allow local dev
+	for _, o := range []string{
+		"http://localhost:5173",
+		"http://localhost:3000",
+		"http://localhost:8080",
+		"http://127.0.0.1:5173",
+		"http://127.0.0.1:3000",
+		"http://127.0.0.1:8080",
+	} {
+		allowed[o] = struct{}{}
+	}
+
 	return func(c *gin.Context) {
-		origin := c.Request.Header.Get("Origin")
-		// Allow both common dev ports for frontend
-		if origin == "http://localhost:4000" || origin == "http://localhost:5173" || origin == "http://localhost:3000" {
-			c.Header("Access-Control-Allow-Origin", origin)
-		}
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization")
-		c.Header("Access-Control-Allow-Credentials", "true")
-		// Allow frontend to read redirect Location on manual fetch
-		c.Header("Access-Control-Expose-Headers", "Location")
+		origin := c.GetHeader("Origin")
+		if origin != "" {
+			if _, ok := allowed[origin]; ok {
+				h := c.Writer.Header()
+				h.Set("Access-Control-Allow-Origin", origin) // reflect exact origin (not "*")
+				h.Add("Vary", "Origin")
+				h.Set("Access-Control-Allow-Credentials", "true")
+				h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(http.StatusNoContent)
-			return
+				if c.Request.Method == http.MethodOptions {
+					c.AbortWithStatus(http.StatusNoContent)
+					return
+				}
+			}
 		}
-
 		c.Next()
 	}
 }
@@ -614,11 +640,11 @@ func (api *API) listCollectionMessages(c *gin.Context) {
 	// Ask registry for merged types with collection precedence
 	types, err := api.registry.GetMessageTypesWithPrecedence(id)
 	if err != nil {
-		api.logger.Error().Err(err).Str("collectionId", id).Msg("Failed to list collection messages")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		// For new collections with no protobufs, return empty array instead of error
+		api.logger.Info().Err(err).Str("collectionId", id).Msg("No protobufs found for collection, returning empty array")
+		c.JSON(http.StatusOK, []string{})
 		return
 	}
-
 	// Respond as an array of strings for simplicity (frontend maps to objects)
 	c.JSON(http.StatusOK, types)
 }

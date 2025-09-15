@@ -1,4 +1,5 @@
 import React from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Eye, AlertCircle } from 'lucide-react';
 import { Collection, Environment, HeaderKV, BodyField } from '../lib/types';
 
@@ -23,6 +24,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
   variablesOverride,
   onCreateEnvironment,
 }) => {
+  const navigate = useNavigate();
   const getVariables = () => {
     if (variablesOverride) return variablesOverride;
     const variables: Record<string, string> = {};
@@ -95,7 +97,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => { window.location.hash = '#/docs'; }}
+              onClick={() => { navigate('/docs'); }}
               className="text-xs text-muted hover:text-fg underline"
               aria-label="Learn variable precedence"
             >
