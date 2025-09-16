@@ -35,7 +35,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ---- validate WIF secrets ----
       - name: Validate WIF secrets (test)
         env:
           WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -103,7 +102,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ---- validate WIF secrets ----
       - name: Validate WIF secrets (test)
         env:
           WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -182,7 +180,6 @@ jobs:
           echo "callback=$CB" >> "$GITHUB_OUTPUT"
           echo "Using AUTH0_CALLBACK_URL=$CB"
 
-      # In TEST we run migrations only (no destructive reset)
       - name: Run Database Migrations
         working-directory: backend
         env:
@@ -254,13 +251,7 @@ jobs:
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "API URL: $URL"
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: ${{ env.FRONTEND_DIR }}/package-lock.json
-
+      # >>> This ensures Vite sees the API base at build-time <<<
       - name: Build Frontend (inject API base)
         working-directory: ${{ env.FRONTEND_DIR }}
         env:
@@ -270,12 +261,10 @@ jobs:
           set -euo pipefail
           rm -rf dist
           printf "VITE_API_BASE=%s\nVITE_API_URL=%s\n" "$VITE_API_BASE" "$VITE_API_URL" > .env.production
+          echo "VITE_API_BASE=${VITE_API_BASE:-<empty>}"
           npm ci
           npm run build
-          if ! grep -R "$VITE_API_BASE" dist >/dev/null 2>&1; then
-            echo "FATAL: built bundle does not contain VITE_API_BASE string."
-            exit 1
-          fi
+          grep -R "$VITE_API_BASE" dist >/dev/null 2>&1 || { echo "FATAL: built bundle does not contain VITE_API_BASE string."; exit 1; }
 
       - name: Deploy Frontend (Firebase Hosting)
         if: ${{ vars.FIREBASE_SITE != '' }}
