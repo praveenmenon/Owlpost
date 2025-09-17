@@ -7,6 +7,7 @@ import { SettingsModal } from './SettingsModal';
 import { type ThemeMode, setTheme as persistTheme, getStoredTheme } from '../lib/theme';
 import { EnvironmentModal } from './EnvironmentModal';
 import { useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment } from '../lib/useData';
+import { logoutViaBackend } from '../lib/auth';
 
 interface TopBarProps {
   environments: Environment[];
@@ -241,7 +242,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <div className="my-2 border-t border-border" />
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm text-danger-fg hover:bg-danger/15"
-                      onClick={() => { window.location.href = '/logout?returnTo=' + encodeURIComponent(window.location.origin); }}
+                      onClick={() => logoutViaBackend('/')}
                     >
                       <LogOut className="h-4 w-4" />
                       <span>Sign Out</span>
