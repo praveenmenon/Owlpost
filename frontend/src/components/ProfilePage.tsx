@@ -119,7 +119,7 @@ export const ProfilePage: React.FC = () => {
               <h4 className="font-medium text-sm mb-2">Account Actions</h4>
               <div className="space-y-2">
                 <button
-                  onClick={() => logoutViaBackend('/')}
+                  onClick={async () => await logoutViaBackend('/')}
                   className="w-full flex items-center gap-2 px-3 py-2 text-sm text-danger hover:bg-danger/10 rounded-md transition-colors"
                 >
                   <LogOut className="h-4 w-4" />

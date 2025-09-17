@@ -8,7 +8,8 @@ import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
 import { FirstRunChecklist } from './components/FirstRunChecklist';
-import { loginViaBackend } from './lib/auth'; // <-- added
+import { loginViaBackend } from './lib/auth';
+import { getApiBase } from './lib/config';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
@@ -18,6 +19,19 @@ function App() {
     ((import.meta as any).env?.VITE_API_BASE as string | undefined) ??
     ((import.meta as any).env?.VITE_API_URL as string | undefined) ??
     '';
+
+  // Load config on startup
+  useEffect(() => {
+    const loadConfig = async () => {
+      try {
+        await getApiBase(); // This will cache the config
+        console.log('Config loaded successfully');
+      } catch (error) {
+        console.warn('Failed to load config:', error);
+      }
+    };
+    loadConfig();
+  }, []);
 
   useEffect(() => {
     const load = async () => {
