@@ -23,6 +23,7 @@ func (api *API) setupAuth(router *gin.Engine) {
 	router.GET("/callback", api.authCallback)
 	router.GET("/logout", api.authLogout)
 	router.GET("/me", api.authMe)
+	router.GET("/config", api.getConfig)
 
 	// TEMP: enable deep session introspection only when DEBUG_AUTH=1
 	// if strings.TrimSpace(os.Getenv("DEBUG_AUTH")) == "1" {
@@ -49,6 +50,29 @@ func (api *API) debugSession(c *gin.Context) {
 	}
 	api.logger.Info().Interface("debug_session", payload).Msg("DEBUG /debug/session")
 	c.JSON(http.StatusOK, payload)
+}
+
+// getConfig returns frontend configuration including API base URL
+func (api *API) getConfig(c *gin.Context) {
+	// Construct API base URL from the request
+	scheme := "https"
+	if c.Request.Header.Get("X-Forwarded-Proto") == "http" {
+		scheme = "http"
+	}
+	host := c.Request.Host
+	apiBase := fmt.Sprintf("%s://%s", scheme, host)
+
+	config := gin.H{
+		"apiBase": apiBase,
+		"appUrl":  strings.TrimSpace(os.Getenv("APP_URL")),
+	}
+	
+	api.logger.Info().
+		Str("apiBase", apiBase).
+		Str("appUrl", config["appUrl"].(string)).
+		Msg("Frontend config requested")
+	
+	c.JSON(http.StatusOK, config)
 }
 
 // computeCallbackURL returns AUTH0_CALLBACK_URL if set, otherwise derives from the request.
