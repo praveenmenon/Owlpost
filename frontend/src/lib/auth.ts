@@ -14,32 +14,35 @@ export function onSignUp(): void {
 function resolveApiBase(): string | null {
   const anyImportMeta: any = import.meta as any;
 
-  let apiBase =
+  // Debug logging to see what's available
+  console.log('Environment check:', {
+    VITE_API_BASE: anyImportMeta?.env?.VITE_API_BASE,
+    VITE_API_URL: anyImportMeta?.env?.VITE_API_URL,
+    hostname: location.hostname,
+    allEnvVars: anyImportMeta?.env
+  });
+
+  // Only use environment variables - no hardcoded fallbacks
+  const apiBase =
     anyImportMeta?.env?.VITE_API_BASE ??
     anyImportMeta?.env?.VITE_API_URL ??
     null;
 
-  // Local dev fallback
-  if (
-    !apiBase &&
-    (location.hostname === "localhost" || location.hostname.startsWith("127."))
-  ) {
-    apiBase = "http://localhost:8080";
-  }
-  // Production fallback (temporary)
-  if (!apiBase && location.hostname === "dh-web-dev.web.app") {
-    apiBase = "https://dh-api-dev-938280005764.us-central1.run.app";
+  if (apiBase) {
+    console.log('Using API base from environment variables:', apiBase);
+    return apiBase.replace(/\/+$/, "");
   }
 
-  return apiBase ? apiBase.replace(/\/+$/, "") : null; // trim trailing slash
+  console.error('No API base found in environment variables. Check VITE_API_BASE or VITE_API_URL.');
+  return null;
 }
 
 export function loginViaBackend(returnTo: string = "/app") {
   const apiBase = resolveApiBase();
-  console.log("API Base:", apiBase); // Add this line
+  console.log("API Base:", apiBase);
   
   const appReturnTo = new URL(returnTo, window.location.origin).toString();
-  console.log("Return To:", appReturnTo); // Add this line
+  console.log("Return To:", appReturnTo);
 
   if (!apiBase) {
     console.error("[Auth] API base not set (VITE_API_BASE / VITE_API_URL).");
@@ -47,7 +50,7 @@ export function loginViaBackend(returnTo: string = "/app") {
   }
   
   const loginUrl = `${apiBase}/login?returnTo=${encodeURIComponent(appReturnTo)}`;
-  console.log("Login URL:", loginUrl); // Add this line
+  console.log("Login URL:", loginUrl);
   
   window.location.assign(loginUrl);
 }
