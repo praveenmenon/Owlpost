@@ -242,7 +242,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <div className="my-2 border-t border-border" />
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm text-danger-fg hover:bg-danger/15"
-                      onClick={() => logoutViaBackend('/')}
+                      onClick={async () => await logoutViaBackend('/')}
                     >
                       <LogOut className="h-4 w-4" />
                       <span>Sign Out</span>
