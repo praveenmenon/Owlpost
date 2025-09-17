@@ -394,14 +394,25 @@ func (api *API) authLogout(c *gin.Context) {
 		}
 	}
 
-	// Clear session
+	// Clear and EXPIRE the session cookie
 	sess := sessions.Default(c)
 	sess.Clear()
+
+	// expire cookie on the API host (Cloud Run default domain = host-only cookie)
+	sess.Options(sessions.Options{
+		Path:     "/",
+		MaxAge:   -1,   // delete cookie
+		Secure:   true, // run.app is https-only
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, // or SameSiteNoneMode if you truly need cross-site
+	})
 	_ = sess.Save()
 
-	// Redirect through Auth0 logout to clear IdP session as well
-	logoutURL := fmt.Sprintf("https://%s/v2/logout?client_id=%s&returnTo=%s",
-		domain, url.QueryEscape(clientID), url.QueryEscape(returnTo))
+	// Also end the IdP session
+	logoutURL := fmt.Sprintf(
+		"https://%s/v2/logout?client_id=%s&returnTo=%s",
+		domain, url.QueryEscape(clientID), url.QueryEscape(returnTo),
+	)
 	c.Redirect(http.StatusFound, logoutURL)
 }
 
