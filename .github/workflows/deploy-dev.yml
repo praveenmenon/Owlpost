@@ -175,23 +175,6 @@ jobs:
             --region "$GCP_REGION" --project "$GCP_PROJECT" \
             --remove-env-vars=AUTH0_CALLBACK_URL || true
 
-      # Get Cloud Run URL to generate correct callback for older binaries
-      - name: Get Cloud Run URL (for callback)
-        id: cb
-        env:
-          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
-          GCP_PROJECT:       ${{ env.PROJECT_ID }}
-          GCP_REGION:        ${{ env.REGION }}
-        run: |
-          URL=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
-            --region "$GCP_REGION" --project "$GCP_PROJECT" \
-            --format='value(status.url)')
-          if [ -z "$URL" ]; then echo "status.url empty"; exit 1; fi
-          CB="${URL%/}/callback"
-          echo "url=$URL" >> "$GITHUB_OUTPUT"
-          echo "callback=$CB" >> "$GITHUB_OUTPUT"
-          echo "Using AUTH0_CALLBACK_URL=$CB"
-
       - name: Run Database Migrations (RESET + migrate)
         working-directory: backend
         env:
