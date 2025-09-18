@@ -238,8 +238,9 @@ jobs:
           JWT_SECRET:               ${{ vars.JWT_SECRET_NAME }}
           CORS_SECRET:              ${{ vars.CORS_SECRET_NAME }}
           SESSION_SECRET:           ${{ vars.SESSION_SECRET_NAME }}
+          AUTH0_CALLBACK_URL:       ${{ steps.cb.outputs.callback }}
         run: |
-          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=$AUTH0_CLIENT_ID"
+          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=$AUTH0_CALLBACK_URL"
           gcloud run deploy "$CLOUD_RUN_SERVICE" \
             --image "$IMAGE" \
             --region "$GCP_REGION" --project "$GCP_PROJECT" \
@@ -250,17 +251,6 @@ jobs:
             --set-env-vars="$ENV_VARS" \
             --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest"
 
-      - name: Get Cloud Run URL (for frontend)
-        id: apiurl
-        env:
-          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
-          GCP_PROJECT:       ${{ env.PROJECT_ID }}
-          GCP_REGION:        ${{ env.REGION }}
-        run: |
-          URL="https://dh-api-dev-938280005764.us-central1.run.app"
-          echo "url=$URL" >> "$GITHUB_OUTPUT"
-          echo "API URL: $URL"
-
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -268,21 +258,13 @@ jobs:
           cache: 'npm'
           cache-dependency-path: ${{ env.FRONTEND_DIR }}/package-lock.json
 
-      - name: Build Frontend (inject API base)
+      - name: Build Frontend (no API base injection)
         working-directory: ${{ env.FRONTEND_DIR }}
-        env:
-          VITE_API_BASE: ${{ steps.apiurl.outputs.url }}
-          VITE_API_URL:  ${{ steps.apiurl.outputs.url }}
         run: |
           set -euo pipefail
           rm -rf dist
-          printf "VITE_API_BASE=%s\nVITE_API_URL=%s\n" "$VITE_API_BASE" "$VITE_API_URL" > .env.production
           npm ci
           npm run build
-          if ! grep -R "$VITE_API_BASE" dist >/dev/null 2>&1; then
-            echo "FATAL: built bundle does not contain VITE_API_BASE string."
-            exit 1
-          fi
 
       - name: Deploy Frontend (Firebase Hosting)
         if: ${{ vars.FIREBASE_SITE != '' }}
