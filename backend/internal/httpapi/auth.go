@@ -51,15 +51,10 @@ func (api *API) debugSession(c *gin.Context) {
 	c.JSON(http.StatusOK, payload)
 }
 
-
-// computeCallbackURL returns AUTH0_CALLBACK_URL if set, otherwise derives from the request.
-// On Cloud Run, prefer X-Forwarded-Proto/Host or RFC 7239 Forwarded header.
+// computeCallbackURL builds https://<original-host>/callback when behind Firebase Hosting.
+// Only uses AUTH0_CALLBACK_URL as a last-resort (e.g., local dev).
 func computeCallbackURL(c *gin.Context) string {
-	if v := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL")); v != "" {
-		return v
-	}
-
-	// scheme: X-Forwarded-Proto -> Forwarded proto= -> default https
+	// Prefer original scheme/host from Hosting → Cloud Run
 	scheme := strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Proto"))
 	if scheme == "" {
 		if f := c.Request.Header.Get("Forwarded"); f != "" {
@@ -69,10 +64,13 @@ func computeCallbackURL(c *gin.Context) string {
 		}
 	}
 	if scheme == "" {
-		scheme = "https"
+		if c.Request.TLS != nil {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
 	}
 
-	// host: X-Forwarded-Host (first, if CSV) -> Forwarded host= -> fallback Host
 	host := firstCSV(strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Host")))
 	if host == "" {
 		if f := c.Request.Header.Get("Forwarded"); f != "" {
@@ -85,7 +83,19 @@ func computeCallbackURL(c *gin.Context) string {
 		host = c.Request.Host
 	}
 
-	return scheme + "://" + host + "/callback"
+	// If we have a real host (not empty), return same-origin callback.
+	if host != "" && !strings.HasPrefix(host, "localhost") {
+		return scheme + "://" + host + "/callback"
+	}
+
+	// Local/dev fallback: allow explicit override.
+	if v := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL")); v != "" {
+		return v
+	}
+	if app := strings.TrimSpace(os.Getenv("APP_URL")); app != "" {
+		return strings.TrimRight(app, "/") + "/callback"
+	}
+	return "http://localhost:3000/callback"
 }
 
 // firstCSV returns the first value before a comma (for headers like X-Forwarded-Host)
