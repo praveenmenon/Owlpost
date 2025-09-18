@@ -53,14 +53,22 @@ func (api *API) debugSession(c *gin.Context) {
 
 // computeCallbackURL uses APP_URL as Callback URL (e.g., local dev).
 func computeCallbackURL(c *gin.Context) string {
+	// Debug logging
+	appURL := strings.TrimSpace(os.Getenv("APP_URL"))
+	auth0URL := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL"))
+
+	fmt.Printf("DEBUG computeCallbackURL: APP_URL='%s', AUTH0_CALLBACK_URL='%s'\n", appURL, auth0URL)
+
 	// Prefer explicit APP_URL if set (for Firebase Hosting)
-	if app := strings.TrimSpace(os.Getenv("APP_URL")); app != "" {
-		return strings.TrimRight(app, "/") + "/callback"
+	if appURL != "" {
+		fmt.Printf("DEBUG: Using APP_URL for callback: %s\n", appURL)
+		return strings.TrimRight(appURL, "/") + "/callback"
 	}
 
 	// Fallback to AUTH0_CALLBACK_URL if set
-	if v := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL")); v != "" {
-		return v
+	if auth0URL != "" {
+		fmt.Printf("DEBUG: Using AUTH0_CALLBACK_URL for callback: %s\n", auth0URL)
+		return auth0URL
 	}
 
 	// Auto-detect from headers as last resort
@@ -94,9 +102,11 @@ func computeCallbackURL(c *gin.Context) string {
 
 	// If we have a real host (not empty), return same-origin callback.
 	if host != "" && !strings.HasPrefix(host, "localhost") {
+		fmt.Printf("DEBUG: Auto-detected callback from headers: %s://%s/callback\n", scheme, host)
 		return scheme + "://" + host + "/callback"
 	}
 
+	fmt.Printf("DEBUG: Using localhost fallback\n")
 	return "http://localhost:3000/callback"
 }
 
