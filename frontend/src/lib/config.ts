@@ -1,42 +1,28 @@
 // frontend/src/lib/config.ts
 
-let cachedConfig: { apiBase: string } | null = null;
+let cachedBase: string | null = null;
 
-export async function getApiBase(): Promise<string | null> {
-  if (cachedConfig) {
-    return cachedConfig.apiBase;
+export function getApiBase(): string {
+  if (cachedBase !== null) return cachedBase;
+
+  // In deployed envs the SPA and API share an origin via Hosting rewrites.
+  if ((import.meta as any).env.PROD) {
+    cachedBase = '';
+    return cachedBase;
   }
 
-  try {
-    // Try to get config from backend
-    const response = await fetch('/config', { credentials: 'include' });
-    if (response.ok) {
-      const config = await response.json();
-      cachedConfig = config;
-      console.log('Loaded API base from backend:', config.apiBase);
-      return config.apiBase;
-    }
-  } catch (error) {
-    console.warn('Failed to load config from backend:', error);
+  // Local dev: prefer an explicit base if provided.
+  const envBase =
+    (import.meta as any).env?.VITE_API_BASE ||
+    (import.meta as any).env?.VITE_API_URL ||
+    '';
+
+  if (envBase) {
+    cachedBase = String(envBase).replace(/\/+$/, '');
+    return cachedBase;
   }
 
-  // Fallback to environment variables
-  const anyImportMeta: any = import.meta as any;
-  const envApiBase = anyImportMeta?.env?.VITE_API_BASE ?? anyImportMeta?.env?.VITE_API_URL;
-  
-  if (envApiBase) {
-    console.log('Using API base from environment variables:', envApiBase);
-    return envApiBase.replace(/\/+$/, "");
-  }
-
-  // Final fallback: construct from hostname
-  const hostname = location.hostname;
-  if (hostname.includes('web.app')) {
-    const env = hostname.includes('test') ? 'test' : 'dev';
-    const constructedUrl = `https://dh-api-${env}-938280005764.us-central1.run.app`;
-    console.log('Constructed API base from hostname:', constructedUrl);
-    return constructedUrl;
-  }
-
-  return null;
+  // No explicit base → assume a Vite proxy is configured and use same-origin.
+  cachedBase = '';
+  return cachedBase;
 }
