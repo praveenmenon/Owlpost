@@ -13,9 +13,7 @@ import {
   MessageSchemaMeta,
   ValidationResponse 
 } from './types';
-
-const API_BASE_RAW = (import.meta as any).env?.VITE_API_BASE || '';
-const API_BASE = API_BASE_RAW.replace(/\/+$/, ''); // trim trailing slash
+import { getApiBase } from './config';
 
 
 class ApiError extends Error {
@@ -29,7 +27,8 @@ async function apiRequest<T = any>(
   endpoint: string, 
   options: RequestInit = {}
 ): Promise<T> {
-  const url = `${API_BASE}${endpoint}`;
+  const base = getApiBase();
+  const url = `${base}${endpoint}`;
   const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers: Record<string, any> = {
     ...(isForm ? {} : { 'Content-Type': 'application/json' }),

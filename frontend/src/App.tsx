@@ -9,43 +9,21 @@ import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
 import { FirstRunChecklist } from './components/FirstRunChecklist';
 import { loginViaBackend } from './lib/auth';
-import { getApiBase } from './lib/config';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
 
-  // Prefer an absolute API base (injected at build); fall back to relative for local dev proxy
-  const API_BASE: string =
-    ((import.meta as any).env?.VITE_API_BASE as string | undefined) ??
-    ((import.meta as any).env?.VITE_API_URL as string | undefined) ??
-    '';
-
-  // Load config on startup
   useEffect(() => {
-    const loadConfig = async () => {
+    (async () => {
       try {
-        await getApiBase(); // This will cache the config
-        console.log('Config loaded successfully');
-      } catch (error) {
-        console.warn('Failed to load config:', error);
-      }
-    };
-    loadConfig();
-  }, []);
-
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const meUrl = API_BASE ? `${API_BASE}/me` : '/me';
-        const resp = await fetch(meUrl, { credentials: 'include' });
+        const resp = await fetch('/me', { credentials: 'include' });
         const data = await resp.json();
         setSession(data);
       } catch {
         setSession({ authenticated: false });
       }
-    };
-    load();
-  }, [API_BASE]);
+    })();
+  }, []);
 
   // Auth gate for homepage (App itself must not call data hooks)
   if (!session) {

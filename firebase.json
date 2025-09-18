@@ -4,19 +4,40 @@
       "site": "dh-web-dev",
       "public": "frontend/dist",
       "ignore": ["**/.*", "**/node_modules/**"],
-      "rewrites": [{ "source": "**", "destination": "/index.html" }]
+      "rewrites": [
+        { "source": "/api/**",   "run": { "serviceId": "dh-api-dev", "region": "us-central1" } },
+        { "source": "/login",    "run": { "serviceId": "dh-api-dev", "region": "us-central1" } },
+        { "source": "/logout",   "run": { "serviceId": "dh-api-dev", "region": "us-central1" } },
+        { "source": "/callback", "run": { "serviceId": "dh-api-dev", "region": "us-central1" } },
+        { "source": "/me",       "run": { "serviceId": "dh-api-dev", "region": "us-central1" } },
+        { "source": "**",        "destination": "/index.html" }
+      ]
     },
     {
       "site": "dh-web-test",
       "public": "frontend/dist",
       "ignore": ["**/.*", "**/node_modules/**"],
-      "rewrites": [{ "source": "**", "destination": "/index.html" }]
+      "rewrites": [
+        { "source": "/api/**",   "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
+        { "source": "/login",    "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
+        { "source": "/logout",   "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
+        { "source": "/callback", "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
+        { "source": "/me",       "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
+        { "source": "**",        "destination": "/index.html" }
+      ]
     },
     {
       "site": "dh-web-prod",
       "public": "frontend/dist",
       "ignore": ["**/.*", "**/node_modules/**"],
-      "rewrites": [{ "source": "**", "destination": "/index.html" }]
+      "rewrites": [
+        { "source": "/api/**",   "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
+        { "source": "/login",    "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
+        { "source": "/logout",   "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
+        { "source": "/callback", "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
+        { "source": "/me",       "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
+        { "source": "**",        "destination": "/index.html" }
+      ]
     }
   ]
 }
