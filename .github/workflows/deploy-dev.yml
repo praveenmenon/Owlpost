@@ -175,6 +175,23 @@ jobs:
             --region "$GCP_REGION" --project "$GCP_PROJECT" \
             --remove-env-vars=AUTH0_CALLBACK_URL || true
 
+      # Get Cloud Run URL to generate correct callback for older binaries
+      - name: Get Cloud Run URL (for callback)
+        id: cb
+        env:
+          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+          GCP_PROJECT:       ${{ env.PROJECT_ID }}
+          GCP_REGION:        ${{ env.REGION }}
+        run: |
+          URL=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+            --region "$GCP_REGION" --project "$GCP_PROJECT" \
+            --format='value(status.url)')
+          if [ -z "$URL" ]; then echo "status.url empty"; exit 1; fi
+          CB="${URL%/}/callback"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "callback=$CB" >> "$GITHUB_OUTPUT"
+          echo "Using AUTH0_CALLBACK_URL=$CB"
+
       - name: Run Database Migrations (RESET + migrate)
         working-directory: backend
         env:
@@ -204,3 +221,59 @@ jobs:
           psql "$DB_DSN" -v ON_ERROR_STOP=1 -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
           echo "Running database migrations…"
           migrate -path migrations -database "$DB_DSN" -verbose up
+          echo "Migrations completed."
+
+      - name: Deploy API (Cloud Run)
+        env:
+          CLOUD_RUN_SERVICE:        ${{ vars.CLOUD_RUN_SERVICE }}
+          IMAGE:                    ${{ needs.build-image.outputs.image }}
+          GCP_PROJECT:              ${{ env.PROJECT_ID }}
+          GCP_REGION:               ${{ env.REGION }}
+          RUNTIME_SA:               ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
+          CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
+          AUTH0_DOMAIN:             ${{ vars.AUTH0_DOMAIN }}
+          AUTH0_CLIENT_ID:          ${{ vars.AUTH0_CLIENT_ID }}
+          AUTH0_CLIENT_SECRET_NAME: ${{ vars.AUTH0_CLIENT_SECRET_NAME }}
+          APP_URL:                  ${{ vars.APP_URL }}
+          DB_SECRET:                ${{ vars.DATABASE_SECRET_NAME }}
+          JWT_SECRET:               ${{ vars.JWT_SECRET_NAME }}
+          CORS_SECRET:              ${{ vars.CORS_SECRET_NAME }}
+          SESSION_SECRET:           ${{ vars.SESSION_SECRET_NAME }}
+        run: |
+          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=${{ steps.cb.outputs.callback }}"
+          gcloud run deploy "$CLOUD_RUN_SERVICE" \
+            --image "$IMAGE" \
+            --region "$GCP_REGION" --project "$GCP_PROJECT" \
+            --platform managed --allow-unauthenticated --quiet \
+            --service-account "$RUNTIME_SA" \
+            --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
+            --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
+            --set-env-vars="$ENV_VARS" \
+            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: ${{ env.FRONTEND_DIR }}/package-lock.json
+
+      - name: Build Frontend (no API base injection)
+        working-directory: ${{ env.FRONTEND_DIR }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          npm ci
+          npm run build
+
+      - name: Deploy Frontend (Firebase Hosting)
+        if: ${{ vars.FIREBASE_SITE != '' }}
+        env:
+          FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          PROJECT_ID: ${{ env.PROJECT_ID }}
+        run: |
+          npm i -g firebase-tools
+          EXTRA=""
+          if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
+          firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
