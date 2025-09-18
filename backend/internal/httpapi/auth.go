@@ -51,10 +51,19 @@ func (api *API) debugSession(c *gin.Context) {
 	c.JSON(http.StatusOK, payload)
 }
 
-// computeCallbackURL builds https://<original-host>/callback when behind Firebase Hosting.
-// Only uses AUTH0_CALLBACK_URL as a last-resort (e.g., local dev).
+// computeCallbackURL uses APP_URL as Callback URL (e.g., local dev).
 func computeCallbackURL(c *gin.Context) string {
-	// Prefer original scheme/host from Hosting → Cloud Run
+	// Prefer explicit APP_URL if set (for Firebase Hosting)
+	if app := strings.TrimSpace(os.Getenv("APP_URL")); app != "" {
+		return strings.TrimRight(app, "/") + "/callback"
+	}
+
+	// Fallback to AUTH0_CALLBACK_URL if set
+	if v := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL")); v != "" {
+		return v
+	}
+
+	// Auto-detect from headers as last resort
 	scheme := strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Proto"))
 	if scheme == "" {
 		if f := c.Request.Header.Get("Forwarded"); f != "" {
@@ -88,13 +97,6 @@ func computeCallbackURL(c *gin.Context) string {
 		return scheme + "://" + host + "/callback"
 	}
 
-	// Local/dev fallback: allow explicit override.
-	if v := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL")); v != "" {
-		return v
-	}
-	if app := strings.TrimSpace(os.Getenv("APP_URL")); app != "" {
-		return strings.TrimRight(app, "/") + "/callback"
-	}
 	return "http://localhost:3000/callback"
 }
 
