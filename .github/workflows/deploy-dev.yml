@@ -35,7 +35,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ---- validate WIF secrets ----
       - name: Validate WIF secrets (dev)
         env:
           WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -103,7 +102,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ---- validate WIF secrets ----
       - name: Validate WIF secrets (dev)
         env:
           WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -148,7 +146,7 @@ jobs:
           AUTH0_DOMAIN:              ${{ vars.AUTH0_DOMAIN }}
           AUTH0_CLIENT_ID:           ${{ vars.AUTH0_CLIENT_ID }}
           AUTH0_CLIENT_SECRET_NAME:  ${{ vars.AUTH0_CLIENT_SECRET_NAME }}
-          APP_URL:                   ${{ vars.APP_URL }}            # e.g., https://dh-web-dev.web.app
+          APP_URL:                   ${{ vars.APP_URL }}   # e.g., https://dh-web-dev.web.app
           DATABASE_SECRET_NAME:      ${{ vars.DATABASE_SECRET_NAME }}
           JWT_SECRET_NAME:           ${{ vars.JWT_SECRET_NAME }}
           CORS_SECRET_NAME:          ${{ vars.CORS_SECRET_NAME }}
@@ -166,7 +164,7 @@ jobs:
           echo "Cloud SQL:  $CLOUDSQL_CONNECTION_NAME"
           echo "Firebase site: ${FIREBASE_SITE:-<not set>}"
 
-      # ⛔️ Removed: "Get Cloud Run URL (for callback)" — we no longer use a Cloud Run callback.
+      # (No "Get Cloud Run URL for callback" step anymore)
 
       - name: Run Database Migrations (RESET + migrate)
         working-directory: backend
@@ -176,10 +174,7 @@ jobs:
           GCP_PROJECT: ${{ env.PROJECT_ID }}
         run: |
           set -euo pipefail
-          # 1) DB DSN (socket-style)
           DB_DSN="$(gcloud secrets versions access latest --secret="$DB_SECRET" --project="$GCP_PROJECT" | tr -d '\n')"
-
-          # 2) Tools
           sudo apt-get update && sudo apt-get install -y postgresql-client curl
           PROXY_VER=2.11.3
           curl -sSL -o cloud-sql-proxy "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VER}/cloud-sql-proxy.linux.amd64"
@@ -187,8 +182,6 @@ jobs:
           MIGRATE_VER=4.17.0
           curl -L "https://github.com/golang-migrate/migrate/releases/download/v${MIGRATE_VER}/migrate.linux-amd64.tar.gz" | tar xvz
           sudo mv migrate /usr/local/bin/migrate
-
-          # 3) Proxy
           sudo mkdir -p /cloudsql && sudo chown "$USER":"$USER" /cloudsql
           ./cloud-sql-proxy --unix-socket /cloudsql "$CLOUDSQL_CONNECTION_NAME" >/dev/null 2>&1 &
           PROXY_PID=$!
@@ -198,12 +191,8 @@ jobs:
             sleep 1
           done
           [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] || { echo "Cloud SQL Proxy socket not ready"; exit 1; }
-
-          # 4) DANGER (dev only): reset schema to ensure clean baseline
           echo "Resetting schema (dev only)…"
           psql "$DB_DSN" -v ON_ERROR_STOP=1 -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-
-          # 5) Run migrations
           echo "Running database migrations…"
           migrate -path migrations -database "$DB_DSN" -verbose up
           echo "Migrations completed."
@@ -225,9 +214,7 @@ jobs:
           CORS_SECRET:              ${{ vars.CORS_SECRET_NAME }}
           SESSION_SECRET:           ${{ vars.SESSION_SECRET_NAME }}
         run: |
-          # Note: AUTH0_CALLBACK_URL is set to empty string intentionally so the backend
-          # derives redirect_uri from X-Forwarded-Proto/Host (web.app origin).
-          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL="
+          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID"
           gcloud run deploy "$CLOUD_RUN_SERVICE" \
             --image "$IMAGE" \
             --region "$GCP_REGION" --project "$GCP_PROJECT" \
@@ -236,6 +223,7 @@ jobs:
             --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="$ENV_VARS" \
+            --clear-env-vars=AUTH0_CALLBACK_URL \
             --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest"
 
       - name: Setup Node
