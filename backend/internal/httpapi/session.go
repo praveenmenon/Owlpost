@@ -17,9 +17,7 @@ import (
 const sessionCookieName = "dh-session"
 
 // BuildSessionStore constructs the cookie store with env-aware options.
-// Local dev (APP_URL starts with http://): SameSite=Lax, Secure=false
-// Hosted/Cloud Run (APP_URL starts with https://): SameSite=None, Secure=true
-// (needed for cross-site requests from your web app to the API)
+// Uses SameSite=Lax for OAuth top-level redirects to work properly.
 func BuildSessionStore() sessions.Store {
 	secret := strings.TrimSpace(os.Getenv("SESSION_SECRET"))
 	if secret == "" {
@@ -34,11 +32,8 @@ func BuildSessionStore() sessions.Store {
 	appURL := strings.ToLower(strings.TrimSpace(os.Getenv("APP_URL")))
 	secure := strings.HasPrefix(appURL, "https://")
 
-	// Local (http) => Lax so redirects work; Hosted (https) => None so XHR/fetch with credentials works cross-site
+	// Always use Lax for OAuth redirects - works for both local and hosted
 	sameSite := http.SameSiteLaxMode
-	if secure {
-		sameSite = http.SameSiteNoneMode
-	}
 
 	// Get domain from environment variable, empty for localhost
 	domain := strings.TrimSpace(os.Getenv("SESSION_COOKIE_DOMAIN"))
