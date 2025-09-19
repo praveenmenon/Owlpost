@@ -5,11 +5,11 @@
       "public": "frontend/dist",
       "ignore": ["**/.*", "**/node_modules/**"],
       "rewrites": [
-        { "source": "/login",    "run": { "serviceId": "dh-api-dev", "region": "us-central1" } },
-        { "source": "/logout",   "run": { "serviceId": "dh-api-dev", "region": "us-central1" } },
-        { "source": "/callback", "run": { "serviceId": "dh-api-dev", "region": "us-central1" } },
-        { "source": "/me",       "run": { "serviceId": "dh-api-dev", "region": "us-central1" } },
-        { "source": "/api/**",   "run": { "serviceId": "dh-api-dev", "region": "us-central1" } },
+        { "source": "/login",    "run": { "serviceId": "dh-api-dev",  "region": "us-central1" } },
+        { "source": "/logout",   "run": { "serviceId": "dh-api-dev",  "region": "us-central1" } },
+        { "source": "/callback", "run": { "serviceId": "dh-api-dev",  "region": "us-central1" } },
+        { "source": "/me",       "run": { "serviceId": "dh-api-dev",  "region": "us-central1" } },
+        { "source": "/api/**",   "run": { "serviceId": "dh-api-dev",  "region": "us-central1" } },
         { "source": "**",        "destination": "/index.html" }
       ],
       "headers": [
@@ -24,15 +24,18 @@
       "public": "frontend/dist",
       "ignore": ["**/.*", "**/node_modules/**"],
       "rewrites": [
-        { "source": "/(login|logout|callback|me)", "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
-        { "source": "/api/**", "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
-        { "source": "**", "destination": "/index.html" }
+        { "source": "/login",    "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
+        { "source": "/logout",   "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
+        { "source": "/callback", "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
+        { "source": "/me",       "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
+        { "source": "/api/**",   "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
+        { "source": "**",        "destination": "/index.html" }
       ],
       "headers": [
-        {
-          "source": "/(login|logout|callback|me)",
-          "headers": [{ "key": "Cache-Control", "value": "no-store" }]
-        }
+        { "source": "/login",    "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
+        { "source": "/logout",   "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
+        { "source": "/callback", "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
+        { "source": "/me",       "headers": [{ "key": "Cache-Control", "value": "no-store" }] }
       ]
     },
     {
@@ -40,15 +43,18 @@
       "public": "frontend/dist",
       "ignore": ["**/.*", "**/node_modules/**"],
       "rewrites": [
-        { "source": "/(login|logout|callback|me)", "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
-        { "source": "/api/**", "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
-        { "source": "**", "destination": "/index.html" }
+        { "source": "/login",    "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
+        { "source": "/logout",   "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
+        { "source": "/callback", "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
+        { "source": "/me",       "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
+        { "source": "/api/**",   "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
+        { "source": "**",        "destination": "/index.html" }
       ],
       "headers": [
-        {
-          "source": "/(login|logout|callback|me)",
-          "headers": [{ "key": "Cache-Control", "value": "no-store" }]
-        }
+        { "source": "/login",    "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
+        { "source": "/logout",   "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
+        { "source": "/callback", "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
+        { "source": "/me",       "headers": [{ "key": "Cache-Control", "value": "no-store" }] }
       ]
     }
   ]
