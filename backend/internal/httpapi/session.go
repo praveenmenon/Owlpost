@@ -17,8 +17,11 @@ import (
 const sessionCookieName = "dh-session"
 
 // BuildSessionStore constructs the cookie store with env-aware options.
-// Uses SameSite=Lax for OAuth top-level redirects to work properly.
+// For hosted HTTPS (Firebase → Cloud Run), we must use SameSite=None + Secure
+// so the cookie is sent back on the cross-site OAuth callback.
+// When running locally over http://localhost, fall back to Lax so Chrome accepts it.
 func BuildSessionStore() sessions.Store {
+	// 1) Secret
 	secret := strings.TrimSpace(os.Getenv("SESSION_SECRET"))
 	if secret == "" {
 		// Safe dev fallback to avoid empty secret in local runs
@@ -29,23 +32,41 @@ func BuildSessionStore() sessions.Store {
 
 	store := cookie.NewStore([]byte(secret))
 
+	// 2) Decide "secure" and "SameSite"
 	appURL := strings.ToLower(strings.TrimSpace(os.Getenv("APP_URL")))
-	secure := strings.HasPrefix(appURL, "https://")
+	isLocal := strings.HasPrefix(appURL, "http://localhost") ||
+		strings.HasPrefix(appURL, "http://127.0.0.1") ||
+		strings.HasPrefix(appURL, "http://0.0.0.0")
 
-	// Always use Lax for OAuth redirects - works for both local and hosted
-	sameSite := http.SameSiteLaxMode
+	// Chrome requires Secure when SameSite=None (except some dev allowances),
+	// so use None+Secure for hosted; Lax for plain-http localhost.
+	secure := !isLocal
+	sameSite := http.SameSiteNoneMode
+	if isLocal {
+		sameSite = http.SameSiteLaxMode
+	}
 
-	// Get domain from environment variable, empty for localhost
+	// 3) Optional cookie domain
+	// Leave blank to create a host-only cookie (recommended).
+	// If provided, must be an effective domain like "dh-web-dev.web.app"
+	// (no scheme, no path). Values like ".web.app" are invalid and will be ignored.
 	domain := strings.TrimSpace(os.Getenv("SESSION_COOKIE_DOMAIN"))
+	if strings.Contains(domain, "://") || strings.Contains(domain, "/") || domain == ".web.app" {
+		domain = ""
+	}
 
-	store.Options(sessions.Options{
+	// 4) Apply options
+	opts := sessions.Options{
 		Path:     "/",
 		MaxAge:   int((7 * 24 * time.Hour).Seconds()),
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: sameSite,
-		Domain:   domain, // Use env var, empty for localhost
-	})
+	}
+	if domain != "" {
+		opts.Domain = domain
+	}
+	store.Options(opts)
 
 	return store
 }
