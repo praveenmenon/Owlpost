@@ -148,13 +148,11 @@ jobs:
           AUTH0_CLIENT_SECRET_NAME:  ${{ vars.AUTH0_CLIENT_SECRET_NAME }}
           APP_URL:                   ${{ vars.APP_URL }}   # e.g., https://dh-web-dev.web.app
           DATABASE_SECRET_NAME:      ${{ vars.DATABASE_SECRET_NAME }}
-          JWT_SECRET_NAME:           ${{ vars.JWT_SECRET_NAME }}
           CORS_SECRET_NAME:          ${{ vars.CORS_SECRET_NAME }}
-          SESSION_SECRET_NAME:       ${{ vars.SESSION_SECRET_NAME }}
           FIREBASE_SITE:             ${{ vars.FIREBASE_SITE }}
           SESSION_COOKIE_DOMAIN:     ${{ vars.SESSION_COOKIE_DOMAIN }}
         run: |
-          for v in CLOUD_RUN_SERVICE RUNTIME_SA CLOUDSQL_CONNECTION_NAME AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET_NAME APP_URL DATABASE_SECRET_NAME JWT_SECRET_NAME CORS_SECRET_NAME SESSION_SECRET_NAME; do
+          for v in CLOUD_RUN_SERVICE RUNTIME_SA CLOUDSQL_CONNECTION_NAME AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET_NAME APP_URL DATABASE_SECRET_NAME CORS_SECRET_NAME; do
             if [ -z "${!v}" ]; then
               echo "$v is not set (Settings → Environments → dev → Variables)."
               exit 1
@@ -213,7 +211,6 @@ jobs:
           AUTH0_CLIENT_SECRET_NAME: ${{ vars.AUTH0_CLIENT_SECRET_NAME }}
           APP_URL:                  ${{ vars.APP_URL }}
           DB_SECRET:                ${{ vars.DATABASE_SECRET_NAME }}
-          JWT_SECRET:               ${{ vars.JWT_SECRET_NAME }}
           CORS_SECRET:              ${{ vars.CORS_SECRET_NAME }}
           SESSION_SECRET:           ${{ vars.SESSION_SECRET_NAME }}
         run: |
@@ -227,7 +224,7 @@ jobs:
             --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="$ENV_VARS" \
-            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest"
+            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest"
 
       - name: Shift traffic to latest
         env:
