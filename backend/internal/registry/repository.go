@@ -71,6 +71,56 @@ func (r *Repository) GetLatestByName(ctx context.Context, name string) (*Registr
     return &rec, nil
 }
 
+// GetRegistriesForCollection fetches all registries for a specific collection
+func (r *Repository) GetRegistriesForCollection(ctx context.Context, collectionID string) ([]*RegistryRecord, error) {
+    if r == nil || r.pool == nil {
+        return nil, errors.New("repository not initialized")
+    }
+
+    rows, err := r.pool.Query(ctx, `
+        SELECT id, name, descriptor_bytes, descriptor_sha256, created_at, updated_at
+        FROM registries
+        WHERE name = $1
+        ORDER BY updated_at DESC;
+    `, "collection:"+collectionID)
+
+    if err != nil {
+        return nil, err
+    }
+    defer rows.Close()
+
+    var registries []*RegistryRecord
+    for rows.Next() {
+        var rec RegistryRecord
+        if err := rows.Scan(&rec.ID, &rec.Name, &rec.DescriptorBytes, &rec.DescriptorSHA256, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+            return nil, err
+        }
+        registries = append(registries, &rec)
+    }
+    return registries, nil
+}
+
+// GetAnyAvailableRegistry fetches any available registry (no "default" concept)
+func (r *Repository) GetAnyAvailableRegistry(ctx context.Context) (*RegistryRecord, error) {
+    if r == nil || r.pool == nil {
+        return nil, errors.New("repository not initialized")
+    }
+
+    // Get any available registry, ordered by most recent
+    row := r.pool.QueryRow(ctx, `
+        SELECT id, name, descriptor_bytes, descriptor_sha256, created_at, updated_at
+        FROM registries
+        ORDER BY updated_at DESC
+        LIMIT 1;
+    `)
+
+    var registry RegistryRecord
+    if err := row.Scan(&registry.ID, &registry.Name, &registry.DescriptorBytes, &registry.DescriptorSHA256, &registry.CreatedAt, &registry.UpdatedAt); err != nil {
+        return nil, err
+    }
+    return &registry, nil
+}
+
 // Collection protobuf methods
 
 // GetCollectionProtobufs retrieves all protobuf descriptors for a specific collection

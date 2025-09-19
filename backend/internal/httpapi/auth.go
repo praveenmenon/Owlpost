@@ -345,16 +345,16 @@ func (api *API) authCallback(c *gin.Context) {
 		if err := row.Scan(&userID); err != nil {
 			if err == pgx.ErrNoRows {
 				userID = uuid.New()
-				_, _ = pool.Exec(ctx, `INSERT INTO users(id, display_name, primary_email, avatar_url, status) VALUES($1,$2,$3,$4,'active')`,
+				_, _ = pool.Exec(ctx, `INSERT INTO users(id, display_name, primary_email, avatar_url) VALUES($1,$2,$3,$4)`,
 					userID, nameVal, emailVal, avatarVal)
-				_, _ = pool.Exec(ctx, `INSERT INTO user_identities(id, user_id, provider, subject, email, last_login_at) VALUES($1,$2,$3,$4,$5,NOW())`,
-					uuid.New(), userID, prov, subj, emailVal)
+				_, _ = pool.Exec(ctx, `INSERT INTO user_identities(id, user_id, provider, subject, is_primary) VALUES($1,$2,$3,$4,true)`,
+					uuid.New(), userID, prov, subj)
 			}
 			// other errors: ignore for login continuity
 		} else {
-			_, _ = pool.Exec(ctx, `UPDATE user_identities SET email=$3, last_login_at=NOW(), updated_at=NOW() WHERE provider=$1 AND subject=$2`,
-				prov, subj, emailVal)
-			_, _ = pool.Exec(ctx, `UPDATE users SET display_name=COALESCE($2, display_name), primary_email=COALESCE($3, primary_email), avatar_url=COALESCE($4, avatar_url), status='active', updated_at=NOW() WHERE id=$1`,
+			_, _ = pool.Exec(ctx, `UPDATE user_identities SET updated_at=NOW() WHERE provider=$1 AND subject=$2`,
+				prov, subj)
+			_, _ = pool.Exec(ctx, `UPDATE users SET display_name=COALESCE($2, display_name), primary_email=COALESCE($3, primary_email), avatar_url=COALESCE($4, avatar_url), updated_at=NOW() WHERE id=$1`,
 				userID, nameVal, emailVal, avatarVal)
 		}
 	}

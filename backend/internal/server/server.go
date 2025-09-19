@@ -93,8 +93,8 @@ func (s *Server) initServices(pool *pgxpool.Pool) *Services {
 	regSvc := registry.NewService()
 	if pool != nil {
 		regSvc = regSvc.WithRepository(registry.NewRepository(pool))
-		// Attempt to load latest registry on startup; ignore error if none
-		_ = regSvc.LoadFromDatabase(context.Background(), "default")
+		// Attempt to load any available registry on startup; ignore error if none
+		_ = regSvc.LoadAnyAvailableRegistry(context.Background())
 	}
 
 	// Initialize workspace service

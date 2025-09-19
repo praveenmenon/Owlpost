@@ -84,10 +84,13 @@ function MainArea({ userKey }: { userKey: string }) {
   // First-run completion rules
   const collectionsDone = useMemo(() => (collections?.length || 0) > 0, [collections]);
   const protosDone = useMemo(() => {
+    // Only check for protos if collections are already done (sequential flow)
+    if (!collectionsDone) return false;
+    
     // Consider user-scoped protos only: global protos for this user or any collection-scoped protos
     const colCount = selectedCollection ? (((collectionProtoLists?.collection?.length) || 0) + ((collectionProtoLists?.global?.length) || 0)) : 0;
     const hasUserProtos = (globalProtoCount > 0) || (colCount > 0);
-    return collectionsDone && hasUserProtos;
+    return hasUserProtos;
   }, [collectionsDone, selectedCollection, collectionProtoLists, globalProtoCount]);
   const environmentDone = useMemo(() => !!currentEnvironment || (environments?.length || 0) > 0, [currentEnvironment, environments]);
   const requiredComplete = protosDone && collectionsDone;
