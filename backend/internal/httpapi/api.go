@@ -701,13 +701,19 @@ func (api *API) getMessageSchema(c *gin.Context) {
 
 // ensureRegistryLoaded attempts to load registry from DB if the in-memory registry is empty
 func (api *API) ensureRegistryLoaded() error {
-	// Simple heuristic: if ListMessageTypes returns 0, try to LoadFromDatabase
+	// Simple heuristic: if ListMessageTypes returns 0, try to LoadAnyAvailableRegistry
 	types, err := api.registry.ListMessageTypes()
 	if err == nil && len(types) > 0 {
 		return nil
 	}
 	ctx := context.Background()
-	return api.registry.LoadFromDatabase(ctx, "default")
+	err = api.registry.LoadAnyAvailableRegistry(ctx)
+	if err != nil {
+		// If no registry exists at all, that's okay - just log and continue
+		api.logger.Debug().Err(err).Msg("No registry found, continuing without registry")
+		return nil
+	}
+	return nil
 }
 
 // flattenMessageFields recursively flattens fields of a message into dot-paths using registry immediate fields

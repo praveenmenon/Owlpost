@@ -149,9 +149,10 @@ func (s *Service) registerDirectory(dirPath string) error {
 		// Compute SHA256 of descriptor bytes
 		sum := sha256.Sum256(output)
 		sha := fmt.Sprintf("%x", sum[:])
-		// Upsert using name "default" for now (no multi-tenant scope yet)
+		// Upsert using collection-specific name
 		ctx := context.Background()
-		if err := s.repo.UpsertRegistry(ctx, "default", output, sha); err != nil {
+		registryName := "collection:global" // Use a global collection name for now
+		if err := s.repo.UpsertRegistry(ctx, registryName, output, sha); err != nil {
 			s.logger.Error().Err(err).Msg("failed to upsert registry descriptor")
 		}
 		// Update parsed cache and invalidate prior
@@ -1119,4 +1120,59 @@ func aliasMissingImports(tempDir string, nameToContent map[string]string) error 
         return nil
     })
     return err
+}
+
+// LoadRegistriesForCollection loads all registries for a specific collection
+func (s *Service) LoadRegistriesForCollection(ctx context.Context, collectionID string) error {
+    if s.repo == nil {
+        return fmt.Errorf("repository not configured")
+    }
+    
+    registries, err := s.repo.GetRegistriesForCollection(ctx, collectionID)
+    if err != nil {
+        return err
+    }
+    
+    if len(registries) == 0 {
+        return fmt.Errorf("no registries found for collection %s", collectionID)
+    }
+    
+    // Load the most recent registry for this collection
+    latest := registries[0] // Already ordered by updated_at DESC
+    
+    // If cached, reuse parsed registry
+    if cached, ok := s.parsedCache[latest.DescriptorSHA256]; ok && cached != nil {
+        s.mu.Lock()
+        s.files = cached
+        s.lastSHA = latest.DescriptorSHA256
+        s.mu.Unlock()
+        return nil
+    }
+    
+    // Parse descriptor bytes
+    var descriptorSet descriptorpb.FileDescriptorSet
+    if err := proto.Unmarshal(latest.DescriptorBytes, &descriptorSet); err != nil {
+        return fmt.Errorf("failed to unmarshal descriptor set from DB: %w", err)
+    }
+    
+    // Register into service and populate cache
+    if err := s.registerDescriptorSet(&descriptorSet); err != nil {
+        return err
+    }
+    s.parsedCache[latest.DescriptorSHA256] = s.files
+    s.lastSHA = latest.DescriptorSHA256
+    return nil
+}
+
+// LoadAnyAvailableRegistry loads any available registry (no "default" concept)
+func (s *Service) LoadAnyAvailableRegistry(ctx context.Context) error {
+    if s.repo == nil {
+        return fmt.Errorf("repository not configured")
+    }
+    rec, err := s.repo.GetAnyAvailableRegistry(ctx)
+    if err != nil {
+        return err
+    }
+    // Use the existing LoadFromDatabase logic but with the found registry name
+    return s.LoadFromDatabase(ctx, rec.Name)
 }

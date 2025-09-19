@@ -360,7 +360,8 @@ func (s *Service) storeProtoparseDescriptors(fileDescriptors []*desc.FileDescrip
 			sum := sha256.Sum256(bytes)
 			sha := fmt.Sprintf("%x", sum[:])
 			ctx := context.Background()
-			if err := s.repo.UpsertRegistry(ctx, "default", bytes, sha); err != nil {
+			registryName := "collection:global" // Use a global collection name for now
+			if err := s.repo.UpsertRegistry(ctx, registryName, bytes, sha); err != nil {
 				s.logger.Error().Err(err).Msg("failed to upsert registry descriptor (virtual fs)")
 			}
 			if s.lastSHA != "" && s.lastSHA != sha {
