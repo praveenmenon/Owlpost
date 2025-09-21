@@ -10,11 +10,11 @@ func RegisterRoutes(r *gin.Engine, api *API) {
 	InstallSessions(r)
 
 	// Make compact session profile available everywhere (so /me and others can read it)
-	r.Use(api.sessionProfileMiddleware())
+	r.Use(sessionProfileMiddleware(api))
 
-	r.Use(api.corsMiddleware())
-	r.Use(api.loggingMiddleware())
-	r.Use(api.errorHandler())
+	r.Use(corsMiddleware(api))
+	r.Use(loggingMiddleware(api))
+	r.Use(errorHandler(api))
 
 	// Sessions + Auth routes (Auth0 Universal Login)
 	api.setupAuth(r)
