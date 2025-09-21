@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"database/sql"
-
 	"encoding/base64"
 	"strconv"
 
@@ -517,578 +515,6 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 		// Do not recurse here: GetComprehensiveMessageFields already returned nested entries with full paths
 	}
 	return out, nil
-}
-
-// Collections
-func (api *API) listCollections(c *gin.Context) {
-	if apiRunnerPool != nil {
-		ctx := context.Background()
-		// Filter by owner_id if present; fall back to owner_sub for legacy
-		uid, ok := api.getUserID(c)
-		var rows pgx.Rows
-		var err error
-		if ok {
-			rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
-			} else {
-				rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
-			}
-		}
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to query collections")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list collections"})
-			return
-		}
-		defer rows.Close()
-		collections := make([]*types.Collection, 0)
-		for rows.Next() {
-			var id uuid.UUID
-			var name string
-			var desc sql.NullString
-			var createdAt time.Time
-			if err := rows.Scan(&id, &name, &desc, &createdAt); err != nil {
-				continue
-			}
-			// Load requests
-			reqRows, _ := apiRunnerPool.Query(ctx, `
-				SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at
-				FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, id)
-			requests := make([]*types.Request, 0)
-			for reqRows.Next() {
-				var rid uuid.UUID
-				var rname, verb, url string
-				var hdrsJSON, bodyJSON []byte
-				var protoFQ, respFQ, errRespFQ sql.NullString
-				var lastRespJSON []byte
-				var lastRespAt sql.NullTime
-				if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt); err == nil {
-					headers := parseHeadersJSON(hdrsJSON)
-					body := parseBodyJSON(bodyJSON)
-					var last map[string]any
-					if len(lastRespJSON) > 0 {
-						_ = json.Unmarshal(lastRespJSON, &last)
-					}
-					var lastAtPtr *time.Time
-					if lastRespAt.Valid {
-						la := lastRespAt.Time
-						lastAtPtr = &la
-					}
-					requests = append(requests, &types.Request{
-						ID:                rid.String(),
-						Name:              rname,
-						Method:            verb,
-						URL:               url,
-						Headers:           headers,
-						Body:              body,
-						ProtoMessage:      protoFQ.String,
-						ResponseType:      respFQ.String,
-						ErrorResponseType: errRespFQ.String,
-						LastResponse:      last,
-						LastResponseAt:    lastAtPtr,
-					})
-				}
-			}
-			reqRows.Close()
-			collections = append(collections, &types.Collection{
-				ID:          id.String(),
-				Name:        name,
-				Description: desc.String,
-				ProtoRoots:  []string{},
-				Variables:   map[string]string{},
-				Requests:    requests,
-				CreatedAt:   createdAt,
-				UpdatedAt:   createdAt,
-			})
-		}
-		c.JSON(http.StatusOK, collections)
-		return
-	}
-
-	collections, err := api.workspace.ListCollections()
-	if err != nil {
-		api.logger.Error().Err(err).Msg("Failed to list collections")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, collections)
-}
-
-func (api *API) createCollection(c *gin.Context) {
-	var req types.CreateCollectionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if apiRunnerPool != nil {
-		ctx := context.Background()
-		id := uuid.New()
-		var desc sql.NullString
-		if strings.TrimSpace(req.Description) != "" {
-			desc = sql.NullString{String: req.Description, Valid: true}
-		}
-		uid, has := api.getUserID(c)
-		var err error
-		if has {
-			_, err = apiRunnerPool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id) VALUES ($1,$2,$3,$4)`, id, req.Name, desc, uid)
-		} else {
-			// legacy fallback to owner_sub
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				_, err = apiRunnerPool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_sub) VALUES ($1,$2,$3,$4)`, id, req.Name, desc, ownerSub)
-			} else {
-				_, err = apiRunnerPool.Exec(ctx, `INSERT INTO collections (id, name, description) VALUES ($1,$2,$3)`, id, req.Name, desc)
-			}
-		}
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to insert collection")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"})
-			return
-		}
-		c.JSON(http.StatusCreated, &types.Collection{
-			ID:          id.String(),
-			Name:        req.Name,
-			Description: req.Description,
-			ProtoRoots:  req.ProtoRoots,
-			Variables:   req.Variables,
-			Requests:    []*types.Request{},
-			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
-		})
-		return
-	}
-
-	collection, err := api.workspace.CreateCollection(&req)
-	if err != nil {
-		api.logger.Error().Err(err).Msg("Failed to create collection")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusCreated, collection)
-}
-
-func (api *API) getCollection(c *gin.Context) {
-	id := c.Param("id")
-	if apiRunnerPool != nil {
-		ctx := context.Background()
-		var uuidID uuid.UUID
-		var name string
-		var desc sql.NullString
-		var createdAt time.Time
-		row := apiRunnerPool.QueryRow(ctx, `SELECT id, name, description, created_at FROM collections WHERE id=$1`, id)
-		if err := row.Scan(&uuidID, &name, &desc, &createdAt); err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
-			return
-		}
-		// Load requests
-		reqRows, _ := apiRunnerPool.Query(ctx, `
-			SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at
-			FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, uuidID)
-		requests := make([]*types.Request, 0)
-		for reqRows.Next() {
-			var rid uuid.UUID
-			var rname, verb, url string
-			var hdrsJSON, bodyJSON []byte
-			var protoFQ, respFQ, errRespFQ sql.NullString
-			var lastRespJSON []byte
-			var lastRespAt sql.NullTime
-			if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt); err == nil {
-				headers := parseHeadersJSON(hdrsJSON)
-				body := parseBodyJSON(bodyJSON)
-				var last map[string]any
-				if len(lastRespJSON) > 0 {
-					_ = json.Unmarshal(lastRespJSON, &last)
-				}
-				var lastAtPtr *time.Time
-				if lastRespAt.Valid {
-					lastAt := lastRespAt.Time
-					lastAtPtr = &lastAt
-				}
-				requests = append(requests, &types.Request{
-					ID:                rid.String(),
-					Name:              rname,
-					Method:            verb,
-					URL:               url,
-					Headers:           headers,
-					Body:              body,
-					ProtoMessage:      protoFQ.String,
-					ResponseType:      respFQ.String,
-					ErrorResponseType: errRespFQ.String,
-					LastResponse:      last,
-					LastResponseAt:    lastAtPtr,
-				})
-			}
-		}
-		reqRows.Close()
-		c.JSON(http.StatusOK, &types.Collection{
-			ID:          uuidID.String(),
-			Name:        name,
-			Description: desc.String,
-			ProtoRoots:  []string{},
-			Variables:   map[string]string{},
-			Requests:    requests,
-			CreatedAt:   createdAt,
-			UpdatedAt:   createdAt,
-		})
-		return
-	}
-
-	collection, err := api.workspace.GetCollection(id)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
-		return
-	}
-	c.JSON(http.StatusOK, collection)
-}
-
-func (api *API) updateCollection(c *gin.Context) {
-	id := c.Param("id")
-	var collection types.Collection
-	if err := c.ShouldBindJSON(&collection); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if apiRunnerPool != nil {
-		ctx := context.Background()
-		var desc sql.NullString
-		if strings.TrimSpace(collection.Description) != "" {
-			desc = sql.NullString{String: collection.Description, Valid: true}
-		}
-		ct, err := apiRunnerPool.Exec(ctx, `UPDATE collections SET name=$2, description=$3 WHERE id=$1`, id, collection.Name, desc)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to update collection")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection"})
-			return
-		}
-		if ct.RowsAffected() == 0 {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
-			return
-		}
-		collection.ID = id
-		c.JSON(http.StatusOK, &collection)
-		return
-	}
-
-	collection.ID = id
-	if err := api.workspace.UpdateCollection(&collection); err != nil {
-		api.logger.Error().Err(err).Msg("Failed to update collection")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, &collection)
-}
-
-func (api *API) deleteCollection(c *gin.Context) {
-	id := c.Param("id")
-	if apiRunnerPool != nil {
-		ctx := context.Background()
-		ct, err := apiRunnerPool.Exec(ctx, `DELETE FROM collections WHERE id=$1`, id)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to delete collection")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete collection"})
-			return
-		}
-		if ct.RowsAffected() == 0 {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"message": "Collection deleted successfully"})
-		return
-	}
-
-	if err := api.workspace.DeleteCollection(id); err != nil {
-		api.logger.Error().Err(err).Msg("Failed to delete collection")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"message": "Collection deleted successfully"})
-}
-
-// Requests
-func (api *API) createRequest(c *gin.Context) {
-	collectionID := c.Param("id")
-	var req types.CreateRequestRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if apiRunnerPool != nil {
-		ctx := context.Background()
-		collectionUUID, err := uuid.Parse(collectionID)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid collection ID"})
-			return
-		}
-		// Ownership check
-		uid, hasUID := api.getUserID(c)
-		var okOwner bool
-		if hasUID {
-			_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_id=$2)`, collectionUUID, uid).Scan(&okOwner)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_sub=$2)`, collectionUUID, ownerSub).Scan(&okOwner)
-			}
-		}
-		if !okOwner {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
-			return
-		}
-
-		id := uuid.New()
-		var url sql.NullString
-		if strings.TrimSpace(req.URL) != "" {
-			url = sql.NullString{String: req.URL, Valid: true}
-		}
-		_, err = apiRunnerPool.Exec(ctx, `INSERT INTO requests (id, collection_id, name, verb, url) VALUES ($1,$2,$3,$4,$5)`, id, collectionUUID, req.Name, req.Method, url)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to insert request")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create request"})
-			return
-		}
-		c.JSON(http.StatusCreated, &types.Request{
-			ID:     id.String(),
-			Name:   req.Name,
-			Method: req.Method,
-			URL:    req.URL,
-		})
-		return
-	}
-
-	request, err := api.workspace.CreateRequest(collectionID, &req)
-	if err != nil {
-		api.logger.Error().Err(err).Msg("Failed to create request")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusCreated, request)
-}
-
-// Request CRUD
-func (api *API) getRequest(c *gin.Context) {
-	collectionID := c.Param("id")
-	requestID := c.Param("requestId")
-	if apiRunnerPool != nil {
-		ctx := context.Background()
-		var uuidID uuid.UUID
-		var rname, verb, url string
-		uid, hasUID := api.getUserID(c)
-		var row pgx.Row
-		if hasUID {
-			row = apiRunnerPool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3`, requestID, collectionID, uid)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				row = apiRunnerPool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3`, requestID, collectionID, ownerSub)
-			} else {
-				row = apiRunnerPool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r WHERE r.id=$1 AND r.collection_id=$2`, requestID, collectionID)
-			}
-		}
-		if err := row.Scan(&uuidID, &rname, &verb, &url); err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
-			return
-		}
-		c.JSON(http.StatusOK, &types.Request{ID: uuidID.String(), Name: rname, Method: verb, URL: url})
-		return
-	}
-
-	request, err := api.workspace.GetRequest(collectionID, requestID)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
-		return
-	}
-	c.JSON(http.StatusOK, request)
-}
-
-func (api *API) updateRequest(c *gin.Context) {
-	collectionID := c.Param("id")
-	requestID := c.Param("requestId")
-	var req types.UpdateRequestRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	if apiRunnerPool != nil {
-		ctx := context.Background()
-		// Ownership pre-check
-		uid, hasUID := api.getUserID(c)
-		var allowed bool
-		if hasUID {
-			_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3)`, requestID, collectionID, uid).Scan(&allowed)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3)`, requestID, collectionID, ownerSub).Scan(&allowed)
-			}
-		}
-		if !allowed {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
-			return
-		}
-
-		var url sql.NullString
-		if strings.TrimSpace(req.URL) != "" {
-			url = sql.NullString{String: req.URL, Valid: true}
-		}
-		ct, err := apiRunnerPool.Exec(ctx, `UPDATE requests SET name=$2, verb=$3, url=$4 WHERE id=$1 AND collection_id=$5`, requestID, req.Name, req.Method, url, collectionID)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to update request")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update request"})
-			return
-		}
-		if ct.RowsAffected() == 0 {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
-			return
-		}
-		c.JSON(http.StatusOK, &types.Request{ID: requestID, Name: req.Name, Method: req.Method, URL: req.URL})
-		return
-	}
-
-	request, err := api.workspace.UpdateRequest(collectionID, &req, requestID)
-	if err != nil {
-		api.logger.Error().Err(err).Msg("Failed to update request")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, request)
-}
-
-func (api *API) deleteRequest(c *gin.Context) {
-	collectionID := c.Param("id")
-	requestID := c.Param("requestId")
-	if apiRunnerPool != nil {
-		ctx := context.Background()
-		// Ownership pre-check
-		uid, hasUID := api.getUserID(c)
-		var allowed bool
-		if hasUID {
-			_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3)`, requestID, collectionID, uid).Scan(&allowed)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3)`, requestID, collectionID, ownerSub).Scan(&allowed)
-			}
-		}
-		if !allowed {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
-			return
-		}
-
-		ct, err := apiRunnerPool.Exec(ctx, `DELETE FROM requests WHERE id=$1 AND collection_id=$2`, requestID, collectionID)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to delete request")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete request"})
-			return
-		}
-		if ct.RowsAffected() == 0 {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"message": "Request deleted successfully"})
-		return
-	}
-
-	if err := api.workspace.DeleteRequest(collectionID, requestID); err != nil {
-		api.logger.Error().Err(err).Msg("Failed to delete request")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"message": "Request deleted successfully"})
-}
-
-// Request execution
-func (api *API) runRequest(c *gin.Context) {
-	var req runner.RunReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	// Ensure registry loaded before running
-	if err := api.ensureRegistryLoaded(); err != nil {
-		api.logger.Error().Err(err).Msg("Failed to ensure registry is loaded before run")
-	}
-
-	// Execute request
-	result, err := api.runner.Run(&req)
-	if err != nil {
-		api.logger.Error().Err(err).Msg("Failed to execute request")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	// Persist last response if requestId provided and DB configured
-	if apiRunnerPool != nil {
-		var ids struct {
-			CollectionId *string `json:"collectionId"`
-			RequestId    *string `json:"requestId"`
-		}
-		// Ignore bind error; we'll persist only if present
-		_ = c.ShouldBindJSON(&ids)
-		if ids.RequestId != nil {
-			respObj := map[string]any{
-				"status":      result.Status,
-				"headers":     result.Headers,
-				"decoded":     result.Decoded,
-				"raw":         result.Raw,
-				"decodeError": result.DecodeError,
-			}
-			if buf, err := json.Marshal(respObj); err == nil {
-				ctx := context.Background()
-				_, _ = apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$2, last_response_at=NOW() WHERE id=$1`, *ids.RequestId, buf)
-			}
-		}
-	}
-
-	c.JSON(http.StatusOK, result)
 }
 
 // helper to convert map headers to HeaderKV slice
@@ -1727,4 +1153,51 @@ func (api *API) checkCollectionProtobufs(c *gin.Context) {
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "referencedGlobals": referenced})
+}
+
+// Request execution
+func (api *API) runRequest(c *gin.Context) {
+	var req runner.RunReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Ensure registry loaded before running
+	if err := api.ensureRegistryLoaded(); err != nil {
+		api.logger.Error().Err(err).Msg("Failed to ensure registry is loaded before run")
+	}
+
+	// Execute request
+	result, err := api.runner.Run(&req)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to execute request")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Persist last response if requestId provided and DB configured
+	if apiRunnerPool != nil {
+		var ids struct {
+			CollectionId *string `json:"collectionId"`
+			RequestId    *string `json:"requestId"`
+		}
+		// Ignore bind error; we'll persist only if present
+		_ = c.ShouldBindJSON(&ids)
+		if ids.RequestId != nil {
+			respObj := map[string]any{
+				"status":      result.Status,
+				"headers":     result.Headers,
+				"decoded":     result.Decoded,
+				"raw":         result.Raw,
+				"decodeError": result.DecodeError,
+			}
+			if buf, err := json.Marshal(respObj); err == nil {
+				ctx := context.Background()
+				_, _ = apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$2, last_response_at=NOW() WHERE id=$1`, *ids.RequestId, buf)
+			}
+		}
+	}
+
+	c.JSON(http.StatusOK, result)
 }
