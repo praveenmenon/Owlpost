@@ -106,8 +106,11 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         const seq = ++fetchSeqRef.current;
         if (scope === 'global') {
           const res = await collectionProtobufApi.listGlobal({ limit: 50 });
+          console.log('Global registry response:', res);
           if (seq === fetchSeqRef.current) {
-            setRegisteredProtos((res.global || []).map((p: any) => ({ id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt || p.updated_at })));
+            const protos = (res.global || []).map((p: any) => ({ id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt || p.updated_at }));
+            console.log('Setting registered protos:', protos);
+            setRegisteredProtos(protos);
             setCursor(res.nextCursor || null);
             setHasMore(!!res.nextCursor);
           }
@@ -283,6 +286,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
       pushActivity('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
       showBanner('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
       setRunningMessage(null);
+      console.log('Refreshing registered protos after upload, scope:', scope);
       await refreshRegisteredProtos();
       queryClient.invalidateQueries('messageTypes');
       queryClient.refetchQueries('messageTypes');
@@ -526,7 +530,15 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                     type="file"
                     multiple
                     onChange={async e => {
-                      const rawFiles = Array.from(e.target.files || []).filter(f => f.name.endsWith('.proto'));
+                      const rawFiles = Array.from(e.target.files || [])
+                        .filter(f => f.name.endsWith('.proto'))
+                        .map(f => {
+                          // Map webkitRelativePath to _relativePath for consistency with handleRegisterFiles
+                          if ((f as any).webkitRelativePath) {
+                            (f as any)._relativePath = (f as any).webkitRelativePath;
+                          }
+                          return f;
+                        });
                       await handleRegisterFiles(rawFiles);
                     }}
                     style={{ position: 'absolute', left: '-9999px', opacity: 0 }}

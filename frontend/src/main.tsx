@@ -13,6 +13,8 @@ import { PrivacyPage } from './components/Home/PrivacyPage'
 import { TermsPage } from './components/Home/TermsPage'
 import { RoadmapPage } from './components/Home/RoadmapPage'
 import LoginRedirect from './components/LoginRedirect'
+import { createRoot as createRootBadge } from "react-dom/client";
+import TransportBadge from "./components/TransportBadge";
 
 // Apply theme on startup (system-aware)
 initThemeEarly()
@@ -59,3 +61,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     </QueryClientProvider>
   </React.StrictMode>,
 )
+
+// Mount transport badge in its own root (non-invasive)
+const dhBadgeEl = document.createElement("div");
+document.body.appendChild(dhBadgeEl);
+createRootBadge(dhBadgeEl).render(<TransportBadge />);

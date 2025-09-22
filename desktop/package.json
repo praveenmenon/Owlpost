@@ -1,0 +1,34 @@
+{
+  "name": "datahopper-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "main": "dist/main.js",
+  "type": "commonjs",
+  "scripts": {
+    "dev": "cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .",
+    "dev:with-web": "concurrently -k \"npm --prefix ../frontend run dev\" \"wait-on tcp:3000 && cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .\"",
+    "build": "tsc -p tsconfig.json",
+    "package": "electron-builder"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "concurrently": "^9.0.1",
+    "cross-env": "^7.0.3",
+    "electron": "^32.2.0",
+    "electron-builder": "^24.13.3",
+    "typescript": "^5.6.2",
+    "wait-on": "^8.0.0"
+  },
+  "build": {
+    "appId": "com.datahopper.desktop",
+    "productName": "DataHopper",
+    "files": [
+      "dist/**",
+      "!node_modules/.cache/**"
+    ],
+    "mac": { "category": "public.app-category.developer-tools", "target": ["dmg"] },
+    "win": { "target": ["nsis"] },
+    "linux": { "target": ["AppImage"] },
+    "extraResources": []
+  }
+}
