@@ -31,24 +31,24 @@ func RegisterRoutes(r *gin.Engine, api *API) {
 		// Protobuf registration
 		apiGroup.POST("/protos/register", api.registerProtos)
 		apiGroup.POST("/protos/register/upload", api.registerProtosFromUpload)
+		apiGroup.POST("/protos/register/collection", api.registerCollectionProtobuf)
+		apiGroup.GET("/protobufs", api.listGlobalProtobufs)
+		apiGroup.DELETE("/protobufs/:name", api.deleteGlobalProtobuf)
+
+		// Collection-specific protobuf management
+		apiGroup.GET("/collections/:id/protobufs", api.listCollectionProtobufs)
+		apiGroup.GET("/collections/:id/protobufs/check", api.checkCollectionProtobufs)
+
 		apiGroup.POST("/protos/validate", api.validateProtos)
+
 		apiGroup.GET("/registry/messages", api.listMessages)
 		apiGroup.GET("/registry/messages/:fqn/schema", api.getMessageSchema)
 		apiGroup.GET("/registry/messages/:fqn/fields", api.getMessageFields)
 		api.logger.Info().Msg("Registered schema endpoint")
 
-		// Collection-specific protobuf management
-		apiGroup.POST("/protos/register/collection", api.registerCollectionProtobuf)
-		apiGroup.GET("/collections/:id/protobufs", api.listCollectionProtobufs)
-		apiGroup.GET("/collections/:id/protobufs/check", api.checkCollectionProtobufs)
 		// Collection-scoped message types (with precedence over globals)
 		apiGroup.GET("/collections/:id/messages", api.listCollectionMessages)
 		apiGroup.DELETE("/collections/:id/protobufs/:protoId", api.deleteCollectionProtobuf)
-
-		// Global protobufs listing
-		apiGroup.GET("/protobufs", api.listGlobalProtobufs)
-		// Global protobuf delete (soft-delete). Optional query ?version=v...
-		apiGroup.DELETE("/protobufs/:name", api.deleteGlobalProtobuf)
 
 		// Collections
 		apiGroup.GET("/collections", api.listCollections)
