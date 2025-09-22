@@ -230,5 +230,3 @@ func repoPoolAccessor(api *API) *pgxpool.Pool {
 	return apiRunnerPool
 }
 
-// apiRunnerPool is assigned in main during server setup for this iteration.
-var apiRunnerPool *pgxpool.Pool
