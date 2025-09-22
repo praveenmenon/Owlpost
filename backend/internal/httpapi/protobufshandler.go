@@ -197,7 +197,7 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 				if _, err := apiRunnerPool.Exec(c, `
 					INSERT INTO protobufs (name, content, version, active, content_sha256, import_path, owner_id)
 					VALUES ($1, $2, $3, TRUE, $4, $5, $6)
-					ON CONFLICT (name) DO UPDATE
+					ON CONFLICT (name, content_sha256) DO UPDATE
 					SET content=EXCLUDED.content,
 						content_sha256=EXCLUDED.content_sha256,
 						version=EXCLUDED.version,
@@ -212,7 +212,7 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 				if _, err := apiRunnerPool.Exec(c, `
 					INSERT INTO protobufs (name, content, version, active, content_sha256, import_path)
 					VALUES ($1, $2, $3, TRUE, $4, $5)
-					ON CONFLICT (name) DO UPDATE
+					ON CONFLICT (name, content_sha256) DO UPDATE
 					SET content=EXCLUDED.content,
 						content_sha256=EXCLUDED.content_sha256,
 						version=EXCLUDED.version,
