@@ -22,29 +22,20 @@ func RegisterRoutes(r *gin.Engine, api *API) {
 	// Test endpoint for multipart debugging
 	r.POST("/api/test/multipart", api.testMultipart)
 
-	// Expose save-request at root per spec
-	r.POST("/v1/save-request", api.saveRequest)
-
 	// API routes
 	apiGroup := r.Group("/api")
 	{
 		// Protobuf registration
-		apiGroup.POST("/protos/register", api.registerProtos)
-		apiGroup.POST("/protos/register/upload", api.registerProtosFromUpload)
-		apiGroup.POST("/protos/register/collection", api.registerCollectionProtobuf)
+		apiGroup.POST("/protobufs/register", api.registerProtos)
+		apiGroup.POST("/protobufs/register/upload", api.registerProtosFromUpload)
+		apiGroup.POST("/protobufs/register/collection", api.registerCollectionProtobuf)
 		apiGroup.GET("/protobufs", api.listGlobalProtobufs)
 		apiGroup.DELETE("/protobufs/:name", api.deleteGlobalProtobuf)
+		apiGroup.POST("/protobufs/validate", api.validateProtos)
 
 		// Collection-specific protobuf management
 		apiGroup.GET("/collections/:id/protobufs", api.listCollectionProtobufs)
 		apiGroup.GET("/collections/:id/protobufs/check", api.checkCollectionProtobufs)
-
-		apiGroup.POST("/protos/validate", api.validateProtos)
-
-		apiGroup.GET("/registry/messages", api.listMessages)
-		apiGroup.GET("/registry/messages/:fqn/schema", api.getMessageSchema)
-		apiGroup.GET("/registry/messages/:fqn/fields", api.getMessageFields)
-		api.logger.Info().Msg("Registered schema endpoint")
 
 		// Collection-scoped message types (with precedence over globals)
 		apiGroup.GET("/collections/:id/messages", api.listCollectionMessages)
@@ -56,6 +47,11 @@ func RegisterRoutes(r *gin.Engine, api *API) {
 		apiGroup.GET("/collections/:id", api.getCollection)
 		apiGroup.PUT("/collections/:id", api.updateCollection)
 		apiGroup.DELETE("/collections/:id", api.deleteCollection)
+
+		apiGroup.GET("/registry/messages", api.listMessages)
+		apiGroup.GET("/registry/messages/:fqn/schema", api.getMessageSchema)
+		apiGroup.GET("/registry/messages/:fqn/fields", api.getMessageFields)
+		api.logger.Info().Msg("Registered schema endpoint")
 
 		// Requests
 		apiGroup.POST("/collections/:id/requests", api.createRequest)
@@ -73,7 +69,7 @@ func RegisterRoutes(r *gin.Engine, api *API) {
 		apiGroup.POST("/run", api.runRequest)
 
 		// Transactional save-request endpoint under /api as well (compat)
-		apiGroup.POST("/v1/save-request", api.saveRequest)
+		apiGroup.POST("/save-request", api.saveRequest)
 
 		// Preferences
 		apiGroup.GET("/preferences", api.getPreferences)

@@ -3,9 +3,11 @@ package httpapi
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"strings"
 
+	"github.com/datahopper/backend/internal/runner"
 	"github.com/datahopper/backend/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -234,3 +236,49 @@ func (api *API) deleteRequest(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Request deleted successfully"})
 }
 
+// Request execution
+func (api *API) runRequest(c *gin.Context) {
+	var req runner.RunReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Ensure registry loaded before running
+	if err := api.ensureRegistryLoaded(); err != nil {
+		api.logger.Error().Err(err).Msg("Failed to ensure registry is loaded before run")
+	}
+
+	// Execute request
+	result, err := api.runner.Run(&req)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to execute request")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Persist last response if requestId provided and DB configured
+	if apiRunnerPool != nil {
+		var ids struct {
+			CollectionId *string `json:"collectionId"`
+			RequestId    *string `json:"requestId"`
+		}
+		// Ignore bind error; we'll persist only if present
+		_ = c.ShouldBindJSON(&ids)
+		if ids.RequestId != nil {
+			respObj := map[string]any{
+				"status":      result.Status,
+				"headers":     result.Headers,
+				"decoded":     result.Decoded,
+				"raw":         result.Raw,
+				"decodeError": result.DecodeError,
+			}
+			if buf, err := json.Marshal(respObj); err == nil {
+				ctx := context.Background()
+				_, _ = apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$2, last_response_at=NOW() WHERE id=$1`, *ids.RequestId, buf)
+			}
+		}
+	}
+
+	c.JSON(http.StatusOK, result)
+}
