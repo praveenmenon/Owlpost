@@ -1,9 +1,34 @@
 package httpapi
 
-import "github.com/gin-gonic/gin"
+import (
+	"github.com/datahopper/backend/internal/registry"
+	"github.com/datahopper/backend/internal/runner"
+	"github.com/datahopper/backend/internal/workspace"
+	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog"
+)
+
+// API provides HTTP API endpoints for DataHopper
+type API struct {
+	registry  *registry.Service
+	workspace *workspace.Service
+	runner    *runner.Service
+	logger    zerolog.Logger
+}
 
 // RegisterRoutes sets up all the API routes
-func RegisterRoutes(r *gin.Engine, api *API) {
+func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger) {
+	// Create API instance
+	api := &API{
+		registry:  registry,
+		workspace: workspace,
+		runner:    runner,
+		logger:    logger,
+	}
+
+	// Set loggers for services
+	registry.SetLogger(logger)
+	runner.SetLogger(logger)
 	api.logger.Info().Msg("Setting up API routes")
 
 	// Sessions MUST be installed first so /login and /callback share the same store/cookie

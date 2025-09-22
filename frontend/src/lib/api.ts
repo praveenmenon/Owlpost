@@ -66,7 +66,7 @@ async function apiRequest<T = any>(
 // Protobuf Registry API
 export const protoApi = {
   register: (data: ProtoRegisterRequest): Promise<void> =>
-    apiRequest('/api/protos/register', {
+    apiRequest('/api/protobufs/register', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
@@ -89,7 +89,7 @@ export const protoApi = {
     // Also include an explicit ordered list of relative paths for servers that strip directory from filename
     formData.append('relativePaths', JSON.stringify(rels));
     
-    return apiRequest('/api/protos/register/upload', {
+    return apiRequest('/api/protobufs/register/upload', {
       method: 'POST',
       body: formData,
       // Don't set Content-Type header for FormData, let the browser set it
@@ -134,7 +134,7 @@ export const protoApi = {
       });
     }
     
-    return apiRequest('/api/protos/validate', {
+    return apiRequest('/api/protobufs/validate', {
       method: 'POST',
       body: formData,
       headers: {}, // Let browser set Content-Type for FormData
@@ -257,7 +257,7 @@ export type SaveRequestResponse = {
 };
 
 export const saveRequest = (payload: SaveRequestPayload): Promise<SaveRequestResponse> =>
-  apiRequest('/api/v1/save-request', {
+  apiRequest('/api/save-request', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -271,7 +271,7 @@ export const collectionProtobufApi = {
     scope: 'global' | 'collection';
     collectionId?: string;
   }) => {
-    return apiRequest('/api/protos/register/collection', {
+    return apiRequest('/api/protobufs/register/collection', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -303,7 +303,7 @@ export const collectionProtobufApi = {
     return apiRequest(`/api/collections/${collectionId}/protobufs${qs ? `?${qs}` : ''}`);
   },
 
-  // Dependency check for a collection's protos against globals
+  // Dependency check for a collection's protobufs against globals
   checkForCollection: async (collectionId: string) =>
     apiRequest(`/api/collections/${collectionId}/protobufs/check`),
 

@@ -23,7 +23,13 @@ import (
 type Server struct {
 	config *config.Config
 	logger zerolog.Logger
+
 	server *http.Server
+	pool   *pgxpool.Pool
+
+	// root ctx for the process; cancelled on shutdown
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // New creates a new server instance
@@ -36,33 +42,40 @@ func New(cfg *config.Config, logger zerolog.Logger) *Server {
 
 // Start initializes and starts the server
 func (s *Server) Start() error {
-	// Initialize database connection
+	// Root context for the server lifecycle
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+
+	// Initialize database connection (with timeout)
 	pool, err := s.initDatabase()
 	if err != nil {
 		return err
 	}
+	s.pool = pool
 
-	// Initialize services
-	services := s.initServices(pool)
+	// Initialize services (DI container)
+	services := s.initServices(s.pool)
 
-	// Setup HTTP server
+	// Setup HTTP server (router + timeouts)
 	s.setupHTTPServer(services)
 
 	// Start server in goroutine
 	go func() {
-		s.logger.Info().Str("port", s.config.Port).Msg("Starting HTTP server...")
+		s.logger.Info().
+			Str("port", s.config.Port).
+			Msg("Starting HTTP server")
 		if err := s.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			s.logger.Fatal().Err(err).Msg("Failed to start server")
+			s.logger.Error().Err(err).Msg("HTTP server error")
+			// If the server failed hard, trigger shutdown
+			s.cancel()
 		}
 	}()
 
-	// Wait for interrupt signal to gracefully shutdown
+	// Block until we get a shutdown signal, then gracefully stop
 	s.waitForShutdown()
-
 	return nil
 }
 
-// initDatabase initializes the database connection
+// initDatabase initializes the database connection (with timeout)
 func (s *Server) initDatabase() (*pgxpool.Pool, error) {
 	dsn := s.config.GetDatabaseDSN()
 	if dsn == "" {
@@ -70,13 +83,18 @@ func (s *Server) initDatabase() (*pgxpool.Pool, error) {
 		return nil, nil
 	}
 
-	ctx := context.Background()
+	// Build pool with a bounded init timeout
+	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		return nil, err
 	}
 
+	// Verify connectivity
 	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
 		return nil, err
 	}
 
@@ -84,49 +102,44 @@ func (s *Server) initDatabase() (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+// Services holds all application services
+type Services struct {
+	Registry  *registry.Service
+	Workspace *workspace.Service
+	Runner    *runner.Service
+	Pool      *pgxpool.Pool
+}
+
 // initServices initializes all application services
 func (s *Server) initServices(pool *pgxpool.Pool) *Services {
-	// Initialize store
-	store := store.NewInMemoryStore()
+	// Initialize store (in-memory for now)
+	memStore := store.NewInMemoryStore()
 
-	// Initialize registry service
+	// Initialize registry service + repo (if DB present)
 	regSvc := registry.NewService()
 	if pool != nil {
 		regSvc = regSvc.WithRepository(registry.NewRepository(pool))
 		// Attempt to load any available registry on startup; ignore error if none
-		_ = regSvc.LoadAnyAvailableRegistry(context.Background())
+		_ = regSvc.LoadAnyAvailableRegistry(s.ctx)
 	}
 
 	// Initialize workspace service
-	workspace := workspace.NewService(store)
+	wk := workspace.NewService(memStore)
 
 	// Initialize runner service
-	runner := runner.NewService(regSvc)
+	run := runner.NewService(regSvc)
 
-	// Initialize HTTP API
-	api := httpapi.NewAPI(regSvc, workspace, runner, s.logger)
-
-	// Stash pool for save-request handler shim
+	// TEMP: stashing pool for save-request handler shim (remove when DI is done)
 	if pool != nil {
 		httpapi.ApiRunnerPoolSet(pool)
 	}
 
 	return &Services{
-		API:       api,
 		Registry:  regSvc,
-		Workspace: workspace,
-		Runner:    runner,
+		Workspace: wk,
+		Runner:    run,
 		Pool:      pool,
 	}
-}
-
-// Services holds all application services
-type Services struct {
-	API       *httpapi.API
-	Registry  *registry.Service
-	Workspace *workspace.Service
-	Runner    *runner.Service
-	Pool      *pgxpool.Pool
 }
 
 // setupHTTPServer configures and sets up the HTTP server
@@ -134,17 +147,21 @@ func (s *Server) setupHTTPServer(services *Services) {
 	// Set Gin mode
 	gin.SetMode(s.config.Mode)
 
-	// Create router
+	// Create router (keep middlewares inside httpapi wiring)
 	router := gin.New()
 	router.Use(gin.Recovery())
 
 	// Setup routes
-	services.API.SetupRoutes(router)
+	httpapi.RegisterRoutes(router, services.Registry, services.Workspace, services.Runner, s.logger)
 
-	// Create HTTP server
+	// Create HTTP server with defensive timeouts
 	s.server = &http.Server{
-		Addr:    ":" + s.config.Port,
-		Handler: router,
+		Addr:              ":" + s.config.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 }
 
@@ -152,26 +169,55 @@ func (s *Server) setupHTTPServer(services *Services) {
 func (s *Server) waitForShutdown() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
 
-	s.logger.Info().Msg("Shutting down server...")
+	select {
+	case sig := <-quit:
+		s.logger.Info().Str("signal", sig.String()).Msg("Shutdown requested")
+	case <-s.ctx.Done():
+		s.logger.Info().Msg("Context canceled; shutting down")
+	}
 
 	// Create context with timeout for shutdown
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// Attempt graceful shutdown
-	if err := s.server.Shutdown(ctx); err != nil {
-		s.logger.Fatal().Err(err).Msg("Server forced to shutdown")
+	// Attempt graceful HTTP shutdown
+	if s.server != nil {
+		if err := s.server.Shutdown(ctx); err != nil {
+			s.logger.Error().Err(err).Msg("HTTP server forced to shutdown")
+		} else {
+			s.logger.Info().Msg("HTTP server shut down gracefully")
+		}
 	}
 
-	s.logger.Info().Msg("Server exited gracefully")
+	// Close DB pool if present
+	if s.pool != nil {
+		s.pool.Close()
+		s.logger.Info().Msg("Closed PostgreSQL pool")
+	}
+
+	// Cancel root context last
+	if s.cancel != nil {
+		s.cancel()
+	}
 }
 
-// Stop gracefully stops the server
+// Stop gracefully stops the server (programmatic)
 func (s *Server) Stop(ctx context.Context) error {
 	if s.server == nil {
 		return nil
 	}
-	return s.server.Shutdown(ctx)
+	// Close HTTP server
+	if err := s.server.Shutdown(ctx); err != nil {
+		return err
+	}
+	// Close DB pool
+	if s.pool != nil {
+		s.pool.Close()
+	}
+	// Cancel root context
+	if s.cancel != nil {
+		s.cancel()
+	}
+	return nil
 }
