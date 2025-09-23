@@ -14,6 +14,7 @@ import {
   ValidationResponse 
 } from './types';
 import { getApiBase } from './config';
+import { crossFetch } from '../platform/transport';
 
 
 class ApiError extends Error {
@@ -40,7 +41,7 @@ async function apiRequest<T = any>(
   const timeoutMs = 15000;
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, {
+    const response = await crossFetch(url, {
       ...options,
       headers,
       // Send cookies for session-based auth
