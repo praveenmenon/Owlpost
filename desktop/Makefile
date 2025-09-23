@@ -45,3 +45,4 @@ run: build
 # Full development setup
 setup: install build
 	@echo "Desktop app ready! Run 'make dev-web' to start development."
+
