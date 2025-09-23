@@ -14,48 +14,51 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const sessionCookieName = "dh-session"
+// IMPORTANT: Firebase Hosting only forwards a cookie named "__session" to rewrites.
+const sessionCookieName = "__session"
 
-// BuildSessionStore constructs the cookie store with env-aware options.
-// Local dev (APP_URL starts with http://): SameSite=Lax, Secure=false
-// Hosted/Cloud Run (APP_URL starts with https://): SameSite=None, Secure=true
-// (needed for cross-site requests from your web app to the API)
 func BuildSessionStore() sessions.Store {
 	secret := strings.TrimSpace(os.Getenv("SESSION_SECRET"))
 	if secret == "" {
-		// Safe dev fallback to avoid empty secret in local runs
 		buf := make([]byte, 32)
 		_, _ = rand.Read(buf)
 		secret = "dev-" + hex.EncodeToString(buf)
 	}
-
 	store := cookie.NewStore([]byte(secret))
 
 	appURL := strings.ToLower(strings.TrimSpace(os.Getenv("APP_URL")))
-	secure := strings.HasPrefix(appURL, "https://")
+	isLocal := strings.HasPrefix(appURL, "http://localhost") ||
+		strings.HasPrefix(appURL, "http://127.") ||
+		strings.HasPrefix(appURL, "http://0.0.0.0")
 
-	// Local (http) => Lax so redirects work; Hosted (https) => None so XHR/fetch with credentials works cross-site
-	sameSite := http.SameSiteLaxMode
-	if secure {
-		sameSite = http.SameSiteNoneMode
+	// Hosted: cross-site OAuth requires SameSite=None + Secure
+	secure := !isLocal
+	sameSite := http.SameSiteNoneMode
+	if isLocal {
+		sameSite = http.SameSiteLaxMode
 	}
 
-	// Get domain from environment variable, empty for localhost
+	// Host-only cookie by default; ignore invalid domain values
 	domain := strings.TrimSpace(os.Getenv("SESSION_COOKIE_DOMAIN"))
+	if strings.Contains(domain, "://") || strings.Contains(domain, "/") || domain == ".web.app" {
+		domain = ""
+	}
 
-	store.Options(sessions.Options{
+	opts := sessions.Options{
 		Path:     "/",
 		MaxAge:   int((7 * 24 * time.Hour).Seconds()),
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: sameSite,
-		Domain:   domain, // Use env var, empty for localhost
-	})
+	}
+	if domain != "" {
+		opts.Domain = domain
+	}
+	store.Options(opts)
 
 	return store
 }
 
-// InstallSessions must be called BEFORE any routes that use sessions (including /login and /callback).
 func InstallSessions(r *gin.Engine) {
 	r.Use(sessions.Sessions(sessionCookieName, BuildSessionStore()))
 }

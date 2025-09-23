@@ -23,7 +23,6 @@ func (api *API) setupAuth(router *gin.Engine) {
 	router.GET("/callback", api.authCallback)
 	router.GET("/logout", api.authLogout)
 	router.GET("/me", api.authMe)
-	router.GET("/config", api.getConfig)
 
 	// TEMP: enable deep session introspection only when DEBUG_AUTH=1
 	// if strings.TrimSpace(os.Getenv("DEBUG_AUTH")) == "1" {
@@ -52,37 +51,27 @@ func (api *API) debugSession(c *gin.Context) {
 	c.JSON(http.StatusOK, payload)
 }
 
-// getConfig returns frontend configuration including API base URL
-func (api *API) getConfig(c *gin.Context) {
-	// Construct API base URL from the request
-	scheme := "https"
-	if c.Request.Header.Get("X-Forwarded-Proto") == "http" {
-		scheme = "http"
-	}
-	host := c.Request.Host
-	apiBase := fmt.Sprintf("%s://%s", scheme, host)
-
-	config := gin.H{
-		"apiBase": apiBase,
-		"appUrl":  strings.TrimSpace(os.Getenv("APP_URL")),
-	}
-	
-	api.logger.Info().
-		Str("apiBase", apiBase).
-		Str("appUrl", config["appUrl"].(string)).
-		Msg("Frontend config requested")
-	
-	c.JSON(http.StatusOK, config)
-}
-
-// computeCallbackURL returns AUTH0_CALLBACK_URL if set, otherwise derives from the request.
-// On Cloud Run, prefer X-Forwarded-Proto/Host or RFC 7239 Forwarded header.
+// computeCallbackURL uses APP_URL as Callback URL (e.g., local dev).
 func computeCallbackURL(c *gin.Context) string {
-	if v := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL")); v != "" {
-		return v
+	// Debug logging
+	appURL := strings.TrimSpace(os.Getenv("APP_URL"))
+	auth0URL := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL"))
+
+	fmt.Printf("DEBUG computeCallbackURL: APP_URL='%s', AUTH0_CALLBACK_URL='%s'\n", appURL, auth0URL)
+
+	// Prefer explicit APP_URL if set (for Firebase Hosting)
+	if appURL != "" {
+		fmt.Printf("DEBUG: Using APP_URL for callback: %s\n", appURL)
+		return strings.TrimRight(appURL, "/") + "/callback"
 	}
 
-	// scheme: X-Forwarded-Proto -> Forwarded proto= -> default https
+	// Fallback to AUTH0_CALLBACK_URL if set
+	if auth0URL != "" {
+		fmt.Printf("DEBUG: Using AUTH0_CALLBACK_URL for callback: %s\n", auth0URL)
+		return auth0URL
+	}
+
+	// Auto-detect from headers as last resort
 	scheme := strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Proto"))
 	if scheme == "" {
 		if f := c.Request.Header.Get("Forwarded"); f != "" {
@@ -92,10 +81,13 @@ func computeCallbackURL(c *gin.Context) string {
 		}
 	}
 	if scheme == "" {
-		scheme = "https"
+		if c.Request.TLS != nil {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
 	}
 
-	// host: X-Forwarded-Host (first, if CSV) -> Forwarded host= -> fallback Host
 	host := firstCSV(strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Host")))
 	if host == "" {
 		if f := c.Request.Header.Get("Forwarded"); f != "" {
@@ -108,7 +100,14 @@ func computeCallbackURL(c *gin.Context) string {
 		host = c.Request.Host
 	}
 
-	return scheme + "://" + host + "/callback"
+	// If we have a real host (not empty), return same-origin callback.
+	if host != "" && !strings.HasPrefix(host, "localhost") {
+		fmt.Printf("DEBUG: Auto-detected callback from headers: %s://%s/callback\n", scheme, host)
+		return scheme + "://" + host + "/callback"
+	}
+
+	fmt.Printf("DEBUG: Using localhost fallback\n")
+	return "http://localhost:3000/callback"
 }
 
 // firstCSV returns the first value before a comma (for headers like X-Forwarded-Host)
@@ -346,16 +345,16 @@ func (api *API) authCallback(c *gin.Context) {
 		if err := row.Scan(&userID); err != nil {
 			if err == pgx.ErrNoRows {
 				userID = uuid.New()
-				_, _ = pool.Exec(ctx, `INSERT INTO users(id, display_name, primary_email, avatar_url, status) VALUES($1,$2,$3,$4,'active')`,
+				_, _ = pool.Exec(ctx, `INSERT INTO users(id, display_name, primary_email, avatar_url) VALUES($1,$2,$3,$4)`,
 					userID, nameVal, emailVal, avatarVal)
-				_, _ = pool.Exec(ctx, `INSERT INTO user_identities(id, user_id, provider, subject, email, last_login_at) VALUES($1,$2,$3,$4,$5,NOW())`,
-					uuid.New(), userID, prov, subj, emailVal)
+				_, _ = pool.Exec(ctx, `INSERT INTO user_identities(id, user_id, provider, subject, is_primary) VALUES($1,$2,$3,$4,true)`,
+					uuid.New(), userID, prov, subj)
 			}
 			// other errors: ignore for login continuity
 		} else {
-			_, _ = pool.Exec(ctx, `UPDATE user_identities SET email=$3, last_login_at=NOW(), updated_at=NOW() WHERE provider=$1 AND subject=$2`,
-				prov, subj, emailVal)
-			_, _ = pool.Exec(ctx, `UPDATE users SET display_name=COALESCE($2, display_name), primary_email=COALESCE($3, primary_email), avatar_url=COALESCE($4, avatar_url), status='active', updated_at=NOW() WHERE id=$1`,
+			_, _ = pool.Exec(ctx, `UPDATE user_identities SET updated_at=NOW() WHERE provider=$1 AND subject=$2`,
+				prov, subj)
+			_, _ = pool.Exec(ctx, `UPDATE users SET display_name=COALESCE($2, display_name), primary_email=COALESCE($3, primary_email), avatar_url=COALESCE($4, avatar_url), updated_at=NOW() WHERE id=$1`,
 				userID, nameVal, emailVal, avatarVal)
 		}
 	}
@@ -488,45 +487,3 @@ func (api *API) authMe(c *gin.Context) {
 	c.JSON(http.StatusUnauthorized, gin.H{"authenticated": false})
 }
 
-// If you moved this to session.go, you can delete it here.
-// Keeping it here is harmless if session.go doesn't call it.
-func (api *API) sessionProfileMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		sess := sessions.Default(c)
-		if v := sess.Get("uj"); v != nil {
-			var raw []byte
-			switch t := v.(type) {
-			case string:
-				raw = []byte(t)
-			case []byte:
-				raw = t
-			}
-			if len(raw) > 0 {
-				var u map[string]any
-				if err := json.Unmarshal(raw, &u); err == nil {
-					if uid, ok := sess.Get("user_id").(string); ok && uid != "" {
-						u["user_id"] = uid
-					}
-					c.Set("session_profile", u)
-				}
-			}
-		} else if u, ok := sess.Get("u").(map[interface{}]interface{}); ok {
-			mu := map[string]any{}
-			for k, v := range u {
-				if ks, ok := k.(string); ok {
-					mu[ks] = v
-				}
-			}
-			if uid, ok := sess.Get("user_id").(string); ok && uid != "" {
-				mu["user_id"] = uid
-			}
-			c.Set("session_profile", mu)
-		} else if um, ok := sess.Get("user").(map[string]any); ok {
-			if uid, ok := sess.Get("user_id").(string); ok && uid != "" {
-				um["user_id"] = uid
-			}
-			c.Set("session_profile", um)
-		}
-		c.Next()
-	}
-}

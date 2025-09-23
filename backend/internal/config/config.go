@@ -22,7 +22,7 @@ type Config struct {
 	Auth0Domain       string
 	Auth0ClientID     string
 	Auth0ClientSecret string
-	Auth0CallbackURL  string
+	// Auth0CallbackURL  string
 
 	// Session configuration
 	SessionSecret string
@@ -43,13 +43,13 @@ func Load() (*Config, error) {
 	}
 
 	config := &Config{
-		Port:               getEnv("PORT", "8080"),
-		Mode:               getEnv("GIN_MODE", "debug"),
-		DatabaseURL:        getEnv("DATABASE_URL", ""),
-		Auth0Domain:        getEnv("AUTH0_DOMAIN", ""),
-		Auth0ClientID:      getEnv("AUTH0_CLIENT_ID", ""),
-		Auth0ClientSecret:  getEnv("AUTH0_CLIENT_SECRET", ""),
-		Auth0CallbackURL:   getEnv("AUTH0_CALLBACK_URL", ""),
+		Port:              getEnv("PORT", "8080"),
+		Mode:              getEnv("GIN_MODE", "debug"),
+		DatabaseURL:       getEnv("DATABASE_URL", ""),
+		Auth0Domain:       getEnv("AUTH0_DOMAIN", ""),
+		Auth0ClientID:     getEnv("AUTH0_CLIENT_ID", ""),
+		Auth0ClientSecret: getEnv("AUTH0_CLIENT_SECRET", ""),
+		// Auth0CallbackURL:   getEnv("AUTH0_CALLBACK_URL", ""),
 		SessionSecret:      getEnv("SESSION_SECRET", ""),
 		CORSAllowedOrigins: getStringSliceEnv("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000"}),
 		AppURL:             getEnv("APP_URL", "http://localhost:3000"),
@@ -74,9 +74,9 @@ func (c *Config) Validate() error {
 	if c.Auth0ClientSecret == "" {
 		return fmt.Errorf("AUTH0_CLIENT_SECRET is required")
 	}
-	if c.Auth0CallbackURL == "" {
-		return fmt.Errorf("AUTH0_CALLBACK_URL is required")
-	}
+	// if c.Auth0CallbackURL == "" {
+	// 	return fmt.Errorf("AUTH0_CALLBACK_URL is required")
+	// }
 	if c.SessionSecret == "" {
 		return fmt.Errorf("SESSION_SECRET is required")
 	}
@@ -115,7 +115,7 @@ func getStringSliceEnv(key string, defaultValue []string) []string {
 	if value == "" {
 		return defaultValue
 	}
-	
+
 	// Split by comma and trim whitespace
 	parts := strings.Split(value, ",")
 	result := make([]string, 0, len(parts))
@@ -124,7 +124,7 @@ func getStringSliceEnv(key string, defaultValue []string) []string {
 			result = append(result, trimmed)
 		}
 	}
-	
+
 	if len(result) == 0 {
 		return defaultValue
 	}
@@ -137,7 +137,7 @@ func getBoolEnv(key string, defaultValue bool) bool {
 	if value == "" {
 		return defaultValue
 	}
-	
+
 	boolValue, err := strconv.ParseBool(value)
 	if err != nil {
 		return defaultValue
@@ -151,7 +151,7 @@ func getIntEnv(key string, defaultValue int) int {
 	if value == "" {
 		return defaultValue
 	}
-	
+
 	intValue, err := strconv.Atoi(value)
 	if err != nil {
 		return defaultValue

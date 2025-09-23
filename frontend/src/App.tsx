@@ -9,43 +9,21 @@ import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
 import { FirstRunChecklist } from './components/FirstRunChecklist';
 import { loginViaBackend } from './lib/auth';
-import { getApiBase } from './lib/config';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
 
-  // Prefer an absolute API base (injected at build); fall back to relative for local dev proxy
-  const API_BASE: string =
-    ((import.meta as any).env?.VITE_API_BASE as string | undefined) ??
-    ((import.meta as any).env?.VITE_API_URL as string | undefined) ??
-    '';
-
-  // Load config on startup
   useEffect(() => {
-    const loadConfig = async () => {
+    (async () => {
       try {
-        await getApiBase(); // This will cache the config
-        console.log('Config loaded successfully');
-      } catch (error) {
-        console.warn('Failed to load config:', error);
-      }
-    };
-    loadConfig();
-  }, []);
-
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const meUrl = API_BASE ? `${API_BASE}/me` : '/me';
-        const resp = await fetch(meUrl, { credentials: 'include' });
+        const resp = await fetch('/me', { credentials: 'include' });
         const data = await resp.json();
         setSession(data);
       } catch {
         setSession({ authenticated: false });
       }
-    };
-    load();
-  }, [API_BASE]);
+    })();
+  }, []);
 
   // Auth gate for homepage (App itself must not call data hooks)
   if (!session) {
@@ -106,10 +84,13 @@ function MainArea({ userKey }: { userKey: string }) {
   // First-run completion rules
   const collectionsDone = useMemo(() => (collections?.length || 0) > 0, [collections]);
   const protosDone = useMemo(() => {
+    // Only check for protos if collections are already done (sequential flow)
+    if (!collectionsDone) return false;
+    
     // Consider user-scoped protos only: global protos for this user or any collection-scoped protos
     const colCount = selectedCollection ? (((collectionProtoLists?.collection?.length) || 0) + ((collectionProtoLists?.global?.length) || 0)) : 0;
     const hasUserProtos = (globalProtoCount > 0) || (colCount > 0);
-    return collectionsDone && hasUserProtos;
+    return hasUserProtos;
   }, [collectionsDone, selectedCollection, collectionProtoLists, globalProtoCount]);
   const environmentDone = useMemo(() => !!currentEnvironment || (environments?.length || 0) > 0, [currentEnvironment, environments]);
   const requiredComplete = protosDone && collectionsDone;
