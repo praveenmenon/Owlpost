@@ -117,3 +117,4 @@ export async function crossFetch(input: string | URL, init?: RequestInit): Promi
 
 /** Helpful flag if you ever need to branch UI affordances */
 export const TransportPlatform: "web" | "desktop" = isDesktop() ? "desktop" : "web";
+

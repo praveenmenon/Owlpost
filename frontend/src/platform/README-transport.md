@@ -10,3 +10,4 @@
 ## Notes
 - On web, CORS applies (browser rules).
 - On desktop, calls flow via `window.dh.request()` (no CORS; can call `http://localhost:*`).
+

@@ -14,3 +14,4 @@
 - Build the web: run `npm --prefix ../frontend run build` (creates `../frontend/dist`)
 - In `desktop/`: `npm run build` (compiles main/preload to `desktop/dist`)
 - Package installers: `npm run package` (artefacts depend on OS)
+

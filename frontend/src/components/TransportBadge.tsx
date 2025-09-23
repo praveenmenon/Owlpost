@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { TransportPlatform } from "../platform/transport";
 
 export default function TransportBadge() {
@@ -40,3 +40,4 @@ export default function TransportBadge() {
     </div>
   );
 }
+
