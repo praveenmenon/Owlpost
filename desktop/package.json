@@ -27,9 +27,14 @@
   "build": {
     "appId": "com.datahopper.desktop",
     "productName": "DataHopper",
+    "publish":[{ 
+      "provider": "github" 
+      }
+    ],
     "files": [
       "dist/**",
-      "!node_modules/.cache/**"
+      "!node_modules/.cache/**",
+      "../frontend/dist/**"
     ],
     "mac": { "category": "public.app-category.developer-tools", "target": ["dmg"] },
     "win": { "target": ["nsis"] },
