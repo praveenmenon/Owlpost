@@ -36,6 +36,7 @@ async function createWindow() {
     width: 1280,
     height: 800,
     title: "DataHopper",
+    icon: path.join(__dirname, "../../frontend/public/assets/datahopper_logo/datahopper_logo_256x256.png"),
     webPreferences: {
       // Preload runs in isolated context — safest bridge to renderer
       preload: path.join(__dirname, "preload.js"),

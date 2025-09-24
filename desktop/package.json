@@ -43,9 +43,19 @@
       "!node_modules/.cache/**",
       "../frontend/dist/**"
     ],
-    "mac": { "category": "public.app-category.developer-tools", "target": ["dmg"] },
-    "win": { "target": ["nsis"] },
-    "linux": { "target": ["AppImage"] },
+    "mac": { 
+      "category": "public.app-category.developer-tools", 
+      "target": ["dmg"],
+      "icon": "../frontend/public/assets/datahopper_logo/datahopper_logo_512x512.png"
+    },
+    "win": { 
+      "target": ["nsis"],
+      "icon": "../frontend/public/assets/datahopper_logo/datahopper_logo_256x256.png"
+    },
+    "linux": { 
+      "target": ["AppImage"],
+      "icon": "../frontend/public/assets/datahopper_logo/datahopper_logo_512x512.png"
+    },
     "extraResources": []
   }
 }
