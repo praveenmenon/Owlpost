@@ -269,7 +269,7 @@ jobs:
           firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
 
   desktop-release:
-    name: Desktop Release (${{ github.event.inputs.desktop_channel || 'skip' }})
+    name: Desktop Release (${{ github.event.inputs.desktop_channel || 'skip' }} – ${{ matrix.os }})
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
     needs: deploy
     runs-on: ${{ matrix.os }}
@@ -281,7 +281,7 @@ jobs:
 
     env:
       DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
-      GH_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }} # PAT if present, else built-in
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }} # always use built-in token
 
     steps:
       - uses: actions/checkout@v4
