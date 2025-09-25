@@ -3,6 +3,8 @@ name: Deploy DEV
 on:
   push:
     branches: [dev]
+    tags:
+      - "desktop-v*"
   workflow_dispatch:
     inputs:
       env:
@@ -32,6 +34,7 @@ concurrency:
 
 jobs:
   build-image:
+    if: ${{ !startsWith(github.ref, 'refs/tags/desktop-v') }}
     name: Build & Push API image
     runs-on: ubuntu-latest
     environment: dev
@@ -98,6 +101,7 @@ jobs:
       image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
 
   deploy:
+    if: ${{ !startsWith(github.ref, 'refs/tags/desktop-v') }}
     name: Deploy API + Frontend
     environment: dev
     needs: build-image
@@ -136,7 +140,7 @@ jobs:
         with:
           project_id: ${{ env.PROJECT_ID }}
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          service_account: ${{ secrets@GCP_SERVICE_ACCOUNT }}
           token_format: access_token
 
       - name: Who am I?
@@ -168,10 +172,6 @@ jobs:
           echo "Runtime SA: $RUNTIME_SA"
           echo "Cloud SQL:  $CLOUDSQL_CONNECTION_NAME"
           echo "Firebase site: ${FIREBASE_SITE:-<not set>}"
-
-      # (Removed step that created a bad revision)
-      # - name: Remove legacy AUTH0_CALLBACK_URL
-      #   ...
 
       - name: Run Database Migrations (RESET + migrate)
         working-directory: backend
@@ -268,6 +268,7 @@ jobs:
           if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
           firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
 
+  # Manual desktop release (unchanged trigger)
   desktop-release:
     name: Desktop Release (${{ github.event.inputs.desktop_channel || 'skip' }} – ${{ matrix.os }})
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
@@ -281,7 +282,7 @@ jobs:
 
     env:
       DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }} # always use built-in token
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - uses: actions/checkout@v4
@@ -299,7 +300,7 @@ jobs:
         working-directory: ${{ env.FRONTEND_DIR }}
         run: npm run build
 
-      # Build & publish desktop (uses desktop/package.json -> build.publish: github)
+      # Build & publish desktop
       - name: Install desktop deps
         working-directory: ./desktop
         run: npm ci
@@ -310,13 +311,110 @@ jobs:
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
         run: npm run build
 
-      - name: Publish installers to GitHub Releases
+      # Publish: mac builds BOTH archs; others unchanged
+      - name: Publish installers to GitHub Releases (mac: arm64 + x64)
+        if: ${{ matrix.os == 'macos-latest' }}
+        working-directory: ./desktop
+        env:
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+        run: npm run release:publish -- --mac dmg -a x64,arm64
+
+      - name: Publish installers to GitHub Releases (win/linux)
+        if: ${{ matrix.os != 'macos-latest' }}
         working-directory: ./desktop
         env:
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
         run: npm run release:publish
 
       - name: Mark GitHub Release as prerelease (alpha/beta)
+        if: ${{ matrix.os == 'ubuntu-latest' && env.DH_CHANNEL != 'latest' }}
+        run: |
+          TAG="v$(node -p "require('./desktop/package.json').version")"
+          gh release edit "$TAG" --prerelease --title "DataHopper ${TAG#v} [${{ env.DH_CHANNEL }}]"
+
+      - name: Show Release URL
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        run: |
+          TAG="v$(node -p "require('./desktop/package.json').version")"
+          echo "Release URL:"
+          gh release view "$TAG" --json url --jq .url
+
+  # Tag-driven desktop release
+  desktop-release-tag:
+    name: Desktop Release (tag – ${{ matrix.os }})
+    if: ${{ startsWith(github.ref, 'refs/tags/desktop-v') }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Derive version & channel from tag
+        id: tagmeta
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#desktop-v}"
+          echo "VER=$VER" >> $GITHUB_ENV
+          if [[ "$VER" == *-alpha.* ]]; then CH=alpha
+          elif [[ "$VER" == *-beta.* ]]; then CH=beta
+          elif [[ "$VER" == *-rc.* || "$VER" == *-gamma.* ]]; then CH=gamma
+          else CH=latest
+          fi
+          echo "DH_CHANNEL=$CH" >> $GITHUB_ENV
+
+      - name: Set desktop/package.json version from tag
+        working-directory: ./desktop
+        run: npm version "${{ env.VER }}" --no-git-tag-version
+
+      # Build the web assets Electron will package
+      - name: Install frontend deps
+        working-directory: ${{ env.FRONTEND_DIR }}
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: ${{ env.FRONTEND_DIR }}
+        env:
+          VITE_CHANNEL: ${{ env.DH_CHANNEL }}
+        run: npm run build
+
+      # Build & publish desktop
+      - name: Install desktop deps
+        working-directory: ./desktop
+        run: npm ci
+
+      - name: Build desktop (main/preload)
+        working-directory: ./desktop
+        env:
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+        run: npm run build
+
+      # Publish: mac builds BOTH archs; others unchanged
+      - name: Publish installers to GitHub Releases (mac: arm64 + x64)
+        if: ${{ matrix.os == 'macos-latest' }}
+        working-directory: ./desktop
+        env:
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+        run: npm run release:publish -- --mac dmg -a x64,arm64
+
+      - name: Publish installers to GitHub Releases (win/linux)
+        if: ${{ matrix.os != 'macos-latest' }}
+        working-directory: ./desktop
+        env:
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+        run: npm run release:publish
+
+      - name: Mark GitHub Release as prerelease (alpha/beta/gamma)
         if: ${{ matrix.os == 'ubuntu-latest' && env.DH_CHANNEL != 'latest' }}
         run: |
           TAG="v$(node -p "require('./desktop/package.json').version")"

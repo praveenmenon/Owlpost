@@ -12,6 +12,7 @@ import { DocsPage } from './components/Home/DocsPage'
 import { PrivacyPage } from './components/Home/PrivacyPage'
 import { TermsPage } from './components/Home/TermsPage'
 import { RoadmapPage } from './components/Home/RoadmapPage'
+import { DownloadPage } from './components/Home/DownloadPage'
 import LoginRedirect from './components/LoginRedirect'
 import { createRoot as createRootBadge } from "react-dom/client";
 import TransportBadge from "./components/TransportBadge";
@@ -44,6 +45,8 @@ const RootRouter: React.FC = () => {
         <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/terms" element={<TermsPage />} />
         <Route path="/roadmap" element={<RoadmapPage />} />
+        <Route path="/download" element={<DownloadPage />} />
+        <Route path="/download/:platform" element={<DownloadPage />} />
         <Route path="/app" element={<App />} />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/login" element={<LoginRedirect />} />
