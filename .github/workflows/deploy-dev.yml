@@ -140,7 +140,7 @@ jobs:
         with:
           project_id: ${{ env.PROJECT_ID }}
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets@GCP_SERVICE_ACCOUNT }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
           token_format: access_token
 
       - name: Who am I?
@@ -312,7 +312,7 @@ jobs:
         run: npm run build
 
       # Publish: mac builds BOTH archs; others unchanged
-      - name: Publish installers to GitHub Releases (mac: arm64 + x64)
+      - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
         if: ${{ matrix.os == 'macos-latest' }}
         working-directory: ./desktop
         env:
@@ -400,7 +400,7 @@ jobs:
         run: npm run build
 
       # Publish: mac builds BOTH archs; others unchanged
-      - name: Publish installers to GitHub Releases (mac: arm64 + x64)
+      - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
         if: ${{ matrix.os == 'macos-latest' }}
         working-directory: ./desktop
         env:
