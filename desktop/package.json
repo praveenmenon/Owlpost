@@ -27,8 +27,8 @@
     "wait-on": "^8.0.0"
   },
   "dependencies": {
-    "electron-log": "^5.1.2",
-    "electron-updater": "^6.3.4"
+    "electron-log": "^5.4.3",
+    "electron-updater": "^6.6.2"
   },
   "build": {
     "appId": "com.datahopper.desktop",
@@ -43,9 +43,19 @@
       "!node_modules/.cache/**",
       "../frontend/dist/**"
     ],
-    "mac": { "category": "public.app-category.developer-tools", "target": ["dmg"] },
-    "win": { "target": ["nsis"] },
-    "linux": { "target": ["AppImage"] },
+    "mac": { 
+      "category": "public.app-category.developer-tools", 
+      "target": ["dmg"],
+      "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png"
+    },
+    "win": { 
+      "target": ["nsis"],
+      "icon": "../frontend/public/assets/datahopper_logo/win/datahopper_logo_256x256.png"
+    },
+    "linux": { 
+      "target": ["AppImage"],
+      "icon": "../frontend/public/assets/datahopper_logo/linux/datahopper_logo_512x512.png"
+    },
     "extraResources": []
   }
 }
