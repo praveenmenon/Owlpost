@@ -1,8 +1,6 @@
 // Google Analytics 4 (GA4) integration for DataHopper
 // This module provides GA4 tracking functionality for the React SPA
 
-/// <reference types="vite/client" />
-
 declare global {
   interface Window {
     gtag: (...args: any[]) => void;
@@ -52,7 +50,7 @@ export const trackPageView = (pagePath: string, pageTitle?: string): void => {
     return;
   }
 
-  window.gtag('config', GA4_MEASUREMENT_ID, {
+  window.gtag('event', 'page_view', {
     page_path: pagePath,
     page_title: pageTitle || document.title,
     page_location: window.location.origin + pagePath,
