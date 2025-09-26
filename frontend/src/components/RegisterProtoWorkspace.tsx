@@ -3,6 +3,13 @@ import { X, FileText, FolderOpen, Upload } from 'lucide-react';
 import { useQueryClient } from 'react-query';
 import { collectionProtobufApi, protoApi } from '../lib/api';
 import { useCollections } from '../lib/useData';
+import { 
+  trackProtobufRegistration, 
+  trackProtobufValidation, 
+  trackProtobufDependencyCheck,
+  trackProtobufError,
+  trackProtobufManagement 
+} from '../analytics';
 
 interface RegisterProtoWorkspaceProps {
   isOpen: boolean;
@@ -44,6 +51,13 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
     referencedGlobals?: Array<{ name: string; importPath?: string; version?: string }>;
   } | null>(null);
   const [expandedIssueRows, setExpandedIssueRows] = React.useState<Record<string, boolean>>({});
+
+  // Track workspace opening
+  React.useEffect(() => {
+    if (isOpen) {
+      trackProtobufManagement('open_workspace', scope, selectedCollectionId);
+    }
+  }, [isOpen, scope, selectedCollectionId]);
 
   const [isActivityOpen, setIsActivityOpen] = React.useState(false);
   const [runningMessage, setRunningMessage] = React.useState<string | null>(null);
@@ -249,6 +263,20 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
       const extra: Record<string, string> | undefined = scope === 'collection' && selectedCollectionId ? { collectionId: selectedCollectionId } : undefined;
       const validation = await protoApi.validateFiles(files, extra);
       const anyErrors = (validation.fileValidations || []).some((fv: any) => (fv.issues || []).some((i: any) => i.type === 'error'));
+      
+      // Track protobuf validation
+      const validCount = (validation.fileValidations || []).filter((fv: any) => !fv.issues || !fv.issues.some((i: any) => i.type === 'error')).length;
+      const errorCount = (validation.fileValidations || []).filter((fv: any) => (fv.issues || []).some((i: any) => i.type === 'error')).length;
+      const warningCount = (validation.fileValidations || []).filter((fv: any) => (fv.issues || []).some((i: any) => i.type === 'warning')).length;
+      
+      trackProtobufValidation(
+        files.length,
+        validCount,
+        errorCount,
+        warningCount,
+        scope
+      );
+      
       if (anyErrors) {
         pushActivity('error', 'Some files have blocking errors; registering valid files only');
         showBanner('warning', 'Some files have blocking errors; registering valid files only');
@@ -283,6 +311,15 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         }
       }
 
+      // Track protobuf registration
+      trackProtobufRegistration(
+        scope,
+        files.length,
+        registeredCount,
+        'upload',
+        selectedCollectionId
+      );
+
       pushActivity('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
       showBanner('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
       setRunningMessage(null);
@@ -297,19 +334,33 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         try {
           const res: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);
           setDepStatus(res && typeof res.ok === 'boolean' ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals } : null);
+          
+          // Track dependency check
+          trackProtobufDependencyCheck(
+            selectedCollectionId,
+            res?.ok || false,
+            res?.missing || [],
+            res?.referencedGlobals || [],
+            res?.issues || []
+          );
+          
           if (res?.ok) {
             pushActivity('success', 'All dependencies resolved');
           } else if (res?.missing?.length) {
             pushActivity('error', `Still missing: ${res.missing.join(', ')}`);
           }
-        } catch {
+        } catch (error) {
           pushActivity('error', 'Dependency check failed');
+          trackProtobufError('dependency', 'Dependency check failed', 'collection', selectedCollectionId);
         }
       }
     } catch (e: any) {
       pushActivity('error', e?.message || 'Registration failed');
       showBanner('error', e?.message || 'Registration failed');
       setRunningMessage(null);
+      
+      // Track registration error
+      trackProtobufError('registration', e?.message || 'Registration failed', scope, selectedCollectionId);
     }
   };
 

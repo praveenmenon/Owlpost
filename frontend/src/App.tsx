@@ -10,6 +10,7 @@ import { Archive } from 'lucide-react';
 import { FirstRunChecklist } from './components/FirstRunChecklist';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
+import { trackCollectionSelection, trackEnvironmentSelection } from './analytics';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
@@ -192,6 +193,8 @@ function MainArea({ userKey }: { userKey: string }) {
       }
       if (candidate && environments.length > 0 && environments.find(env => env.name === candidate)) {
         setActiveEnvironment(candidate);
+        // Track environment restoration
+        trackEnvironmentSelection(candidate, 'restore');
       }
       // Mark restore complete only after we have considered preferences/local and envs are available
       setHasRestoredEnv(true);
@@ -223,6 +226,8 @@ function MainArea({ userKey }: { userKey: string }) {
       const first = environments[0].name;
       setActiveEnvironment(first);
       try { preferencesApi.update({ activeEnvironment: first }); } catch {}
+      // Track auto-selection of first environment
+      trackEnvironmentSelection(first, 'auto_select');
     }
   }, [environmentsLoading, environments, activeEnvironment, hasRestoredEnv, userKey]);
 
@@ -257,10 +262,24 @@ function MainArea({ userKey }: { userKey: string }) {
       const fromLast = lastId ? collections.find(c => c.id === lastId) : null;
       if (fromLast) {
         setSelectedCollection(fromLast);
+        // Track collection restoration
+        trackCollectionSelection(
+          fromLast.id,
+          fromLast.name,
+          fromLast.requests?.length || 0,
+          'restore'
+        );
         return;
       }
       if (collections.length === 1) {
         setSelectedCollection(collections[0]);
+        // Track auto-selection when only one collection exists
+        trackCollectionSelection(
+          collections[0].id,
+          collections[0].name,
+          collections[0].requests?.length || 0,
+          'auto_select'
+        );
       }
     }
   }, [collectionsLoading, collections, selectedCollection, userKey]);
@@ -270,6 +289,13 @@ function MainArea({ userKey }: { userKey: string }) {
     if (collection) {
       setSelectedCollection(collection);
       setSelectedRequest(requestId);
+      // Track collection selection via request selection
+      trackCollectionSelection(
+        collection.id,
+        collection.name,
+        collection.requests?.length || 0,
+        'request_select'
+      );
     }
   };
 

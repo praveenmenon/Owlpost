@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Eye, AlertCircle } from 'lucide-react';
 import { Collection, Environment, HeaderKV, BodyField } from '../lib/types';
+import { trackEnvironmentVariableResolution } from '../analytics';
 
 interface VariablesPreviewProps {
   collection: Collection | null;
@@ -79,6 +80,30 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
   const hasUnresolvedVariables = (text: string) => {
     return /\{\{[^}]+\}\}/.test(text);
   };
+
+  // Track variable resolution analytics
+  useEffect(() => {
+    if (!environment) return;
+    
+    const allText = [url, ...headers.map(h => h.value), ...body.map(b => b.value)].join(' ');
+    const variableMatches = allText.match(/\{\{([^}]+)\}\}/g) || [];
+    const uniqueVariables = [...new Set(variableMatches.map(match => match.slice(2, -2).trim()))];
+    
+    if (uniqueVariables.length > 0) {
+      const resolvedCount = uniqueVariables.filter(varName => 
+        Object.prototype.hasOwnProperty.call(variables, varName)
+      ).length;
+      const unresolvedCount = uniqueVariables.length - resolvedCount;
+      
+      trackEnvironmentVariableResolution(
+        environment.name,
+        uniqueVariables.length,
+        resolvedCount,
+        unresolvedCount,
+        'preview'
+      );
+    }
+  }, [environment, url, headers, body, variables]);
 
   return (
     <div className="space-y-4 text-fg">

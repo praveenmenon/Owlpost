@@ -3,6 +3,7 @@ import { Plus, Trash2, FileText, Globe, FolderOpen } from 'lucide-react';
 import { collectionProtobufApi } from '../lib/api';
 import { useCollectionProtobufs } from '../lib/useData';
 import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
+import { trackProtobufDeletion, trackProtobufError } from '../analytics';
 
 interface CollectionProtobufManagerProps {
   collectionId: string;
@@ -24,10 +25,17 @@ export const CollectionProtobufManager: React.FC<CollectionProtobufManagerProps>
     setIsDeleting(protoId);
     try {
       await collectionProtobufApi.delete(collectionId, protoId);
+      
+      // Track successful deletion
+      trackProtobufDeletion(protoId, 'collection', collectionId);
+      
       refetch();
     } catch (error) {
       console.error('Failed to delete protobuf:', error);
       alert('Failed to delete protobuf descriptor');
+      
+      // Track deletion error
+      trackProtobufError('deletion', 'Failed to delete protobuf descriptor', 'collection', collectionId);
     } finally {
       setIsDeleting(null);
     }
