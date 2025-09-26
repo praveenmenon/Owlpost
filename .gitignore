@@ -75,6 +75,7 @@ jspm_packages/
 
 # Backend envs
 backend/.env
+backend/etc/config/config.dev.env
 
 # Frontend envs
 frontend/.env*
