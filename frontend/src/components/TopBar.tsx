@@ -8,6 +8,13 @@ import { type ThemeMode, setTheme as persistTheme, getStoredTheme } from '../lib
 import { EnvironmentModal } from './EnvironmentModal';
 import { useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment } from '../lib/useData';
 import { logoutViaBackend } from '../lib/auth';
+import { 
+  trackEnvironmentSelection, 
+  trackEnvironmentCreation, 
+  trackEnvironmentEdit, 
+  trackEnvironmentDeletion,
+  trackEnvironmentSwitching 
+} from '../analytics';
 
 interface TopBarProps {
   environments: Environment[];
@@ -122,7 +129,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                             <button
                               type="button"
                               className="text-left flex-1 text-sm text-fg"
-                              onClick={() => { onEnvironmentChange(env.name); setShowEnvDropdown(false); }}
+                              onClick={() => { 
+                                // Track environment switching
+                                trackEnvironmentSwitching(activeEnvironment, env.name);
+                                trackEnvironmentSelection(env.name, 'dropdown');
+                                onEnvironmentChange(env.name); 
+                                setShowEnvDropdown(false); 
+                              }}
                             >
                               {env.name}
                             </button>
@@ -278,13 +291,24 @@ export const TopBar: React.FC<TopBarProps> = ({
           try {
             if (editingEnvironment) {
               if (env.name !== editingEnvironment.name) {
+                // Track environment deletion and creation (rename)
+                trackEnvironmentDeletion(editingEnvironment.name, Object.keys(editingEnvironment.variables || {}).length);
                 await deleteEnvironment.mutateAsync(editingEnvironment.name);
                 await createEnvironment.mutateAsync(env as any);
+                trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'modal');
                 onEnvironmentChange(env.name);
               } else {
+                // Track environment edit
+                const changes = [];
+                if (JSON.stringify(editingEnvironment.variables) !== JSON.stringify(env.variables)) {
+                  changes.push('variables');
+                }
+                trackEnvironmentEdit(env.name, changes, Object.keys(env.variables || {}).length);
                 await updateEnvironment.mutateAsync({ name: editingEnvironment.name, data: { variables: env.variables } });
               }
             } else {
+              // Track environment creation
+              trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'modal');
               await createEnvironment.mutateAsync(env as any);
               onEnvironmentChange(env.name);
             }

@@ -15,6 +15,7 @@ import {
 } from './types';
 import { getApiBase } from './config';
 import { crossFetch } from '../platform/transport';
+import { trackAPIRequestExecution, trackRequestError, trackProtobufError } from '../analytics';
 
 
 class ApiError extends Error {
@@ -40,6 +41,8 @@ async function apiRequest<T = any>(
   const controller = new AbortController();
   const timeoutMs = 15000;
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const startTime = performance.now();
+  
   try {
     const response = await crossFetch(url, {
       ...options,
@@ -49,16 +52,84 @@ async function apiRequest<T = any>(
       signal: controller.signal,
     });
 
+    const duration = Math.round(performance.now() - startTime);
+
     if (!response.ok) {
       const errorText = await response.text();
+      
+      // Track failed API request
+      trackAPIRequestExecution(
+        options.method || 'GET',
+        endpoint,
+        false, // success = false
+        duration,
+        response.status,
+        'HTTP_ERROR'
+      );
+      
+      // Track detailed error information
+      trackRequestError(
+        options.method || 'GET',
+        url,
+        'HTTP_ERROR',
+        `HTTP ${response.status}: ${errorText}`,
+        duration,
+        response.status
+      );
+      
       throw new ApiError(response.status, errorText || `HTTP ${response.status}`);
     }
+
+    // Track successful API request
+    trackAPIRequestExecution(
+      options.method || 'GET',
+      endpoint,
+      true, // success = true
+      duration,
+      response.status
+    );
 
     if (response.status === 204) {
       return {} as T;
     }
 
     return response.json();
+  } catch (error) {
+    const duration = Math.round(performance.now() - startTime);
+    
+    // Track failed API request (for network errors, timeouts, etc.)
+    if (error instanceof ApiError) {
+      // Already tracked above for HTTP errors
+    } else {
+      // Network errors, timeouts, etc.
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      let errorType = 'NETWORK_ERROR';
+      
+      if (errorMessage.includes('timeout') || errorMessage.includes('aborted')) {
+        errorType = 'TIMEOUT';
+      } else if (errorMessage.includes('network') || errorMessage.includes('fetch')) {
+        errorType = 'NETWORK_ERROR';
+      }
+      
+      trackAPIRequestExecution(
+        options.method || 'GET',
+        endpoint,
+        false, // success = false
+        duration,
+        undefined, // no status code for network errors
+        errorType
+      );
+      
+      trackRequestError(
+        options.method || 'GET',
+        url,
+        errorType,
+        errorMessage,
+        duration
+      );
+    }
+    
+    throw error;
   } finally {
     clearTimeout(timeout);
   }
@@ -66,13 +137,19 @@ async function apiRequest<T = any>(
 
 // Protobuf Registry API
 export const protoApi = {
-  register: (data: ProtoRegisterRequest): Promise<void> =>
-    apiRequest('/api/protobufs/register', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+  register: async (data: ProtoRegisterRequest): Promise<void> => {
+    try {
+      return await apiRequest('/api/protobufs/register', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    } catch (error: any) {
+      trackProtobufError('registration', error?.message || 'Registration failed', 'global');
+      throw error;
+    }
+  },
 
-  registerFromFiles: (files: File[]): Promise<void> => {
+  registerFromFiles: async (files: File[]): Promise<void> => {
     const formData = new FormData();
     
     // Add files with just their filenames - backend will handle import resolution
@@ -90,12 +167,17 @@ export const protoApi = {
     // Also include an explicit ordered list of relative paths for servers that strip directory from filename
     formData.append('relativePaths', JSON.stringify(rels));
     
-    return apiRequest('/api/protobufs/register/upload', {
-      method: 'POST',
-      body: formData,
-      // Don't set Content-Type header for FormData, let the browser set it
-      headers: {},
-    });
+    try {
+      return await apiRequest('/api/protobufs/register/upload', {
+        method: 'POST',
+        body: formData,
+        // Don't set Content-Type header for FormData, let the browser set it
+        headers: {},
+      });
+    } catch (error: any) {
+      trackProtobufError('registration', error?.message || 'File registration failed', 'global');
+      throw error;
+    }
   },
 
   listMessages: async (): Promise<MessageType[]> => {
@@ -272,10 +354,15 @@ export const collectionProtobufApi = {
     scope: 'global' | 'collection';
     collectionId?: string;
   }) => {
-    return apiRequest('/api/protobufs/register/collection', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    try {
+      return await apiRequest('/api/protobufs/register/collection', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (error: any) {
+      trackProtobufError('registration', error?.message || 'Collection protobuf registration failed', payload.scope, payload.collectionId);
+      throw error;
+    }
   },
 
   // List global protobuf descriptors (supports cursor pagination)
@@ -291,7 +378,12 @@ export const collectionProtobufApi = {
   // Delete a global protobuf (soft delete). If version provided, deletes only that version.
   deleteGlobal: async (name: string, version?: string) => {
     const vq = version ? `?version=${encodeURIComponent(version)}` : '';
-    return apiRequest(`/api/protobufs/${encodeURIComponent(name)}${vq}`, { method: 'DELETE' });
+    try {
+      return await apiRequest(`/api/protobufs/${encodeURIComponent(name)}${vq}`, { method: 'DELETE' });
+    } catch (error: any) {
+      trackProtobufError('deletion', error?.message || 'Global protobuf deletion failed', 'global');
+      throw error;
+    }
   },
 
   // List all protobuf descriptors for a collection (including global ones)

@@ -16,6 +16,7 @@ import { protoApi, saveRequest as saveRequestApi } from '../lib/api';
 import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
 import { Dropdown } from './Dropdown';
+import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage } from '../analytics';
 
 interface RequestEditorProps {
   collection: Collection | null;
@@ -445,6 +446,28 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       const headersMap: Record<string, string> = {};
       headers.forEach(h => { if (h.key.trim()) headersMap[h.key.trim()] = h.value; });
 
+      // Track environment variable resolution for request execution
+      if (environment) {
+        const allText = [url, ...headers.map(h => h.value), ...body.map(b => b.value)].join(' ');
+        const variableMatches = allText.match(/\{\{([^}]+)\}\}/g) || [];
+        const uniqueVariables = [...new Set(variableMatches.map(match => match.slice(2, -2).trim()))];
+        
+        if (uniqueVariables.length > 0) {
+          const resolvedCount = uniqueVariables.filter(varName => 
+            Object.prototype.hasOwnProperty.call(variables, varName)
+          ).length;
+          const unresolvedCount = uniqueVariables.length - resolvedCount;
+          
+          trackEnvironmentVariableResolution(
+            environment.name,
+            uniqueVariables.length,
+            resolvedCount,
+            unresolvedCount,
+            'request'
+          );
+        }
+      }
+
       let effectiveBody = body;
       if (collection?.requests && requestId) {
         const saved = collection.requests.find(r => r.id === requestId);
@@ -469,6 +492,17 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       const resp = await runRequest.mutateAsync(requestData);
       setResponse(resp);
 
+      // Track protobuf usage in requests
+      if (protoMessage && collection?.id) {
+        trackProtobufUsage(protoMessage, 'request_message', collection.id, requestId || undefined);
+      }
+      if (responseType && collection?.id) {
+        trackProtobufUsage(responseType, 'response_message', collection.id, requestId || undefined);
+      }
+      if (errorResponseType && collection?.id) {
+        trackProtobufUsage(errorResponseType, 'error_response', collection.id, requestId || undefined);
+      }
+
       try {
         const durationMs = Math.round(performance.now() - startedAt);
         let sizeBytes: number | undefined;
@@ -483,6 +517,26 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           }
         }
         (resp as any).__meta = { durationMs, sizeBytes };
+
+        // Track successful request execution
+        const statusCode = (resp as any)?.status;
+        trackRequestExecution(
+          method,
+          url,
+          true, // success
+          durationMs,
+          sizeBytes,
+          statusCode
+        );
+
+        // Track performance metrics
+        trackRequestPerformance(
+          method,
+          url,
+          durationMs,
+          sizeBytes,
+          statusCode
+        );
       } catch {}
 
       if (requestId) {
@@ -492,6 +546,37 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     } catch (err) {
       console.error('Failed to run request:', err);
       setError(err instanceof Error ? err.message : 'Request failed');
+      
+      // Track failed request execution
+      const durationMs = Math.round(performance.now() - startedAt);
+      const errorMessage = err instanceof Error ? err.message : 'Request failed';
+      
+      // Determine error type based on error characteristics
+      let errorCategory = 'Unknown';
+      if (errorMessage.includes('timeout')) errorCategory = 'Timeout';
+      else if (errorMessage.includes('network')) errorCategory = 'Network';
+      else if (errorMessage.includes('CORS')) errorCategory = 'CORS';
+      else if (errorMessage.includes('404')) errorCategory = 'NotFound';
+      else if (errorMessage.includes('500')) errorCategory = 'ServerError';
+      else if (errorMessage.includes('401') || errorMessage.includes('403')) errorCategory = 'AuthError';
+      
+      trackRequestExecution(
+        method,
+        url,
+        false, // success = false
+        durationMs,
+        undefined, // no response size for failed requests
+        undefined, // no status code for failed requests
+        errorCategory
+      );
+      
+      trackRequestError(
+        method,
+        url,
+        errorCategory,
+        errorMessage,
+        durationMs
+      );
     } finally {
       setIsLoading(false);
     }

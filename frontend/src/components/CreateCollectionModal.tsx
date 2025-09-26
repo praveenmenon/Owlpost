@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { CreateCollectionRequest } from '../lib/types';
+import { trackCollectionCreation } from '../analytics';
 
 interface CreateCollectionModalProps {
   isOpen: boolean;
@@ -22,10 +23,13 @@ export const CreateCollectionModal: React.FC<CreateCollectionModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    onCreate({
+    
+    const collectionData = {
       name: name.trim(),
       description: description.trim() || undefined,
-    });
+    };
+    
+    onCreate(collectionData);
 
     // Reset form
     setName('');
