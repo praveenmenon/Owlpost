@@ -1,6 +1,7 @@
 // VariableAwareInput.tsx
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { CheckCircle2, AlertTriangle, Eye } from 'lucide-react';
+import { trackEnvironmentVariableUsage } from '../analytics';
 
 interface Props extends React.InputHTMLAttributes<HTMLInputElement> {
   variables?: Record<string, string>;
@@ -75,6 +76,25 @@ export const VariableAwareInput: React.FC<Props> = ({
     if (open) document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
+
+  // Track variable usage analytics
+  useEffect(() => {
+    if (hasVars && names.length > 0) {
+      // Find the environment name from variables (this is a simplified approach)
+      // In a real implementation, you might want to pass the environment name as a prop
+      const environmentName = 'current'; // This would need to be passed from parent
+      
+      names.forEach(varName => {
+        const isResolved = Object.prototype.hasOwnProperty.call(variables, varName);
+        trackEnvironmentVariableUsage(
+          environmentName,
+          varName,
+          'url', // Default context, could be made configurable
+          isResolved
+        );
+      });
+    }
+  }, [hasVars, names, variables]);
 
   return (
     <div className={`relative ${borderClass} ${containerClassName} isolate`}>
