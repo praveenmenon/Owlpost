@@ -68,11 +68,11 @@ build-frontend-dev:
 	@echo "Building DataHopper frontend for development..."
 	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_DEV_ID) npm run build
 	@if [ -n "$(GA4_DEV_ID)" ] && [ "$(GA4_DEV_ID)" != "G-XXXXXXXXXX" ]; then \
-		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%/$(GA4_DEV_ID)/g' frontend/dist/index.html && \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%/$(GA4_DEV_ID)/g' frontend/dist/index.html && \
 		rm -f frontend/dist/index.html.bak; \
 		echo "GA4 enabled for dev with ID: $(GA4_DEV_ID)"; \
 	else \
-		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%//g' frontend/dist/index.html && \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%//g' frontend/dist/index.html && \
 		rm -f frontend/dist/index.html.bak; \
 		echo "GA4 disabled for dev (no measurement ID)"; \
 	fi
@@ -82,11 +82,11 @@ build-frontend-test:
 	@echo "Building DataHopper frontend for test..."
 	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_TEST_ID) npm run build
 	@if [ -n "$(GA4_TEST_ID)" ] && [ "$(GA4_TEST_ID)" != "G-XXXXXXXXXX" ]; then \
-		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%/$(GA4_TEST_ID)/g' frontend/dist/index.html && \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%/$(GA4_TEST_ID)/g' frontend/dist/index.html && \
 		rm -f frontend/dist/index.html.bak; \
 		echo "GA4 enabled for test with ID: $(GA4_TEST_ID)"; \
 	else \
-		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%//g' frontend/dist/index.html && \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%//g' frontend/dist/index.html && \
 		rm -f frontend/dist/index.html.bak; \
 		echo "GA4 disabled for test (no measurement ID)"; \
 	fi
@@ -96,11 +96,11 @@ build-frontend-prod:
 	@echo "Building DataHopper frontend for production..."
 	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_PROD_ID) npm run build
 	@if [ -n "$(GA4_PROD_ID)" ] && [ "$(GA4_PROD_ID)" != "G-XXXXXXXXXX" ]; then \
-		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%/$(GA4_PROD_ID)/g' frontend/dist/index.html && \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%/$(GA4_PROD_ID)/g' frontend/dist/index.html && \
 		rm -f frontend/dist/index.html.bak; \
 		echo "GA4 enabled for prod with ID: $(GA4_PROD_ID)"; \
 	else \
-		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%//g' frontend/dist/index.html && \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%//g' frontend/dist/index.html && \
 		rm -f frontend/dist/index.html.bak; \
 		echo "GA4 disabled for prod (no measurement ID)"; \
 	fi
