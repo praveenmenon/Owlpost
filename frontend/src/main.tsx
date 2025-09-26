@@ -16,6 +16,8 @@ import { DownloadPage } from './components/Home/DownloadPage'
 import LoginRedirect from './components/LoginRedirect'
 import { createRoot as createRootBadge } from "react-dom/client";
 import TransportBadge from "./components/TransportBadge";
+import { RouteChangeTracker } from './RouteChangeTracker';
+import { initializeGA4 } from './analytics';
 
 // Apply theme on startup (system-aware)
 initThemeEarly()
@@ -33,10 +35,14 @@ const RootRouter: React.FC = () => {
   useEffect(() => {
     // Force dark theme for landing pages
     setTheme('dark')
+    
+    // Initialize Google Analytics 4
+    initializeGA4()
   }, [])
 
   return (
     <BrowserRouter>
+      <RouteChangeTracker />
       <Routes>
         <Route path="/" element={<Navigate to="/home" replace />} />
         <Route path="/home" element={<Home />} />
