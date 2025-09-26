@@ -159,7 +159,6 @@ jobs:
         working-directory: ./
         env:
           GA4_PROD_ID: G-DRZ476XS3N
-        env:
           VITE_API_BASE: ${{ steps.apiurl.outputs.url }}
           VITE_API_URL:  ${{ steps.apiurl.outputs.url }}
         run: |
