@@ -2,6 +2,7 @@ import React from 'react';
 import { Header } from './Header';
 import { Hero } from './Hero';
 import { Features } from './Features';
+import { DesktopDownload } from './DesktopDownload';
 import { Demo } from './Demo';
 import { Comparison } from './Comparison';
 import { Roadmap } from './Roadmap';
@@ -14,6 +15,7 @@ export const Home: React.FC = () => {
       <main>
         <Hero />
         <Features />
+        <DesktopDownload />
         <Demo />
         <Comparison />
         <Roadmap />

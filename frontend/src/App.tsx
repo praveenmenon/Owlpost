@@ -9,6 +9,7 @@ import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
 import { FirstRunChecklist } from './components/FirstRunChecklist';
 import { loginViaBackend } from './lib/auth';
+import { crossFetch } from './platform/transport';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
@@ -16,8 +17,8 @@ function App() {
   useEffect(() => {
     (async () => {
       try {
-        const resp = await fetch('/me', { credentials: 'include' });
-        const data = await resp.json();
+        const resp = await crossFetch('/me', { credentials: 'include' });
+        const data = await resp.json() as { authenticated: boolean; user?: any };
         setSession(data);
       } catch {
         setSession({ authenticated: false });

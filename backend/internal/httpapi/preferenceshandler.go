@@ -97,47 +97,67 @@ func (api *API) updatePreferences(c *gin.Context) {
 	uid, hasUID := api.getUserID(c)
 	if p.ConfirmDeleteRequest != nil {
 		if hasUID {
-			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,'confirm_delete_request',$2)
-				ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, uid, *p.ConfirmDeleteRequest)
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,'confirm_delete_request',$2)
+				ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, uid, *p.ConfirmDeleteRequest); err != nil {
+				api.logger.Error().Err(err).Str("uid", uid.String()).Str("key", "confirm_delete_request").Msg("Failed to save confirm_delete_request preference")
+			}
 		} else {
-			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('confirm_delete_request',$1)
-				ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ConfirmDeleteRequest)
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('confirm_delete_request',$1)
+				ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ConfirmDeleteRequest); err != nil {
+				api.logger.Error().Err(err).Str("key", "confirm_delete_request").Msg("Failed to save confirm_delete_request preference (no UID)")
+			}
 		}
 	}
 	if p.ActiveEnvironment != nil {
 		if hasUID {
-			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,text_value) VALUES($1,'active_environment',$2)
-				ON CONFLICT (owner_id, key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, uid, *p.ActiveEnvironment)
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,text_value) VALUES($1,'active_environment',$2)
+				ON CONFLICT (owner_id, key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, uid, *p.ActiveEnvironment); err != nil {
+				api.logger.Error().Err(err).Str("uid", uid.String()).Str("key", "active_environment").Msg("Failed to save active_environment preference")
+			}
 		} else {
-			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,text_value) VALUES('active_environment',$1)
-				ON CONFLICT (key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, *p.ActiveEnvironment)
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,text_value) VALUES('active_environment',$1)
+				ON CONFLICT (key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, *p.ActiveEnvironment); err != nil {
+				api.logger.Error().Err(err).Str("key", "active_environment").Msg("Failed to save active_environment preference (no UID)")
+			}
 		}
 	}
 	if p.ProtoUseBuiltinWKTs != nil {
 		if hasUID {
-			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,'proto_use_builtin_wkts',$2)
-				ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, uid, *p.ProtoUseBuiltinWKTs)
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,'proto_use_builtin_wkts',$2)
+				ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, uid, *p.ProtoUseBuiltinWKTs); err != nil {
+				api.logger.Error().Err(err).Str("uid", uid.String()).Str("key", "proto_use_builtin_wkts").Msg("Failed to save proto_use_builtin_wkts preference")
+			}
 		} else {
-			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('proto_use_builtin_wkts',$1)
-				ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ProtoUseBuiltinWKTs)
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('proto_use_builtin_wkts',$1)
+				ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ProtoUseBuiltinWKTs); err != nil {
+				api.logger.Error().Err(err).Str("key", "proto_use_builtin_wkts").Msg("Failed to save proto_use_builtin_wkts preference (no UID)")
+			}
 		}
 	}
 	if p.ProtoWKTStrict != nil {
 		if hasUID {
-			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,'proto_wkt_strict',$2)
-				ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, uid, *p.ProtoWKTStrict)
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,'proto_wkt_strict',$2)
+				ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, uid, *p.ProtoWKTStrict); err != nil {
+				api.logger.Error().Err(err).Str("uid", uid.String()).Str("key", "proto_wkt_strict").Msg("Failed to save proto_wkt_strict preference")
+			}
 		} else {
-			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('proto_wkt_strict',$1)
-				ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ProtoWKTStrict)
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('proto_wkt_strict',$1)
+				ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.ProtoWKTStrict); err != nil {
+				api.logger.Error().Err(err).Str("key", "proto_wkt_strict").Msg("Failed to save proto_wkt_strict preference (no UID)")
+			}
 		}
 	}
 	if p.ProtoWKTVersion != nil {
 		if hasUID {
-			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,text_value) VALUES($1,'proto_wkt_version',$2)
-				ON CONFLICT (owner_id, key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, uid, *p.ProtoWKTVersion)
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,text_value) VALUES($1,'proto_wkt_version',$2)
+				ON CONFLICT (owner_id, key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, uid, *p.ProtoWKTVersion); err != nil {
+				api.logger.Error().Err(err).Str("uid", uid.String()).Str("key", "proto_wkt_version").Msg("Failed to save proto_wkt_version preference")
+			}
 		} else {
-			_, _ = apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,text_value) VALUES('proto_wkt_version',$1)
-				ON CONFLICT (key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, uid, *p.ProtoWKTVersion)
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,text_value) VALUES('proto_wkt_version',$1)
+				ON CONFLICT (key) DO UPDATE SET text_value=EXCLUDED.text_value, updated_at=NOW()`, *p.ProtoWKTVersion); err != nil {
+				api.logger.Error().Err(err).Str("key", "proto_wkt_version").Msg("Failed to save proto_wkt_version preference (no UID)")
+			}
 		}
 	}
 	c.JSON(http.StatusOK, p)

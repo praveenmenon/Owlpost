@@ -275,7 +275,9 @@ func (api *API) runRequest(c *gin.Context) {
 			}
 			if buf, err := json.Marshal(respObj); err == nil {
 				ctx := context.Background()
-				_, _ = apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$2, last_response_at=NOW() WHERE id=$1`, *ids.RequestId, buf)
+				if _, err := apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$2, last_response_at=NOW() WHERE id=$1`, *ids.RequestId, buf); err != nil {
+					api.logger.Error().Err(err).Str("requestId", *ids.RequestId).Msg("Failed to save last response to database")
+				}
 			}
 		}
 	}

@@ -26,6 +26,7 @@ concurrency:
 
 jobs:
   build-image:
+    if: ${{ !startsWith(github.ref, 'refs/tags/desktop-v') }}
     name: Build & Push API image
     runs-on: ubuntu-latest
     environment: test
@@ -52,11 +53,6 @@ jobs:
             echo "::error::GCP_SERVICE_ACCOUNT must be a service account in data-hopper"; exit 1;
           fi
           echo "WIF secrets look OK."
-
-      - name: Show repo/ref for WIF
-        run: |
-          echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY"
-          echo "GITHUB_REF=$GITHUB_REF"
 
       - id: auth
         name: Auth with WIF (access token for Docker login)
@@ -92,6 +88,7 @@ jobs:
       image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
 
   deploy:
+    if: ${{ !startsWith(github.ref, 'refs/tags/desktop-v') }}
     name: Deploy API + Frontend
     environment: test
     needs: build-image
@@ -101,44 +98,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-
-      - name: Validate WIF secrets (test)
-        env:
-          WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          SA:  ${{ secrets.GCP_SERVICE_ACCOUNT }}
-        run: |
-          set -euo pipefail
-          [[ -n "${WIP// }" && -n "${SA// }" ]] || { echo "::error::Missing GCP WIF secrets"; exit 1; }
-          if [[ "$WIP" =~ ^https:// ]]; then
-            echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER must be a resource name (no https://)"; exit 1;
-          fi
-          if [[ ! "$WIP" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[^/]+/providers/[^/]+$ ]]; then
-            echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER format invalid"; exit 1;
-          fi
-          if [[ ! "$SA" =~ @data-hopper\.iam\.gserviceaccount\.com$ ]]; then
-            echo "::error::GCP_SERVICE_ACCOUNT must be a service account in data-hopper"; exit 1;
-          fi
-          echo "WIF secrets look OK."
-
-      - name: Show repo/ref for WIF
-        run: |
-          echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY"
-          echo "GITHUB_REF=$GITHUB_REF"
-
-      - name: Auth to GCP (WIF)
-        uses: google-github-actions/auth@v2
-        with:
-          project_id: ${{ env.PROJECT_ID }}
-          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-          token_format: access_token
-
-      - name: Who am I?
-        run: gcloud config list account
-
       - uses: google-github-actions/setup-gcloud@v2
 
-      - name: "Preflight: ensure required env vars exist"
+      - name: "Preflight: ensure required env vars exist (test)"
         env:
           CLOUD_RUN_SERVICE:         ${{ vars.CLOUD_RUN_SERVICE }}
           RUNTIME_SA:                ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
@@ -146,68 +108,21 @@ jobs:
           AUTH0_DOMAIN:              ${{ vars.AUTH0_DOMAIN }}
           AUTH0_CLIENT_ID:           ${{ vars.AUTH0_CLIENT_ID }}
           AUTH0_CLIENT_SECRET_NAME:  ${{ vars.AUTH0_CLIENT_SECRET_NAME }}
-          APP_URL:                   ${{ vars.APP_URL }}
+          APP_URL:                   ${{ vars.APP_URL }}   # e.g., https://dh-web-test.web.app
           DATABASE_SECRET_NAME:      ${{ vars.DATABASE_SECRET_NAME }}
-          JWT_SECRET_NAME:           ${{ vars.JWT_SECRET_NAME }}
           CORS_SECRET_NAME:          ${{ vars.CORS_SECRET_NAME }}
-          SESSION_SECRET_NAME:       ${{ vars.SESSION_SECRET_NAME }}
           FIREBASE_SITE:             ${{ vars.FIREBASE_SITE }}
+          SESSION_COOKIE_DOMAIN:     ${{ vars.SESSION_COOKIE_DOMAIN }}  # e.g., dh-web-test.web.app
+          SESSION_SECRET_NAME:       ${{ vars.SESSION_SECRET_NAME }}
+          JWT_SECRET_NAME:           ${{ vars.JWT_SECRET_NAME }}
         run: |
-          for v in CLOUD_RUN_SERVICE RUNTIME_SA CLOUDSQL_CONNECTION_NAME AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET_NAME APP_URL DATABASE_SECRET_NAME JWT_SECRET_NAME CORS_SECRET_NAME SESSION_SECRET_NAME; do
+          for v in CLOUD_RUN_SERVICE RUNTIME_SA CLOUDSQL_CONNECTION_NAME AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET_NAME APP_URL DATABASE_SECRET_NAME CORS_SECRET_NAME FIREBASE_SITE SESSION_COOKIE_DOMAIN SESSION_SECRET_NAME JWT_SECRET_NAME; do
             if [ -z "${!v}" ]; then
               echo "$v is not set (Settings → Environments → test → Variables)."
               exit 1
             fi
           done
-          echo "Deploying: $CLOUD_RUN_SERVICE"
-          echo "Runtime SA: $RUNTIME_SA"
-          echo "Cloud SQL:  $CLOUDSQL_CONNECTION_NAME"
-          echo "Firebase site: ${FIREBASE_SITE:-<not set>}"
-
-      - name: Get Cloud Run URL (for callback)
-        id: cb
-        env:
-          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
-          GCP_PROJECT:       ${{ env.PROJECT_ID }}
-          GCP_REGION:        ${{ env.REGION }}
-        run: |
-          URL=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
-            --region "$GCP_REGION" --project "$GCP_PROJECT" \
-            --format='value(status.url)')
-          if [ -z "$URL" ]; then echo "status.url empty"; exit 1; fi
-          CB="${URL%/}/callback"
-          echo "url=$URL" >> "$GITHUB_OUTPUT"
-          echo "callback=$CB" >> "$GITHUB_OUTPUT"
-          echo "Using AUTH0_CALLBACK_URL=$CB"
-
-      - name: Run Database Migrations
-        working-directory: backend
-        env:
-          DB_SECRET: ${{ vars.DATABASE_SECRET_NAME }}
-          CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
-          GCP_PROJECT: ${{ env.PROJECT_ID }}
-        run: |
-          set -euo pipefail
-          DB_DSN="$(gcloud secrets versions access latest --secret="$DB_SECRET" --project="$GCP_PROJECT" | tr -d '\n')"
-          sudo apt-get update && sudo apt-get install -y postgresql-client curl
-          PROXY_VER=2.11.3
-          curl -sSL -o cloud-sql-proxy "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VER}/cloud-sql-proxy.linux.amd64"
-          chmod +x cloud-sql-proxy
-          MIGRATE_VER=4.17.0
-          curl -L "https://github.com/golang-migrate/migrate/releases/download/v${MIGRATE_VER}/migrate.linux-amd64.tar.gz" | tar xvz
-          sudo mv migrate /usr/local/bin/migrate
-          sudo mkdir -p /cloudsql && sudo chown "$USER":"$USER" /cloudsql
-          ./cloud-sql-proxy --unix-socket /cloudsql "$CLOUDSQL_CONNECTION_NAME" >/dev/null 2>&1 &
-          PROXY_PID=$!
-          trap 'kill $PROXY_PID || true' EXIT
-          for i in {1..30}; do
-            [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] && break
-            sleep 1
-          done
-          [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] || { echo "Cloud SQL Proxy socket not ready"; exit 1; }
-          echo "Running database migrations…"
-          migrate -path migrations -database "$DB_DSN" -verbose up
-          echo "Migrations completed."
+          echo "All required test env vars present."
 
       - name: Deploy API (Cloud Run)
         env:
@@ -222,11 +137,13 @@ jobs:
           AUTH0_CLIENT_SECRET_NAME: ${{ vars.AUTH0_CLIENT_SECRET_NAME }}
           APP_URL:                  ${{ vars.APP_URL }}
           DB_SECRET:                ${{ vars.DATABASE_SECRET_NAME }}
-          JWT_SECRET:               ${{ vars.JWT_SECRET_NAME }}
           CORS_SECRET:              ${{ vars.CORS_SECRET_NAME }}
           SESSION_SECRET:           ${{ vars.SESSION_SECRET_NAME }}
+          JWT_SECRET:               ${{ vars.JWT_SECRET_NAME }}
+          SESSION_COOKIE_DOMAIN:    ${{ vars.SESSION_COOKIE_DOMAIN }}
         run: |
-          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=${{ vars.AUTH0_CALLBACK_URL }}"
+          CALLBACK="${APP_URL%/}/callback"
+          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=$CALLBACK,SESSION_COOKIE_DOMAIN=$SESSION_COOKIE_DOMAIN"
           gcloud run deploy "$CLOUD_RUN_SERVICE" \
             --image "$IMAGE" \
             --region "$GCP_REGION" --project "$GCP_PROJECT" \
@@ -237,34 +154,24 @@ jobs:
             --set-env-vars="$ENV_VARS" \
             --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,JWT_SECRET=${JWT_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest"
 
-      - name: Get Cloud Run URL (for frontend)
-        id: apiurl
-        env:
-          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
-          GCP_PROJECT:       ${{ env.PROJECT_ID }}
-          GCP_REGION:        ${{ env.REGION }}
-        run: |
-          URL=$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
-            --region "$GCP_REGION" --project "$GCP_PROJECT" \
-            --format='value(status.url)')
-          if [ -z "$URL" ]; then echo "API URL not found"; exit 1; fi
-          echo "url=$URL" >> "$GITHUB_OUTPUT"
-          echo "API URL: $URL"
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: ${{ env.FRONTEND_DIR }}/package-lock.json
 
-      # >>> This ensures Vite sees the API base at build-time <<<
-      - name: Build Frontend (inject API base)
+      # Build SPA for same-origin -> calls /api/**
+      - name: Build Frontend (same-origin API)
         working-directory: ${{ env.FRONTEND_DIR }}
         env:
-          VITE_API_BASE: ${{ steps.apiurl.outputs.url }}
-          VITE_API_URL:  ${{ steps.apiurl.outputs.url }}
+          VITE_API_BASE: /api
+          VITE_API_URL:  /api
         run: |
           set -euo pipefail
           rm -rf dist
-          printf "VITE_API_BASE=%s\nVITE_API_URL=%s\n" "$VITE_API_BASE" "$VITE_API_URL" > .env.production
-          echo "VITE_API_BASE=${VITE_API_BASE:-<empty>}"
           npm ci
           npm run build
-          grep -R "$VITE_API_BASE" dist >/dev/null 2>&1 || { echo "FATAL: built bundle does not contain VITE_API_BASE string."; exit 1; }
 
       - name: Deploy Frontend (Firebase Hosting)
         if: ${{ vars.FIREBASE_SITE != '' }}

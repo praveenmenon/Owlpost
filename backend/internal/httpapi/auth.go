@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -15,63 +17,70 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rs/zerolog"
 )
 
-// setupAuth registers auth routes. Session middleware should be applied globally in session.go.
+// Session keys and defaults used across handlers.
+const (
+	sessKeyOAuthState = "oauth_state" // CSRF state param saved before redirecting to IdP
+	sessKeyNonce      = "nonce"       // nonce saved before redirecting to IdP
+	sessKeyReturnTo   = "returnTo"    // optional post-login redirect target
+	sessKeyUserJSON   = "uj"          // compact JSON user object stored in session
+	sessKeyUserID     = "user_id"     // internal UUID of the user (string form)
+
+	defaultAppURL = "http://localhost:3000"
+)
+
+// setupAuth registers all authentication-related routes.
+// Session middleware must be attached globally (see session.go).
 func (api *API) setupAuth(router *gin.Engine) {
 	router.GET("/login", api.authLogin)
 	router.GET("/callback", api.authCallback)
 	router.GET("/logout", api.authLogout)
 	router.GET("/me", api.authMe)
 
-	// TEMP: enable deep session introspection only when DEBUG_AUTH=1
+	// Enable only for local debugging (uncomment the guard if desired).
 	// if strings.TrimSpace(os.Getenv("DEBUG_AUTH")) == "1" {
 	router.GET("/debug/session", api.debugSession)
 	// }
 }
 
-// debugSession is a TEMP endpoint to inspect cookie + session keys.
-// Enable only with DEBUG_AUTH=1.
+// debugSession returns the raw cookie and a minimal set of session keys.
+// Useful for diagnosing cookie domain/path/secure/SameSite issues in different deploys.
 func (api *API) debugSession(c *gin.Context) {
 	sess := sessions.Default(c)
 	payload := gin.H{
 		"host":   c.Request.Host,
 		"proto":  c.Request.Header.Get("X-Forwarded-Proto"),
 		"cookie": c.Request.Header.Get("Cookie"),
-		// Only the keys we care about:
 		"session": gin.H{
-			"oauth_state": sess.Get("oauth_state"),
-			"nonce":       sess.Get("nonce"),
-			"returnTo":    sess.Get("returnTo"),
-			"user_id":     sess.Get("user_id"),
-			"uj_present":  func() bool { return sess.Get("uj") != nil }(),
+			"oauth_state": sess.Get(sessKeyOAuthState),
+			"nonce":       sess.Get(sessKeyNonce),
+			"returnTo":    sess.Get(sessKeyReturnTo),
+			"user_id":     sess.Get(sessKeyUserID),
+			"uj_present":  sess.Get(sessKeyUserJSON) != nil,
 		},
 	}
 	api.logger.Info().Interface("debug_session", payload).Msg("DEBUG /debug/session")
 	c.JSON(http.StatusOK, payload)
 }
 
-// computeCallbackURL uses APP_URL as Callback URL (e.g., local dev).
+// computeCallbackURL determines the redirect_uri used with the IdP callback.
+// Order of precedence:
+//  1. APP_URL environment variable (e.g., https://api.example.com) + "/callback"
+//  2. AUTH0_CALLBACK_URL environment variable (full URL)
+//  3. Derived from X-Forwarded-* headers or request URL
+//  4. Local fallback: http://localhost:3000/callback
 func computeCallbackURL(c *gin.Context) string {
-	// Debug logging
-	appURL := strings.TrimSpace(os.Getenv("APP_URL"))
-	auth0URL := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL"))
-
-	fmt.Printf("DEBUG computeCallbackURL: APP_URL='%s', AUTH0_CALLBACK_URL='%s'\n", appURL, auth0URL)
-
-	// Prefer explicit APP_URL if set (for Firebase Hosting)
-	if appURL != "" {
-		fmt.Printf("DEBUG: Using APP_URL for callback: %s\n", appURL)
+	if appURL := strings.TrimSpace(os.Getenv("APP_URL")); appURL != "" {
 		return strings.TrimRight(appURL, "/") + "/callback"
 	}
-
-	// Fallback to AUTH0_CALLBACK_URL if set
-	if auth0URL != "" {
-		fmt.Printf("DEBUG: Using AUTH0_CALLBACK_URL for callback: %s\n", auth0URL)
-		return auth0URL
+	if auth0CB := strings.TrimSpace(os.Getenv("AUTH0_CALLBACK_URL")); auth0CB != "" {
+		return auth0CB
 	}
 
-	// Auto-detect from headers as last resort
+	// Infer scheme and host from proxy headers or request.
 	scheme := strings.TrimSpace(c.Request.Header.Get("X-Forwarded-Proto"))
 	if scheme == "" {
 		if f := c.Request.Header.Get("Forwarded"); f != "" {
@@ -100,17 +109,14 @@ func computeCallbackURL(c *gin.Context) string {
 		host = c.Request.Host
 	}
 
-	// If we have a real host (not empty), return same-origin callback.
+	// Prefer real hosts over localhost when present.
 	if host != "" && !strings.HasPrefix(host, "localhost") {
-		fmt.Printf("DEBUG: Auto-detected callback from headers: %s://%s/callback\n", scheme, host)
 		return scheme + "://" + host + "/callback"
 	}
-
-	fmt.Printf("DEBUG: Using localhost fallback\n")
-	return "http://localhost:3000/callback"
+	return defaultAppURL + "/callback"
 }
 
-// firstCSV returns the first value before a comma (for headers like X-Forwarded-Host)
+// firstCSV returns the first comma-separated token (for headers like X-Forwarded-Host).
 func firstCSV(s string) string {
 	if idx := strings.IndexByte(s, ','); idx >= 0 {
 		return strings.TrimSpace(s[:idx])
@@ -118,9 +124,9 @@ func firstCSV(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// parseForwardedParam extracts a param (e.g., host/proto) from an RFC 7239 Forwarded header.
+// parseForwardedParam extracts a key=val token (e.g., proto/host) from RFC 7239 Forwarded headers.
+// Example: Forwarded: for=1.2.3.4;proto=https;host=example.com
 func parseForwardedParam(fwd, key string) string {
-	// Forwarded: for=1.2.3.4;proto=https;host=example.com, for=...
 	for _, part := range strings.Split(fwd, ",") {
 		for _, kv := range strings.Split(part, ";") {
 			kv = strings.TrimSpace(kv)
@@ -129,8 +135,7 @@ func parseForwardedParam(fwd, key string) string {
 			}
 			if i := strings.IndexByte(kv, '='); i > 0 {
 				k := strings.ToLower(strings.TrimSpace(kv[:i]))
-				v := strings.TrimSpace(kv[i+1:])
-				v = strings.Trim(v, `"`) // remove optional quotes
+				v := strings.Trim(kv[i+1:], ` "`)
 				if k == key && v != "" {
 					return v
 				}
@@ -140,26 +145,220 @@ func parseForwardedParam(fwd, key string) string {
 	return ""
 }
 
+// randomString returns a URL-safe, base64-encoded random string of ~n bytes.
+// Used for OAuth state and nonce values.
 func randomString(n int) (string, error) {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	// URL-safe
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// parseProviderSubject splits an OIDC "sub" of the form "provider|subject" into its parts.
+// If no delimiter is present, returns (sub, sub).
+func parseProviderSubject(rawSub string) (provider, subject string) {
+	provider, subject = rawSub, rawSub
+	if i := strings.Index(rawSub, "|"); i > 0 {
+		provider = rawSub[:i]
+		subject = rawSub[i+1:]
+	}
+	return
+}
+
+// optString returns a pointer to a trimmed, non-empty string fetched from m[key].
+// If the key is missing or empty, returns nil (useful for COALESCE updates).
+func optString(m map[string]any, key string) *string {
+	if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
+		cp := v
+		return &cp
+	}
+	return nil
+}
+
+// httpClient returns a short-timeout HTTP client for Auth0 token/userinfo exchanges.
+func httpClient() *http.Client {
+	return &http.Client{Timeout: 10 * time.Second}
+}
+
+// tokenResponse models the minimal fields returned by Auth0's /oauth/token endpoint.
+type tokenResponse struct {
+	AccessToken string `json:"access_token"`
+	IDToken     string `json:"id_token"`
+	TokenType   string `json:"token_type"`
+	ExpiresIn   int    `json:"expires_in"`
+}
+
+// exchangeCodeForTokens calls the IdP token endpoint to exchange an authorization code
+// for access/id tokens. It returns the decoded token payload, the HTTP status code,
+// and an error if the exchange fails or the response cannot be decoded.
+func exchangeCodeForTokens(ctx context.Context, domain, clientID, clientSecret, code, redirectURI string) (tokenResponse, int, error) {
+	form := url.Values{}
+	form.Set("grant_type", "authorization_code")
+	form.Set("client_id", clientID)
+	form.Set("client_secret", clientSecret)
+	form.Set("code", code)
+	form.Set("redirect_uri", redirectURI)
+
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+domain+"/oauth/token", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := httpClient().Do(req)
+	if err != nil {
+		return tokenResponse{}, 0, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return tokenResponse{}, resp.StatusCode, fmt.Errorf("token exchange non-2xx: %d", resp.StatusCode)
+	}
+
+	var tok tokenResponse
+	if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil {
+		return tokenResponse{}, resp.StatusCode, err
+	}
+	return tok, resp.StatusCode, nil
+}
+
+// fetchUserInfo calls the IdP /userinfo endpoint using the access token.
+// It returns a decoded map of user claims, the HTTP status code, and an error on failure.
+func fetchUserInfo(ctx context.Context, domain, accessToken string) (map[string]any, int, error) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+domain+"/userinfo", nil)
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+
+	resp, err := httpClient().Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, resp.StatusCode, fmt.Errorf("userinfo non-2xx: %d", resp.StatusCode)
+	}
+	var m map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
+		return nil, resp.StatusCode, err
+	}
+	return m, resp.StatusCode, nil
+}
+
+// profile captures optional user fields that we choose to persist/update.
+// Nil values mean "do not overwrite the existing value".
+type profile struct {
+	DisplayName *string
+	Email       *string
+	AvatarURL   *string
+}
+
+// ensureUserWithIdentity resolves (provider, subject) to a user_id.
+// If the identity does not exist, it creates both the users row and the user_identities row.
+// The operation runs in a serializable transaction with SELECT ... FOR UPDATE
+// to prevent duplicate creation under concurrent logins.
+// It also bumps user_identities.updated_at and conditionally updates user fields.
+func ensureUserWithIdentity(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	logger *zerolog.Logger,
+	provider, subject string,
+	p profile,
+) (uuid.UUID, error) {
+
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var userID uuid.UUID
+	err = tx.QueryRow(ctx,
+		`SELECT user_id
+		   FROM user_identities
+		  WHERE provider=$1 AND subject=$2
+		  FOR UPDATE`,
+		provider, subject,
+	).Scan(&userID)
+
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		// Identity not found: create the user, then upsert the identity.
+		userID = uuid.New()
+
+		if _, e := tx.Exec(ctx,
+			`INSERT INTO users (id, display_name, primary_email, avatar_url)
+			 VALUES ($1, $2, $3, $4)`,
+			userID, p.DisplayName, p.Email, p.AvatarURL,
+		); e != nil {
+			logger.Error().Err(e).
+				Str("provider", provider).Str("subject", subject).
+				Str("userID", userID.String()).
+				Msg("insert users failed")
+			return uuid.Nil, e
+		}
+
+		// Upsert protects against a rare race if two callbacks try to insert the identity.
+		if _, e := tx.Exec(ctx,
+			`INSERT INTO user_identities (id, user_id, provider, subject, is_primary)
+			 VALUES ($1, $2, $3, $4, true)
+			 ON CONFLICT (provider, subject)
+			 DO UPDATE SET updated_at = NOW()`,
+			uuid.New(), userID, provider, subject,
+		); e != nil {
+			logger.Error().Err(e).
+				Str("provider", provider).Str("subject", subject).
+				Str("userID", userID.String()).
+				Msg("insert user_identities failed")
+			return uuid.Nil, e
+		}
+
+	case err != nil:
+		// Query error (connection, syntax, etc.).
+		return uuid.Nil, err
+
+	default:
+		// Identity exists: update its updated_at best effort.
+		if _, e := tx.Exec(ctx,
+			`UPDATE user_identities
+			    SET updated_at = NOW()
+			  WHERE provider=$1 AND subject=$2`,
+			provider, subject,
+		); e != nil {
+			logger.Warn().Err(e).
+				Str("provider", provider).Str("subject", subject).
+				Str("userID", userID.String()).
+				Msg("update identity timestamp failed")
+		}
+	}
+
+	// Update user profile fields only when provided (nil => keep existing value).
+	if _, e := tx.Exec(ctx,
+		`UPDATE users
+		    SET display_name = COALESCE($2, display_name),
+		        primary_email = COALESCE($3, primary_email),
+		        avatar_url    = COALESCE($4, avatar_url),
+		        updated_at    = NOW()
+		  WHERE id = $1`,
+		userID, p.DisplayName, p.Email, p.AvatarURL,
+	); e != nil {
+		// Not fatal for login continuity; we log and proceed.
+		logger.Warn().Err(e).
+			Str("userID", userID.String()).
+			Msg("update users failed")
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return uuid.Nil, err
+	}
+	return userID, nil
+}
+
+// authLogin starts the OIDC flow by generating a state/nonce, saving them in the session,
+// and redirecting the browser to the IdP /authorize endpoint with the desired scopes.
+// Optional "returnTo" query param is stored to redirect the user after successful login.
 func (api *API) authLogin(c *gin.Context) {
 	domain := strings.TrimSpace(os.Getenv("AUTH0_DOMAIN"))
 	clientID := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_ID"))
 	audience := strings.TrimSpace(os.Getenv("AUTH0_AUDIENCE"))
 	cb := computeCallbackURL(c)
-	api.logger.Info().
-		Str("host", c.Request.Host).
-		Str("xfwd-host", c.GetHeader("X-Forwarded-Host")).
-		Str("xfwd-proto", c.GetHeader("X-Forwarded-Proto")).
-		Str("callback_url", cb).
-		Msg("building Auth0 authorize redirect")
 
 	if domain == "" || clientID == "" || cb == "" {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "auth0 not configured"})
@@ -178,10 +377,10 @@ func (api *API) authLogin(c *gin.Context) {
 	}
 
 	sess := sessions.Default(c)
-	sess.Set("oauth_state", state) // use a dedicated key to avoid collisions
-	sess.Set("nonce", nonce)
+	sess.Set(sessKeyOAuthState, state)
+	sess.Set(sessKeyNonce, nonce)
 	if rt := strings.TrimSpace(c.Query("returnTo")); rt != "" {
-		sess.Set("returnTo", rt)
+		sess.Set(sessKeyReturnTo, rt)
 	}
 	if err := sess.Save(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session save failed"})
@@ -190,18 +389,14 @@ func (api *API) authLogin(c *gin.Context) {
 
 	api.logger.Info().
 		Str("host", c.Request.Host).
-		Str("proto", c.Request.Header.Get("X-Forwarded-Proto")).
-		Str("cb", cb).
+		Str("xfwd-host", c.GetHeader("X-Forwarded-Host")).
+		Str("xfwd-proto", c.GetHeader("X-Forwarded-Proto")).
+		Str("callback_url", cb).
 		Str("state", state).
 		Str("nonce", nonce).
-		Str("returnTo", func() string {
-			if rt := sess.Get("returnTo"); rt != nil {
-				return rt.(string)
-			}
-			return ""
-		}()).
-		Msg("AUTH login: issued state + saved to session")
+		Msg("building Auth0 authorize redirect")
 
+	// Construct authorization URL.
 	q := url.Values{}
 	q.Set("response_type", "code")
 	q.Set("client_id", clientID)
@@ -213,20 +408,23 @@ func (api *API) authLogin(c *gin.Context) {
 		q.Set("audience", audience)
 	}
 
-	redirectURL := fmt.Sprintf("https://%s/authorize?%s", domain, q.Encode())
-	c.Redirect(http.StatusFound, redirectURL)
+	c.Redirect(http.StatusFound, fmt.Sprintf("https://%s/authorize?%s", domain, q.Encode()))
 }
 
+// authCallback completes the OIDC flow. It verifies the state from the session,
+// exchanges the code for tokens, fetches userinfo, ensures a local user/identity exists,
+// stores a compact user JSON and user_id in the session, and finally redirects back to the SPA.
+// On DB errors, it logs but continues to keep login UX resilient.
 func (api *API) authCallback(c *gin.Context) {
 	domain := strings.TrimSpace(os.Getenv("AUTH0_DOMAIN"))
 	clientID := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_ID"))
 	clientSecret := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_SECRET"))
 	cb := computeCallbackURL(c)
 
+	// Post-login redirect (defaults to local dev).
 	appURL := strings.TrimSpace(os.Getenv("APP_URL"))
 	if appURL == "" {
-		// fallback for local DX
-		appURL = "http://localhost:3000"
+		appURL = defaultAppURL
 	}
 
 	code := c.Query("code")
@@ -236,17 +434,9 @@ func (api *API) authCallback(c *gin.Context) {
 		return
 	}
 
+	// CSRF: validate state round-trip.
 	sess := sessions.Default(c)
-	wantState, _ := sess.Get("oauth_state").(string)
-	api.logger.Info().
-		Str("host", c.Request.Host).
-		Str("proto", c.Request.Header.Get("X-Forwarded-Proto")).
-		Str("got_state", gotState).
-		Str("want_state", wantState).
-		Str("cookie", c.Request.Header.Get("Cookie")).
-		Interface("oauth_state", sess.Get("oauth_state")).
-		Msg("AUTH callback: comparing state")
-
+	wantState, _ := sess.Get(sessKeyOAuthState).(string)
 	if wantState == "" || wantState != gotState {
 		api.logger.Warn().
 			Str("expected", wantState).
@@ -257,109 +447,45 @@ func (api *API) authCallback(c *gin.Context) {
 		return
 	}
 
-	// check state
-	api.logger.Info().
-		Str("host", c.Request.Host).
-		Str("xfwd-host", c.GetHeader("X-Forwarded-Host")).
-		Str("got_state", gotState).
-		Str("want_state", wantState).
-		Msg("Auth0 callback state check")
-
-	// Exchange code for tokens
-	form := url.Values{}
-	form.Set("grant_type", "authorization_code")
-	form.Set("client_id", clientID)
-	form.Set("client_secret", clientSecret)
-	form.Set("code", code)
-	form.Set("redirect_uri", cb)
-
-	tokenEndpoint := fmt.Sprintf("https://%s/oauth/token", domain)
-	req, _ := http.NewRequest(http.MethodPost, tokenEndpoint, strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	resp, err := http.DefaultClient.Do(req)
+	// Exchange code -> tokens.
+	ctx := c.Request.Context()
+	tok, status, err := exchangeCodeForTokens(ctx, domain, clientID, clientSecret, code, cb)
 	if err != nil {
+		api.logger.Error().Err(err).Int("status", status).Msg("token exchange failed")
 		c.JSON(http.StatusBadGateway, gin.H{"error": "token exchange failed"})
 		return
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "token exchange error"})
-		return
-	}
 
-	var tok struct {
-		AccessToken string `json:"access_token"`
-		IDToken     string `json:"id_token"`
-		TokenType   string `json:"token_type"`
-		ExpiresIn   int    `json:"expires_in"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "bad token response"})
-		return
-	}
-
-	// Fetch userinfo
-	uiReq, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://%s/userinfo", domain), nil)
-	uiReq.Header.Set("Authorization", "Bearer "+tok.AccessToken)
-	uiResp, err := http.DefaultClient.Do(uiReq)
+	// Fetch userinfo for basic profile fields.
+	user, status, err := fetchUserInfo(ctx, domain, tok.AccessToken)
 	if err != nil {
+		api.logger.Error().Err(err).Int("status", status).Msg("userinfo fetch failed")
 		c.JSON(http.StatusBadGateway, gin.H{"error": "userinfo failed"})
 		return
 	}
-	defer uiResp.Body.Close()
 
-	var user map[string]any
-	_ = json.NewDecoder(uiResp.Body).Decode(&user)
-
-	// Resolve or create internal user & identity
-	pool := apiRunnerPool
+	// Best-effort local user resolution/creation (do not break login on DB hiccups).
 	var userID uuid.UUID
-	if pool != nil {
-		ctx := c.Request.Context()
-
+	if apiRunnerPool != nil { // replace with api.db if you have a field on API
 		rawSub, _ := user["sub"].(string)
-		prov, subj := rawSub, rawSub
-		if i := strings.Index(rawSub, "|"); i > 0 {
-			prov = rawSub[:i]
-			subj = rawSub[i+1:]
-		}
+		prov, subj := parseProviderSubject(rawSub)
 
-		var nameVal *string
-		if v, ok := user["name"].(string); ok && strings.TrimSpace(v) != "" {
-			nv := v
-			nameVal = &nv
-		}
-		var emailVal *string
-		if v, ok := user["email"].(string); ok && strings.TrimSpace(v) != "" {
-			ev := v
-			emailVal = &ev
-		}
-		var avatarVal *string
-		if v, ok := user["picture"].(string); ok && strings.TrimSpace(v) != "" {
-			av := v
-			avatarVal = &av
-		}
-
-		row := pool.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE provider=$1 AND subject=$2`, prov, subj)
-		if err := row.Scan(&userID); err != nil {
-			if err == pgx.ErrNoRows {
-				userID = uuid.New()
-				_, _ = pool.Exec(ctx, `INSERT INTO users(id, display_name, primary_email, avatar_url) VALUES($1,$2,$3,$4)`,
-					userID, nameVal, emailVal, avatarVal)
-				_, _ = pool.Exec(ctx, `INSERT INTO user_identities(id, user_id, provider, subject, is_primary) VALUES($1,$2,$3,$4,true)`,
-					uuid.New(), userID, prov, subj)
-			}
-			// other errors: ignore for login continuity
+		uid, err := ensureUserWithIdentity(ctx, apiRunnerPool, &api.logger, prov, subj, profile{
+			DisplayName: optString(user, "name"),
+			Email:       optString(user, "email"),
+			AvatarURL:   optString(user, "picture"),
+		})
+		if err != nil {
+			api.logger.Error().Err(err).
+				Str("provider", prov).Str("subject", subj).
+				Msg("ensureUserWithIdentity failed (continuing login)")
 		} else {
-			_, _ = pool.Exec(ctx, `UPDATE user_identities SET updated_at=NOW() WHERE provider=$1 AND subject=$2`,
-				prov, subj)
-			_, _ = pool.Exec(ctx, `UPDATE users SET display_name=COALESCE($2, display_name), primary_email=COALESCE($3, primary_email), avatar_url=COALESCE($4, avatar_url), updated_at=NOW() WHERE id=$1`,
-				userID, nameVal, emailVal, avatarVal)
+			userID = uid
 		}
 	}
 
-	// Persist compact session payload as JSON + user_id
+	// Persist compact user session, clear one-time keys, then redirect.
+	now := time.Now()
 	compact := map[string]any{
 		"sub": func() string {
 			if s, ok := user["sub"].(string); ok {
@@ -367,30 +493,19 @@ func (api *API) authCallback(c *gin.Context) {
 			}
 			return ""
 		}(),
-		"name": func() *string {
-			if s, ok := user["name"].(string); ok {
-				return &s
-			}
-			return nil
-		}(),
-		"email": func() *string {
-			if s, ok := user["email"].(string); ok {
-				return &s
-			}
-			return nil
-		}(),
-		"exp":       time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix(),
-		"lastLogin": time.Now().Unix(),
+		"name":      optString(user, "name"),
+		"email":     optString(user, "email"),
+		"exp":       now.Add(time.Duration(tok.ExpiresIn) * time.Second).Unix(),
+		"lastLogin": now.Unix(),
 	}
 
 	if buf, err := json.Marshal(compact); err == nil {
-		sess.Set("uj", string(buf))
+		sess.Set(sessKeyUserJSON, string(buf))
 		if userID != uuid.Nil {
-			sess.Set("user_id", userID.String())
+			sess.Set(sessKeyUserID, userID.String())
 		}
-		// clear one-time state
-		sess.Delete("oauth_state")
-		sess.Delete("nonce")
+		sess.Delete(sessKeyOAuthState)
+		sess.Delete(sessKeyNonce)
 		if err := sess.Save(); err != nil {
 			api.logger.Error().Err(err).Msg("session save failed in /callback")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "session save failed"})
@@ -398,60 +513,60 @@ func (api *API) authCallback(c *gin.Context) {
 		}
 	}
 
-	// Redirect back to the SPA
-	if rt, ok := sess.Get("returnTo").(string); ok && strings.HasPrefix(rt, "http") {
+	// Honor returnTo if it looks like a full URL; otherwise send to app root.
+	if rt, ok := sess.Get(sessKeyReturnTo).(string); ok && strings.HasPrefix(rt, "http") {
 		c.Redirect(http.StatusFound, rt)
 		return
 	}
 	c.Redirect(http.StatusFound, appURL)
 }
 
+// authLogout destroys the local session cookie and redirects to the IdP's logout endpoint,
+// optionally returning back to the application (returnTo query or APP_URL).
+// The cookie is explicitly expired with secure defaults appropriate for Cloud Run.
 func (api *API) authLogout(c *gin.Context) {
 	domain := strings.TrimSpace(os.Getenv("AUTH0_DOMAIN"))
 	clientID := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_ID"))
+
 	returnTo := strings.TrimSpace(c.Query("returnTo"))
 	if returnTo == "" {
 		returnTo = strings.TrimSpace(os.Getenv("APP_URL"))
 		if returnTo == "" {
-			returnTo = "http://localhost:3000"
+			returnTo = defaultAppURL
 		}
 	}
 
-	// Clear and EXPIRE the session cookie
 	sess := sessions.Default(c)
 	sess.Clear()
-
-	// expire cookie on the API host (Cloud Run default domain = host-only cookie)
 	sess.Options(sessions.Options{
 		Path:     "/",
-		MaxAge:   -1,   // delete cookie
-		Secure:   true, // run.app is https-only
+		MaxAge:   -1,   // delete cookie immediately
+		Secure:   true, // run.app is HTTPS-only
 		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode, // or SameSiteNoneMode if you truly need cross-site
+		SameSite: http.SameSiteLaxMode, // adjust to NoneMode if you need cross-site
 	})
 	_ = sess.Save()
 
-	// Also end the IdP session
-	logoutURL := fmt.Sprintf(
-		"https://%s/v2/logout?client_id=%s&returnTo=%s",
-		domain, url.QueryEscape(clientID), url.QueryEscape(returnTo),
-	)
+	logoutURL := fmt.Sprintf("https://%s/v2/logout?client_id=%s&returnTo=%s",
+		domain, url.QueryEscape(clientID), url.QueryEscape(returnTo))
 	c.Redirect(http.StatusFound, logoutURL)
 }
 
+// authMe returns the authenticated user's compact profile from the session if present.
+// It supports the preferred JSON-packed "uj" format and retains backward-compatible
+// fallbacks to older map-shaped session storage.
 func (api *API) authMe(c *gin.Context) {
 	sess := sessions.Default(c)
 
-	// Debug logging
 	api.logger.Info().
 		Str("cookie", c.Request.Header.Get("Cookie")).
-		Interface("uj", sess.Get("uj")).
+		Interface("uj", sess.Get(sessKeyUserJSON)).
 		Interface("user", sess.Get("user")).
-		Interface("user_id", sess.Get("user_id")).
+		Interface("user_id", sess.Get(sessKeyUserID)).
 		Msg("DEBUG /me session check")
 
-	// Preferred JSON-packed form
-	if v := sess.Get("uj"); v != nil {
+	// Preferred compact JSON shape.
+	if v := sess.Get(sessKeyUserJSON); v != nil {
 		var raw []byte
 		switch t := v.(type) {
 		case string:
@@ -468,7 +583,7 @@ func (api *API) authMe(c *gin.Context) {
 		}
 	}
 
-	// Legacy maps
+	// Legacy fallbacks for older sessions.
 	if u, ok := sess.Get("u").(map[interface{}]interface{}); ok && u != nil {
 		mu := map[string]any{}
 		for k, v := range u {
@@ -486,4 +601,3 @@ func (api *API) authMe(c *gin.Context) {
 
 	c.JSON(http.StatusUnauthorized, gin.H{"authenticated": false})
 }
-
