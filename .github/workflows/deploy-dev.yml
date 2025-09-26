@@ -249,12 +249,14 @@ jobs:
           cache-dependency-path: ${{ env.FRONTEND_DIR }}/package-lock.json
 
       - name: Build Frontend (no API base injection)
-        working-directory: ${{ env.FRONTEND_DIR }}
+        working-directory: ./
+        env:
+          GA4_DEV_ID: ""
         run: |
           set -euo pipefail
-          rm -rf dist
-          npm ci
-          npm run build
+          rm -rf frontend/dist
+          npm ci -C frontend
+          ./build-frontend.sh dev
 
       - name: Deploy Frontend (Firebase Hosting)
         if: ${{ vars.FIREBASE_SITE != '' }}
@@ -293,29 +295,37 @@ jobs:
 
       # Build the web assets Electron will package
       - name: Install frontend deps
-        working-directory: ${{ env.FRONTEND_DIR }}
-        run: npm ci
+        working-directory: ./
+        env:
+          GA4_DEV_ID: ""
+        run: npm ci -C frontend
 
       - name: Build frontend
-        working-directory: ${{ env.FRONTEND_DIR }}
-        run: npm run build
+        working-directory: ./
+        env:
+          GA4_DEV_ID: ""
+        run: ./build-frontend.sh dev
 
       # Build & publish desktop
       - name: Install desktop deps
         working-directory: ./desktop
-        run: npm ci
+        env:
+          GA4_DEV_ID: ""
+        run: npm ci -C frontend
 
       - name: Build desktop (main/preload)
         working-directory: ./desktop
         env:
+          GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
-        run: npm run build
+        run: ./build-frontend.sh dev
 
       # Publish: mac builds BOTH archs; others unchanged
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
         if: ${{ matrix.os == 'macos-latest' }}
         working-directory: ./desktop
         env:
+          GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
         run: npm run release:publish -- --mac dmg --x64 --arm64
 
@@ -323,6 +333,7 @@ jobs:
         if: ${{ matrix.os != 'macos-latest' }}
         working-directory: ./desktop
         env:
+          GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
         run: npm run release:publish
 
@@ -375,35 +386,44 @@ jobs:
 
       - name: Set desktop/package.json version from tag
         working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
         run: npm version "${{ env.VER }}" --no-git-tag-version
 
       # Build the web assets Electron will package
       - name: Install frontend deps
-        working-directory: ${{ env.FRONTEND_DIR }}
-        run: npm ci
+        working-directory: ./
+        env:
+          GA4_DEV_ID: ""
+        run: npm ci -C frontend
 
       - name: Build frontend
-        working-directory: ${{ env.FRONTEND_DIR }}
+        working-directory: ./
         env:
+          GA4_DEV_ID: ""
           VITE_CHANNEL: ${{ env.DH_CHANNEL }}
-        run: npm run build
+        run: ./build-frontend.sh dev
 
       # Build & publish desktop
       - name: Install desktop deps
         working-directory: ./desktop
-        run: npm ci
+        env:
+          GA4_DEV_ID: ""
+        run: npm ci -C frontend
 
       - name: Build desktop (main/preload)
         working-directory: ./desktop
         env:
+          GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
-        run: npm run build
+        run: ./build-frontend.sh dev
 
       # Publish: mac builds BOTH archs; others unchanged
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
         if: ${{ matrix.os == 'macos-latest' }}
         working-directory: ./desktop
         env:
+          GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
         run: npm run release:publish -- --mac dmg --x64 --arm64
 
@@ -411,6 +431,7 @@ jobs:
         if: ${{ matrix.os != 'macos-latest' }}
         working-directory: ./desktop
         env:
+          GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
         run: npm run release:publish
 

@@ -12,6 +12,7 @@ on:
         options: [test]
 
 env:
+  GA4_TEST_ID: G-39JSZXKSBJ
   PROJECT_ID: data-hopper
   REGION: us-central1
   ARTIFACT_REPO: dh-artifacts
@@ -38,6 +39,7 @@ jobs:
 
       - name: Validate WIF secrets (test)
         env:
+          GA4_TEST_ID: G-39JSZXKSBJ
           WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           SA:  ${{ secrets.GCP_SERVICE_ACCOUNT }}
         run: |
@@ -110,6 +112,7 @@ jobs:
 
       - name: "Preflight: ensure required env vars exist (test)"
         env:
+          GA4_TEST_ID: G-39JSZXKSBJ
           CLOUD_RUN_SERVICE:         ${{ vars.CLOUD_RUN_SERVICE }}
           RUNTIME_SA:                ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
           CLOUDSQL_CONNECTION_NAME:  ${{ vars.CLOUDSQL_CONNECTION_NAME }}
@@ -134,6 +137,7 @@ jobs:
 
       - name: Deploy API (Cloud Run)
         env:
+          GA4_TEST_ID: G-39JSZXKSBJ
           CLOUD_RUN_SERVICE:        ${{ vars.CLOUD_RUN_SERVICE }}
           IMAGE:                    ${{ needs.build-image.outputs.image }}
           GCP_PROJECT:              ${{ env.PROJECT_ID }}
@@ -171,19 +175,21 @@ jobs:
 
       # Build SPA for same-origin -> calls /api/**
       - name: Build Frontend (same-origin API)
-        working-directory: ${{ env.FRONTEND_DIR }}
+        working-directory: ./
         env:
+          GA4_TEST_ID: G-39JSZXKSBJ
           VITE_API_BASE: /api
           VITE_API_URL:  /api
         run: |
           set -euo pipefail
-          rm -rf dist
-          npm ci
-          npm run build
+          rm -rf frontend/dist
+          npm ci -C frontend
+          ./build-frontend.sh test
 
       - name: Deploy Frontend (Firebase Hosting)
         if: ${{ vars.FIREBASE_SITE != '' }}
         env:
+          GA4_TEST_ID: G-39JSZXKSBJ
           FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
           PROJECT_ID: ${{ env.PROJECT_ID }}
