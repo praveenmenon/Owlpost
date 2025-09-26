@@ -156,13 +156,13 @@ jobs:
           cache-dependency-path: ${{ env.FRONTEND_DIR }}/package-lock.json
 
       - name: Build Frontend (inject API base)
-        working-directory: ${{ env.FRONTEND_DIR }}
+        working-directory: ./
         env:
           VITE_API_BASE: ${{ steps.apiurl.outputs.url }}
           VITE_API_URL:  ${{ steps.apiurl.outputs.url }}
         run: |
           if [ -z "$VITE_API_BASE" ]; then echo "VITE_API_BASE is empty"; exit 1; fi
-          npm ci
+          cd frontend && npm ci
           make build-frontend-prod
 
       - name: Deploy Frontend (Firebase Hosting)

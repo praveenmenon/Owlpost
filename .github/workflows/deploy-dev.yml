@@ -249,11 +249,11 @@ jobs:
           cache-dependency-path: ${{ env.FRONTEND_DIR }}/package-lock.json
 
       - name: Build Frontend (no API base injection)
-        working-directory: ${{ env.FRONTEND_DIR }}
+        working-directory: ./
         run: |
           set -euo pipefail
-          rm -rf dist
-          npm ci
+          rm -rf frontend/dist
+          cd frontend && npm ci
           make build-frontend-dev
 
       - name: Deploy Frontend (Firebase Hosting)
@@ -293,17 +293,17 @@ jobs:
 
       # Build the web assets Electron will package
       - name: Install frontend deps
-        working-directory: ${{ env.FRONTEND_DIR }}
-        run: npm ci
+        working-directory: ./
+        run: cd frontend && npm ci
 
       - name: Build frontend
-        working-directory: ${{ env.FRONTEND_DIR }}
+        working-directory: ./
         run: make build-frontend-dev
 
       # Build & publish desktop
       - name: Install desktop deps
         working-directory: ./desktop
-        run: npm ci
+        run: cd frontend && npm ci
 
       - name: Build desktop (main/preload)
         working-directory: ./desktop
@@ -379,11 +379,11 @@ jobs:
 
       # Build the web assets Electron will package
       - name: Install frontend deps
-        working-directory: ${{ env.FRONTEND_DIR }}
-        run: npm ci
+        working-directory: ./
+        run: cd frontend && npm ci
 
       - name: Build frontend
-        working-directory: ${{ env.FRONTEND_DIR }}
+        working-directory: ./
         env:
           VITE_CHANNEL: ${{ env.DH_CHANNEL }}
         run: make build-frontend-dev
@@ -391,7 +391,7 @@ jobs:
       # Build & publish desktop
       - name: Install desktop deps
         working-directory: ./desktop
-        run: npm ci
+        run: cd frontend && npm ci
 
       - name: Build desktop (main/preload)
         working-directory: ./desktop
