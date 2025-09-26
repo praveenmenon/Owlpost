@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { CreateCollectionRequest } from '../lib/types';
-import { trackCollectionCreation } from '../analytics';
 
 interface CreateCollectionModalProps {
   isOpen: boolean;
