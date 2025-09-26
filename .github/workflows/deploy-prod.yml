@@ -158,12 +158,14 @@ jobs:
       - name: Build Frontend (inject API base)
         working-directory: ./
         env:
+          GA4_PROD_ID: G-DRZ476XS3N
+        env:
           VITE_API_BASE: ${{ steps.apiurl.outputs.url }}
           VITE_API_URL:  ${{ steps.apiurl.outputs.url }}
         run: |
           if [ -z "$VITE_API_BASE" ]; then echo "VITE_API_BASE is empty"; exit 1; fi
-          cd frontend && npm ci
-          make build-frontend-prod
+          npm ci -C frontend
+          ./build-frontend.sh prod
 
       - name: Deploy Frontend (Firebase Hosting)
         if: ${{ vars.FIREBASE_SITE != '' }}
