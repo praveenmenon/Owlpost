@@ -13,6 +13,9 @@ help:
 	@echo "  build        - Build both backend binary and frontend assets"
 	@echo "  build-backend - Build only the backend binary"
 	@echo "  build-frontend - Build only the frontend assets"
+	@echo "  build-frontend-dev - Build frontend for development with GA4"
+	@echo "  build-frontend-test - Build frontend for test with GA4"
+	@echo "  build-frontend-prod - Build frontend for production with GA4"
 	@echo ""
 	@echo "Testing:"
 	@echo "  test         - Run all tests (backend + frontend)"
@@ -42,6 +45,11 @@ frontend:
 	@echo "Starting DataHopper frontend..."
 	@cd frontend && npm run dev
 
+# Google Analytics 4 Measurement IDs
+GA4_DEV_ID ?= # leaving empty for dev
+GA4_TEST_ID ?= G-39JSZXKSBJ
+GA4_PROD_ID ?= G-DRZ476XS3N
+
 # Building
 build: build-backend build-frontend
 
@@ -54,6 +62,48 @@ build-backend:
 build-frontend:
 	@echo "Building DataHopper frontend..."
 	@cd frontend && npm run build
+	@echo "Frontend built: frontend/dist/"
+
+build-frontend-dev:
+	@echo "Building DataHopper frontend for development..."
+	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_DEV_ID) npm run build
+	@if [ -n "$(GA4_DEV_ID)" ] && [ "$(GA4_DEV_ID)" != "G-XXXXXXXXXX" ]; then \
+		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%/$(GA4_DEV_ID)/g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 enabled for dev with ID: $(GA4_DEV_ID)"; \
+	else \
+		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%//g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 disabled for dev (no measurement ID)"; \
+	fi
+	@echo "Frontend built: frontend/dist/"
+
+build-frontend-test:
+	@echo "Building DataHopper frontend for test..."
+	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_TEST_ID) npm run build
+	@if [ -n "$(GA4_TEST_ID)" ] && [ "$(GA4_TEST_ID)" != "G-XXXXXXXXXX" ]; then \
+		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%/$(GA4_TEST_ID)/g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 enabled for test with ID: $(GA4_TEST_ID)"; \
+	else \
+		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%//g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 disabled for test (no measurement ID)"; \
+	fi
+	@echo "Frontend built: frontend/dist/"
+
+build-frontend-prod:
+	@echo "Building DataHopper frontend for production..."
+	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_PROD_ID) npm run build
+	@if [ -n "$(GA4_PROD_ID)" ] && [ "$(GA4_PROD_ID)" != "G-XXXXXXXXXX" ]; then \
+		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%/$(GA4_PROD_ID)/g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 enabled for prod with ID: $(GA4_PROD_ID)"; \
+	else \
+		sed -i.bak 's/%VITE_GA_MEASUREMENT_ID%//g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 disabled for prod (no measurement ID)"; \
+	fi
 	@echo "Frontend built: frontend/dist/"
 
 # Testing
