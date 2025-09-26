@@ -254,7 +254,7 @@ jobs:
           set -euo pipefail
           rm -rf dist
           npm ci
-          npm run build
+          make build-frontend-dev
 
       - name: Deploy Frontend (Firebase Hosting)
         if: ${{ vars.FIREBASE_SITE != '' }}
@@ -298,7 +298,7 @@ jobs:
 
       - name: Build frontend
         working-directory: ${{ env.FRONTEND_DIR }}
-        run: npm run build
+        run: make build-frontend-dev
 
       # Build & publish desktop
       - name: Install desktop deps
@@ -309,7 +309,7 @@ jobs:
         working-directory: ./desktop
         env:
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
-        run: npm run build
+        run: make build-frontend-dev
 
       # Publish: mac builds BOTH archs; others unchanged
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
@@ -386,7 +386,7 @@ jobs:
         working-directory: ${{ env.FRONTEND_DIR }}
         env:
           VITE_CHANNEL: ${{ env.DH_CHANNEL }}
-        run: npm run build
+        run: make build-frontend-dev
 
       # Build & publish desktop
       - name: Install desktop deps
@@ -397,7 +397,7 @@ jobs:
         working-directory: ./desktop
         env:
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
-        run: npm run build
+        run: make build-frontend-dev
 
       # Publish: mac builds BOTH archs; others unchanged
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
