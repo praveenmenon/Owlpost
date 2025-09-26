@@ -171,14 +171,14 @@ jobs:
 
       # Build SPA for same-origin -> calls /api/**
       - name: Build Frontend (same-origin API)
-        working-directory: ${{ env.FRONTEND_DIR }}
+        working-directory: ./
         env:
           VITE_API_BASE: /api
           VITE_API_URL:  /api
         run: |
           set -euo pipefail
-          rm -rf dist
-          npm ci
+          rm -rf frontend/dist
+          cd frontend && npm ci
           make build-frontend-test
 
       - name: Deploy Frontend (Firebase Hosting)
