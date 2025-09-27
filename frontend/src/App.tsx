@@ -306,13 +306,18 @@ function MainArea({ userKey }: { userKey: string }) {
   // Listen to checklist events to update visual statuses
   useEffect(() => {
     const onProtosUpdated = () => setProtosStatus('done');
+    // If the user opens register protos and then cancels/ closes without uploading,
+    // reset back to ready so we don't show a misleading "In progress".
+    const onProtosClosed = () => setProtosStatus('ready');
     const onCollectionCreated = () => setCollectionStatus('done');
     const onEnvironmentSaved = () => setEnvironmentStatus('done');
     window.addEventListener('dh:firstRun:protos:updated', onProtosUpdated as any);
+    window.addEventListener('dh:firstRun:protos:closed', onProtosClosed as any);
     window.addEventListener('dh:firstRun:collection:created', onCollectionCreated as any);
     window.addEventListener('dh:firstRun:environment:saved', onEnvironmentSaved as any);
     return () => {
       window.removeEventListener('dh:firstRun:protos:updated', onProtosUpdated as any);
+      window.removeEventListener('dh:firstRun:protos:closed', onProtosClosed as any);
       window.removeEventListener('dh:firstRun:collection:created', onCollectionCreated as any);
       window.removeEventListener('dh:firstRun:environment:saved', onEnvironmentSaved as any);
     };
