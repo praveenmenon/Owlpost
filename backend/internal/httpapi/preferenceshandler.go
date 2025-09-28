@@ -16,6 +16,7 @@ type Preferences struct {
 	ProtoUseBuiltinWKTs  *bool   `json:"protoUseBuiltinWKTs,omitempty"`
 	ProtoWKTStrict       *bool   `json:"protoWKTStrict,omitempty"`
 	ProtoWKTVersion      *string `json:"protoWKTVersion,omitempty"`
+    OnboardingDismissed  *bool   `json:"onboardingDismissed,omitempty"`
 }
 
 func (api *API) getPreferences(c *gin.Context) {
@@ -74,12 +75,20 @@ func (api *API) getPreferences(c *gin.Context) {
 	if !ver.Valid {
 		ver.String, ver.Valid = "v25.1", true
 	}
+    // Onboarding dismissed flag (default false)
+    var dismissed sql.NullBool
+    if hasUID {
+        _ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE owner_id=$1 AND key='onboarding_dismissed'`, uid).Scan(&dismissed)
+    } else {
+        _ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE key='onboarding_dismissed'`).Scan(&dismissed)
+    }
 	c.JSON(http.StatusOK, Preferences{
 		ConfirmDeleteRequest: ptrBool(v.Bool),
 		ActiveEnvironment:    ae,
 		ProtoUseBuiltinWKTs:  ptrBool(useWKTs.Bool),
 		ProtoWKTStrict:       ptrBool(strict.Bool),
-		ProtoWKTVersion:      &ver.String,
+        ProtoWKTVersion:      &ver.String,
+        OnboardingDismissed:  func() *bool { if dismissed.Valid { return ptrBool(dismissed.Bool) }; return nil }(),
 	})
 }
 
@@ -160,6 +169,19 @@ func (api *API) updatePreferences(c *gin.Context) {
 			}
 		}
 	}
+    if p.OnboardingDismissed != nil {
+        if hasUID {
+            if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,'onboarding_dismissed',$2)
+                ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, uid, *p.OnboardingDismissed); err != nil {
+                api.logger.Error().Err(err).Str("uid", uid.String()).Str("key", "onboarding_dismissed").Msg("Failed to save onboarding_dismissed preference")
+            }
+        } else {
+            if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('onboarding_dismissed',$1)
+                ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.OnboardingDismissed); err != nil {
+                api.logger.Error().Err(err).Str("key", "onboarding_dismissed").Msg("Failed to save onboarding_dismissed preference (no UID)")
+            }
+        }
+    }
 	c.JSON(http.StatusOK, p)
 }
 
