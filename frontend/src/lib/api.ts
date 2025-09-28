@@ -308,9 +308,9 @@ export const runnerApi = {
 
 // Preferences API
 export const preferencesApi = {
-  get: (): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string }> =>
+  get: (): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean }> =>
     apiRequest('/api/preferences'),
-  update: (data: { confirmDeleteRequest?: boolean; activeEnvironment?: string }): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string }> =>
+  update: (data: { confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean }): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean }> =>
     apiRequest('/api/preferences', {
       method: 'PUT',
       body: JSON.stringify(data),

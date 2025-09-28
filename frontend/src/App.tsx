@@ -103,7 +103,8 @@ function MainArea({ userKey }: { userKey: string }) {
   const [envSkipped, setEnvSkipped] = useState<boolean>(() => {
     try { return localStorage.getItem(`dh:firstRun:envSkipped:${userKey}`) === 'true'; } catch { return false; }
   });
-  const setupDismissed = requiredComplete && (envSkipped || environmentDone);
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(false);
+  const setupDismissed = onboardingDismissed;
   const prevSetupDismissedRef = useRef<boolean>(setupDismissed);
 
   // Visual statuses for checklist steps
@@ -186,10 +187,19 @@ function MainArea({ userKey }: { userKey: string }) {
       let candidate = '';
       try {
         const pref = await preferencesApi.get();
+        // Load onboarding dismissed state from backend (fallback to local)
+        if (typeof pref?.onboardingDismissed === 'boolean') {
+          setOnboardingDismissed(!!pref.onboardingDismissed);
+        } else {
+          const localDismissed = localStorage.getItem(`onboarding_dismissed:${userKey}`);
+          setOnboardingDismissed(localDismissed === 'true');
+        }
         const fromBackend = pref?.activeEnvironment as string | undefined;
         candidate = fromBackend || localStorage.getItem(`activeEnvironment:${userKey}`) || '';
       } catch {
         candidate = localStorage.getItem(`activeEnvironment:${userKey}`) || '';
+        const localDismissed = localStorage.getItem(`onboarding_dismissed:${userKey}`);
+        setOnboardingDismissed(localDismissed === 'true');
       }
       if (candidate && environments.length > 0 && environments.find(env => env.name === candidate)) {
         setActiveEnvironment(candidate);
@@ -306,13 +316,21 @@ function MainArea({ userKey }: { userKey: string }) {
   // Listen to checklist events to update visual statuses
   useEffect(() => {
     const onProtosUpdated = () => setProtosStatus('done');
+    // If the user opens register protos and then cancels/ closes without uploading,
+    // Only reset to ready if it was in progress (user canceled without uploading)
+    const onProtosClosed = () => {
+      // If it's 'done', keep it as 'done'
+      setProtosStatus(current => current === 'inprogress' ? 'ready' : current);
+    };
     const onCollectionCreated = () => setCollectionStatus('done');
     const onEnvironmentSaved = () => setEnvironmentStatus('done');
     window.addEventListener('dh:firstRun:protos:updated', onProtosUpdated as any);
+    window.addEventListener('dh:firstRun:protos:closed', onProtosClosed as any);
     window.addEventListener('dh:firstRun:collection:created', onCollectionCreated as any);
     window.addEventListener('dh:firstRun:environment:saved', onEnvironmentSaved as any);
     return () => {
       window.removeEventListener('dh:firstRun:protos:updated', onProtosUpdated as any);
+      window.removeEventListener('dh:firstRun:protos:closed', onProtosClosed as any);
       window.removeEventListener('dh:firstRun:collection:created', onCollectionCreated as any);
       window.removeEventListener('dh:firstRun:environment:saved', onEnvironmentSaved as any);
     };
@@ -409,6 +427,13 @@ function MainArea({ userKey }: { userKey: string }) {
               protosStatus={protosStatus}
               collectionStatus={collectionStatus}
               environmentStatus={environmentStatus}
+              onDismiss={async () => {
+                try {
+                  await preferencesApi.update({ onboardingDismissed: true });
+                } catch {}
+                try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
+                setOnboardingDismissed(true);
+              }}
               onOpenRegisterProtos={() => {
                 // Emit a custom event listened by Sidebar to open proto manager for collection if selected, else global
                 setProtosStatus('inprogress');

@@ -21,6 +21,7 @@ interface FirstRunChecklistProps {
   protosStatus?: StepStatus;
   collectionStatus?: StepStatus;
   environmentStatus?: StepStatus;
+  onDismiss?: () => void;
 }
 
 export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
@@ -34,6 +35,7 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
   onOpenCreateCollection,
   onOpenCreateEnvironment,
   onSkipEnvironment,
+  onDismiss,
   protosStatus = 'ready',
   collectionStatus = 'ready',
   environmentStatus = 'ready',
@@ -101,15 +103,26 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
               <span className="ml-2 text-muted">{`${(protosDone ? 1 : 0) + (collectionsDone ? 1 : 0)}/2 complete`}</span>
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onToggleCollapsed}
-            aria-expanded={!collapsed}
-            aria-controls="first-run-content"
-            className="text-sm text-muted hover:text-fg"
-          >
-            {collapsed ? 'Show' : 'Hide'}
-          </button>
+          {collapsed ? (
+            <button
+              type="button"
+              onClick={onToggleCollapsed}
+              aria-expanded={!collapsed}
+              aria-controls="first-run-content"
+              className="text-sm text-muted hover:text-fg"
+            >
+              Show
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onDismiss || onToggleCollapsed}
+              className="text-sm text-muted hover:text-fg"
+              aria-label="Close onboarding"
+            >
+              Close
+            </button>
+          )}
         </div>
 
         {/* Collapsed summary */}
