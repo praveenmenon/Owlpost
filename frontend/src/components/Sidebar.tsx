@@ -474,6 +474,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               if (managingCollection) {
                 trackProtobufManagement('close_workspace', 'collection', managingCollection.id);
               }
+              // Notify checklist to clear any transient in-progress status
+              try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
             }}
             {...(managingCollection ? { fixedScope: { type: 'collection', id: managingCollection.id } as any } : {})}
             showScopeSidebar={!managingCollection}
