@@ -278,8 +278,58 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
       );
       
       if (anyErrors) {
-        pushActivity('error', 'Some files have blocking errors; registering valid files only');
-        showBanner('warning', 'Some files have blocking errors; registering valid files only');
+        // Separate blocking errors (syntax/parse/etc.) from dependency errors (missing imports)
+        const blockingErrors: string[] = [];
+        const dependencyErrors: string[] = [];
+        (validation.fileValidations || []).forEach((fv: any) => {
+          if (fv.issues && fv.issues.some((i: any) => i.type === 'error')) {
+            const fileName = fv.fileName || 'Unknown file';
+            fv.issues.forEach((issue: any) => {
+              if (issue.type !== 'error') return;
+              const msg = String(issue.message || '').toLowerCase();
+              const location = issue.location ? ` (${issue.location})` : '';
+              const entry = `${fileName}: ${issue.message || 'Error'}${location}`;
+              const isDependency =
+                msg.includes('not found') ||
+                msg.includes('no such file') ||
+                msg.includes('import') ||
+                msg.includes('undefined') ||
+                msg.includes('not defined') ||
+                msg.includes('unknown type') ||
+                msg.includes('type not found') ||
+                msg.includes('symbol not found') ||
+                msg.includes('cannot resolve') ||
+                msg.includes('could not resolve') ||
+                issue.action === 'Add missing import file';
+              if (isDependency) {
+                dependencyErrors.push(entry);
+              } else {
+                blockingErrors.push(entry);
+              }
+            });
+          }
+        });
+
+        // Log all errors to activity for user visibility
+        [...blockingErrors, ...dependencyErrors].forEach(err => pushActivity('error', err));
+
+        if (blockingErrors.length > 0) {
+          const preview = blockingErrors.slice(0, 2).join('; ');
+          const more = blockingErrors.length - Math.min(blockingErrors.length, 2);
+          const bannerMsg = more > 0 ? `${preview} (+${more} more - see Activity)` : preview;
+          showBanner('error', `Syntax errors must be fixed: ${bannerMsg}`, 10000);
+          setRunningMessage(null);
+          // Abort registration when there are blocking/syntax errors
+          return;
+        }
+
+        if (dependencyErrors.length > 0) {
+          const preview = dependencyErrors.slice(0, 2).join('; ');
+          const more = dependencyErrors.length - Math.min(dependencyErrors.length, 2);
+          const bannerMsg = more > 0 ? `${preview} (+${more} more - see Activity)` : preview;
+          // Allow registration to proceed, but inform the user
+          showBanner('warning', `Missing dependencies detected. Upload them next: ${bannerMsg}`, 8000);
+        }
       }
 
       let registeredCount = 0;
@@ -287,8 +337,29 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         await protoApi.registerFromFiles(files);
         registeredCount = files.length;
       } else if (scope === 'collection' && selectedCollectionId) {
+        // Allow files that only have dependency errors to register; block files with other errors (syntax, duplicates, etc.)
         const okList: string[] = (validation.fileValidations || [])
-          .filter((fv: any) => !fv.issues || !fv.issues.some((i: any) => i.type === 'error'))
+          .filter((fv: any) => {
+            if (!fv.issues) return true;
+            const blocking = (fv.issues || []).some((i: any) => {
+              if (i.type !== 'error') return false;
+              const msg = String(i.message || '').toLowerCase();
+              const isDependency =
+                msg.includes('not found') ||
+                msg.includes('no such file') ||
+                msg.includes('import') ||
+                msg.includes('undefined') ||
+                msg.includes('not defined') ||
+                msg.includes('unknown type') ||
+                msg.includes('type not found') ||
+                msg.includes('symbol not found') ||
+                msg.includes('cannot resolve') ||
+                msg.includes('could not resolve') ||
+                i.action === 'Add missing import file';
+              return !isDependency; // treat as blocking if it's an error but not dependency-related
+            });
+            return !blocking;
+          })
           .map((fv: any) => fv.fileName || '');
         const okNames = new Set(okList);
         const okBases = new Set(okList.map((n: string) => (n.split('/')?.pop() || n).split('\\')?.pop() || n));
@@ -710,9 +781,15 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                                   })()}
                               </td>
                               <td className="py-2 pr-4">
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-success/20 text-success-fg border border-success/30 text-xs font-medium">
-                                  Active
-                                </span>
+                                {hasIssue(p.name) || anyMissing ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-warning/20 text-warning-fg border border-warning/30 text-xs font-medium" title="Missing or unresolved dependencies">
+                                    Needs deps
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-success/20 text-success-fg border border-success/30 text-xs font-medium">
+                                    Active
+                                  </span>
+                                )}
                               </td>
                               <td className="py-2 pr-4">
                                 <span className="px-2 py-0.5 rounded bg-card text-fg text-xs">{p.version || '—'}</span>

@@ -37,6 +37,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [showEnvModal, setShowEnvModal] = useState(false);
   const [editingEnvironment, setEditingEnvironment] = useState<Environment | null>(null);
   const [showEnvDropdown, setShowEnvDropdown] = useState(false);
+  const envButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const [theme, setThemeState] = useState<ThemeMode>(() => getStoredTheme() ?? 'system');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [limitedAccess, setLimitedAccess] = useState(false);
@@ -60,6 +61,16 @@ export const TopBar: React.FC<TopBarProps> = ({
 
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Open environment dropdown on global manage event from FirstRunChecklist
+  React.useEffect(() => {
+    const openManageEnvs = () => {
+      setShowEnvDropdown(true);
+      try { envButtonRef.current?.focus(); } catch {}
+    };
+    window.addEventListener('dh:open:manage-environments', openManageEnvs as any);
+    return () => window.removeEventListener('dh:open:manage-environments', openManageEnvs as any);
   }, []);
 
   const applyTheme = (t: ThemeMode) => {
@@ -94,6 +105,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowEnvDropdown(!showEnvDropdown)}
+                    ref={envButtonRef}
                     className="w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
                   >
                     <span className={!activeEnvironment ? 'text-muted' : ''}>
