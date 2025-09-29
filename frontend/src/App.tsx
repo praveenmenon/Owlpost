@@ -120,6 +120,32 @@ function MainArea({ userKey }: { userKey: string }) {
     }
   }, [setupDismissed, userKey]);
 
+  // Auto-dismiss when required steps are complete and environment is done or skipped
+  useEffect(() => {
+    if (requiredComplete && (environmentDone || envSkipped) && !setupDismissed) {
+      const autoTimeout = setTimeout(async () => {
+        try {
+          await preferencesApi.update({ onboardingDismissed: true });
+        } catch {}
+        try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
+        setOnboardingDismissed(true);
+
+        // Brief toast and open a new request to get users started
+        setShowSetupToast(true);
+        setTimeout(() => setShowSetupToast(false), 2000);
+
+        if (!selectedCollection && collections.length > 0) {
+          setSelectedCollection(collections[0]);
+        }
+        setTimeout(() => {
+          try { window.dispatchEvent(new CustomEvent('dh:open:create-request')); } catch {}
+        }, 1500);
+      }, 800);
+
+      return () => clearTimeout(autoTimeout);
+    }
+  }, [requiredComplete, environmentDone, envSkipped, setupDismissed, userKey, selectedCollection, collections]);
+
   // When setup just completed, show a brief toast and open a new request
   useEffect(() => {
     // rising edge detection: previously not dismissed, now dismissed
@@ -444,8 +470,13 @@ function MainArea({ userKey }: { userKey: string }) {
                 window.dispatchEvent(new CustomEvent('dh:open:create-collection'));
               }}
               onOpenCreateEnvironment={() => {
-                setEnvironmentStatus('inprogress');
-                window.dispatchEvent(new CustomEvent('dh:open:create-environment'));
+                if (environmentDone) {
+                  // If already has environments, open the TopBar dropdown to manage them
+                  window.dispatchEvent(new CustomEvent('dh:open:manage-environments'));
+                } else {
+                  setEnvironmentStatus('inprogress');
+                  window.dispatchEvent(new CustomEvent('dh:open:create-environment'));
+                }
               }}
               onSkipEnvironment={() => {
                 setEnvSkipped(true);

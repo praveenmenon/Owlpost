@@ -19,7 +19,7 @@ export const isGA4Enabled = (): boolean => {
 // Initialize GA4
 export const initializeGA4 = (): void => {
   if (!isGA4Enabled()) {
-    console.log('GA4: Not enabled (no measurement ID provided)');
+    // Intentionally silent in console; toggle with localStorage 'dh:ga4_debug' if needed
     return;
   }
 
@@ -41,7 +41,7 @@ export const initializeGA4 = (): void => {
     send_page_view: false, // We'll handle page views manually for SPA
   });
 
-  console.log(`GA4: Initialized with measurement ID ${GA4_MEASUREMENT_ID}`);
+  gaDebug(`GA4: Initialized with measurement ID ${GA4_MEASUREMENT_ID}`);
 };
 
 // Track page view
@@ -56,7 +56,7 @@ export const trackPageView = (pagePath: string, pageTitle?: string): void => {
     page_location: window.location.origin + pagePath,
   });
 
-  console.log(`GA4: Page view tracked - ${pagePath}`);
+  gaDebug(`GA4: Page view tracked - ${pagePath}`);
 };
 
 // Track custom events
@@ -70,8 +70,18 @@ export const trackEvent = (eventName: string, parameters?: Record<string, any>):
     event_category: 'DataHopper',
   });
 
-  console.log(`GA4: Event tracked - ${eventName}`, parameters);
+  gaDebug(`GA4: Event tracked - ${eventName}`, parameters);
 };
+
+// Debug logger for GA4 (off by default). Enable by setting localStorage 'dh:ga4_debug' to 'true'.
+function gaDebug(...args: any[]) {
+  try {
+    if (localStorage.getItem('dh:ga4_debug') === 'true') {
+      // eslint-disable-next-line no-console
+      console.log(...args);
+    }
+  } catch {}
+}
 
 // Track API request events
 export const trackAPIRequest = (method: string, endpoint: string, status?: number, duration?: number): void => {
