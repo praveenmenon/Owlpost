@@ -438,6 +438,15 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const urlRestriction: UrlRestriction = React.useMemo(() => {
     if (TransportPlatform === 'desktop') return null;
+    
+    // Auto-bypass when the app itself is running locally (web dev)
+    const isLocalDev =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' ||
+       window.location.hostname === '127.0.0.1' ||
+       window.location.hostname.endsWith('.local'));
+    if (isLocalDev) return null;
+
     const u = (resolvedUrl || '').trim();
     if (!u) return null;
     try {
