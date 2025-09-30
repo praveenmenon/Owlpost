@@ -17,6 +17,7 @@ import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
 import { Dropdown } from './Dropdown';
 import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage } from '../analytics';
+import { TransportPlatform } from '../platform/transport';
 
 interface RequestEditorProps {
   collection: Collection | null;
@@ -395,7 +396,80 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   };
 
   const requiresRequestType = !(method === 'GET' || method === 'HEAD');
-  const canSend = !!url.trim() && (!requiresRequestType || !!protoMessage);
+  // ---- URL restriction analysis (web app only) ----
+  type RestrictionCategory = 'localhost' | 'private-ip' | 'mixed-content' | 'insecure' | 'none';
+  type UrlRestriction = { willFail: boolean; category: RestrictionCategory; reason?: string; suggestion?: string } | null;
+
+  const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const mergedVariables = React.useMemo(() => ({ ...(collection?.variables || {}), ...(environment?.variables || {}) }), [collection?.variables, environment?.variables]);
+
+  const resolvedUrl = React.useMemo(() => {
+    let r = (url || '').trim();
+    if (!r) return r;
+    try {
+      for (const [k, v] of Object.entries(mergedVariables)) {
+        r = r.replace(new RegExp(`\\{\\{\\s*${escapeRegExp(k)}\\s*\\}}`, 'g'), String(v ?? ''));
+      }
+    } catch {}
+    return r;
+  }, [url, mergedVariables]);
+
+  const isPrivateIPv4 = (host: string): boolean => {
+    const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!m) return false;
+    const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+    return (
+      a === 10 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254)
+    );
+  };
+
+  const isBlockedPort = (portStr: string): boolean => {
+    if (!portStr) return false;
+    const port = parseInt(portStr, 10);
+    const blocked = [
+      1,7,9,11,13,15,17,19,20,21,22,23,25,37,42,43,53,77,79,87,95,101,102,103,104,109,110,111,113,115,117,119,123,135,139,143,179,389,465,512,513,514,515,526,530,531,532,540,556,563,587,601,636,993,995,2049,3659,4045,6000,6665,6666,6667,6668,6669
+    ];
+    return blocked.includes(port);
+  };
+
+  const urlRestriction: UrlRestriction = React.useMemo(() => {
+    if (TransportPlatform === 'desktop') return null;
+    const u = (resolvedUrl || '').trim();
+    if (!u) return null;
+    try {
+      const parsed = new URL(u);
+      const host = parsed.hostname.toLowerCase();
+      const protocol = parsed.protocol;
+      const port = parsed.port;
+
+      if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local')) {
+        return { willFail: true, category: 'localhost', reason: 'Localhost URLs cannot be reached from the web app.', suggestion: 'Use the Desktop app or expose via a tunnel (e.g., ngrok).' };
+      }
+      if (isPrivateIPv4(host)) {
+        return { willFail: true, category: 'private-ip', reason: 'Private network addresses cannot be reached from the web app.', suggestion: 'Use the Desktop app or a public URL/tunnel.' };
+      }
+      if (typeof window !== 'undefined' && window.location.protocol === 'https:' && protocol === 'http:') {
+        return { willFail: true, category: 'mixed-content', reason: 'HTTPS pages cannot call HTTP endpoints (mixed content).', suggestion: 'Switch the target to HTTPS or use the Desktop app.' };
+      }
+      if (isBlockedPort(port)) {
+        return { willFail: true, category: 'insecure', reason: `Port ${port} is blocked by browsers.`, suggestion: 'Use a different port or the Desktop app.' };
+      }
+      if (protocol === 'file:') {
+        return { willFail: true, category: 'insecure', reason: 'file:// URLs cannot be requested from the web app.', suggestion: 'Use HTTP(S) or the Desktop app.' };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }, [resolvedUrl]);
+
+  const isUrlRestricted = !!(urlRestriction && urlRestriction.willFail);
+
+  const canSend = !!url.trim() && (!requiresRequestType || !!protoMessage) && !isUrlRestricted;
 
   const headersEqual = (a: HeaderKV[], b: HeaderKV[]) => {
     if (a.length !== b.length) return false;
@@ -725,7 +799,24 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           </div>
           {!canSend && (
             <div className="mt-1 text-xs text-muted">
-              {(!url || !url.trim()) ? 'Add URL to enable Send.' : (requiresRequestType ? 'Add request type to enable Send.' : 'Add URL to enable Send.')}
+              {isUrlRestricted
+                ? (
+                  <div className="text-danger-fg bg-danger/15 border border-danger/30 rounded px-2 py-1">
+                    <div className="flex items-center flex-wrap gap-x-2">
+                      <span>{urlRestriction?.reason}</span>
+                      <button
+                        type="button"
+                        onClick={() => { try { window.open('/download', '_blank'); } catch {} }}
+                        className="underline"
+                        title="Switch to Desktop app"
+                      >
+                        Switch to Desktop app
+                      </button>
+                      <span className="text-muted">or expose your service via a tunnel.</span>
+                    </div>
+                  </div>
+                )
+                : ((!url || !url.trim()) ? 'Add URL to enable Send.' : (requiresRequestType ? 'Add request type to enable Send.' : 'Add URL to enable Send.'))}
             </div>
           )}
         </div>
