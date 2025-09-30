@@ -837,7 +837,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             </div>
 
             {/* Body */}
-            {showRequestBody && (
+            {showRequestBody ? (
               <div className="border-t border-border p-4 flex flex-col flex-1 min-h-0">
                 <div className="w-full flex items-center justify-between mb-2">
                   <h3 className="text-sm font-medium text-fg">Request Body</h3>
@@ -866,6 +866,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   )}
                 </div>
               </div>
+            ) : (
+              <div className="request-spacer" />
             )}
           </div>
         </div>
@@ -972,7 +974,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       <div
         className={
           responseCollapsed
-            ? 'border-t border-border h-[36px] flex-none overflow-hidden sticky bottom-0 z-20'
+            ? 'mt-auto border-t border-border h-[36px] flex-none overflow-hidden sticky bottom-0 z-20'
             : 'flex-1 min-h-0 flex flex-col'
         }
         style={responseCollapsed ? { bottom: 0 } : { minHeight: '200px' }}

@@ -71,6 +71,11 @@
 
 
   }
+  /* Geometry tokens */
+  :root {
+    /* Offset used to compute spacer height that pushes Response header down when body is hidden */
+    --request-spacer-offset: 400px;
+  }
   .dark {
     --dh-fg:            #ffffff;
     --dh-caret:         #ffffff;
@@ -214,5 +219,10 @@
     background: rgb(var(--muted));
   }
   
+  /* Spacer that grows to push Response header to bottom when body is hidden */
+  .request-spacer {
+    flex: 1 1 auto;
+    min-height: calc(100vh - var(--request-spacer-offset));
+  }
 
 }
