@@ -396,8 +396,18 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
       setRunningMessage(null);
       console.log('Refreshing registered protos after upload, scope:', scope);
       await refreshRegisteredProtos();
+      // Ensure all dependent queries refresh so UI updates without a full reload
       queryClient.invalidateQueries('messageTypes');
       queryClient.refetchQueries('messageTypes');
+      if (scope === 'collection' && selectedCollectionId) {
+        queryClient.invalidateQueries(['collectionMessageTypes', selectedCollectionId]);
+        queryClient.refetchQueries(['collectionMessageTypes', selectedCollectionId]);
+        queryClient.invalidateQueries(['collectionProtobufs', selectedCollectionId]);
+        // no need to refetch explicitly; components will pick up via invalidation
+      } else if (scope === 'global') {
+        queryClient.invalidateQueries('globalProtosCount');
+        queryClient.refetchQueries('globalProtosCount');
+      }
       try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated')); } catch {}
 
       if (scope === 'collection' && selectedCollectionId) {
