@@ -4,6 +4,7 @@ import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
 import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount } from './lib/useData';
+import { useQueryClient } from 'react-query';
 import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
@@ -61,6 +62,7 @@ function App() {
 }
 
 function MainArea({ userKey }: { userKey: string }) {
+  const queryClient = useQueryClient();
   const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
   const [activeEnvironment, setActiveEnvironment] = useState<string>('');
@@ -119,6 +121,18 @@ function MainArea({ userKey }: { userKey: string }) {
       try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, 'true'); } catch {}
     }
   }, [setupDismissed, userKey]);
+
+  // When onboarding is dismissed (Close), proactively refresh proto-related queries
+  useEffect(() => {
+    if (!setupDismissed) return;
+    queryClient.refetchQueries('messageTypes');
+    queryClient.refetchQueries('globalProtosCount');
+    if (selectedCollection?.id) {
+      queryClient.invalidateQueries(['collectionMessageTypes', selectedCollection.id]);
+      queryClient.invalidateQueries(['collectionProtobufs', selectedCollection.id]);
+      queryClient.refetchQueries(['collectionMessageTypes', selectedCollection.id]);
+    }
+  }, [setupDismissed, selectedCollection?.id, queryClient]);
 
   // Auto-dismiss when required steps are complete and environment is done or skipped
   useEffect(() => {
@@ -481,9 +495,12 @@ function MainArea({ userKey }: { userKey: string }) {
               onSkipEnvironment={() => {
                 setEnvSkipped(true);
                 try { localStorage.setItem(`dh:firstRun:envSkipped:${userKey}`, 'true'); } catch {}
-                // Auto-collapse banner and persist intent
-                setFirstRunCollapsed(true);
-                try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, 'true'); } catch {}
+                // Immediately dismiss onboarding instead of just collapsing
+                (async () => {
+                  try { await preferencesApi.update({ onboardingDismissed: true }); } catch {}
+                  try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
+                  setOnboardingDismissed(true);
+                })();
                 // If no collection selected, select the first available collection
                 if (!selectedCollection && collections.length > 0) {
                   setSelectedCollection(collections[0]);
