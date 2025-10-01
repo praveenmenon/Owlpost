@@ -22,6 +22,7 @@ interface TopBarProps {
   onEnvironmentChange: (env: string) => void;
   showEnvironmentSelector?: boolean;
   hasProtos?: boolean;
+  currentCollectionId?: string; // Pass current collection context
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -30,6 +31,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onEnvironmentChange,
   showEnvironmentSelector = true,
   hasProtos = false,
+  currentCollectionId,
 }) => {
   const navigate = useNavigate();
   const [showRegisterModal, setShowRegisterModal] = useState(false);
@@ -284,6 +286,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <RegisterProtoWorkspace
         isOpen={showRegisterModal}
         onClose={() => setShowRegisterModal(false)}
+        currentCollectionId={currentCollectionId}
       />
       <SettingsModal
         isOpen={showSettings}

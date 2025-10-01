@@ -18,6 +18,7 @@ type DropdownProps = {
   renderItem?: (opt: DropdownOption, onSelect: () => void) => React.ReactNode;
   searchable?: boolean;
   searchPlaceholder?: string;
+  emptyMessage?: string;
   /** escape stacking/overflow issues (recommended: true) */
   usePortal?: boolean;
 };
@@ -36,6 +37,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
   renderItem,
   searchable = false,
   searchPlaceholder = 'Search…',
+  emptyMessage = 'No options',
   usePortal = true,
 }) => {
   const [open, setOpen] = useState(false);
@@ -236,7 +238,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
               </li>
             );
           })}
-          {options.length === 0 && <li className="px-3 py-2 text-muted">No options</li>}
+          {options.length === 0 && <li className="px-3 py-2 text-muted">{emptyMessage}</li>}
         </ul>
       )}
     </div>

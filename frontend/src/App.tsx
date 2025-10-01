@@ -75,6 +75,9 @@ function MainArea({ userKey }: { userKey: string }) {
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
   const [showSetupToast, setShowSetupToast] = useState<boolean>(false);
+  const [hasShownSetupToast, setHasShownSetupToast] = useState<boolean>(() => {
+    try { return localStorage.getItem(`dh:setupToastShown:${userKey}`) === 'true'; } catch { return false; }
+  });
 
   // Data fetching (always enabled here; we are past auth gate)
   const { data: collections = [], isLoading: collectionsLoading } = useCollections(true);
@@ -134,9 +137,12 @@ function MainArea({ userKey }: { userKey: string }) {
     }
   }, [setupDismissed, selectedCollection?.id, queryClient]);
 
-  // Auto-dismiss when required steps are complete and environment is done or skipped
+  // Auto-dismiss when onboarding becomes eligible (rising-edge only)
+  const autoCompletePrevRef = useRef<boolean>(false);
+  const autoCompleteReady = requiredComplete && (environmentDone || envSkipped);
   useEffect(() => {
-    if (requiredComplete && (environmentDone || envSkipped) && !setupDismissed) {
+    const prev = autoCompletePrevRef.current;
+    if (autoCompleteReady && !prev && !setupDismissed) {
       const autoTimeout = setTimeout(async () => {
         try {
           await preferencesApi.update({ onboardingDismissed: true });
@@ -144,9 +150,13 @@ function MainArea({ userKey }: { userKey: string }) {
         try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
         setOnboardingDismissed(true);
 
-        // Brief toast and open a new request to get users started
-        setShowSetupToast(true);
-        setTimeout(() => setShowSetupToast(false), 2000);
+        // Brief toast and open a new request to get users started (only once)
+        if (!hasShownSetupToast) {
+          setShowSetupToast(true);
+          setHasShownSetupToast(true);
+          try { localStorage.setItem(`dh:setupToastShown:${userKey}`, 'true'); } catch {}
+          setTimeout(() => setShowSetupToast(false), 2000);
+        }
 
         if (!selectedCollection && collections.length > 0) {
           setSelectedCollection(collections[0]);
@@ -155,16 +165,20 @@ function MainArea({ userKey }: { userKey: string }) {
           try { window.dispatchEvent(new CustomEvent('dh:open:create-request')); } catch {}
         }, 1500);
       }, 800);
-
       return () => clearTimeout(autoTimeout);
     }
-  }, [requiredComplete, environmentDone, envSkipped, setupDismissed, userKey, selectedCollection, collections]);
+    autoCompletePrevRef.current = autoCompleteReady;
+  }, [autoCompleteReady, setupDismissed, userKey, selectedCollection, collections.length, hasShownSetupToast]);
 
   // When setup just completed, show a brief toast and open a new request
   useEffect(() => {
     // rising edge detection: previously not dismissed, now dismissed
     if (setupDismissed && !prevSetupDismissedRef.current) {
-      setShowSetupToast(true);
+      if (!hasShownSetupToast) {
+        setShowSetupToast(true);
+        setHasShownSetupToast(true);
+        try { localStorage.setItem(`dh:setupToastShown:${userKey}`, 'true'); } catch {}
+      }
       // Ensure a collection is selected
       if (!selectedCollection && collections.length > 0) {
         setSelectedCollection(collections[0]);
@@ -179,7 +193,7 @@ function MainArea({ userKey }: { userKey: string }) {
       return () => window.clearTimeout(t);
     }
     prevSetupDismissedRef.current = setupDismissed;
-  }, [setupDismissed, selectedCollection, selectedRequest, collections.length]);
+  }, [setupDismissed, selectedCollection, selectedRequest, collections.length, hasShownSetupToast, userKey]);
 
   // Ensure banner is open for truly new users (no protos and no collections)
   useEffect(() => {
@@ -399,6 +413,7 @@ function MainArea({ userKey }: { userKey: string }) {
         }}
         showEnvironmentSelector={hasRestoredEnv}
         hasProtos={protosDone}
+        currentCollectionId={selectedCollection?.id}
       />
       
       <div className={`flex flex-1 pt-16 pb-8 overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>

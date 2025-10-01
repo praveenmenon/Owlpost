@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 
@@ -36,9 +35,8 @@ func (api *API) getMessageFields(c *gin.Context) {
 		return
 	}
 
-	if err := api.ensureRegistryLoaded(); err != nil {
-		api.logger.Error().Err(err).Msg("Failed to ensure registry is loaded")
-	}
+	// Registry is intentionally not auto-loaded; message data should reflect
+	// what has been explicitly loaded during this process lifetime.
 
 	// Build flattened list of fields including nested paths
 	visited := make(map[string]bool)
@@ -64,9 +62,7 @@ func (api *API) getMessageSchema(c *gin.Context) {
 		return
 	}
 
-	if err := api.ensureRegistryLoaded(); err != nil {
-		api.logger.Error().Err(err).Msg("Failed to ensure registry is loaded")
-	}
+	// Registry is intentionally not auto-loaded here.
 
 	schema, err := api.registry.GetSchemaService().GetMessageSchema(fqn)
 	if err != nil {
@@ -177,21 +173,4 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 		// Do not recurse here: GetComprehensiveMessageFields already returned nested entries with full paths
 	}
 	return out, nil
-}
-
-// ensureRegistryLoaded attempts to load registry from DB if the in-memory registry is empty
-func (api *API) ensureRegistryLoaded() error {
-	// Simple heuristic: if ListMessageTypes returns 0, try to LoadAnyAvailableRegistry
-	types, err := api.registry.ListMessageTypes()
-	if err == nil && len(types) > 0 {
-		return nil
-	}
-	ctx := context.Background()
-	err = api.registry.LoadAnyAvailableRegistry(ctx)
-	if err != nil {
-		// If no registry exists at all, that's okay - just log and continue
-		api.logger.Debug().Err(err).Msg("No registry found, continuing without registry")
-		return nil
-	}
-	return nil
 }
