@@ -88,15 +88,23 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   }>({ name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] });
   
   const availableMessageTypes = React.useMemo(() => {
-    if (!collectionMessageTypes) return messageTypes;
-    const collectionTypes = collectionMessageTypes || [];
-    const globalTypes = messageTypes || [];
-    const mergedTypes = [...collectionTypes];
-    globalTypes.forEach(globalType => {
-      const exists = collectionTypes.some((t: MessageType) => t.fqName === globalType.fqName);
-      if (!exists) mergedTypes.push(globalType);
-    });
-    mergedTypes.sort((a, b) => {
+    // If a collection is selected, prefer only its types. This avoids showing
+    // unrelated global types for collections with no protos.
+    if (collection && Array.isArray(collectionMessageTypes)) {
+      const list = collectionMessageTypes.slice();
+      list.sort((a, b) => {
+        const packageA = a.package || '';
+        const packageB = b.package || '';
+        if (packageA !== packageB) return packageA.localeCompare(packageB);
+        const nameA = a.name || '';
+        const nameB = b.name || '';
+        return nameA.localeCompare(nameB);
+      });
+      return list;
+    }
+    // Fallback to global list only when no collection context
+    const list = (messageTypes || []).slice();
+    list.sort((a, b) => {
       const packageA = a.package || '';
       const packageB = b.package || '';
       if (packageA !== packageB) return packageA.localeCompare(packageB);
@@ -104,8 +112,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       const nameB = b.name || '';
       return nameA.localeCompare(nameB);
     });
-    return mergedTypes;
-  }, [collectionMessageTypes, messageTypes]);
+    return list;
+  }, [collection, collectionMessageTypes, messageTypes]);
+
+  const noMessageTypes = (availableMessageTypes?.length || 0) === 0;
 
   useEffect(() => {
     const lastId = lastRequestIdRef.current;
@@ -874,20 +884,32 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               {activeLeftTab === 'proto' ? (
                 <div className="space-y-3">
                   {/* Request */}
-                  <div className="grid grid-cols-4 items-center gap-4">
-                    <label className="text-sm font-medium text-fg">
-                      Request Message Type
-                    </label>
-                    <div className="col-span-3">
-                      <Dropdown
-                        options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
-                        value={protoMessage}
-                        onChange={setProtoMessage}
-                        placeholder="Select message type"
-                        className="w-full"
-                        searchable
-                        searchPlaceholder="Search message types..."
-                      />
+                  <div className="space-y-1">
+                  {noMessageTypes && (
+                      <div className="grid grid-cols-4">
+                        <div />
+                        <div className="col-span-3 text-xs text-muted">
+                          {collection ? `    No protos registered for "${collection.name}". Use Register protos to add .proto files.` : 'No message types available.'}
+                        </div>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-4 items-center gap-4">
+                      <label className="text-sm font-medium text-fg">
+                        Request Message Type
+                      </label>
+                      <div className="col-span-3">
+                        <Dropdown
+                          options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
+                          value={protoMessage}
+                          onChange={setProtoMessage}
+                          placeholder="Select message type"
+                          className="w-full"
+                          disabled={noMessageTypes}
+                          searchable
+                          searchPlaceholder="Search message types..."
+                          emptyMessage={collection ? `No protos registered for \"${collection.name}\"` : 'No message types available'}
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -903,8 +925,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         onChange={setResponseType}
                         placeholder="Select message type"
                         className="w-full"
+                        disabled={noMessageTypes}
                         searchable
                         searchPlaceholder="Search message types..."
+                        emptyMessage={collection ? `No protos registered for \"${collection.name}\"` : 'No message types available'}
                       />
                     </div>
                   </div>
@@ -921,8 +945,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         onChange={setErrorResponseType}
                         placeholder="Select message type"
                         className="w-full"
+                        disabled={noMessageTypes}
                         searchable
                         searchPlaceholder="Search message types..."
+                        emptyMessage={collection ? `No protos registered for \"${collection.name}\"` : 'No message types available'}
                       />
                     </div>
                   </div>

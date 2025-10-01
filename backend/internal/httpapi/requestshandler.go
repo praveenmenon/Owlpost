@@ -244,10 +244,8 @@ func (api *API) runRequest(c *gin.Context) {
 		return
 	}
 
-	// Ensure registry loaded before running
-	if err := api.ensureRegistryLoaded(); err != nil {
-		api.logger.Error().Err(err).Msg("Failed to ensure registry is loaded before run")
-	}
+    // Do not auto-load registry; request execution should rely on explicitly
+    // loaded descriptors or per-collection unions handled elsewhere.
 
 	// Execute request
 	result, err := api.runner.Run(&req)

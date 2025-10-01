@@ -329,11 +329,6 @@ func (api *API) listCollectionMessages(c *gin.Context) {
 		return
 	}
 
-	// Ensure registry is loaded
-	if err := api.ensureRegistryLoaded(); err != nil {
-		api.logger.Error().Err(err).Msg("Failed to ensure registry is loaded")
-	}
-
 	// Ask registry for merged messageTypesWithPrecedence with collection precedence
 	messageTypesWithPrecedence, err := api.registry.GetMessageTypesWithPrecedence(id)
 	if err != nil {
