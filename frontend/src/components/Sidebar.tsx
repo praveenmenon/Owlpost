@@ -78,6 +78,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return { collectionName: col?.name || '', requestName: req?.name || '' };
   }, [pendingDelete, collections]);
 
+  // Ensure the currently selected collection is expanded so newly saved/selected
+  // requests are immediately visible in the list.
+  useEffect(() => {
+    if (selectedCollection?.id) {
+      setExpandedCollections(prev => {
+        if (prev.has(selectedCollection.id)) return prev;
+        return new Set([...Array.from(prev), selectedCollection.id]);
+      });
+    }
+  }, [selectedCollection?.id]);
+
   useEffect(() => {
     (async () => {
       try {

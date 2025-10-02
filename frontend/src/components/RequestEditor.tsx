@@ -889,7 +889,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                       <div className="grid grid-cols-4">
                         <div />
                         <div className="col-span-3 text-xs text-muted">
-                          {collection ? `    No protos registered for "${collection.name}". Use Register protos to add .proto files.` : 'No message types available.'}
+                          {collection ? `No protos registered for "${collection.name}". Use Register protos to add .proto files.` : 'No message types available.'}
                         </div>
                       </div>
                     )}
