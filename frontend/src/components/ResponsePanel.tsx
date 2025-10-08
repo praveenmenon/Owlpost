@@ -131,7 +131,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
   if (body) {
     return (
       <div
-        className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}
+        className={`bg-bg text-fg flex flex-col min-h-[36px] relative z-10`}
       >
         <div className="px-4 pt-2 sticky top-0 bg-bg z-10">
           <button
@@ -154,13 +154,58 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
             </span>
           </button>
         </div>
-        {!isCollapsed && <div className={isFlexibleHeight ? 'flex-1 min-h-0' : ''}>{body}</div>}
+        {!isCollapsed && (
+          <div className="flex items-center justify-center py-8 min-h-[200px] max-h-[300px] bg-bg border-t border-border">
+            {body}
+          </div>
+        )}
       </div>
     );
   }
 
   // Render full response with tabs
   const resp = response as ResponseData; // response is non-null here
+  
+  // Handle case where response exists but doesn't have expected structure
+  if (!resp.status && !resp.decoded && !resp.raw) {
+    // If response exists but has no useful data, show "No response yet"
+    return (
+      <div
+        className={`bg-bg text-fg flex flex-col min-h-[36px] relative z-10`}
+      >
+        <div className="px-4 pt-2 sticky top-0 bg-bg z-10">
+          <button
+            type="button"
+            onClick={() => setCollapsed(!isCollapsed)}
+            className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5 py-0"
+            aria-expanded={!isCollapsed}
+          >
+            <h3 className="text-sm font-medium text-fg">Response</h3>
+            <span className="inline-flex items-center text-xs text-muted">
+              {isCollapsed ? (
+                <>
+                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                </>
+              )}
+            </span>
+          </button>
+        </div>
+        {!isCollapsed && (
+          <div className="flex items-center justify-center py-8 min-h-[200px] max-h-[300px] bg-bg border-t border-border">
+            <div className="text-center text-muted">
+              <Globe className="h-8 w-8 mx-auto mb-2" />
+              <p className="text-sm">No response yet</p>
+              <p className="text-xs">Send a request to see the response here</p>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div
       className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}
