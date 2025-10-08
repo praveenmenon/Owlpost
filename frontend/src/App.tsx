@@ -634,7 +634,7 @@ function MainArea({ userKey }: { userKey: string }) {
       </div>
 
       {/* Fixed footer at the viewport bottom; content reserves space via pb-[--footer-h] */}
-      <footer className="fixed bottom-0 left-0 right-0 px-4 py-2 text-xs text-muted border-t border-border bg-bg z-30">
+      <footer className="fixed bottom-0 left-0 right-0 h-[var(--footer-h)] flex items-center px-4 text-xs text-muted border-t border-border bg-bg z-30">
         DataHopper — Ready
       </footer>
     </div>

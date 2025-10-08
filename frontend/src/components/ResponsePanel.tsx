@@ -133,11 +133,11 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
       <div
         className={`bg-bg text-fg flex flex-col min-h-[36px] relative z-10`}
       >
-        <div className="px-4 pt-2 sticky top-0 bg-bg z-10">
+        <div className="px-4 py-3 bg-bg z-10">
           <button
             type="button"
             onClick={() => setCollapsed(!isCollapsed)}
-            className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5 py-0"
+            className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5"
             aria-expanded={!isCollapsed}
           >
             <h3 className="text-sm font-medium text-fg">Response</h3>
@@ -173,11 +173,11 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
       <div
         className={`bg-bg text-fg flex flex-col min-h-[36px] relative z-10`}
       >
-        <div className="px-4 pt-2 sticky top-0 bg-bg z-10">
+      <div className="px-4 py-3 bg-bg z-10">
           <button
             type="button"
-            onClick={() => setCollapsed(!isCollapsed)}
-            className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5 py-0"
+          onClick={() => setCollapsed(!isCollapsed)}
+          className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5"
             aria-expanded={!isCollapsed}
           >
             <h3 className="text-sm font-medium text-fg">Response</h3>
@@ -211,11 +211,11 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
       className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}
     >
       {/* Header always visible */}
-      <div className="px-4 pt-2 sticky top-0 bg-bg z-10">
+      <div className="px-4 py-3 bg-bg z-10">
         <button
           type="button"
           onClick={() => setCollapsed(!isCollapsed)}
-          className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5 py-0"
+          className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5"
           aria-expanded={!isCollapsed}
         >
           <h3 className="text-sm font-medium text-fg">Response</h3>
@@ -248,7 +248,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
           {/* Response Content with Tabs */}
           <div className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`} style={{ minHeight: '300px' }}>
             {/* Tabs */}
-            <div className="px-4 pt-2 border-b border-border">
+            <div className="px-4 py-3 border-b border-border">
               <div className="flex items-center justify-between">
                 <nav className="flex space-x-6">
                   <button
