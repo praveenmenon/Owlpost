@@ -529,8 +529,8 @@ function MainArea({ userKey }: { userKey: string }) {
             />
           )}
 
-          {/* Center canvas: keep editor mounted to avoid reset; hide visually if setup banner is expanded and required steps incomplete */}
-          <div className={firstRunCollapsed === false && (!requiredComplete) ? 'hidden' : ''}>
+          {/* Center canvas must fill height so collapsed Response can push to footer */}
+          <div className={(firstRunCollapsed === false && (!requiredComplete) ? 'hidden ' : '') + 'flex-1 min-h-0 flex flex-col'}>
             <RequestEditor 
               collection={selectedCollection}
               requestId={selectedRequest}

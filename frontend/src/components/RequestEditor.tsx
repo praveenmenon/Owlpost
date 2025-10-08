@@ -1047,14 +1047,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       <div
         className={
           responseCollapsed
-            ? 'mt-auto sticky left-0 right-0 border-t border-border h-[36px] flex-none overflow-hidden bg-bg z-10'
+            ? 'mt-auto border-t border-border h-[36px] flex-none bg-bg'
             : 'flex-1 min-h-0 flex flex-col overflow-hidden'
         }
-        style={
-          responseCollapsed
-            ? { bottom: 0, marginBottom: 'calc(var(--footer-h) * -1)' }
-            : { minHeight: 'var(--response-min-height)' }
-        }
+        style={responseCollapsed ? { marginTop: 'auto' } : { minHeight: 'var(--response-min-height)' }}
       >
         <ResponsePanel
           response={response}
