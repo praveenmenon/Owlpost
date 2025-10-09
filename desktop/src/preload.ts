@@ -7,7 +7,35 @@ contextBridge.exposeInMainWorld("dh", {
     method: string;
     headers?: Record<string, string>;
     body?: string | Buffer;
-  }) => ipcRenderer.invoke("dh:request", opts)
+  }) => ipcRenderer.invoke("dh:request", opts),
+  
+  // Auto-update methods
+  checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
+  restartAndInstall: () => ipcRenderer.invoke("restart-and-install"),
+  
+  // Update event listeners
+  onUpdateChecking: (callback: () => void) => 
+    ipcRenderer.on("checking-for-update", callback),
+  onUpdateAvailable: (callback: (info: any) => void) => 
+    ipcRenderer.on("update-available", (_, info) => callback(info)),
+  onUpdateNotAvailable: (callback: () => void) => 
+    ipcRenderer.on("update-not-available", callback),
+  onDownloadProgress: (callback: (progress: any) => void) => 
+    ipcRenderer.on("download-progress", (_, progress) => callback(progress)),
+  onUpdateDownloaded: (callback: (info: any) => void) => 
+    ipcRenderer.on("update-downloaded", (_, info) => callback(info)),
+  onUpdateError: (callback: (error: string) => void) => 
+    ipcRenderer.on("update-error", (_, error) => callback(error)),
+  
+  // Cleanup listeners
+  removeAllUpdateListeners: () => {
+    ipcRenderer.removeAllListeners("checking-for-update");
+    ipcRenderer.removeAllListeners("update-available");
+    ipcRenderer.removeAllListeners("update-not-available");
+    ipcRenderer.removeAllListeners("download-progress");
+    ipcRenderer.removeAllListeners("update-downloaded");
+    ipcRenderer.removeAllListeners("update-error");
+  }
 });
 
 declare global {
@@ -20,6 +48,21 @@ declare global {
         headers?: Record<string, string>;
         body?: string | Buffer;
       }) => Promise<{ status?: number; headers?: any; body?: string }>;
+      
+      // Auto-update methods
+      checkForUpdates: () => Promise<any>;
+      restartAndInstall: () => void;
+      
+      // Update event listeners
+      onUpdateChecking: (callback: () => void) => void;
+      onUpdateAvailable: (callback: (info: any) => void) => void;
+      onUpdateNotAvailable: (callback: () => void) => void;
+      onDownloadProgress: (callback: (progress: any) => void) => void;
+      onUpdateDownloaded: (callback: (info: any) => void) => void;
+      onUpdateError: (callback: (error: string) => void) => void;
+      
+      // Cleanup listeners
+      removeAllUpdateListeners: () => void;
     };
   }
 }
