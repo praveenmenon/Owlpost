@@ -2,6 +2,19 @@
 
 export {};
 
+// Auto-update related interfaces
+interface UpdateInfo {
+  version: string;
+  releaseNotes?: string;
+}
+
+interface DownloadProgress {
+  percent: number;
+  bytesPerSecond: number;
+  total: number;
+  transferred: number;
+}
+
 declare global {
   interface Window {
     dh?: {
@@ -16,6 +29,21 @@ declare global {
         headers?: Record<string, string | string[]>;
         body?: string;
       }>;
+      
+      // Auto-update methods
+      checkForUpdates: () => Promise<any>;
+      restartAndInstall: () => void;
+      
+      // Update event listeners
+      onUpdateChecking: (callback: () => void) => void;
+      onUpdateAvailable: (callback: (info: UpdateInfo) => void) => void;
+      onUpdateNotAvailable: (callback: () => void) => void;
+      onDownloadProgress: (callback: (progress: DownloadProgress) => void) => void;
+      onUpdateDownloaded: (callback: (info: UpdateInfo) => void) => void;
+      onUpdateError: (callback: (error: string) => void) => void;
+      
+      // Cleanup listeners
+      removeAllUpdateListeners: () => void;
     };
   }
 }
