@@ -60,31 +60,32 @@ export const DownloadPage: React.FC = () => {
   
   const handleDownload = async (downloadId: string) => {
     try {
-      // Fetch the latest release info from GitHub API
-      const response = await fetch('https://api.github.com/repos/praveenmenon/Datahopper/releases/latest');
+      // Fetch latest release info via our backend (handles private repo token)
+      const response = await fetch('/api/releases/latest', { credentials: 'include' });
+      if (!response.ok) throw new Error('latest release fetch failed');
       const release = await response.json();
-      const version = release.tag_name.replace('v', ''); // Remove 'v' prefix if present
+      const version = (release.version || '').toString();
       
       // Construct GitHub Release URLs
-      const baseUrl = 'https://github.com/praveenmenon/Datahopper/releases';
-      let downloadUrl = '';
+      // Download through backend which proxies private GitHub assets
+      let assetName = '';
       
       if (platform === 'mac') {
         if (downloadId === 'apple-silicon') {
           // For Apple Silicon, we need the arm64 build
-          downloadUrl = `${baseUrl}/latest/download/DataHopper-${version}-arm64.dmg`;
+          assetName = `DataHopper-${version}-arm64.dmg`;
         } else if (downloadId === 'intel') {
           // For Intel, we need the x64 build  
-          downloadUrl = `${baseUrl}/latest/download/DataHopper-${version}-x64.dmg`;
+          assetName = `DataHopper-${version}-x64.dmg`;
         }
       } else if (platform === 'windows') {
-        downloadUrl = `${baseUrl}/latest/download/DataHopper-Setup-${version}.exe`;
+        assetName = `DataHopper-Setup-${version}.exe`;
       } else if (platform === 'linux') {
-        downloadUrl = `${baseUrl}/latest/download/DataHopper-${version}.AppImage`;
+        assetName = `DataHopper-${version}.AppImage`;
       }
       
-      if (downloadUrl) {
-        // Open download in new tab
+      if (assetName) {
+        const downloadUrl = `/api/releases/download?name=${encodeURIComponent(assetName)}`;
         window.open(downloadUrl, '_blank');
       } else {
         alert(`Download not available for ${platform}/${downloadId}`);
