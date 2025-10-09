@@ -99,5 +99,9 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		// Preferences
 		apiGroup.GET("/preferences", api.getPreferences)
 		apiGroup.PUT("/preferences", api.updatePreferences)
+
+		// Private GitHub releases proxy
+		apiGroup.GET("/releases/latest", api.getLatestRelease)
+		apiGroup.GET("/releases/download", api.downloadReleaseAsset)
 	}
 }

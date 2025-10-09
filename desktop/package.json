@@ -36,7 +36,8 @@
     "publish": [{ 
       "provider": "github", 
       "owner": "praveenmenon", 
-      "repo": "Datahopper" 
+      "repo": "Datahopper",
+      "private": true
     }],
     "files": [
       "dist/**",

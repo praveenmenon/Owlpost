@@ -226,7 +226,7 @@ jobs:
           SESSION_SECRET:           ${{ vars.SESSION_SECRET_NAME }}
         run: |
           CALLBACK="${APP_URL%/}/callback"
-          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=$CALLBACK,SESSION_COOKIE_DOMAIN=$SESSION_COOKIE_DOMAIN"
+          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=$CALLBACK,SESSION_COOKIE_DOMAIN=$SESSION_COOKIE_DOMAIN,GITHUB_OWNER=praveenmenon,GITHUB_REPO=Datahopper"
           gcloud run deploy "$CLOUD_RUN_SERVICE" \
             --image "$IMAGE" \
             --region "$GCP_REGION" --project "$GCP_PROJECT" \
@@ -235,7 +235,7 @@ jobs:
             --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
             --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
             --set-env-vars="$ENV_VARS" \
-            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest"
+            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest,GH_TOKEN=GH_TOKEN:latest"
 
       - name: Shift traffic to latest
         env:
