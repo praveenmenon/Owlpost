@@ -402,7 +402,7 @@ function MainArea({ userKey }: { userKey: string }) {
   }
 
   return (
-    <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
+    <div className="min-h-screen bg-bg text-fg flex flex-col overflow-hidden">
       <TopBar 
         environments={environments}
         activeEnvironment={activeEnvironment}
@@ -416,7 +416,8 @@ function MainArea({ userKey }: { userKey: string }) {
         currentCollectionId={selectedCollection?.id}
       />
       
-      <div className={`flex flex-1 pt-16 pb-8 overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
+      {/* Main row; reserve space for fixed footer to prevent overlap */}
+      <div className={`flex flex-1 min-h-0 pt-16 pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
         <div
           className={`relative transition-[width] duration-150 h-full bg-bg border-r border-border`}
           id="sidebar-width-wrapper"
@@ -469,7 +470,7 @@ function MainArea({ userKey }: { userKey: string }) {
           <div className="absolute inset-y-0 right-[-3px] w-2 cursor-col-resize" />
         </div>
         
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col min-w-0 overflow-hidden">
           {/* First-run Checklist banner */}
           {!setupDismissed && (
             <FirstRunChecklist
@@ -528,8 +529,8 @@ function MainArea({ userKey }: { userKey: string }) {
             />
           )}
 
-          {/* Center canvas: keep editor mounted to avoid reset; hide visually if setup banner is expanded and required steps incomplete */}
-          <div className={firstRunCollapsed === false && (!requiredComplete) ? 'hidden' : ''}>
+          {/* Center canvas must fill height so collapsed Response can push to footer */}
+          <div className={(firstRunCollapsed === false && (!requiredComplete) ? 'hidden ' : '') + 'flex-1 min-h-0 flex flex-col'}>
             <RequestEditor 
               collection={selectedCollection}
               requestId={selectedRequest}
@@ -632,7 +633,8 @@ function MainArea({ userKey }: { userKey: string }) {
         </div>
       </div>
 
-      <footer className="fixed bottom-0 left-0 right-0 px-4 py-2 text-xs text-muted border-t border-border bg-bg z-30">
+      {/* Fixed footer at the viewport bottom; content reserves space via pb-[--footer-h] */}
+      <footer className="fixed bottom-0 left-0 right-0 h-[var(--footer-h)] flex items-center px-4 text-xs text-muted border-t border-border bg-bg z-30">
         DataHopper — Ready
       </footer>
     </div>
