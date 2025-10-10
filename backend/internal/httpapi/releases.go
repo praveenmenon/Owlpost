@@ -184,8 +184,15 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 		areq.Header.Set("Authorization", "token "+token)
 	}
 	areq.Header.Set("Accept", "application/octet-stream")
+	
+	// Force GitHub to return redirect instead of streaming by not following redirects
+	client := &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse // Don't follow redirects, return the redirect response
+		},
+	}
 
-	aresp, err := http.DefaultClient.Do(areq)
+	aresp, err := client.Do(areq)
 	if err != nil {
 		api.logger.Error().Err(err).Msg("github asset request failed")
 		c.JSON(http.StatusBadGateway, gin.H{"error": "github asset request failed"})
