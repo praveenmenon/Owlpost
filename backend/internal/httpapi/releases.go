@@ -168,30 +168,24 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 	}
 	defer aresp.Body.Close()
 
-	// GitHub may either stream or redirect to S3; follow redirect manually if needed
+	// GitHub returns a redirect to the actual download URL (signed S3 URL)
 	if aresp.StatusCode == http.StatusFound || aresp.StatusCode == http.StatusTemporaryRedirect {
 		loc := aresp.Header.Get("Location")
 		if loc == "" {
 			c.JSON(http.StatusBadGateway, gin.H{"error": "github missing redirect location"})
 			return
 		}
-		// Fetch redirected URL without auth
-		rresp, err := http.Get(loc)
-		if err != nil {
-			c.JSON(http.StatusBadGateway, gin.H{"error": "redirect download failed"})
-			return
-		}
-		defer rresp.Body.Close()
-		c.Header("Content-Disposition", "attachment; filename="+name)
-		c.Header("Content-Type", rresp.Header.Get("Content-Type"))
-		c.Status(rresp.StatusCode)
-		io.Copy(c.Writer, rresp.Body)
+		// Redirect user directly to GitHub's signed download URL
+		c.Redirect(http.StatusTemporaryRedirect, loc)
 		return
 	}
 
-	// Otherwise, stream the body directly
+	// If GitHub streams directly (fallback), proxy it
 	c.Header("Content-Disposition", "attachment; filename="+name)
 	c.Header("Content-Type", aresp.Header.Get("Content-Type"))
+	if contentLength := aresp.Header.Get("Content-Length"); contentLength != "" {
+		c.Header("Content-Length", contentLength)
+	}
 	c.Status(aresp.StatusCode)
 	io.Copy(c.Writer, aresp.Body)
 }
