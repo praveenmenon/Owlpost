@@ -316,14 +316,14 @@ jobs:
         working-directory: ./desktop
         env:
           GA4_DEV_ID: ""
-        run: npm ci -C frontend
+        run: npm ci
 
       - name: Build desktop (main/preload)
         working-directory: ./desktop
         env:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
-        run: ./build-frontend.sh dev
+        run: npm run build
 
       # Publish: mac builds BOTH archs; others unchanged
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
@@ -414,14 +414,14 @@ jobs:
         working-directory: ./desktop
         env:
           GA4_DEV_ID: ""
-        run: npm ci -C frontend
+        run: npm ci
 
       - name: Build desktop (main/preload)
         working-directory: ./desktop
         env:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
-        run: ./build-frontend.sh dev
+        run: npm run build
 
       # Publish: mac builds BOTH archs; others unchanged
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
