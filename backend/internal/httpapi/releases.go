@@ -100,7 +100,20 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
 	name := strings.TrimSpace(c.Query("name"))
 
+	// Debug logging
+	api.logger.Info().
+		Str("owner", owner).
+		Str("repo", repo).
+		Bool("has_token", token != "").
+		Str("name", name).
+		Msg("downloadReleaseAsset called")
+
 	if owner == "" || repo == "" || name == "" {
+		api.logger.Error().
+			Str("owner", owner).
+			Str("repo", repo).
+			Str("name", name).
+			Msg("missing required parameters")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing owner/repo/name"})
 		return
 	}
@@ -113,11 +126,13 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
+		api.logger.Error().Err(err).Msg("github request failed")
 		c.JSON(http.StatusBadGateway, gin.H{"error": "github request failed"})
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		api.logger.Error().Int("status", resp.StatusCode).Msg("github responded with error")
 		c.JSON(resp.StatusCode, gin.H{"error": "github responded with error"})
 		return
 	}
@@ -163,18 +178,23 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 
 	aresp, err := http.DefaultClient.Do(areq)
 	if err != nil {
+		api.logger.Error().Err(err).Msg("github asset request failed")
 		c.JSON(http.StatusBadGateway, gin.H{"error": "github asset request failed"})
 		return
 	}
 	defer aresp.Body.Close()
 
+	api.logger.Info().Int("status", aresp.StatusCode).Msg("github asset response")
+
 	// GitHub returns a redirect to the actual download URL (signed S3 URL)
 	if aresp.StatusCode == http.StatusFound || aresp.StatusCode == http.StatusTemporaryRedirect {
 		loc := aresp.Header.Get("Location")
 		if loc == "" {
+			api.logger.Error().Msg("github missing redirect location")
 			c.JSON(http.StatusBadGateway, gin.H{"error": "github missing redirect location"})
 			return
 		}
+		api.logger.Info().Str("redirect_url", loc).Msg("redirecting to github signed URL")
 		// Redirect user directly to GitHub's signed download URL
 		c.Redirect(http.StatusTemporaryRedirect, loc)
 		return
