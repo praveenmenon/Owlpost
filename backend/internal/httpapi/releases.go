@@ -14,6 +14,7 @@ import (
 // minimal shapes for GitHub API responses we care about
 type ghRelease struct {
 	TagName string        `json:"tag_name"`
+	Draft   bool          `json:"draft"`
 	Assets  []ghAssetInfo `json:"assets"`
 }
 
@@ -35,7 +36,7 @@ func (api *API) getLatestRelease(c *gin.Context) {
 		return
 	}
 
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", owner, repo), nil)
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to build request"})
 		return
@@ -57,9 +58,23 @@ func (api *API) getLatestRelease(c *gin.Context) {
 		return
 	}
 
-	var gh ghRelease
-	if err := json.NewDecoder(resp.Body).Decode(&gh); err != nil {
+	var releases []ghRelease
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid github response"})
+		return
+	}
+
+	// Find the first published release (including prereleases)
+	var gh ghRelease
+	for _, release := range releases {
+		if !release.Draft {
+			gh = release
+			break
+		}
+	}
+
+	if gh.TagName == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no published releases found"})
 		return
 	}
 
@@ -91,7 +106,7 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 	}
 
 	// Step 1: get latest release to find asset ID by name
-	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", owner, repo), nil)
+	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
 	if token != "" {
 		req.Header.Set("Authorization", "token "+token)
 	}
@@ -106,9 +121,23 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 		c.JSON(resp.StatusCode, gin.H{"error": "github responded with error"})
 		return
 	}
-	var gh ghRelease
-	if err := json.NewDecoder(resp.Body).Decode(&gh); err != nil {
+	var releases []ghRelease
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid github response"})
+		return
+	}
+
+	// Find the first published release (including prereleases)
+	var gh ghRelease
+	for _, release := range releases {
+		if !release.Draft {
+			gh = release
+			break
+		}
+	}
+
+	if gh.TagName == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no published releases found"})
 		return
 	}
 
