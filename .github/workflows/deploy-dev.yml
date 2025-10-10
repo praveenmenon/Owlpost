@@ -395,7 +395,19 @@ jobs:
         if: ${{ matrix.os == 'ubuntu-latest' && env.DH_CHANNEL != 'latest' }}
         run: |
           TAG="v$(node -p "require('./desktop/package.json').version")"
-          gh release edit "$TAG" --prerelease --title "DataHopper ${TAG#v} [${{ env.DH_CHANNEL }}]"
+          echo "Attempting to mark release $TAG as prerelease..."
+          
+          # First check if release exists
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG found, marking as prerelease..."
+            gh release edit "$TAG" --prerelease --title "DataHopper ${TAG#v} [${{ env.DH_CHANNEL }}]"
+            echo "Release marked as prerelease successfully"
+          else
+            echo "ERROR: Release $TAG not found!"
+            echo "Available releases:"
+            gh release list --limit 5
+            exit 1
+          fi
 
       - name: Show Release URL
         if: ${{ matrix.os == 'ubuntu-latest' }}
@@ -493,7 +505,19 @@ jobs:
         if: ${{ matrix.os == 'ubuntu-latest' && env.DH_CHANNEL != 'latest' }}
         run: |
           TAG="v$(node -p "require('./desktop/package.json').version")"
-          gh release edit "$TAG" --prerelease --title "DataHopper ${TAG#v} [${{ env.DH_CHANNEL }}]"
+          echo "Attempting to mark release $TAG as prerelease..."
+          
+          # First check if release exists
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG found, marking as prerelease..."
+            gh release edit "$TAG" --prerelease --title "DataHopper ${TAG#v} [${{ env.DH_CHANNEL }}]"
+            echo "Release marked as prerelease successfully"
+          else
+            echo "ERROR: Release $TAG not found!"
+            echo "Available releases:"
+            gh release list --limit 5
+            exit 1
+          fi
 
       - name: Show Release URL
         if: ${{ matrix.os == 'ubuntu-latest' }}
