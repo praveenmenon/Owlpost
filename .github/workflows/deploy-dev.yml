@@ -18,6 +18,11 @@ on:
         required: false
         options: [none, alpha, beta, latest]
         default: none
+      version:
+        description: "Desktop version (leave blank to auto-increment)"
+        type: string
+        required: false
+        default: ""
 
 env:
   PROJECT_ID: data-hopper
@@ -298,6 +303,46 @@ jobs:
         with:
           node-version: 20
 
+      - name: Determine version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          INPUT_VER="${{ github.event.inputs.version }}"
+          if [ -n "$INPUT_VER" ]; then
+            VERSION="$INPUT_VER"
+            echo "Using manual version: $VERSION"
+          else
+            # Try to read latest published release tag via gh; fallback to package.json
+            if command -v gh >/dev/null 2>&1; then
+              LATEST_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || echo "")
+            else
+              LATEST_TAG=""
+            fi
+            if [ -n "$LATEST_TAG" ]; then
+              CURR=${LATEST_TAG#v}
+            else
+              CURR=$(node -p "require('./desktop/package.json').version")
+            fi
+            echo "Current version: $CURR"
+            if [[ "$CURR" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(.*)$ ]]; then
+              MAJOR=${BASH_REMATCH[1]}
+              MINOR=${BASH_REMATCH[2]}
+              PATCH=${BASH_REMATCH[3]}
+              SUFFIX=${BASH_REMATCH[4]}
+              PATCH=$((PATCH + 1))
+              VERSION="$MAJOR.$MINOR.$PATCH$SUFFIX"
+            else
+              VERSION="$CURR"
+            fi
+            echo "Auto-incremented version: $VERSION"
+          fi
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Show chosen version
+        run: echo "Releasing desktop version ${{ env.VERSION }} on channel ${{ env.DH_CHANNEL }}"
+
       # Build the web assets Electron will package
       - name: Install frontend deps
         working-directory: ./
@@ -324,6 +369,10 @@ jobs:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
         run: npm run build
+
+      - name: Set desktop/package.json version
+        working-directory: ./desktop
+        run: npm version "${{ env.VERSION }}" --no-git-tag-version
 
       # Publish: mac builds BOTH archs; others unchanged
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
