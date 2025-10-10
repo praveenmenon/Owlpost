@@ -95,9 +95,18 @@ func (api *API) getLatestRelease(c *gin.Context) {
 // GET /api/releases/download?name=FILENAME
 // Streams the requested asset from a private GitHub release to the client
 func (api *API) downloadReleaseAsset(c *gin.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			api.logger.Error().Interface("panic", r).Msg("panic in downloadReleaseAsset")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		}
+	}()
 	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
 	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
 	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+	}
 	name := strings.TrimSpace(c.Query("name"))
 
 	// Debug logging
