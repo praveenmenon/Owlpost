@@ -280,22 +280,20 @@ jobs:
           if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
           firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
 
-  # Manual desktop release (unchanged trigger)
-  desktop-release:
-    name: Desktop Release (${{ github.event.inputs.desktop_channel || 'skip' }} – ${{ matrix.os }})
+  # Manual desktop release - create release first, then build on all platforms
+  desktop-release-setup:
+    name: Setup Desktop Release
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
     needs: deploy
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     permissions:
       contents: write
-    strategy:
-      matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
-
     env:
       DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -337,11 +335,65 @@ jobs:
             fi
             echo "Auto-incremented version: $VERSION"
           fi
+          TAG="v$VERSION"
           echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "TAG=$TAG" >> $GITHUB_ENV
           echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
 
       - name: Show chosen version
-        run: echo "Releasing desktop version ${{ env.VERSION }} on channel ${{ env.DH_CHANNEL }}"
+        run: echo "Will create desktop release ${{ env.TAG }} on channel ${{ env.DH_CHANNEL }}"
+
+      - name: Create GitHub Release
+        run: |
+          TAG="${{ env.TAG }}"
+          VERSION="${{ env.VERSION }}"
+          CHANNEL="${{ env.DH_CHANNEL }}"
+          
+          # Check if release already exists
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, will reuse it"
+          else
+            echo "Creating new release $TAG..."
+            PRERELEASE_FLAG=""
+            if [ "$CHANNEL" != "latest" ]; then
+              PRERELEASE_FLAG="--prerelease"
+            fi
+            
+            gh release create "$TAG" \
+              --title "DataHopper $VERSION [$CHANNEL]" \
+              --notes "Desktop release $VERSION for $CHANNEL channel" \
+              $PRERELEASE_FLAG \
+              --draft
+            echo "Created draft release $TAG"
+          fi
+
+  desktop-release:
+    name: Build Desktop (${{ matrix.os }})
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
+    needs: desktop-release-setup
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+
+    env:
+      DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ needs.desktop-release-setup.outputs.version }}
+      TAG: ${{ needs.desktop-release-setup.outputs.tag }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Show build info
+        run: echo "Building desktop version ${{ env.VERSION }} (${{ env.TAG }}) on ${{ matrix.os }} for channel ${{ env.DH_CHANNEL }}"
 
       # Build the web assets Electron will package
       - name: Install frontend deps
@@ -391,28 +443,28 @@ jobs:
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
         run: npm run release:publish
 
-      - name: Mark GitHub Release as prerelease (alpha/beta)
-        if: ${{ matrix.os == 'ubuntu-latest' && env.DH_CHANNEL != 'latest' }}
+      - name: Publish GitHub Release
+        if: ${{ matrix.os == 'ubuntu-latest' }}
         run: |
-          TAG="v$(node -p "require('./desktop/package.json').version")"
-          echo "Attempting to mark release $TAG as prerelease..."
+          TAG="${{ env.TAG }}"
+          VERSION="${{ env.VERSION }}"
+          CHANNEL="${{ env.DH_CHANNEL }}"
           
-          # First check if release exists
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG found, marking as prerelease..."
-            gh release edit "$TAG" --prerelease --title "DataHopper ${TAG#v} [${{ env.DH_CHANNEL }}]"
-            echo "Release marked as prerelease successfully"
+          echo "Publishing release $TAG..."
+          
+          # Publish the draft release (remove draft status)
+          if [ "$CHANNEL" = "latest" ]; then
+            gh release edit "$TAG" --draft=false --title "DataHopper $VERSION"
+            echo "Published stable release $TAG"
           else
-            echo "ERROR: Release $TAG not found!"
-            echo "Available releases:"
-            gh release list --limit 5
-            exit 1
+            gh release edit "$TAG" --draft=false --prerelease --title "DataHopper $VERSION [$CHANNEL]"
+            echo "Published prerelease $TAG"
           fi
 
       - name: Show Release URL
         if: ${{ matrix.os == 'ubuntu-latest' }}
         run: |
-          TAG="v$(node -p "require('./desktop/package.json').version")"
+          TAG="${{ env.TAG }}"
           echo "Release URL:"
           gh release view "$TAG" --json url --jq .url
 
