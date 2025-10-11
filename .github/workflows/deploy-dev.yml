@@ -411,6 +411,7 @@ jobs:
 
       - name: Assert frontend artifacts exist
         working-directory: ./frontend
+        shell: bash
         run: test -s dist/index.html && ls -lah dist
 
       # Build & publish desktop
