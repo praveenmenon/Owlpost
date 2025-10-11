@@ -2,8 +2,10 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // https://vitejs.dev/config/
-export default defineConfig({
+// Use relative base for Electron (file://) so assets resolve as ./assets/**
+export default defineConfig(() => ({
   plugins: [react()],
+  base: process.env.BUILD_TARGET === 'desktop' ? './' : '/',
   server: {
     port: 3000,
     proxy: {
@@ -22,4 +24,4 @@ export default defineConfig({
     // Replace GA4 measurement ID placeholder in HTML during build
     __GA4_MEASUREMENT_ID__: JSON.stringify(process.env.VITE_GA4_MEASUREMENT_ID || ''),
   },
-})
+}))

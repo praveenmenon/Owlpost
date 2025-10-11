@@ -105,6 +105,9 @@ async function createWindow() {
   wireAutoUpdate((process.env.DH_CHANNEL as any) || "alpha");
 }
 
+// Allow local file access for file:// loaded frontend (harmless for desktop app)
+app.commandLine.appendSwitch('allow-file-access-from-files');
+
 app.whenReady().then(createWindow);
 
 app.on("window-all-closed", () => {

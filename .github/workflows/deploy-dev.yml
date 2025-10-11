@@ -402,11 +402,16 @@ jobs:
           GA4_DEV_ID: ""
         run: npm ci -C frontend
 
-      - name: Build frontend
+      - name: Build frontend for desktop (relative base)
         working-directory: ./frontend
         env:
           GA4_DEV_ID: ""
+          BUILD_TARGET: desktop
         run: npm run build
+
+      - name: Assert frontend artifacts exist
+        working-directory: ./frontend
+        run: test -s dist/index.html && ls -lah dist
 
       # Build & publish desktop
       - name: Install desktop deps
