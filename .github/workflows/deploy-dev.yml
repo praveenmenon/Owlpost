@@ -403,10 +403,10 @@ jobs:
         run: npm ci -C frontend
 
       - name: Build frontend
-        working-directory: ./
+        working-directory: ./frontend
         env:
           GA4_DEV_ID: ""
-        run: ./build-frontend.sh dev
+        run: npm run build
 
       # Build & publish desktop
       - name: Install desktop deps

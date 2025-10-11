@@ -184,7 +184,7 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 		areq.Header.Set("Authorization", "token "+token)
 	}
 	areq.Header.Set("Accept", "application/octet-stream")
-	
+
 	// Force GitHub to return redirect instead of streaming by not following redirects
 	client := &http.Client{
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
