@@ -376,6 +376,7 @@ jobs:
     permissions:
       contents: write
     strategy:
+      fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
 
@@ -478,30 +479,7 @@ jobs:
           fi
           echo "macOS packages should be ~800MB, Windows/Linux ~400MB"
 
-      - name: Publish GitHub Release
-        if: ${{ matrix.os == 'ubuntu-latest' }}
-        run: |
-          TAG="${{ env.TAG }}"
-          VERSION="${{ env.VERSION }}"
-          CHANNEL="${{ env.DH_CHANNEL }}"
-          
-          echo "Publishing release $TAG..."
-          
-          # Publish the draft release (remove draft status)
-          if [ "$CHANNEL" = "latest" ]; then
-            gh release edit "$TAG" --draft=false --title "DataHopper $VERSION"
-            echo "Published stable release $TAG"
-          else
-            gh release edit "$TAG" --draft=false --prerelease --title "DataHopper $VERSION [$CHANNEL]"
-            echo "Published prerelease $TAG"
-          fi
-
-      - name: Show Release URL
-        if: ${{ matrix.os == 'ubuntu-latest' }}
-        run: |
-          TAG="${{ env.TAG }}"
-          echo "Release URL:"
-          gh release view "$TAG" --json url --jq .url
+      # Publishing moved to a separate job after all OS uploads complete
 
   # Tag-driven desktop release
   desktop-release-tag:
@@ -511,6 +489,7 @@ jobs:
     permissions:
       contents: write
     strategy:
+      fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
 
@@ -594,27 +573,32 @@ jobs:
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
         run: npm run release:publish
 
-      - name: Mark GitHub Release as prerelease (alpha/beta/gamma)
-        if: ${{ matrix.os == 'ubuntu-latest' && env.DH_CHANNEL != 'latest' }}
-        run: |
-          TAG="v$(node -p "require('./desktop/package.json').version")"
-          echo "Attempting to mark release $TAG as prerelease..."
-          
-          # First check if release exists
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG found, marking as prerelease..."
-            gh release edit "$TAG" --prerelease --title "DataHopper ${TAG#v} [${{ env.DH_CHANNEL }}]"
-            echo "Release marked as prerelease successfully"
-          else
-            echo "ERROR: Release $TAG not found!"
-            echo "Available releases:"
-            gh release list --limit 5
-            exit 1
-          fi
+      # Publishing moved to a separate job after all OS uploads complete
 
-      - name: Show Release URL
-        if: ${{ matrix.os == 'ubuntu-latest' }}
+  desktop-release-publish:
+    name: Publish GitHub Release (after all OS uploads)
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
+    needs: [desktop-release, desktop-release-setup]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ needs.desktop-release-setup.outputs.version }}
+      TAG: ${{ needs.desktop-release-setup.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish GitHub Release
         run: |
-          TAG="v$(node -p "require('./desktop/package.json').version")"
-          echo "Release URL:"
-          gh release view "$TAG" --json url --jq .url
+          TAG="${{ env.TAG }}"
+          VERSION="${{ env.VERSION }}"
+          CHANNEL="${{ env.DH_CHANNEL }}"
+          echo "Publishing release $TAG..."
+          if [ "$CHANNEL" = "latest" ]; then
+            gh release edit "$TAG" --draft=false --title "DataHopper $VERSION"
+          else
+            gh release edit "$TAG" --draft=false --prerelease --title "DataHopper $VERSION [$CHANNEL]"
+          fi
+      - name: Show Release URL
+        run: gh release view "${{ env.TAG }}" --json url --jq .url
