@@ -82,7 +82,7 @@ protocol.registerSchemesAsPrivileged([
 
 function getBackendBase(): string {
   // Prefer runtime config → APP_URL → localhost
-  const envUrl = (process.env.APP_URL || "").trim();
+  const envUrl = (process.env.DESKTOP_API_URL || "").trim();
   let cfgUrl: string | undefined;
   try {
     const cfgPath = app.isPackaged
@@ -162,15 +162,21 @@ async function createWindow() {
       try {
         // For POST/PUT/PATCH requests, we need to forward the body
         let body = undefined;
-        if (request.method !== 'GET' && request.method !== 'HEAD') {
-          body = request.body;
-        }
-        
-        const response = await net.fetch(targetUrl, {
+        const fetchOptions: any = {
           method: request.method,
           headers: request.headers,
-          body: body,
-        });
+        };
+        
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+          body = request.body;
+          fetchOptions.body = body;
+          // Required when sending a ReadableStream body
+          if (body) {
+            fetchOptions.duplex = 'half';
+          }
+        }
+        
+        const response = await net.fetch(targetUrl, fetchOptions);
         log.info("Backend proxy response", { 
           status: response.status, 
           statusText: response.statusText,
