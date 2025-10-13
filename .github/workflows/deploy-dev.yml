@@ -407,7 +407,7 @@ jobs:
         env:
           GA4_DEV_ID: ""
           BUILD_TARGET: desktop
-        run: npm run build
+        run: npm run build:desktop
 
       - name: Assert frontend artifacts exist
         working-directory: ./frontend
@@ -432,6 +432,19 @@ jobs:
         working-directory: ./desktop
         run: npm version "${{ env.VERSION }}" --no-git-tag-version
 
+      - name: Verify package size (before publish)
+        working-directory: ./desktop
+        shell: bash
+        run: |
+          echo "Checking for built packages..."
+          if ls dist/*.dmg >/dev/null 2>&1; then
+            echo "Package sizes:"
+            ls -lh dist/*.dmg
+            echo "Package size should be ~800MB, not ~400MB"
+          else
+            echo "No .dmg files found yet (will be created during publish step)"
+          fi
+
       # Publish: mac builds BOTH archs; others unchanged
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
         if: ${{ matrix.os == 'macos-latest' }}
@@ -448,6 +461,22 @@ jobs:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
         run: npm run release:publish
+
+      - name: Verify final package sizes
+        working-directory: ./desktop
+        shell: bash
+        run: |
+          echo "Final package sizes:"
+          if ls dist/*.dmg >/dev/null 2>&1; then
+            ls -lh dist/*.dmg
+          fi
+          if ls dist/*.exe >/dev/null 2>&1; then
+            ls -lh dist/*.exe
+          fi
+          if ls dist/*.AppImage >/dev/null 2>&1; then
+            ls -lh dist/*.AppImage
+          fi
+          echo "macOS packages should be ~800MB, Windows/Linux ~400MB"
 
       - name: Publish GitHub Release
         if: ${{ matrix.os == 'ubuntu-latest' }}
@@ -521,12 +550,18 @@ jobs:
           GA4_DEV_ID: ""
         run: npm ci -C frontend
 
-      - name: Build frontend
-        working-directory: ./
+      - name: Build frontend for desktop
+        working-directory: ./frontend
         env:
           GA4_DEV_ID: ""
+          BUILD_TARGET: desktop
           VITE_CHANNEL: ${{ env.DH_CHANNEL }}
-        run: ./build-frontend.sh dev
+        run: npm run build:desktop
+
+      - name: Assert frontend artifacts exist
+        working-directory: ./frontend
+        shell: bash
+        run: test -s dist/index.html && ls -lah dist
 
       # Build & publish desktop
       - name: Install desktop deps
