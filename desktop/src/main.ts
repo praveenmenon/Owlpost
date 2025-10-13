@@ -80,6 +80,27 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { secure: true, standard: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
 
+function getBackendBase(): string {
+  // Prefer runtime config → APP_URL → localhost
+  const envUrl = (process.env.APP_URL || "").trim();
+  let cfgUrl: string | undefined;
+  try {
+    const cfgPath = app.isPackaged
+      ? path.join(process.resourcesPath, "config", "runtime.json")
+      : path.resolve(__dirname, "../../desktop/config/runtime.json");
+    if (fs.existsSync(cfgPath)) {
+      const raw = fs.readFileSync(cfgPath, "utf8");
+      const cfg = JSON.parse(raw);
+      if (cfg?.apiBaseUrl) cfgUrl = String(cfg.apiBaseUrl);
+    }
+  } catch (e) {
+    log.warn("runtime config read failed", String(e));
+  }
+  const base = (cfgUrl || envUrl || "http://localhost:8080").replace(/\/+$/, "");
+  log.info("Using backend base", { base, fromConfig: !!cfgUrl, fromEnv: !!envUrl });
+  return base;
+}
+
 async function createWindow() {
   log.info("createWindow starting", {
     isPackaged: app.isPackaged,
@@ -132,8 +153,9 @@ async function createWindow() {
     const isApiRoute = apiRoutes.includes(u.pathname) || u.pathname.startsWith('/api/');
     
     if (isApiRoute) {
-      const backendUrl = process.env.DH_API_URL || 'http://localhost:8080';
+      const backendUrl = getBackendBase();
       const targetUrl = `${backendUrl}${u.pathname}${u.search}`;
+      log.info("Resolved backend URL", { backendUrl, targetUrl });
       
       log.info("Proxying to backend", { targetUrl, method: request.method });
       

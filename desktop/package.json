@@ -48,6 +48,11 @@
         "from": "../frontend/dist",
         "to": "frontend/dist",
         "filter": ["**/*"]
+      },
+      {
+        "from": "config",
+        "to": "config",
+        "filter": ["runtime.json"]
       }
     ],
     "mac": { 
