@@ -36,6 +36,7 @@ const (
 // Session middleware must be attached globally (see session.go).
 func (api *API) setupAuth(router *gin.Engine) {
 	router.GET("/login", api.authLogin)
+	router.POST("/login", api.authLogin) // Desktop app sends POST due to Electron/Chromium behavior
 	router.GET("/callback", api.authCallback)
 	router.POST("/callback", api.authCallback) // Auth0 form_post response mode
 	router.GET("/logout", api.authLogout)
@@ -380,7 +381,8 @@ func (api *API) authLogin(c *gin.Context) {
 	sess := sessions.Default(c)
 	sess.Set(sessKeyOAuthState, state)
 	sess.Set(sessKeyNonce, nonce)
-	if rt := strings.TrimSpace(c.Query("returnTo")); rt != "" {
+	// Read returnTo from query params (GET) or form body (POST from desktop app)
+	if rt := strings.TrimSpace(c.Request.FormValue("returnTo")); rt != "" {
 		sess.Set(sessKeyReturnTo, rt)
 	}
 	if err := sess.Save(); err != nil {
