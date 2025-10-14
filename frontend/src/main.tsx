@@ -7,6 +7,7 @@ import './index.css'
 import { initThemeEarly, setTheme } from './lib/theme'
 import { ProfilePage } from './components/ProfilePage'
 import { Home } from './components/Home/Home'
+import { DesktopHome } from './components/DesktopHome'
 import { DemoPage } from './components/Home/DemoPage'
 import { DocsPage } from './components/Home/DocsPage'
 import { PrivacyPage } from './components/Home/PrivacyPage'
@@ -32,6 +33,9 @@ const queryClient = new QueryClient({
 })
 
 const RootRouter: React.FC = () => {
+  // Detect if running in Electron desktop app
+  const isDesktop = window.navigator.userAgent.includes('Electron');
+
   useEffect(() => {
     // Force dark theme for landing pages
     setTheme('dark')
@@ -45,7 +49,7 @@ const RootRouter: React.FC = () => {
       <RouteChangeTracker />
       <Routes>
         <Route path="/" element={<Navigate to="/home" replace />} />
-        <Route path="/home" element={<Home />} />
+        <Route path="/home" element={isDesktop ? <DesktopHome /> : <Home />} />
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/docs" element={<DocsPage />} />
         <Route path="/privacy" element={<PrivacyPage />} />

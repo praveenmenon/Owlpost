@@ -136,10 +136,19 @@ async function createWindow() {
   protocol.handle("app", async (request) => {
     const u = new URL(request.url);
     
+    // Normalize pathname: strip /index.html prefix if present
+    // This handles cases where frontend navigates to /login from app://index.html
+    // which creates app://index.html/login with pathname /index.html/login
+    let normalizedPathname = u.pathname;
+    if (normalizedPathname.startsWith('/index.html')) {
+      normalizedPathname = normalizedPathname.substring('/index.html'.length) || '/';
+    }
+    
     // Log everything about the request
     log.info("app:// request received", {
       url: request.url,
       pathname: u.pathname,
+      normalizedPathname: normalizedPathname,
       method: request.method,
       hostname: u.hostname,
       distDir: distDir,
@@ -148,13 +157,24 @@ async function createWindow() {
       __dirname: __dirname
     });
     
-    // API routes: proxy to backend (localhost:8080 or env var)
-    const apiRoutes = ['/login', '/logout', '/me', '/callback'];
-    const isApiRoute = apiRoutes.includes(u.pathname) || u.pathname.startsWith('/api/');
+    // API routes: proxy to backend (localhost:8080 or env var) - use normalized pathname
+    // Note: /login and /logout redirect to external Auth0, so we DON'T proxy them
+    // Instead, we'll redirect the browser to the backend URL directly
+    const proxyRoutes = ['/me', '/callback'];
+    const isProxyRoute = proxyRoutes.includes(normalizedPathname) || normalizedPathname.startsWith('/api/');
+    const isLoginLogoutRoute = ['/login', '/logout'].includes(normalizedPathname);
     
-    if (isApiRoute) {
+    // For login/logout, redirect directly to backend URL so browser can navigate to Auth0
+    if (isLoginLogoutRoute) {
       const backendUrl = getBackendBase();
-      const targetUrl = `${backendUrl}${u.pathname}${u.search}`;
+      const targetUrl = `${backendUrl}${normalizedPathname}${u.search}`;
+      log.info("Redirecting to backend for auth flow", { targetUrl });
+      return Response.redirect(targetUrl, 302);
+    }
+    
+    if (isProxyRoute) {
+      const backendUrl = getBackendBase();
+      const targetUrl = `${backendUrl}${normalizedPathname}${u.search}`;
       log.info("Resolved backend URL", { backendUrl, targetUrl });
       
       log.info("Proxying to backend", { targetUrl, method: request.method });
@@ -194,16 +214,17 @@ async function createWindow() {
     }
     
     // For file requests with extensions, serve the actual file
-    const hasFileExtension = /\.[a-z0-9]+$/i.test(u.pathname);
+    // Use normalizedPathname to check for file extensions
+    const hasFileExtension = /\.[a-z0-9]+$/i.test(normalizedPathname);
     
     // Strip trailing slashes and handle empty/root paths
-    let targetPathname = u.pathname.replace(/\/+$/, ""); // remove trailing slashes
+    let targetPathname = normalizedPathname.replace(/\/+$/, ""); // remove trailing slashes
     if (targetPathname === "" || targetPathname === "/") {
       targetPathname = "/index.html";
     } else if (!hasFileExtension) {
       // SPA fallback: any route without a file extension should load index.html
       // This lets React Router handle client-side navigation
-      log.info("SPA fallback: serving index.html for route", { originalPath: u.pathname });
+      log.info("SPA fallback: serving index.html for route", { originalPath: u.pathname, normalizedPath: normalizedPathname });
       targetPathname = "/index.html";
     }
     
