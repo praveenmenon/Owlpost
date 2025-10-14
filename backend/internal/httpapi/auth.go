@@ -37,6 +37,7 @@ const (
 func (api *API) setupAuth(router *gin.Engine) {
 	router.GET("/login", api.authLogin)
 	router.GET("/callback", api.authCallback)
+	router.POST("/callback", api.authCallback) // Auth0 form_post response mode
 	router.GET("/logout", api.authLogout)
 	router.GET("/me", api.authMe)
 
@@ -427,8 +428,9 @@ func (api *API) authCallback(c *gin.Context) {
 		appURL = defaultAppURL
 	}
 
-	code := c.Query("code")
-	gotState := c.Query("state")
+	// Auth0 may send code/state via query (GET) or form body (POST form_post response mode)
+	code := c.Request.FormValue("code")
+	gotState := c.Request.FormValue("state")
 	if code == "" || gotState == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid callback"})
 		return
