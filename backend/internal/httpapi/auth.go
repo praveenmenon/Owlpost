@@ -385,6 +385,10 @@ func (api *API) authLogin(c *gin.Context) {
 	if rt := strings.TrimSpace(c.Request.FormValue("returnTo")); rt != "" {
 		sess.Set(sessKeyReturnTo, rt)
 	}
+	// Store source parameter (desktop vs web)
+	if source := strings.TrimSpace(c.Query("source")); source != "" {
+		sess.Set("source", source)
+	}
 	if err := sess.Save(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session save failed"})
 		return
@@ -517,9 +521,34 @@ func (api *API) authCallback(c *gin.Context) {
 		}
 	}
 
+	// Get returnTo and source from session
+	returnTo, _ := sess.Get(sessKeyReturnTo).(string)
+	source, _ := sess.Get("source").(string)
+
+	if returnTo == "" {
+		returnTo = appURL
+	}
+
+	// If request came from desktop, redirect to app:// URL
+	if source == "desktop" {
+		desktopUrl := "app://index.html" + returnTo
+		api.logger.Info().
+			Str("returnTo", desktopUrl).
+			Str("source", source).
+			Msg("Redirecting to desktop app after successful auth")
+
+		// Clean up source from session
+		sess.Delete("source")
+		sess.Delete(sessKeyReturnTo)
+		sess.Save()
+
+		c.Redirect(http.StatusFound, desktopUrl)
+		return
+	}
+
 	// Honor returnTo if it looks like a full URL; otherwise send to app root.
-	if rt, ok := sess.Get(sessKeyReturnTo).(string); ok && strings.HasPrefix(rt, "http") {
-		c.Redirect(http.StatusFound, rt)
+	if strings.HasPrefix(returnTo, "http") {
+		c.Redirect(http.StatusFound, returnTo)
 		return
 	}
 	c.Redirect(http.StatusFound, appURL)

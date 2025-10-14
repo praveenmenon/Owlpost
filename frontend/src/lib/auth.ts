@@ -12,8 +12,19 @@ export function onSignUp(): void {
 }
 
 export function loginViaBackend(returnTo = "/app") {
-  const rt = new URL(returnTo, window.location.origin).toString();
-  window.location.assign(`/login?returnTo=${encodeURIComponent(rt)}`);
+  const isDesktop = window.navigator.userAgent.includes('Electron');
+  
+  if (isDesktop) {
+    // Load web app login with source=desktop parameter
+    // Backend will redirect to app:// after auth
+    // Auth0 callback stays at https://dh-web-dev.web.app/callback (no Auth0 changes!)
+    const webLoginUrl = `https://dh-web-dev.web.app/login?returnTo=${encodeURIComponent(returnTo)}&source=desktop`;
+    window.location.href = webLoginUrl;
+  } else {
+    // Normal web flow
+    const rt = new URL(returnTo, window.location.origin).toString();
+    window.location.assign(`/login?returnTo=${encodeURIComponent(rt)}`);
+  }
 }
 
 export function logoutViaBackend(returnTo = "/app") {
