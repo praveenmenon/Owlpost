@@ -20,7 +20,9 @@ function App() {
   useEffect(() => {
     (async () => {
       try {
-        const resp = await crossFetch('/me', { credentials: 'include' });
+        const { getApiBase } = await import('./lib/config');
+        const base = getApiBase();
+        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
         const data = await resp.json() as { authenticated: boolean; user?: any };
         setSession(data);
       } catch {

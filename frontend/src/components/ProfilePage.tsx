@@ -11,9 +11,13 @@ export const ProfilePage: React.FC = () => {
   useEffect(() => {
     const loadUser = async () => {
       try {
-        const resp = await fetch('/me', { credentials: 'include' });
-        const data = await resp.json();
-        setUser(data.user);
+        // Build absolute URL using configured API base (desktop-safe)
+        const { crossFetch } = await import('../platform/transport');
+        const { getApiBase } = await import('../lib/config');
+        const base = getApiBase();
+        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
+        const data = await resp.json() as any;
+        setUser(data?.user ?? null);
       } catch {
         setUser(null);
       } finally {

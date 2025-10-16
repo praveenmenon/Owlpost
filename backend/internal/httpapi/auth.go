@@ -118,6 +118,22 @@ func computeCallbackURL(c *gin.Context) string {
 	return defaultAppURL + "/callback"
 }
 
+// computeWebReturnURL determines a safe post-logout landing page for the browser.
+// Priority:
+// 1) APP_WEB_URL (explicit web origin)
+// 2) If APP_URL is localhost:8080 → http://localhost:3000
+// 3) defaultAppURL (http://localhost:3000)
+func computeWebReturnURL() string {
+    if web := strings.TrimSpace(os.Getenv("APP_WEB_URL")); web != "" {
+        return strings.TrimRight(web, "/")
+    }
+    appURL := strings.TrimSpace(os.Getenv("APP_URL"))
+    if strings.Contains(appURL, "localhost:8080") {
+        return "http://localhost:3000"
+    }
+    return strings.TrimRight(defaultAppURL, "/")
+}
+
 // firstCSV returns the first comma-separated token (for headers like X-Forwarded-Host).
 func firstCSV(s string) string {
 	if idx := strings.IndexByte(s, ','); idx >= 0 {
@@ -386,13 +402,41 @@ func (api *API) authLogin(c *gin.Context) {
 		sess.Set(sessKeyReturnTo, rt)
 	}
 	// Store source parameter (desktop vs web)
-	if source := strings.TrimSpace(c.Query("source")); source != "" {
+	source := strings.TrimSpace(c.Query("source"))
+	if source != "" {
 		sess.Set("source", source)
 	}
 	if err := sess.Save(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session save failed"})
 		return
 	}
+
+	// If this login was initiated from the desktop app, force the redirect_uri
+	// to the API origin so that the same-origin session cookie is available
+	// at /callback (avoids state mismatch when redirecting to the web host).
+    if source == "desktop" {
+        // If localhost, force stable dev callback to match Auth0 dev setting
+        // Otherwise derive from headers (Cloud Run / production)
+        if strings.Contains(c.Request.Host, "localhost") || strings.Contains(c.GetHeader("X-Forwarded-Host"), "localhost") {
+            cb = "http://localhost:8080/callback"
+        } else {
+            scheme := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto"))
+            if scheme == "" {
+                if c.Request.TLS != nil {
+                    scheme = "https"
+                } else {
+                    scheme = "http"
+                }
+            }
+            host := firstCSV(strings.TrimSpace(c.GetHeader("X-Forwarded-Host")))
+            if host == "" {
+                host = c.Request.Host
+            }
+            if host != "" {
+                cb = scheme + "://" + host + "/callback"
+            }
+        }
+    }
 
 	api.logger.Info().
 		Str("host", c.Request.Host).
@@ -561,13 +605,12 @@ func (api *API) authLogout(c *gin.Context) {
 	domain := strings.TrimSpace(os.Getenv("AUTH0_DOMAIN"))
 	clientID := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_ID"))
 
-	returnTo := strings.TrimSpace(c.Query("returnTo"))
-	if returnTo == "" {
-		returnTo = strings.TrimSpace(os.Getenv("APP_URL"))
-		if returnTo == "" {
-			returnTo = defaultAppURL
-		}
-	}
+    returnTo := strings.TrimSpace(c.Query("returnTo"))
+    // If no returnTo provided, or it's a non-HTTP(S) scheme (e.g., app://),
+    // use a safe web origin that Auth0 will accept and is in Allowed Logout URLs.
+    if returnTo == "" || !(strings.HasPrefix(returnTo, "http://") || strings.HasPrefix(returnTo, "https://")) {
+        returnTo = computeWebReturnURL()
+    }
 
 	sess := sessions.Default(c)
 	sess.Clear()
@@ -580,7 +623,7 @@ func (api *API) authLogout(c *gin.Context) {
 	})
 	_ = sess.Save()
 
-	logoutURL := fmt.Sprintf("https://%s/v2/logout?client_id=%s&returnTo=%s",
+    logoutURL := fmt.Sprintf("https://%s/v2/logout?client_id=%s&returnTo=%s",
 		domain, url.QueryEscape(clientID), url.QueryEscape(returnTo))
 	c.Redirect(http.StatusFound, logoutURL)
 }

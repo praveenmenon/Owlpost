@@ -1,7 +1,14 @@
 import { contextBridge, ipcRenderer } from "electron";
 
+// Expose a stable object immediately; fill apiBase asynchronously right after
+// Provide a safe, synchronous default for dev so login works immediately
+const defaultApiBase = process.env.DESKTOP_API_URL && process.env.DESKTOP_API_URL.trim() !== ""
+  ? String(process.env.DESKTOP_API_URL).replace(/\/+$/, '')
+  : 'http://localhost:8080';
+
 contextBridge.exposeInMainWorld("dh", {
   platform: "desktop" as const,
+  apiBase: defaultApiBase as unknown as string,
   request: (opts: {
     url: string;
     method: string;
@@ -42,6 +49,7 @@ declare global {
   interface Window {
     dh?: {
       platform: "desktop";
+      apiBase?: string;
       request: (opts: {
         url: string;
         method: string;
