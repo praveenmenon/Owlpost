@@ -19,6 +19,7 @@ declare global {
   interface Window {
     dh?: {
       platform: "desktop";
+      apiBase?: string;
       request: (opts: {
         url: string;
         method: string;

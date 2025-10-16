@@ -61,9 +61,12 @@ export const DownloadPage: React.FC = () => {
   const handleDownload = async (downloadId: string) => {
     try {
       // Fetch latest release info via our backend (handles private repo token)
-      const response = await fetch('/api/releases/latest', { credentials: 'include' });
+      const { crossFetch } = await import('../../platform/transport');
+      const { getApiBase } = await import('../../lib/config');
+      const base = getApiBase();
+      const response = await crossFetch(`${base}/api/releases/latest`, { credentials: 'include' });
       if (!response.ok) throw new Error('latest release fetch failed');
-      const release = await response.json();
+      const release = await response.json() as any;
       const version = (release.version || '').toString();
       
       // Construct GitHub Release URLs

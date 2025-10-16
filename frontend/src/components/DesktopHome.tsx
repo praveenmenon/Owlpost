@@ -37,10 +37,11 @@ export function DesktopHome() {
         </div>
         
         <div className="pt-4 text-xs text-muted">
-          Login will open in your browser
+          Secure authentication via Auth0
         </div>
       </div>
     </div>
   );
 }
+
 
