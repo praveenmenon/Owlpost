@@ -93,6 +93,7 @@ desktop/*.blockmap
 desktop/*-mac.yml
 desktop/*-linux.yml
 desktop/latest*.yml
+desktop/config/runtime.json
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache

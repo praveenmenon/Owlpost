@@ -415,14 +415,14 @@ jobs:
         shell: bash
         run: test -s dist/index.html && ls -lah dist
 
-      - name: Write desktop runtime config (APP_URL)
+      - name: Write desktop runtime config (DESKTOP_API_URL)
         working-directory: ./desktop
         shell: bash
         env:
-          APP_URL: ${{ vars.APP_URL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
         run: |
           mkdir -p config
-          BASE="${APP_URL%/}"
+          BASE="${DESKTOP_API_URL%/}"
           echo "{\"apiBaseUrl\":\"$BASE\"}" > config/runtime.json
           echo "runtime.json written:" && cat config/runtime.json
 
@@ -438,6 +438,7 @@ jobs:
         env:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
         run: npm run build
 
       - name: Set desktop/package.json version
@@ -560,7 +561,7 @@ jobs:
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
         run: |
           mkdir -p config
-          BASE="${APP_URL%/}"
+          BASE="${DESKTOP_API_URL%/}"
           echo "{\"apiBaseUrl\":\"$BASE\"}" > config/runtime.json
           echo "runtime.json written:" && cat config/runtime.json
 
@@ -576,6 +577,7 @@ jobs:
         env:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
         run: npm run build
 
       # Publish: mac builds BOTH archs; others unchanged
