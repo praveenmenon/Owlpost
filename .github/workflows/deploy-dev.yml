@@ -372,6 +372,7 @@ jobs:
     name: Build Desktop (${{ matrix.os }})
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
     needs: desktop-release-setup
+    environment: dev
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -515,6 +516,7 @@ jobs:
   desktop-release-tag:
     name: Desktop Release (tag – ${{ matrix.os }})
     if: ${{ startsWith(github.ref, 'refs/tags/desktop-v') }}
+    environment: dev
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
