@@ -415,17 +415,6 @@ jobs:
         shell: bash
         run: test -s dist/index.html && ls -lah dist
 
-      - name: Write desktop runtime config (DESKTOP_API_URL)
-        working-directory: ./desktop
-        shell: bash
-        env:
-          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: |
-          mkdir -p config
-          BASE="${DESKTOP_API_URL%/}"
-          echo "{\"apiBaseUrl\":\"$BASE\"}" > config/runtime.json
-          echo "runtime.json written:" && cat config/runtime.json
-
       # Build & publish desktop
       - name: Install desktop deps
         working-directory: ./desktop
@@ -553,17 +542,6 @@ jobs:
         working-directory: ./frontend
         shell: bash
         run: test -s dist/index.html && ls -lah dist
-
-      - name: Write desktop runtime config (DESKTOP_API_URL)
-        working-directory: ./desktop
-        shell: bash
-        env:
-          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: |
-          mkdir -p config
-          BASE="${DESKTOP_API_URL%/}"
-          echo "{\"apiBaseUrl\":\"$BASE\"}" > config/runtime.json
-          echo "runtime.json written:" && cat config/runtime.json
 
       # Build & publish desktop
       - name: Install desktop deps

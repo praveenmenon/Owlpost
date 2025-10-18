@@ -81,23 +81,10 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 function getBackendBase(): string {
-  // Prefer runtime config → APP_URL → localhost
+  // DESKTOP_API_URL is injected at build time by scripts/inject-env.js
   const envUrl = (process.env.DESKTOP_API_URL || "").trim();
-  let cfgUrl: string | undefined;
-  try {
-    const cfgPath = app.isPackaged
-      ? path.join(process.resourcesPath, "config", "runtime.json")
-      : path.resolve(__dirname, "../../desktop/config/runtime.json");
-    if (fs.existsSync(cfgPath)) {
-      const raw = fs.readFileSync(cfgPath, "utf8");
-      const cfg = JSON.parse(raw);
-      if (cfg?.apiBaseUrl) cfgUrl = String(cfg.apiBaseUrl);
-    }
-  } catch (e) {
-    log.warn("runtime config read failed", String(e));
-  }
-  const base = (cfgUrl || envUrl || "http://localhost:8080").replace(/\/+$/, "");
-  log.info("Using backend base", { base, fromConfig: !!cfgUrl, fromEnv: !!envUrl });
+  const base = (envUrl || "http://localhost:8080").replace(/\/+$/, "");
+  log.info("Using backend base", { base });
   return base;
 }
 
