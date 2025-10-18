@@ -430,6 +430,35 @@ jobs:
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
         run: npm run build
 
+      - name: Verify DESKTOP_API_URL injection
+        working-directory: ./desktop
+        shell: bash
+        run: |
+          echo "=== Checking compiled files for API URL ==="
+          echo "Looking for: ${{ vars.DESKTOP_API_URL }}"
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/preload.js; then
+            echo "✓ preload.js contains the API URL"
+            grep -n "dh-api-dev" dist/preload.js | head -3
+          else
+            echo "✗ ERROR: preload.js does NOT contain the API URL"
+            echo "Contents of preload.js (first 50 lines):"
+            head -50 dist/preload.js
+            exit 1
+          fi
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/main.js; then
+            echo "✓ main.js contains the API URL"
+          else
+            echo "✗ ERROR: main.js does NOT contain the API URL"
+          fi
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/backendBase.js; then
+            echo "✓ backendBase.js contains the API URL"
+          else
+            echo "✗ ERROR: backendBase.js does NOT contain the API URL"
+          fi
+
       - name: Set desktop/package.json version
         working-directory: ./desktop
         run: npm version "${{ env.VERSION }}" --no-git-tag-version
@@ -557,6 +586,35 @@ jobs:
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
         run: npm run build
+
+      - name: Verify DESKTOP_API_URL injection
+        working-directory: ./desktop
+        shell: bash
+        run: |
+          echo "=== Checking compiled files for API URL ==="
+          echo "Looking for: ${{ vars.DESKTOP_API_URL }}"
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/preload.js; then
+            echo "✓ preload.js contains the API URL"
+            grep -n "dh-api-dev" dist/preload.js | head -3
+          else
+            echo "✗ ERROR: preload.js does NOT contain the API URL"
+            echo "Contents of preload.js (first 50 lines):"
+            head -50 dist/preload.js
+            exit 1
+          fi
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/main.js; then
+            echo "✓ main.js contains the API URL"
+          else
+            echo "✗ ERROR: main.js does NOT contain the API URL"
+          fi
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/backendBase.js; then
+            echo "✓ backendBase.js contains the API URL"
+          else
+            echo "✗ ERROR: backendBase.js does NOT contain the API URL"
+          fi
 
       # Publish: mac builds BOTH archs; others unchanged
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
