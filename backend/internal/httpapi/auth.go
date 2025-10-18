@@ -596,9 +596,9 @@ func (api *API) authCallback(c *gin.Context) {
 		}
 	}
 
-	// Get returnTo and source from session
+	// Get returnTo from session
 	returnTo, _ := sess.Get(sessKeyReturnTo).(string)
-	source, _ := sess.Get("source").(string)
+	// source is already retrieved earlier in this function for callback URL computation
 
 	if returnTo == "" {
 		returnTo = appURL
