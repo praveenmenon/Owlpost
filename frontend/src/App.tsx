@@ -17,6 +17,17 @@ import { trackCollectionSelection, trackEnvironmentSelection } from './analytics
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
 
+  // Handle desktop logout redirect
+  useEffect(() => {
+    if (window.dh?.platform === 'desktop') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('desktop_logout') === '1') {
+        // Auth0 logout completed, redirect back to app://
+        window.location.href = 'app://index.html/';
+      }
+    }
+  }, []);
+
   useEffect(() => {
     (async () => {
       try {
