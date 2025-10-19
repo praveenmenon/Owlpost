@@ -646,34 +646,20 @@ func (api *API) authLogout(c *gin.Context) {
 
 	returnTo := strings.TrimSpace(c.Query("returnTo"))
 	
-	// For desktop, we want to return to app:// after logout
-	// Since Auth0 doesn't accept app:// as a logout returnTo,
-	// we'll clear session and redirect directly to app:// without Auth0 logout
+	// For desktop logout, we need to go through Auth0 to clear SSO session,
+	// but Auth0 doesn't accept app:// as returnTo. We'll use the web URL
+	// and add a marker so the frontend can detect and redirect to app://
 	if source == "desktop" || strings.HasPrefix(returnTo, "app://") {
 		api.logger.Info().
 			Str("source", source).
 			Str("returnTo", returnTo).
-			Msg("Desktop logout: clearing session and redirecting to app://")
+			Msg("Desktop logout: will redirect through Auth0 with web returnTo")
 		
-		sess.Clear()
-		sess.Options(sessions.Options{
-			Path:     "/",
-			MaxAge:   -1,   // delete cookie immediately
-			Secure:   true,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-		})
-		_ = sess.Save()
-		
-		// Redirect back to the desktop app
-		c.Redirect(http.StatusFound, "app://index.html/")
-		return
-	}
-	
-	// Web logout flow: clear session and redirect through Auth0 logout
-	// If no returnTo provided, or it's a non-HTTP(S) scheme (e.g., app://),
-	// use a safe web origin that Auth0 will accept and is in Allowed Logout URLs.
-	if returnTo == "" || !(strings.HasPrefix(returnTo, "http://") || strings.HasPrefix(returnTo, "https://")) {
+		// Use web URL + query param to signal desktop logout
+		webReturnURL := computeWebReturnURL()
+		returnTo = webReturnURL + "?desktop_logout=1"
+	} else if returnTo == "" || !(strings.HasPrefix(returnTo, "http://") || strings.HasPrefix(returnTo, "https://")) {
+		// Web logout: use safe web origin
 		returnTo = computeWebReturnURL()
 	}
 
