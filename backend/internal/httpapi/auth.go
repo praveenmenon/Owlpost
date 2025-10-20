@@ -463,6 +463,16 @@ func (api *API) authLogin(c *gin.Context) {
 		q.Set("audience", audience)
 	}
 
+	// For desktop flows, force an account selector to avoid silent re-login via IdP SSO.
+	// Allow an explicit prompt override via /login?prompt= for targeted debugging.
+	promptParam := strings.TrimSpace(c.Query("prompt"))
+	if source == "desktop" || promptParam != "" {
+		if promptParam == "" {
+			promptParam = "select_account"
+		}
+		q.Set("prompt", promptParam)
+	}
+
 	c.Redirect(http.StatusFound, fmt.Sprintf("https://%s/authorize?%s", domain, q.Encode()))
 }
 
