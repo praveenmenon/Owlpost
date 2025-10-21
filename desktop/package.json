@@ -13,7 +13,7 @@
   "scripts": {
     "dev": "cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .",
     "dev:with-web": "concurrently -k \"npm --prefix ../frontend run dev\" \"wait-on tcp:3000 && cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .\"",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/inject-env.js",
     "package": "electron-builder",
     "release:publish": "electron-builder --publish always"
   },
@@ -36,12 +36,19 @@
     "publish": [{ 
       "provider": "github", 
       "owner": "praveenmenon", 
-      "repo": "Datahopper" 
+      "repo": "Datahopper",
+      "private": true
     }],
     "files": [
       "dist/**",
-      "!node_modules/.cache/**",
-      "../frontend/dist/**"
+      "!node_modules/.cache/**"
+    ],
+    "extraResources": [
+      {
+        "from": "../frontend/dist",
+        "to": "frontend/dist",
+        "filter": ["**/*"]
+      }
     ],
     "mac": { 
       "category": "public.app-category.developer-tools", 
@@ -55,7 +62,6 @@
     "linux": { 
       "target": ["AppImage"],
       "icon": "../frontend/public/assets/datahopper_logo/linux/datahopper_logo_512x512.png"
-    },
-    "extraResources": []
+    }
   }
 }

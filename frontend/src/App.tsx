@@ -4,10 +4,12 @@ import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
 import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount } from './lib/useData';
+import { useQueryClient } from 'react-query';
 import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
 import { FirstRunChecklist } from './components/FirstRunChecklist';
+import { UpdateNotification } from './components/UpdateNotification';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
 import { trackCollectionSelection, trackEnvironmentSelection } from './analytics';
@@ -15,10 +17,23 @@ import { trackCollectionSelection, trackEnvironmentSelection } from './analytics
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
 
+  // Handle desktop logout redirect
+  useEffect(() => {
+    if (window.dh?.platform === 'desktop') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('desktop_logout') === '1') {
+        // Auth0 logout completed, redirect back to app://
+        window.location.href = 'app://index.html/';
+      }
+    }
+  }, []);
+
   useEffect(() => {
     (async () => {
       try {
-        const resp = await crossFetch('/me', { credentials: 'include' });
+        const { getApiBase } = await import('./lib/config');
+        const base = getApiBase();
+        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
         const data = await resp.json() as { authenticated: boolean; user?: any };
         setSession(data);
       } catch {
@@ -61,6 +76,7 @@ function App() {
 }
 
 function MainArea({ userKey }: { userKey: string }) {
+  const queryClient = useQueryClient();
   const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
   const [activeEnvironment, setActiveEnvironment] = useState<string>('');
@@ -73,6 +89,9 @@ function MainArea({ userKey }: { userKey: string }) {
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
   const [showSetupToast, setShowSetupToast] = useState<boolean>(false);
+  const [hasShownSetupToast, setHasShownSetupToast] = useState<boolean>(() => {
+    try { return localStorage.getItem(`dh:setupToastShown:${userKey}`) === 'true'; } catch { return false; }
+  });
 
   // Data fetching (always enabled here; we are past auth gate)
   const { data: collections = [], isLoading: collectionsLoading } = useCollections(true);
@@ -120,9 +139,24 @@ function MainArea({ userKey }: { userKey: string }) {
     }
   }, [setupDismissed, userKey]);
 
-  // Auto-dismiss when required steps are complete and environment is done or skipped
+  // When onboarding is dismissed (Close), proactively refresh proto-related queries
   useEffect(() => {
-    if (requiredComplete && (environmentDone || envSkipped) && !setupDismissed) {
+    if (!setupDismissed) return;
+    queryClient.refetchQueries('messageTypes');
+    queryClient.refetchQueries('globalProtosCount');
+    if (selectedCollection?.id) {
+      queryClient.invalidateQueries(['collectionMessageTypes', selectedCollection.id]);
+      queryClient.invalidateQueries(['collectionProtobufs', selectedCollection.id]);
+      queryClient.refetchQueries(['collectionMessageTypes', selectedCollection.id]);
+    }
+  }, [setupDismissed, selectedCollection?.id, queryClient]);
+
+  // Auto-dismiss when onboarding becomes eligible (rising-edge only)
+  const autoCompletePrevRef = useRef<boolean>(false);
+  const autoCompleteReady = requiredComplete && (environmentDone || envSkipped);
+  useEffect(() => {
+    const prev = autoCompletePrevRef.current;
+    if (autoCompleteReady && !prev && !setupDismissed) {
       const autoTimeout = setTimeout(async () => {
         try {
           await preferencesApi.update({ onboardingDismissed: true });
@@ -130,9 +164,13 @@ function MainArea({ userKey }: { userKey: string }) {
         try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
         setOnboardingDismissed(true);
 
-        // Brief toast and open a new request to get users started
-        setShowSetupToast(true);
-        setTimeout(() => setShowSetupToast(false), 2000);
+        // Brief toast and open a new request to get users started (only once)
+        if (!hasShownSetupToast) {
+          setShowSetupToast(true);
+          setHasShownSetupToast(true);
+          try { localStorage.setItem(`dh:setupToastShown:${userKey}`, 'true'); } catch {}
+          setTimeout(() => setShowSetupToast(false), 2000);
+        }
 
         if (!selectedCollection && collections.length > 0) {
           setSelectedCollection(collections[0]);
@@ -141,16 +179,20 @@ function MainArea({ userKey }: { userKey: string }) {
           try { window.dispatchEvent(new CustomEvent('dh:open:create-request')); } catch {}
         }, 1500);
       }, 800);
-
       return () => clearTimeout(autoTimeout);
     }
-  }, [requiredComplete, environmentDone, envSkipped, setupDismissed, userKey, selectedCollection, collections]);
+    autoCompletePrevRef.current = autoCompleteReady;
+  }, [autoCompleteReady, setupDismissed, userKey, selectedCollection, collections.length, hasShownSetupToast]);
 
   // When setup just completed, show a brief toast and open a new request
   useEffect(() => {
     // rising edge detection: previously not dismissed, now dismissed
     if (setupDismissed && !prevSetupDismissedRef.current) {
-      setShowSetupToast(true);
+      if (!hasShownSetupToast) {
+        setShowSetupToast(true);
+        setHasShownSetupToast(true);
+        try { localStorage.setItem(`dh:setupToastShown:${userKey}`, 'true'); } catch {}
+      }
       // Ensure a collection is selected
       if (!selectedCollection && collections.length > 0) {
         setSelectedCollection(collections[0]);
@@ -165,7 +207,7 @@ function MainArea({ userKey }: { userKey: string }) {
       return () => window.clearTimeout(t);
     }
     prevSetupDismissedRef.current = setupDismissed;
-  }, [setupDismissed, selectedCollection, selectedRequest, collections.length]);
+  }, [setupDismissed, selectedCollection, selectedRequest, collections.length, hasShownSetupToast, userKey]);
 
   // Ensure banner is open for truly new users (no protos and no collections)
   useEffect(() => {
@@ -374,7 +416,7 @@ function MainArea({ userKey }: { userKey: string }) {
   }
 
   return (
-    <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
+    <div className="min-h-screen bg-bg text-fg flex flex-col overflow-hidden">
       <TopBar 
         environments={environments}
         activeEnvironment={activeEnvironment}
@@ -385,9 +427,11 @@ function MainArea({ userKey }: { userKey: string }) {
         }}
         showEnvironmentSelector={hasRestoredEnv}
         hasProtos={protosDone}
+        currentCollectionId={selectedCollection?.id}
       />
       
-      <div className={`flex flex-1 pt-16 pb-8 overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
+      {/* Main row; reserve space for fixed footer to prevent overlap */}
+      <div className={`flex flex-1 min-h-0 pt-16 pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
         <div
           className={`relative transition-[width] duration-150 h-full bg-bg border-r border-border`}
           id="sidebar-width-wrapper"
@@ -440,7 +484,7 @@ function MainArea({ userKey }: { userKey: string }) {
           <div className="absolute inset-y-0 right-[-3px] w-2 cursor-col-resize" />
         </div>
         
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col min-w-0 overflow-hidden">
           {/* First-run Checklist banner */}
           {!setupDismissed && (
             <FirstRunChecklist
@@ -481,9 +525,12 @@ function MainArea({ userKey }: { userKey: string }) {
               onSkipEnvironment={() => {
                 setEnvSkipped(true);
                 try { localStorage.setItem(`dh:firstRun:envSkipped:${userKey}`, 'true'); } catch {}
-                // Auto-collapse banner and persist intent
-                setFirstRunCollapsed(true);
-                try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, 'true'); } catch {}
+                // Immediately dismiss onboarding instead of just collapsing
+                (async () => {
+                  try { await preferencesApi.update({ onboardingDismissed: true }); } catch {}
+                  try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
+                  setOnboardingDismissed(true);
+                })();
                 // If no collection selected, select the first available collection
                 if (!selectedCollection && collections.length > 0) {
                   setSelectedCollection(collections[0]);
@@ -496,8 +543,8 @@ function MainArea({ userKey }: { userKey: string }) {
             />
           )}
 
-          {/* Center canvas: keep editor mounted to avoid reset; hide visually if setup banner is expanded and required steps incomplete */}
-          <div className={firstRunCollapsed === false && (!requiredComplete) ? 'hidden' : ''}>
+          {/* Center canvas must fill height so collapsed Response can push to footer */}
+          <div className={(firstRunCollapsed === false && (!requiredComplete) ? 'hidden ' : '') + 'flex-1 min-h-0 flex flex-col'}>
             <RequestEditor 
               collection={selectedCollection}
               requestId={selectedRequest}
@@ -600,7 +647,11 @@ function MainArea({ userKey }: { userKey: string }) {
         </div>
       </div>
 
-      <footer className="fixed bottom-0 left-0 right-0 px-4 py-2 text-xs text-muted border-t border-border bg-bg z-30">
+      {/* Update Notification - positioned above everything */}
+      <UpdateNotification />
+
+      {/* Fixed footer at the viewport bottom; content reserves space via pb-[--footer-h] */}
+      <footer className="fixed bottom-0 left-0 right-0 h-[var(--footer-h)] flex items-center px-4 text-xs text-muted border-t border-border bg-bg z-30">
         DataHopper — Ready
       </footer>
     </div>

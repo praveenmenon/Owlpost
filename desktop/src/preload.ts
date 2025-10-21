@@ -1,25 +1,83 @@
 import { contextBridge, ipcRenderer } from "electron";
 
+// Expose a stable object immediately; fill apiBase asynchronously right after
+// Provide a safe, synchronous default for dev so login works immediately
+const defaultApiBase = process.env.DESKTOP_API_URL && process.env.DESKTOP_API_URL.trim() !== ""
+  ? String(process.env.DESKTOP_API_URL).replace(/\/+$/, '')
+  : 'http://localhost:8080';
+
+// Log to help diagnose issues
+console.log('[preload] DESKTOP_API_URL raw:', process.env.DESKTOP_API_URL);
+console.log('[preload] defaultApiBase:', defaultApiBase);
+
 contextBridge.exposeInMainWorld("dh", {
   platform: "desktop" as const,
+  apiBase: defaultApiBase as unknown as string,
   request: (opts: {
     url: string;
     method: string;
     headers?: Record<string, string>;
     body?: string | Buffer;
-  }) => ipcRenderer.invoke("dh:request", opts)
+  }) => ipcRenderer.invoke("dh:request", opts),
+  
+  // Auto-update methods
+  checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
+  restartAndInstall: () => ipcRenderer.invoke("restart-and-install"),
+  
+  // Update event listeners
+  onUpdateChecking: (callback: () => void) => 
+    ipcRenderer.on("checking-for-update", callback),
+  onUpdateAvailable: (callback: (info: any) => void) => 
+    ipcRenderer.on("update-available", (_, info) => callback(info)),
+  onUpdateNotAvailable: (callback: () => void) => 
+    ipcRenderer.on("update-not-available", callback),
+  onDownloadProgress: (callback: (progress: any) => void) => 
+    ipcRenderer.on("download-progress", (_, progress) => callback(progress)),
+  onUpdateDownloaded: (callback: (info: any) => void) => 
+    ipcRenderer.on("update-downloaded", (_, info) => callback(info)),
+  onUpdateError: (callback: (error: string) => void) => 
+    ipcRenderer.on("update-error", (_, error) => callback(error)),
+  
+  // Cleanup listeners
+  removeAllUpdateListeners: () => {
+    ipcRenderer.removeAllListeners("checking-for-update");
+    ipcRenderer.removeAllListeners("update-available");
+    ipcRenderer.removeAllListeners("update-not-available");
+    ipcRenderer.removeAllListeners("download-progress");
+    ipcRenderer.removeAllListeners("update-downloaded");
+    ipcRenderer.removeAllListeners("update-error");
+  }
 });
+
+// Log after exposing to window
+console.log('[preload] Exposed window.dh with apiBase:', defaultApiBase);
 
 declare global {
   interface Window {
     dh?: {
       platform: "desktop";
+      apiBase?: string;
       request: (opts: {
         url: string;
         method: string;
         headers?: Record<string, string>;
         body?: string | Buffer;
       }) => Promise<{ status?: number; headers?: any; body?: string }>;
+      
+      // Auto-update methods
+      checkForUpdates: () => Promise<any>;
+      restartAndInstall: () => void;
+      
+      // Update event listeners
+      onUpdateChecking: (callback: () => void) => void;
+      onUpdateAvailable: (callback: (info: any) => void) => void;
+      onUpdateNotAvailable: (callback: () => void) => void;
+      onDownloadProgress: (callback: (progress: any) => void) => void;
+      onUpdateDownloaded: (callback: (info: any) => void) => void;
+      onUpdateError: (callback: (error: string) => void) => void;
+      
+      // Cleanup listeners
+      removeAllUpdateListeners: () => void;
     };
   }
 }

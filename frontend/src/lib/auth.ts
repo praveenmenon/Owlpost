@@ -12,11 +12,33 @@ export function onSignUp(): void {
 }
 
 export function loginViaBackend(returnTo = "/app") {
-  const rt = new URL(returnTo, window.location.origin).toString();
-  window.location.assign(`/login?returnTo=${encodeURIComponent(rt)}`);
+  const isDesktop = !!(window as any).dh && (window as any).dh.platform === 'desktop';
+  
+  if (isDesktop) {
+    // Desktop: hit backend directly using apiBase from preload
+    const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
+    const url = `${base}/login?returnTo=${encodeURIComponent(returnTo)}&source=desktop`;
+    window.location.href = url;
+  } else {
+    // Normal web flow
+    const rt = new URL(returnTo, window.location.origin).toString();
+    window.location.assign(`/login?returnTo=${encodeURIComponent(rt)}`);
+  }
 }
 
 export function logoutViaBackend(returnTo = "/app") {
-  const rt = new URL(returnTo, window.location.origin).toString();
-  window.location.assign(`/logout?returnTo=${encodeURIComponent(rt)}`);
+  const isDesktop = !!(window as any).dh && (window as any).dh.platform === 'desktop';
+
+  if (isDesktop) {
+    // Desktop: call API directly and use an app:// returnTo so backend treats
+    // this as a desktop flow and clears Auth0 SSO before bouncing back.
+    const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
+    const rt = `app://index.html${returnTo}`;
+    const url = `${base}/logout?returnTo=${encodeURIComponent(rt)}&source=desktop`;
+    window.location.href = url;
+  } else {
+    // Web: hit same-origin /logout which proxies to the API.
+    const rt = new URL(returnTo, window.location.origin).toString();
+    window.location.assign(`/logout?returnTo=${encodeURIComponent(rt)}`);
+  }
 }

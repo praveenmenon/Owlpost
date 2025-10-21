@@ -3,6 +3,18 @@ let cachedBase: string | null = null;
 export function getApiBase(): string {
   if (cachedBase !== null) return cachedBase;
 
+  // Packaged desktop (app://): use relative base so app:// protocol handler proxies API
+  if (typeof window !== 'undefined' && window.location?.protocol === 'app:') {
+    cachedBase = '';
+    return cachedBase;
+  }
+
+  // If running inside Electron desktop, prefer apiBase exposed by preload
+  if (typeof window !== 'undefined' && (window as any).dh?.apiBase) {
+    cachedBase = String((window as any).dh.apiBase).replace(/\/+$/, '');
+    return cachedBase;
+  }
+
   // All deployed environments use Firebase Hosting rewrites → same origin
   if ((import.meta as any).env.PROD) {
     cachedBase = '';

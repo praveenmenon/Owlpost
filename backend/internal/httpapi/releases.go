@@ -1,0 +1,227 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+)
+
+// minimal shapes for GitHub API responses we care about
+type ghRelease struct {
+	TagName string        `json:"tag_name"`
+	Draft   bool          `json:"draft"`
+	Assets  []ghAssetInfo `json:"assets"`
+}
+
+type ghAssetInfo struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// GET /api/releases/latest
+// Returns a trimmed view of the latest release for the website to build download links
+func (api *API) getLatestRelease(c *gin.Context) {
+	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
+	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
+	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
+
+	if owner == "" || repo == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing GITHUB_OWNER or GITHUB_REPO"})
+		return
+	}
+
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to build request"})
+		return
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "token "+token)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "github request failed"})
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		c.JSON(resp.StatusCode, gin.H{"error": "github responded with error"})
+		return
+	}
+
+	var releases []ghRelease
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid github response"})
+		return
+	}
+
+	// Find the first published release (including prereleases)
+	var gh ghRelease
+	for _, release := range releases {
+		if !release.Draft {
+			gh = release
+			break
+		}
+	}
+
+	if gh.TagName == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no published releases found"})
+		return
+	}
+
+	// prepare a compact payload for the frontend
+	version := strings.TrimPrefix(gh.TagName, "v")
+	assets := make([]gin.H, 0, len(gh.Assets))
+	for _, a := range gh.Assets {
+		assets = append(assets, gin.H{"id": a.ID, "name": a.Name, "size": a.Size})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"version": version,
+		"tag":     gh.TagName,
+		"assets":  assets,
+	})
+}
+
+// GET /api/releases/download?name=FILENAME
+// Streams the requested asset from a private GitHub release to the client
+func (api *API) downloadReleaseAsset(c *gin.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			api.logger.Error().Interface("panic", r).Msg("panic in downloadReleaseAsset")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		}
+	}()
+	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
+	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
+	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+	}
+	name := strings.TrimSpace(c.Query("name"))
+
+	// Debug logging
+	api.logger.Info().
+		Str("owner", owner).
+		Str("repo", repo).
+		Bool("has_token", token != "").
+		Str("name", name).
+		Msg("downloadReleaseAsset called")
+
+	if owner == "" || repo == "" || name == "" {
+		api.logger.Error().
+			Str("owner", owner).
+			Str("repo", repo).
+			Str("name", name).
+			Msg("missing required parameters")
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing owner/repo/name"})
+		return
+	}
+
+	// Step 1: get latest release to find asset ID by name
+	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
+	if token != "" {
+		req.Header.Set("Authorization", "token "+token)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("github request failed")
+		c.JSON(http.StatusBadGateway, gin.H{"error": "github request failed"})
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		api.logger.Error().Int("status", resp.StatusCode).Msg("github responded with error")
+		c.JSON(resp.StatusCode, gin.H{"error": "github responded with error"})
+		return
+	}
+	var releases []ghRelease
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid github response"})
+		return
+	}
+
+	// Find the first published release (including prereleases)
+	var gh ghRelease
+	for _, release := range releases {
+		if !release.Draft {
+			gh = release
+			break
+		}
+	}
+
+	if gh.TagName == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no published releases found"})
+		return
+	}
+
+	var assetID int64
+	for _, a := range gh.Assets {
+		if a.Name == name {
+			assetID = a.ID
+			break
+		}
+	}
+	if assetID == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "asset not found in latest release"})
+		return
+	}
+
+	// Step 2: request the asset with octet-stream to get redirect URL (or content)
+	assetURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/assets/%d", owner, repo, assetID)
+	areq, _ := http.NewRequest(http.MethodGet, assetURL, nil)
+	if token != "" {
+		areq.Header.Set("Authorization", "token "+token)
+	}
+	areq.Header.Set("Accept", "application/octet-stream")
+
+	// Force GitHub to return redirect instead of streaming by not following redirects
+	client := &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse // Don't follow redirects, return the redirect response
+		},
+	}
+
+	aresp, err := client.Do(areq)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("github asset request failed")
+		c.JSON(http.StatusBadGateway, gin.H{"error": "github asset request failed"})
+		return
+	}
+	defer aresp.Body.Close()
+
+	api.logger.Info().Int("status", aresp.StatusCode).Msg("github asset response")
+
+	// GitHub returns a redirect to the actual download URL (signed S3 URL)
+	if aresp.StatusCode == http.StatusFound || aresp.StatusCode == http.StatusTemporaryRedirect {
+		loc := aresp.Header.Get("Location")
+		if loc == "" {
+			api.logger.Error().Msg("github missing redirect location")
+			c.JSON(http.StatusBadGateway, gin.H{"error": "github missing redirect location"})
+			return
+		}
+		api.logger.Info().Str("redirect_url", loc).Msg("redirecting to github signed URL")
+		// Redirect user directly to GitHub's signed download URL
+		c.Redirect(http.StatusTemporaryRedirect, loc)
+		return
+	}
+
+	// If GitHub streams directly (fallback), proxy it
+	c.Header("Content-Disposition", "attachment; filename="+name)
+	c.Header("Content-Type", aresp.Header.Get("Content-Type"))
+	if contentLength := aresp.Header.Get("Content-Length"); contentLength != "" {
+		c.Header("Content-Length", contentLength)
+	}
+	c.Status(aresp.StatusCode)
+	io.Copy(c.Writer, aresp.Body)
+}
