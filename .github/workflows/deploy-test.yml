@@ -225,7 +225,7 @@ jobs:
           SESSION_COOKIE_DOMAIN:    ${{ vars.SESSION_COOKIE_DOMAIN }}
         run: |
           CALLBACK="${APP_URL%/}/callback"
-          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=$CALLBACK,SESSION_COOKIE_DOMAIN=$SESSION_COOKIE_DOMAIN,GITHUB_OWNER=praveenmenon,GITHUB_REPO=Datahopper"
+          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=$CALLBACK,SESSION_COOKIE_DOMAIN=$SESSION_COOKIE_DOMAIN,DEPLOY_ENV=test,GITHUB_OWNER=praveenmenon,GITHUB_REPO=Datahopper"
           gcloud run deploy "$CLOUD_RUN_SERVICE" \
             --image "$IMAGE" \
             --region "$GCP_REGION" --project "$GCP_PROJECT" \
@@ -310,13 +310,16 @@ jobs:
             VERSION="$INPUT_VER"
             echo "Using manual version: $VERSION"
           else
+            # Find latest -test release only
             if command -v gh >/dev/null 2>&1; then
-              LATEST_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || echo "")
+              LATEST_TAG=$(gh release list --limit 100 --json tagName \
+                --jq '.[] | select(.tagName | contains("-test")) | .tagName' | head -1 || echo "")
             else
               LATEST_TAG=""
             fi
             if [ -n "$LATEST_TAG" ]; then
               CURR=${LATEST_TAG#v}
+              CURR=${CURR%-test}
             else
               CURR=$(node -p "require('./desktop/package.json').version")
             fi
@@ -333,7 +336,7 @@ jobs:
             fi
             echo "Auto-incremented version: $VERSION"
           fi
-          TAG="v$VERSION"
+          TAG="v$VERSION-test"
           echo "VERSION=$VERSION" >> $GITHUB_ENV
           echo "TAG=$TAG" >> $GITHUB_ENV
           echo "version=$VERSION" >> $GITHUB_OUTPUT
