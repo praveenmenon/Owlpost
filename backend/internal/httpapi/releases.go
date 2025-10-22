@@ -30,6 +30,12 @@ func (api *API) getLatestRelease(c *gin.Context) {
 	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
 	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
 	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
+	deployEnv := strings.TrimSpace(os.Getenv("DEPLOY_ENV"))
+	
+	// Default to prod if not set
+	if deployEnv == "" {
+		deployEnv = "prod"
+	}
 
 	if owner == "" || repo == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing GITHUB_OWNER or GITHUB_REPO"})
@@ -64,17 +70,33 @@ func (api *API) getLatestRelease(c *gin.Context) {
 		return
 	}
 
-	// Find the first published release (including prereleases)
+	// Find the first published release matching this environment
 	var gh ghRelease
 	for _, release := range releases {
-		if !release.Draft {
+		if release.Draft {
+			continue
+		}
+		
+		// Filter by environment-specific tag pattern
+		matched := false
+		switch deployEnv {
+		case "dev":
+			matched = strings.Contains(release.TagName, "-dev")
+		case "test":
+			matched = strings.Contains(release.TagName, "-test")
+		case "prod":
+			// Prod uses clean semver tags (no suffix)
+			matched = !strings.Contains(release.TagName, "-")
+		}
+		
+		if matched {
 			gh = release
 			break
 		}
 	}
 
 	if gh.TagName == "" {
-		c.JSON(http.StatusNotFound, gin.H{"error": "no published releases found"})
+		c.JSON(http.StatusNotFound, gin.H{"error": fmt.Sprintf("no published %s releases found", deployEnv)})
 		return
 	}
 
@@ -128,6 +150,11 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 	}
 
 	// Step 1: get latest release to find asset ID by name
+	deployEnv := strings.TrimSpace(os.Getenv("DEPLOY_ENV"))
+	if deployEnv == "" {
+		deployEnv = "prod"
+	}
+	
 	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
 	if token != "" {
 		req.Header.Set("Authorization", "token "+token)
@@ -151,17 +178,33 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 		return
 	}
 
-	// Find the first published release (including prereleases)
+	// Find the first published release matching this environment
 	var gh ghRelease
 	for _, release := range releases {
-		if !release.Draft {
+		if release.Draft {
+			continue
+		}
+		
+		// Filter by environment-specific tag pattern
+		matched := false
+		switch deployEnv {
+		case "dev":
+			matched = strings.Contains(release.TagName, "-dev")
+		case "test":
+			matched = strings.Contains(release.TagName, "-test")
+		case "prod":
+			// Prod uses clean semver tags (no suffix)
+			matched = !strings.Contains(release.TagName, "-")
+		}
+		
+		if matched {
 			gh = release
 			break
 		}
 	}
 
 	if gh.TagName == "" {
-		c.JSON(http.StatusNotFound, gin.H{"error": "no published releases found"})
+		c.JSON(http.StatusNotFound, gin.H{"error": fmt.Sprintf("no published %s releases found", deployEnv)})
 		return
 	}
 
