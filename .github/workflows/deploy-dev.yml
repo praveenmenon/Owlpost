@@ -337,7 +337,7 @@ jobs:
             fi
             echo "Auto-incremented version: $VERSION"
           fi
-          TAG="desktop-v$VERSION-dev"
+          TAG="v$VERSION-dev"
           echo "VERSION=$VERSION" >> $GITHUB_ENV
           echo "TAG=$TAG" >> $GITHUB_ENV
           echo "version=$VERSION" >> $GITHUB_OUTPUT
@@ -517,7 +517,7 @@ jobs:
   # Tag-driven desktop release
   desktop-release-tag:
     name: Desktop Release (tag – ${{ matrix.os }})
-    if: ${{ startsWith(github.ref, 'refs/tags/desktop-v') }}
+    if: ${{ startsWith(github.ref, 'refs/tags/desktop-v') || startsWith(github.ref, 'refs/tags/v') }}
     environment: dev
     runs-on: ${{ matrix.os }}
     permissions:
@@ -541,7 +541,10 @@ jobs:
         id: tagmeta
         shell: bash
         run: |
-          VER="${GITHUB_REF_NAME#desktop-v}"
+          # Strip either desktop-v or v prefix if present
+          VER="$GITHUB_REF_NAME"
+          VER="${VER#desktop-v}"
+          VER="${VER#v}"
           echo "VER=$VER" >> $GITHUB_ENV
           if [[ "$VER" == *-alpha.* ]]; then CH=alpha
           elif [[ "$VER" == *-beta.* ]]; then CH=beta

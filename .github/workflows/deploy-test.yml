@@ -336,7 +336,7 @@ jobs:
             fi
             echo "Auto-incremented version: $VERSION"
           fi
-          TAG="desktop-v$VERSION-test"
+          TAG="v$VERSION-test"
           echo "VERSION=$VERSION" >> $GITHUB_ENV
           echo "TAG=$TAG" >> $GITHUB_ENV
           echo "version=$VERSION" >> $GITHUB_OUTPUT
