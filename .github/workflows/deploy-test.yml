@@ -454,9 +454,12 @@ jobs:
             echo "i backendBase.js does not contain the API URL"
           fi
 
-      - name: Set desktop/package.json version
+      - name: Set desktop/package.json version (-test suffix)
         working-directory: ./desktop
-        run: npm version "${{ env.VERSION }}" --no-git-tag-version
+        run: |
+          VERSION_WITH_SUFFIX="${{ env.VERSION }}-test"
+          echo "Setting desktop version to $VERSION_WITH_SUFFIX"
+          npm version "$VERSION_WITH_SUFFIX" --no-git-tag-version
 
       - name: Verify package size (before publish)
         working-directory: ./desktop
