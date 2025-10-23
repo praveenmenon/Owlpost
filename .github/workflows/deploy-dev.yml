@@ -464,10 +464,7 @@ jobs:
 
       - name: Set desktop/package.json version (-dev suffix)
         working-directory: ./desktop
-        run: |
-          VERSION_WITH_SUFFIX="${{ env.VERSION }}-dev"
-          echo "Setting desktop version to $VERSION_WITH_SUFFIX"
-          npm version "$VERSION_WITH_SUFFIX" --no-git-tag-version
+        run: npm version "${{ env.VERSION }}-dev" --no-git-tag-version
 
       - name: Verify package size (before publish)
         working-directory: ./desktop
