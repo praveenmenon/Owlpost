@@ -28,7 +28,7 @@ esac
 # Build the frontend
 cd frontend
 npm ci
-VITE_GA4_MEASUREMENT_ID="$GA4_ID" npm run build
+VITE_DEPLOY_ENV="$ENV" VITE_GA4_MEASUREMENT_ID="$GA4_ID" npm run build
 
 # Replace placeholder in built HTML
 if [ -n "$GA4_ID" ] && [ "$GA4_ID" != "G-XXXXXXXXXX" ]; then
