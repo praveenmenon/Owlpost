@@ -31,7 +31,7 @@ func (api *API) getLatestRelease(c *gin.Context) {
 	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
 	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
 	deployEnv := strings.TrimSpace(os.Getenv("DEPLOY_ENV"))
-	
+
 	// Default to prod if not set
 	if deployEnv == "" {
 		deployEnv = "prod"
@@ -76,7 +76,7 @@ func (api *API) getLatestRelease(c *gin.Context) {
 		if release.Draft {
 			continue
 		}
-		
+
 		// Filter by environment-specific tag pattern
 		matched := false
 		switch deployEnv {
@@ -88,7 +88,7 @@ func (api *API) getLatestRelease(c *gin.Context) {
 			// Prod uses clean semver tags (no suffix)
 			matched = !strings.Contains(release.TagName, "-")
 		}
-		
+
 		if matched {
 			gh = release
 			break
@@ -218,7 +218,6 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 
 	// Find relevant assets for this platform
 	var mainAsset *ghAssetInfo
-	var blockMapAsset *ghAssetInfo
 
 	for i := range latestRelease.Assets {
 		a := &latestRelease.Assets[i]
@@ -228,8 +227,6 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		if platform == "mac" {
 			if strings.HasSuffix(name, ".dmg") && !strings.Contains(name, ".blockmap") {
 				mainAsset = a
-			} else if strings.HasSuffix(name, ".dmg.blockmap") {
-				blockMapAsset = a
 			}
 		} else if platform == "linux" {
 			if strings.HasSuffix(name, ".AppImage") && !strings.Contains(name, ".blockmap") {
@@ -238,8 +235,6 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		} else if platform == "win" {
 			if strings.HasSuffix(name, ".exe") && !strings.Contains(name, ".blockmap") {
 				mainAsset = a
-			} else if strings.HasSuffix(name, ".exe.blockmap") {
-				blockMapAsset = a
 			}
 		}
 	}
@@ -252,8 +247,8 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 	// Generate YAML response
 	yaml := fmt.Sprintf("version: %s\n", version)
 	yaml += fmt.Sprintf("releaseDate: %s\n", "2025-10-29T00:00:00.000Z") // You can add publish date from GitHub if needed
-	yaml += fmt.Sprintf("path: /api/desktop-updates/download/%s\n", mainAsset.Name)
-	yaml += fmt.Sprintf("sha512: \n") // electron-updater can skip checksum validation in some cases
+	yaml += fmt.Sprintf("path: /api/desktop-updates/%s/download/%s\n", channel, mainAsset.Name)
+	yaml += "sha512: \n" // electron-updater can skip checksum validation in some cases
 	yaml += fmt.Sprintf("size: %d\n", mainAsset.Size)
 
 	c.Header("Content-Type", "text/yaml")
@@ -269,6 +264,12 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		return
 	}
 
+	// Extract channel from URL path (e.g., /api/desktop-updates/alpha/download/:filename)
+	channel := c.Param("channel")
+	if channel == "" {
+		channel = "latest"
+	}
+
 	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
 	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
 	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
@@ -279,6 +280,19 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 	if owner == "" || repo == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing owner/repo"})
 		return
+	}
+
+	// Map channel to environment suffix
+	var envSuffix string
+	switch channel {
+	case "alpha":
+		envSuffix = "-dev"
+	case "beta":
+		envSuffix = "-test"
+	case "latest":
+		envSuffix = ""
+	default:
+		envSuffix = ""
 	}
 
 	// Fetch releases
@@ -308,12 +322,26 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		return
 	}
 
-	// Find asset in latest non-draft release
+	// Find asset in latest published release matching channel
 	var assetID int64
 	for _, release := range releases {
 		if release.Draft {
 			continue
 		}
+
+		// Match by suffix
+		matched := false
+		if envSuffix == "" {
+			// Latest channel: no suffix, clean semver
+			matched = !strings.Contains(release.TagName, "-dev") && !strings.Contains(release.TagName, "-test")
+		} else {
+			matched = strings.Contains(release.TagName, envSuffix)
+		}
+
+		if !matched {
+			continue
+		}
+
 		for _, a := range release.Assets {
 			if a.Name == filename {
 				assetID = a.ID
@@ -414,7 +442,7 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 	if deployEnv == "" {
 		deployEnv = "prod"
 	}
-	
+
 	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
 	if token != "" {
 		req.Header.Set("Authorization", "token "+token)
@@ -444,7 +472,7 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 		if release.Draft {
 			continue
 		}
-		
+
 		// Filter by environment-specific tag pattern
 		matched := false
 		switch deployEnv {
@@ -456,7 +484,7 @@ func (api *API) downloadReleaseAsset(c *gin.Context) {
 			// Prod uses clean semver tags (no suffix)
 			matched = !strings.Contains(release.TagName, "-")
 		}
-		
+
 		if matched {
 			gh = release
 			break
