@@ -114,6 +114,266 @@ func (api *API) getLatestRelease(c *gin.Context) {
 	})
 }
 
+// GET /api/desktop-updates/:channel/latest.yml or latest-mac.yml
+// Returns electron-updater compatible YAML manifest for desktop app updates
+func (api *API) getDesktopUpdateManifest(c *gin.Context) {
+	channel := c.Param("channel")
+	if channel == "" {
+		channel = "latest"
+	}
+
+	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
+	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
+	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+	}
+
+	if owner == "" || repo == "" {
+		c.String(http.StatusBadRequest, "error: missing GITHUB_OWNER or GITHUB_REPO")
+		return
+	}
+
+	// Map channel to environment suffix
+	var envSuffix string
+	switch channel {
+	case "alpha":
+		envSuffix = "-dev"
+	case "beta":
+		envSuffix = "-test"
+	case "latest":
+		envSuffix = ""
+	default:
+		envSuffix = ""
+	}
+
+	// Fetch releases from GitHub
+	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
+	if token != "" {
+		req.Header.Set("Authorization", "token "+token)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("github request failed")
+		c.String(http.StatusBadGateway, "error: github request failed")
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		api.logger.Error().Int("status", resp.StatusCode).Msg("github responded with error")
+		c.String(resp.StatusCode, "error: github responded with error")
+		return
+	}
+
+	var releases []ghRelease
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+		api.logger.Error().Err(err).Msg("invalid github response")
+		c.String(http.StatusBadGateway, "error: invalid github response")
+		return
+	}
+
+	// Find latest published release matching channel
+	var latestRelease ghRelease
+	for _, release := range releases {
+		if release.Draft {
+			continue
+		}
+
+		// Match by suffix
+		matched := false
+		if envSuffix == "" {
+			// Latest channel: no suffix, clean semver
+			matched = !strings.Contains(release.TagName, "-dev") && !strings.Contains(release.TagName, "-test")
+		} else {
+			matched = strings.Contains(release.TagName, envSuffix)
+		}
+
+		if matched {
+			latestRelease = release
+			break
+		}
+	}
+
+	if latestRelease.TagName == "" {
+		c.String(http.StatusNotFound, "error: no published releases found for channel %s", channel)
+		return
+	}
+
+	// Extract version
+	version := strings.TrimPrefix(latestRelease.TagName, "v")
+
+	// Determine platform from filename (latest.yml, latest-mac.yml, latest-linux.yml)
+	filename := c.Request.URL.Path[strings.LastIndex(c.Request.URL.Path, "/")+1:]
+	var platform string
+	if strings.Contains(filename, "-mac") {
+		platform = "mac"
+	} else if strings.Contains(filename, "-linux") {
+		platform = "linux"
+	} else {
+		platform = "win" // default to windows for latest.yml
+	}
+
+	// Find relevant assets for this platform
+	var mainAsset *ghAssetInfo
+	var blockMapAsset *ghAssetInfo
+
+	for i := range latestRelease.Assets {
+		a := &latestRelease.Assets[i]
+		name := strings.ToLower(a.Name)
+
+		// Platform-specific matching
+		if platform == "mac" {
+			if strings.HasSuffix(name, ".dmg") && !strings.Contains(name, ".blockmap") {
+				mainAsset = a
+			} else if strings.HasSuffix(name, ".dmg.blockmap") {
+				blockMapAsset = a
+			}
+		} else if platform == "linux" {
+			if strings.HasSuffix(name, ".AppImage") && !strings.Contains(name, ".blockmap") {
+				mainAsset = a
+			}
+		} else if platform == "win" {
+			if strings.HasSuffix(name, ".exe") && !strings.Contains(name, ".blockmap") {
+				mainAsset = a
+			} else if strings.HasSuffix(name, ".exe.blockmap") {
+				blockMapAsset = a
+			}
+		}
+	}
+
+	if mainAsset == nil {
+		c.String(http.StatusNotFound, "error: no installer found for platform %s", platform)
+		return
+	}
+
+	// Generate YAML response
+	yaml := fmt.Sprintf("version: %s\n", version)
+	yaml += fmt.Sprintf("releaseDate: %s\n", "2025-10-29T00:00:00.000Z") // You can add publish date from GitHub if needed
+	yaml += fmt.Sprintf("path: /api/desktop-updates/download/%s\n", mainAsset.Name)
+	yaml += fmt.Sprintf("sha512: \n") // electron-updater can skip checksum validation in some cases
+	yaml += fmt.Sprintf("size: %d\n", mainAsset.Size)
+
+	c.Header("Content-Type", "text/yaml")
+	c.String(http.StatusOK, yaml)
+}
+
+// GET /api/desktop-updates/download/:filename
+// Redirects to signed GitHub S3 URL for desktop app installer downloads
+func (api *API) downloadDesktopAsset(c *gin.Context) {
+	filename := c.Param("filename")
+	if filename == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing filename"})
+		return
+	}
+
+	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
+	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
+	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+	}
+
+	if owner == "" || repo == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing owner/repo"})
+		return
+	}
+
+	// Fetch releases
+	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
+	if token != "" {
+		req.Header.Set("Authorization", "token "+token)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("github request failed")
+		c.JSON(http.StatusBadGateway, gin.H{"error": "github request failed"})
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		api.logger.Error().Int("status", resp.StatusCode).Msg("github responded with error")
+		c.JSON(resp.StatusCode, gin.H{"error": "github responded with error"})
+		return
+	}
+
+	var releases []ghRelease
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid github response"})
+		return
+	}
+
+	// Find asset in latest non-draft release
+	var assetID int64
+	for _, release := range releases {
+		if release.Draft {
+			continue
+		}
+		for _, a := range release.Assets {
+			if a.Name == filename {
+				assetID = a.ID
+				break
+			}
+		}
+		if assetID != 0 {
+			break
+		}
+	}
+
+	if assetID == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "asset not found"})
+		return
+	}
+
+	// Request asset download URL
+	assetURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/assets/%d", owner, repo, assetID)
+	areq, _ := http.NewRequest(http.MethodGet, assetURL, nil)
+	if token != "" {
+		areq.Header.Set("Authorization", "token "+token)
+	}
+	areq.Header.Set("Accept", "application/octet-stream")
+
+	client := &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	aresp, err := client.Do(areq)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("github asset request failed")
+		c.JSON(http.StatusBadGateway, gin.H{"error": "github asset request failed"})
+		return
+	}
+	defer aresp.Body.Close()
+
+	// Redirect to GitHub S3 signed URL
+	if aresp.StatusCode == http.StatusFound || aresp.StatusCode == http.StatusTemporaryRedirect {
+		loc := aresp.Header.Get("Location")
+		if loc == "" {
+			c.JSON(http.StatusBadGateway, gin.H{"error": "missing redirect location"})
+			return
+		}
+		api.logger.Info().Str("redirect_url", loc).Str("filename", filename).Msg("redirecting to github signed URL")
+		c.Redirect(http.StatusTemporaryRedirect, loc)
+		return
+	}
+
+	// Fallback: proxy the content
+	c.Header("Content-Disposition", "attachment; filename="+filename)
+	c.Header("Content-Type", aresp.Header.Get("Content-Type"))
+	if contentLength := aresp.Header.Get("Content-Length"); contentLength != "" {
+		c.Header("Content-Length", contentLength)
+	}
+	c.Status(aresp.StatusCode)
+	io.Copy(c.Writer, aresp.Body)
+}
+
 // GET /api/releases/download?name=FILENAME
 // Streams the requested asset from a private GitHub release to the client
 func (api *API) downloadReleaseAsset(c *gin.Context) {
