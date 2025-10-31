@@ -110,8 +110,8 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		apiGroup.GET("/desktop-updates/:channel/latest.yml", api.getDesktopUpdateManifest)
 		apiGroup.GET("/desktop-updates/:channel/latest-mac.yml", api.getDesktopUpdateManifest)
 		apiGroup.GET("/desktop-updates/:channel/latest-linux.yml", api.getDesktopUpdateManifest)
-		apiGroup.GET("/desktop-updates/:channel/download/:filename", api.downloadDesktopAsset)
-		apiGroup.GET("/desktop-updates/download/:filename", api.downloadDesktopAsset)
+		apiGroup.GET("/desktop-updates/:channel/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.GET("/desktop-updates/download/*filepath", api.downloadDesktopAsset)
 
 		// Test route to verify routing works
 		apiGroup.GET("/desktop-updates/test", func(c *gin.Context) {

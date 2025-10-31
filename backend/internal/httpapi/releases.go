@@ -255,7 +255,7 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 	c.String(http.StatusOK, yaml)
 }
 
-// GET /api/desktop-updates/download/:filename
+// GET /api/desktop-updates/download/*filepath
 // Redirects to signed GitHub S3 URL for desktop app installer downloads
 func (api *API) downloadDesktopAsset(c *gin.Context) {
 	// Log immediately to confirm function is called
@@ -264,17 +264,22 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		Str("raw_url", c.Request.URL.String()).
 		Msg("downloadDesktopAsset function entered")
 	
-	filename := c.Param("filename")
+	// Extract filepath (includes leading slash, e.g., "/DataHopper-0.1.25-dev.dmg")
+	filepath := c.Param("filepath")
 	channel := c.Param("channel")
+	
+	// Remove leading slash from filepath to get filename
+	filename := strings.TrimPrefix(filepath, "/")
 	
 	// Log what Gin extracted
 	api.logger.Info().
+		Str("raw_filepath", filepath).
 		Str("extracted_filename", filename).
 		Str("extracted_channel", channel).
 		Msg("Gin extracted params")
 	
 	if filename == "" {
-		api.logger.Warn().Msg("filename param is empty")
+		api.logger.Warn().Msg("filename param is empty after trimming")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing filename"})
 		return
 	}
