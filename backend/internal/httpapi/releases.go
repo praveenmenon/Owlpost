@@ -232,7 +232,7 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		if token != "" {
 			manifestReq.Header.Set("Authorization", "token "+token)
 		}
-		
+
 		manifestResp, err := http.DefaultClient.Do(manifestReq)
 		if err == nil && manifestResp.StatusCode == http.StatusOK {
 			defer manifestResp.Body.Close()
@@ -286,14 +286,14 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 // Redirects to signed GitHub S3 URL for desktop app installer downloads
 func (api *API) downloadDesktopAsset(c *gin.Context) {
 	// Log immediately to confirm function is called
-    api.logger.Debug().
+	api.logger.Debug().
 		Str("url_path", c.Request.URL.Path).
 		Str("raw_url", c.Request.URL.String()).
 		Msg("downloadDesktopAsset function entered")
-	
+
 	// Extract filepath (includes leading slash, e.g., "/DataHopper-0.1.25-dev.dmg")
 	filepath := c.Param("filepath")
-	
+
 	// Extract channel from URL path since we can't use :channel with *filepath in Gin
 	// URL format: /api/desktop-updates/{channel}/download/{filename}
 	path := c.Request.URL.Path
@@ -307,17 +307,17 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 	} else {
 		channel = "latest" // default fallback
 	}
-	
+
 	// Remove leading slash from filepath to get filename
 	filename := strings.TrimPrefix(filepath, "/")
-	
+
 	// Log what Gin extracted
-    api.logger.Debug().
+	api.logger.Debug().
 		Str("raw_filepath", filepath).
 		Str("extracted_filename", filename).
-        Str("detected_channel", channel).
+		Str("detected_channel", channel).
 		Msg("Gin extracted params")
-	
+
 	if filename == "" {
 		api.logger.Warn().Msg("filename param is empty after trimming")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing filename"})
@@ -329,7 +329,7 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		api.logger.Info().Msg("channel param empty, defaulting to latest")
 	}
 
-    api.logger.Debug().
+	api.logger.Debug().
 		Str("filename", filename).
 		Str("channel", channel).
 		Str("full_path", c.Request.URL.Path).
@@ -342,7 +342,7 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		token = strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
 	}
 
-    api.logger.Debug().
+	api.logger.Debug().
 		Str("owner", owner).
 		Str("repo", repo).
 		Bool("has_token", token != "").
@@ -366,7 +366,7 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		envSuffix = ""
 	}
 
-    api.logger.Debug().
+	api.logger.Debug().
 		Str("channel", channel).
 		Str("envSuffix", envSuffix).
 		Msg("mapped channel to environment suffix")
@@ -398,7 +398,7 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		return
 	}
 
-    api.logger.Debug().
+	api.logger.Debug().
 		Int("release_count", len(releases)).
 		Msg("fetched releases from github")
 
@@ -407,7 +407,7 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 	var foundRelease string
 	for _, release := range releases {
 		if release.Draft {
-        api.logger.Debug().Str("tag", release.TagName).Msg("skipping draft release")
+			api.logger.Debug().Str("tag", release.TagName).Msg("skipping draft release")
 			continue
 		}
 
@@ -421,20 +421,20 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		}
 
 		if !matched {
-        api.logger.Debug().
+			api.logger.Debug().
 				Str("tag", release.TagName).
 				Str("envSuffix", envSuffix).
 				Msg("release doesn't match channel filter")
 			continue
 		}
 
-        api.logger.Debug().
+		api.logger.Debug().
 			Str("release_tag", release.TagName).
 			Int("asset_count", len(release.Assets)).
 			Msg("found matching release, searching for asset")
 
 		for _, a := range release.Assets {
-            api.logger.Debug().
+			api.logger.Debug().
 				Str("asset_name", a.Name).
 				Str("looking_for", filename).
 				Bool("match", a.Name == filename).
@@ -461,7 +461,7 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		return
 	}
 
-    api.logger.Info().
+	api.logger.Info().
 		Int64("asset_id", assetID).
 		Str("release", foundRelease).
 		Str("filename", filename).
