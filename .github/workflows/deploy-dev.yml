@@ -84,6 +84,9 @@ jobs:
       - name: Who am I?
         run: gcloud config list account
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Login to Artifact Registry
         uses: docker/login-action@v3
         with:
@@ -99,6 +102,8 @@ jobs:
           build-args: |
             APP_PATH=${{ env.APP_PATH }}
           push: true
+          cache-from: type=registry,ref=${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:buildcache
+          cache-to: type=registry,ref=${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:buildcache,mode=max
           tags: |
             ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
             ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:latest
@@ -178,6 +183,42 @@ jobs:
           echo "Cloud SQL:  $CLOUDSQL_CONNECTION_NAME"
           echo "Firebase site: ${FIREBASE_SITE:-<not set>}"
 
+      - name: Cache migration tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/migration-tools/cloud-sql-proxy
+            ~/migration-tools/migrate
+          key: migration-tools-v2.11.3-v4.17.0
+
+      - name: Install migration tools
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          mkdir -p ~/migration-tools
+          
+          # Install Cloud SQL Proxy if not cached
+          if [ ! -f ~/migration-tools/cloud-sql-proxy ]; then
+            echo "Downloading Cloud SQL Proxy..."
+            PROXY_VER=2.11.3
+            curl -sSL -o ~/migration-tools/cloud-sql-proxy "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VER}/cloud-sql-proxy.linux.amd64"
+            chmod +x ~/migration-tools/cloud-sql-proxy
+          else
+            echo "Using cached Cloud SQL Proxy"
+          fi
+          
+          # Install migrate if not cached
+          if [ ! -f ~/migration-tools/migrate ]; then
+            echo "Downloading golang-migrate..."
+            MIGRATE_VER=4.17.0
+            curl -L "https://github.com/golang-migrate/migrate/releases/download/v${MIGRATE_VER}/migrate.linux-amd64.tar.gz" | tar xvz
+            mv migrate ~/migration-tools/migrate
+            chmod +x ~/migration-tools/migrate
+          else
+            echo "Using cached migrate"
+          fi
+
       - name: Run Database Migrations (RESET + migrate)
         working-directory: backend
         env:
@@ -188,15 +229,9 @@ jobs:
         run: |
           set -euo pipefail
           DB_DSN="$(gcloud secrets versions access latest --secret="$DB_SECRET" --project="$GCP_PROJECT" | tr -d '\n')"
-          sudo apt-get update && sudo apt-get install -y postgresql-client curl
-          PROXY_VER=2.11.3
-          curl -sSL -o cloud-sql-proxy "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VER}/cloud-sql-proxy.linux.amd64"
-          chmod +x cloud-sql-proxy
-          MIGRATE_VER=4.17.0
-          curl -L "https://github.com/golang-migrate/migrate/releases/download/v${MIGRATE_VER}/migrate.linux-amd64.tar.gz" | tar xvz
-          sudo mv migrate /usr/local/bin/migrate
+          
           sudo mkdir -p /cloudsql && sudo chown "$USER":"$USER" /cloudsql
-          ./cloud-sql-proxy --unix-socket /cloudsql "$CLOUDSQL_CONNECTION_NAME" >/dev/null 2>&1 &
+          ~/migration-tools/cloud-sql-proxy --unix-socket /cloudsql "$CLOUDSQL_CONNECTION_NAME" >/dev/null 2>&1 &
           PROXY_PID=$!
           trap 'kill $PROXY_PID || true' EXIT
           for i in {1..30}; do
@@ -211,7 +246,7 @@ jobs:
             echo "Skipping schema reset (RESET_SCHEMA=${RESET_SCHEMA:-false})"
           fi
           echo "Running database migrations…"
-          migrate -path migrations -database "$DB_DSN" -verbose up
+          ~/migration-tools/migrate -path migrations -database "$DB_DSN" -verbose up
           echo "Migrations completed."
 
       - name: Deploy API (Cloud Run)
@@ -280,11 +315,41 @@ jobs:
           if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
           firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
 
+  # Build frontend once for all desktop builds (performance optimization)
+  frontend-build-desktop:
+    name: Build Frontend for Desktop
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      
+      - name: Install and build frontend for desktop
+        working-directory: ./frontend
+        env:
+          GA4_DEV_ID: ""
+          BUILD_TARGET: desktop
+        run: |
+          npm ci
+          npm run build:desktop
+      
+      - name: Upload frontend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist-desktop
+          path: frontend/dist
+          retention-days: 1
+
   # Manual desktop release - create release first, then build on all platforms
   desktop-release-setup:
     name: Setup Desktop Release
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
-    needs: deploy
+    needs: [deploy, frontend-build-desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -395,23 +460,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
 
       - name: Show build info
         run: echo "Building desktop version ${{ env.VERSION }} (${{ env.TAG }}) on ${{ matrix.os }} for channel ${{ env.DH_CHANNEL }}"
 
-      # Build the web assets Electron will package
-      - name: Install frontend deps
-        working-directory: ./
-        env:
-          GA4_DEV_ID: ""
-        run: npm ci -C frontend
-
-      - name: Build frontend for desktop (relative base)
-        working-directory: ./frontend
-        env:
-          GA4_DEV_ID: ""
-          BUILD_TARGET: desktop
-        run: npm run build:desktop
+      # Download pre-built frontend assets (shared across all OS builds)
+      - name: Download frontend artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist-desktop
+          path: frontend/dist
 
       - name: Assert frontend artifacts exist
         working-directory: ./frontend
