@@ -68,10 +68,19 @@ function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
     autoUpdater.quitAndInstall();
   });
 
-  // non-blocking check after startup
-  setTimeout(() => {
-    autoUpdater.checkForUpdates().catch(err => log.error("checkForUpdates failed", err));
-  }, 5000);
+  // Non-blocking automatic check after startup
+  // Backend handles GitHub authentication; desktop app needs no token
+  const isDevelopment = process.env.NODE_ENV === 'development';
+  const allowAutoUpdateEnv = (process.env.DH_ALLOW_AUTO_UPDATE || "").trim() === "1";
+
+  if (!isDevelopment || allowAutoUpdateEnv) {
+    setTimeout(() => {
+      log.info("Starting auto-update check...");
+      autoUpdater.checkForUpdates().catch(err => log.error("checkForUpdates failed", err));
+    }, 5000);
+  } else {
+    log.info("Auto-update check skipped (development mode)");
+  }
 }
 // --------------------------------------------------------
 
