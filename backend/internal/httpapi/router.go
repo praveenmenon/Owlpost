@@ -1,8 +1,6 @@
 package httpapi
 
 import (
-	"net/http"
-
 	"github.com/datahopper/backend/internal/registry"
 	"github.com/datahopper/backend/internal/runner"
 	"github.com/datahopper/backend/internal/workspace"
@@ -119,6 +117,6 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 
 		api.logger.Info().Msg("Desktop update routes registered")
 	}
-	
+
 	api.logger.Info().Msg("All API routes registered")
 }
