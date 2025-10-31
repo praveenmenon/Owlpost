@@ -258,16 +258,30 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 // GET /api/desktop-updates/download/:filename
 // Redirects to signed GitHub S3 URL for desktop app installer downloads
 func (api *API) downloadDesktopAsset(c *gin.Context) {
+	// Log immediately to confirm function is called
+	api.logger.Info().
+		Str("url_path", c.Request.URL.Path).
+		Str("raw_url", c.Request.URL.String()).
+		Msg("downloadDesktopAsset function entered")
+	
 	filename := c.Param("filename")
+	channel := c.Param("channel")
+	
+	// Log what Gin extracted
+	api.logger.Info().
+		Str("extracted_filename", filename).
+		Str("extracted_channel", channel).
+		Msg("Gin extracted params")
+	
 	if filename == "" {
+		api.logger.Warn().Msg("filename param is empty")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing filename"})
 		return
 	}
 
-	// Extract channel from URL path (e.g., /api/desktop-updates/alpha/download/:filename)
-	channel := c.Param("channel")
 	if channel == "" {
 		channel = "latest"
+		api.logger.Info().Msg("channel param empty, defaulting to latest")
 	}
 
 	api.logger.Info().
