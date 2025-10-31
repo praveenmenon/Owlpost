@@ -106,14 +106,18 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 
 		// Desktop app auto-update endpoints
 		// Register download routes with explicit channel values (wildcards can't follow params in Gin)
-		api.logger.Info().Msg("Registering /desktop-updates/alpha/download/*filepath")
+		api.logger.Info().Msg("Registering /desktop-updates/alpha/download/*filepath [GET, HEAD]")
 		apiGroup.GET("/desktop-updates/alpha/download/*filepath", api.downloadDesktopAsset)
-		api.logger.Info().Msg("Registering /desktop-updates/beta/download/*filepath")
+		apiGroup.HEAD("/desktop-updates/alpha/download/*filepath", api.downloadDesktopAsset)
+		api.logger.Info().Msg("Registering /desktop-updates/beta/download/*filepath [GET, HEAD]")
 		apiGroup.GET("/desktop-updates/beta/download/*filepath", api.downloadDesktopAsset)
-		api.logger.Info().Msg("Registering /desktop-updates/latest/download/*filepath")
+		apiGroup.HEAD("/desktop-updates/beta/download/*filepath", api.downloadDesktopAsset)
+		api.logger.Info().Msg("Registering /desktop-updates/latest/download/*filepath [GET, HEAD]")
 		apiGroup.GET("/desktop-updates/latest/download/*filepath", api.downloadDesktopAsset)
-		api.logger.Info().Msg("Registering /desktop-updates/download/*filepath")
+		apiGroup.HEAD("/desktop-updates/latest/download/*filepath", api.downloadDesktopAsset)
+		api.logger.Info().Msg("Registering /desktop-updates/download/*filepath [GET, HEAD]")
 		apiGroup.GET("/desktop-updates/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.HEAD("/desktop-updates/download/*filepath", api.downloadDesktopAsset)
 		// Then manifest routes
 		apiGroup.GET("/desktop-updates/:channel/latest.yml", api.getDesktopUpdateManifest)
 		apiGroup.GET("/desktop-updates/:channel/latest-mac.yml", api.getDesktopUpdateManifest)
