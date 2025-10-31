@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"net/http"
+
 	"github.com/datahopper/backend/internal/registry"
 	"github.com/datahopper/backend/internal/runner"
 	"github.com/datahopper/backend/internal/workspace"
