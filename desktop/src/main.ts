@@ -28,14 +28,17 @@ function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
     timestamp: new Date().toISOString()
   });
   
+  // For generic provider, electron-updater always looks for "latest-mac.yml", "latest.yml", etc.
+  // It does NOT use the channel in the filename. The channel is part of the base URL.
   autoUpdater.setFeedURL({
     provider: "generic",
-    url: feedURL,
-    channel: channel
+    url: feedURL
+    // Note: Do not set "channel" property here - it's not used by generic provider
   });
   
   log.info("🔧 [AUTO-UPDATE] Feed URL has been set successfully", {
-    currentFeedURL: (autoUpdater as any).getFeedURL?.() || "N/A"
+    currentFeedURL: (autoUpdater as any).getFeedURL?.() || "N/A",
+    willRequestFile: `${feedURL}/latest-mac.yml (on macOS)`
   });
 
   autoUpdater.on("error", (e) => {
