@@ -106,9 +106,13 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 
 		// Desktop app auto-update endpoints
 		// Register download routes with explicit channel values (wildcards can't follow params in Gin)
+		api.logger.Info().Msg("Registering /desktop-updates/alpha/download/*filepath")
 		apiGroup.GET("/desktop-updates/alpha/download/*filepath", api.downloadDesktopAsset)
+		api.logger.Info().Msg("Registering /desktop-updates/beta/download/*filepath")
 		apiGroup.GET("/desktop-updates/beta/download/*filepath", api.downloadDesktopAsset)
+		api.logger.Info().Msg("Registering /desktop-updates/latest/download/*filepath")
 		apiGroup.GET("/desktop-updates/latest/download/*filepath", api.downloadDesktopAsset)
+		api.logger.Info().Msg("Registering /desktop-updates/download/*filepath")
 		apiGroup.GET("/desktop-updates/download/*filepath", api.downloadDesktopAsset)
 		// Then manifest routes
 		apiGroup.GET("/desktop-updates/:channel/latest.yml", api.getDesktopUpdateManifest)
