@@ -13,11 +13,6 @@ autoUpdater.logger = log;
 autoUpdater.autoDownload = true; // enables differential (blockmap) updates when available
 
 function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
-  // prereleases (alpha/beta) allowed unless 'latest'
-  autoUpdater.allowPrerelease = channel !== "latest";
-  // channel hint for providers that support it (electron-updater sets it internally)
-  (autoUpdater as any).channel = channel;
-
   // Override the feed URL to use our backend proxy instead of GitHub directly
   const backendBase = getBackendBase();
   const feedURL = `${backendBase}/api/desktop-updates/${channel}`;
@@ -29,16 +24,19 @@ function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
   });
   
   // For generic provider, electron-updater always looks for "latest-mac.yml", "latest.yml", etc.
-  // It does NOT use the channel in the filename. The channel is part of the base URL.
+  // We must NOT set channel or allowPrerelease before setFeedURL as it affects the filename
   autoUpdater.setFeedURL({
     provider: "generic",
     url: feedURL
-    // Note: Do not set "channel" property here - it's not used by generic provider
   });
+  
+  // Set prerelease AFTER setFeedURL to allow alpha/beta versions but not affect filename
+  autoUpdater.allowPrerelease = channel !== "latest";
   
   log.info("🔧 [AUTO-UPDATE] Feed URL has been set successfully", {
     currentFeedURL: (autoUpdater as any).getFeedURL?.() || "N/A",
-    willRequestFile: `${feedURL}/latest-mac.yml (on macOS)`
+    willRequestFile: `${feedURL}/latest-mac.yml (on macOS)`,
+    allowPrerelease: autoUpdater.allowPrerelease
   });
 
   autoUpdater.on("error", (e) => {
