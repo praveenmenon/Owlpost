@@ -18,6 +18,17 @@ function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
   // channel hint for providers that support it (electron-updater sets it internally)
   (autoUpdater as any).channel = channel;
 
+  // Override the feed URL to use our backend proxy instead of GitHub directly
+  const backendBase = getBackendBase();
+  const feedURL = `${backendBase}/api/desktop-updates/${channel}`;
+  log.info("Setting auto-updater feed URL", { feedURL, channel });
+  
+  autoUpdater.setFeedURL({
+    provider: "generic",
+    url: feedURL,
+    channel: channel
+  });
+
   autoUpdater.on("error", (e) => {
     log.error("autoUpdater error:", e);
     // Send to renderer for user notification
