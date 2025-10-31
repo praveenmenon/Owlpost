@@ -13,20 +13,30 @@ autoUpdater.logger = log;
 autoUpdater.autoDownload = true; // enables differential (blockmap) updates when available
 
 function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
-  // prereleases (alpha/beta) allowed unless 'latest'
-  autoUpdater.allowPrerelease = channel !== "latest";
-  // channel hint for providers that support it (electron-updater sets it internally)
-  (autoUpdater as any).channel = channel;
-
   // Override the feed URL to use our backend proxy instead of GitHub directly
   const backendBase = getBackendBase();
   const feedURL = `${backendBase}/api/desktop-updates/${channel}`;
-  log.info("Setting auto-updater feed URL", { feedURL, channel });
+  log.info("🔧 [AUTO-UPDATE] Setting feed URL to backend proxy", { 
+    backendBase, 
+    feedURL, 
+    channel,
+    timestamp: new Date().toISOString()
+  });
   
+  // For generic provider, electron-updater always looks for "latest-mac.yml", "latest.yml", etc.
+  // We must NOT set channel or allowPrerelease before setFeedURL as it affects the filename
   autoUpdater.setFeedURL({
     provider: "generic",
-    url: feedURL,
-    channel: channel
+    url: feedURL
+  });
+  
+  // Set prerelease AFTER setFeedURL to allow alpha/beta versions but not affect filename
+  autoUpdater.allowPrerelease = channel !== "latest";
+  
+  log.info("🔧 [AUTO-UPDATE] Feed URL has been set successfully", {
+    currentFeedURL: (autoUpdater as any).getFeedURL?.() || "N/A",
+    willRequestFile: `${feedURL}/latest-mac.yml (on macOS)`,
+    allowPrerelease: autoUpdater.allowPrerelease
   });
 
   autoUpdater.on("error", (e) => {
@@ -301,7 +311,14 @@ async function createWindow() {
   ipcMain.handle("dh:request", handleNodeRequest);
 
   // Start auto-updates. Channel via env: DH_CHANNEL=alpha|beta|latest (default alpha)
-  wireAutoUpdate((process.env.DH_CHANNEL as any) || "alpha");
+  const channel = (process.env.DH_CHANNEL as any) || "alpha";
+  log.info("🚀 [AUTO-UPDATE] Initializing auto-updater", { 
+    channel,
+    DH_CHANNEL_env: process.env.DH_CHANNEL,
+    timestamp: new Date().toISOString()
+  });
+  wireAutoUpdate(channel);
+  log.info("✅ [AUTO-UPDATE] Auto-updater initialization complete");
 }
 
 // Allow local file access for file:// loaded frontend (harmless for desktop app)
