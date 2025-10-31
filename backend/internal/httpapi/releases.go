@@ -266,7 +266,20 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 	
 	// Extract filepath (includes leading slash, e.g., "/DataHopper-0.1.25-dev.dmg")
 	filepath := c.Param("filepath")
-	channel := c.Param("channel")
+	
+	// Extract channel from URL path since we can't use :channel with *filepath in Gin
+	// URL format: /api/desktop-updates/{channel}/download/{filename}
+	path := c.Request.URL.Path
+	var channel string
+	if strings.Contains(path, "/alpha/download/") {
+		channel = "alpha"
+	} else if strings.Contains(path, "/beta/download/") {
+		channel = "beta"
+	} else if strings.Contains(path, "/latest/download/") {
+		channel = "latest"
+	} else {
+		channel = "latest" // default fallback
+	}
 	
 	// Remove leading slash from filepath to get filename
 	filename := strings.TrimPrefix(filepath, "/")
@@ -275,7 +288,7 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 	api.logger.Info().
 		Str("raw_filepath", filepath).
 		Str("extracted_filename", filename).
-		Str("extracted_channel", channel).
+		Str("detected_channel", channel).
 		Msg("Gin extracted params")
 	
 	if filename == "" {
