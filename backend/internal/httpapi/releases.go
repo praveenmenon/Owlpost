@@ -13,15 +13,17 @@ import (
 
 // minimal shapes for GitHub API responses we care about
 type ghRelease struct {
-	TagName string        `json:"tag_name"`
-	Draft   bool          `json:"draft"`
-	Assets  []ghAssetInfo `json:"assets"`
+	TagName     string        `json:"tag_name"`
+	Draft       bool          `json:"draft"`
+	PublishedAt string        `json:"published_at"`
+	Assets      []ghAssetInfo `json:"assets"`
 }
 
 type ghAssetInfo struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Size int64  `json:"size"`
+	ID                 int64  `json:"id"`
+	Name               string `json:"name"`
+	Size               int64  `json:"size"`
+	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
 // GET /api/releases/latest
