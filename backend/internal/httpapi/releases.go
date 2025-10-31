@@ -270,12 +270,24 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		channel = "latest"
 	}
 
+	api.logger.Info().
+		Str("filename", filename).
+		Str("channel", channel).
+		Str("full_path", c.Request.URL.Path).
+		Msg("downloadDesktopAsset called")
+
 	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
 	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
 	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
 	if token == "" {
 		token = strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
 	}
+
+	api.logger.Info().
+		Str("owner", owner).
+		Str("repo", repo).
+		Bool("has_token", token != "").
+		Msg("github credentials check")
 
 	if owner == "" || repo == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing owner/repo"})
@@ -294,6 +306,11 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 	default:
 		envSuffix = ""
 	}
+
+	api.logger.Info().
+		Str("channel", channel).
+		Str("envSuffix", envSuffix).
+		Msg("mapped channel to environment suffix")
 
 	// Fetch releases
 	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
@@ -322,10 +339,16 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		return
 	}
 
+	api.logger.Info().
+		Int("release_count", len(releases)).
+		Msg("fetched releases from github")
+
 	// Find asset in latest published release matching channel
 	var assetID int64
+	var foundRelease string
 	for _, release := range releases {
 		if release.Draft {
+			api.logger.Debug().Str("tag", release.TagName).Msg("skipping draft release")
 			continue
 		}
 
@@ -339,12 +362,28 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		}
 
 		if !matched {
+			api.logger.Debug().
+				Str("tag", release.TagName).
+				Str("envSuffix", envSuffix).
+				Msg("release doesn't match channel filter")
 			continue
 		}
 
+		api.logger.Info().
+			Str("release_tag", release.TagName).
+			Int("asset_count", len(release.Assets)).
+			Msg("found matching release, searching for asset")
+
 		for _, a := range release.Assets {
+			api.logger.Debug().
+				Str("asset_name", a.Name).
+				Str("looking_for", filename).
+				Bool("match", a.Name == filename).
+				Msg("comparing asset")
+
 			if a.Name == filename {
 				assetID = a.ID
+				foundRelease = release.TagName
 				break
 			}
 		}
@@ -354,9 +393,20 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 	}
 
 	if assetID == 0 {
+		api.logger.Error().
+			Str("filename", filename).
+			Str("channel", channel).
+			Str("envSuffix", envSuffix).
+			Msg("asset not found in any matching release")
 		c.JSON(http.StatusNotFound, gin.H{"error": "asset not found"})
 		return
 	}
+
+	api.logger.Info().
+		Int64("asset_id", assetID).
+		Str("release", foundRelease).
+		Str("filename", filename).
+		Msg("found asset, requesting download URL")
 
 	// Request asset download URL
 	assetURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/assets/%d", owner, repo, assetID)
