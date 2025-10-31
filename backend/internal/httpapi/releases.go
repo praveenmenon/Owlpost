@@ -216,9 +216,37 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		platform = "win" // default to windows for latest.yml
 	}
 
-	// Find relevant assets for this platform
-	var mainAsset *ghAssetInfo
+	// Find the manifest file (latest-mac.yml, latest-linux.yml, latest.yml) in release assets
+	var manifestAsset *ghAssetInfo
+	for i := range latestRelease.Assets {
+		a := &latestRelease.Assets[i]
+		if a.Name == filename {
+			manifestAsset = a
+			break
+		}
+	}
 
+	if manifestAsset != nil {
+		// If the manifest exists in the release, fetch and return it directly
+		manifestReq, _ := http.NewRequest(http.MethodGet, manifestAsset.BrowserDownloadURL, nil)
+		if token != "" {
+			manifestReq.Header.Set("Authorization", "token "+token)
+		}
+		
+		manifestResp, err := http.DefaultClient.Do(manifestReq)
+		if err == nil && manifestResp.StatusCode == http.StatusOK {
+			defer manifestResp.Body.Close()
+			manifestContent, err := io.ReadAll(manifestResp.Body)
+			if err == nil {
+				c.Header("Content-Type", "text/yaml")
+				c.Data(http.StatusOK, "text/yaml", manifestContent)
+				return
+			}
+		}
+	}
+
+	// Fallback: generate manifest from release assets (for backward compatibility)
+	var mainAsset *ghAssetInfo
 	for i := range latestRelease.Assets {
 		a := &latestRelease.Assets[i]
 		name := strings.ToLower(a.Name)
@@ -244,11 +272,10 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		return
 	}
 
-	// Generate YAML response
+	// Generate YAML response (without sha512 - electron-updater will skip validation)
 	yaml := fmt.Sprintf("version: %s\n", version)
-	yaml += fmt.Sprintf("releaseDate: %s\n", "2025-10-29T00:00:00.000Z") // You can add publish date from GitHub if needed
+	yaml += fmt.Sprintf("releaseDate: %s\n", latestRelease.PublishedAt)
 	yaml += fmt.Sprintf("path: /api/desktop-updates/%s/download/%s\n", channel, mainAsset.Name)
-	yaml += "sha512: \n" // electron-updater can skip checksum validation in some cases
 	yaml += fmt.Sprintf("size: %d\n", mainAsset.Size)
 
 	c.Header("Content-Type", "text/yaml")
