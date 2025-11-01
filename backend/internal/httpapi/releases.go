@@ -247,74 +247,68 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		Int("total_assets", len(latestRelease.Assets)).
 		Msg("Searching for manifest in release assets")
 
-	if manifestAsset != nil {
-		// If the manifest exists in the release, fetch and return it directly
-		api.logger.Info().
-			Str("manifest_url", manifestAsset.BrowserDownloadURL).
-			Msg("Found manifest asset, fetching content")
-
-		manifestReq, _ := http.NewRequest(http.MethodGet, manifestAsset.BrowserDownloadURL, nil)
-		if token != "" {
-			manifestReq.Header.Set("Authorization", "token "+token)
-		}
-
-		manifestResp, err := http.DefaultClient.Do(manifestReq)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to fetch manifest from GitHub")
-		} else {
-			defer manifestResp.Body.Close()
-			api.logger.Info().Int("status", manifestResp.StatusCode).Msg("Manifest fetch response")
-
-			if manifestResp.StatusCode == http.StatusOK {
-				manifestContent, err := io.ReadAll(manifestResp.Body)
-				if err == nil {
-					api.logger.Info().Int("size", len(manifestContent)).Msg("Successfully fetched manifest, returning")
-					c.Header("Content-Type", "text/yaml")
-					c.Data(http.StatusOK, "text/yaml", manifestContent)
-					return
-				} else {
-					api.logger.Error().Err(err).Msg("Failed to read manifest content")
-				}
-			}
-		}
-	}
-
-	// Fallback: generate manifest from release assets (for backward compatibility)
-	var mainAsset *ghAssetInfo
-	for i := range latestRelease.Assets {
-		a := &latestRelease.Assets[i]
-		name := strings.ToLower(a.Name)
-
-		// Platform-specific matching
-		if platform == "mac" {
-			if strings.HasSuffix(name, ".dmg") && !strings.Contains(name, ".blockmap") {
-				mainAsset = a
-			}
-		} else if platform == "linux" {
-			if strings.HasSuffix(name, ".AppImage") && !strings.Contains(name, ".blockmap") {
-				mainAsset = a
-			}
-		} else if platform == "win" {
-			if strings.HasSuffix(name, ".exe") && !strings.Contains(name, ".blockmap") {
-				mainAsset = a
-			}
-		}
-	}
-
-	if mainAsset == nil {
-		c.String(http.StatusNotFound, "error: no installer found for platform %s", platform)
+	if manifestAsset == nil {
+		api.logger.Error().
+			Str("filename", filename).
+			Str("tag", latestRelease.TagName).
+			Int("total_assets", len(latestRelease.Assets)).
+			Msg("Manifest file not found in release assets")
+		c.String(http.StatusNotFound, "error: manifest file %s not found in release %s", filename, latestRelease.TagName)
 		return
 	}
 
-	// Generate YAML response
-	yaml := fmt.Sprintf("version: %s\n", version)
-	yaml += fmt.Sprintf("releaseDate: %s\n", latestRelease.PublishedAt)
-	yaml += fmt.Sprintf("path: /api/desktop-updates/%s/download/%s\n", channel, mainAsset.Name)
-	yaml += "sha512: \n" // Empty sha512 - electron-updater will skip validation
-	yaml += fmt.Sprintf("size: %d\n", mainAsset.Size)
+	// Manifest found - fetch it from GitHub using API
+	// Use GitHub API endpoint instead of browser_download_url for private repos
+	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/assets/%d", owner, repo, manifestAsset.ID)
+	api.logger.Info().
+		Str("manifest_url", apiURL).
+		Int64("asset_id", manifestAsset.ID).
+		Str("filename", manifestAsset.Name).
+		Msg("Fetching manifest content via GitHub API")
+
+	manifestReq, _ := http.NewRequest(http.MethodGet, apiURL, nil)
+	if token != "" {
+		manifestReq.Header.Set("Authorization", "token "+token)
+	}
+	// CRITICAL: Must set Accept header to get raw asset content (not JSON metadata)
+	manifestReq.Header.Set("Accept", "application/octet-stream")
+
+	manifestResp, err := http.DefaultClient.Do(manifestReq)
+	if err != nil {
+		api.logger.Error().
+			Err(err).
+			Str("manifest_url", apiURL).
+			Msg("Failed to fetch manifest from GitHub API")
+		c.String(http.StatusBadGateway, "error: failed to fetch manifest from GitHub: %v", err)
+		return
+	}
+	defer manifestResp.Body.Close()
+
+	if manifestResp.StatusCode != http.StatusOK {
+		api.logger.Error().
+			Int("status", manifestResp.StatusCode).
+			Str("manifest_url", apiURL).
+			Msg("GitHub API returned non-200 status for manifest")
+		c.String(manifestResp.StatusCode, "error: GitHub API returned status %d when fetching manifest", manifestResp.StatusCode)
+		return
+	}
+
+	manifestContent, err := io.ReadAll(manifestResp.Body)
+	if err != nil {
+		api.logger.Error().
+			Err(err).
+			Msg("Failed to read manifest content from response")
+		c.String(http.StatusInternalServerError, "error: failed to read manifest content")
+		return
+	}
+
+	api.logger.Info().
+		Int("size", len(manifestContent)).
+		Str("filename", manifestAsset.Name).
+		Msg("Successfully fetched manifest from GitHub, returning to client")
 
 	c.Header("Content-Type", "text/yaml")
-	c.String(http.StatusOK, yaml)
+	c.Data(http.StatusOK, "text/yaml", manifestContent)
 }
 
 // GET /api/desktop-updates/download/*filepath
