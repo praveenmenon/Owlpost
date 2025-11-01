@@ -200,9 +200,21 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 	}
 
 	if latestRelease.TagName == "" {
+		api.logger.Warn().
+			Str("channel", channel).
+			Str("envSuffix", envSuffix).
+			Int("total_releases", len(releases)).
+			Msg("No published releases found for channel")
 		c.String(http.StatusNotFound, "error: no published releases found for channel %s", channel)
 		return
 	}
+
+	api.logger.Info().
+		Str("channel", channel).
+		Str("tag", latestRelease.TagName).
+		Bool("draft", latestRelease.Draft).
+		Int("asset_count", len(latestRelease.Assets)).
+		Msg("Found latest release for channel")
 
 	// Extract version
 	version := strings.TrimPrefix(latestRelease.TagName, "v")
@@ -228,21 +240,41 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		}
 	}
 
+	api.logger.Info().
+		Str("looking_for", filename).
+		Bool("found", manifestAsset != nil).
+		Str("tag", latestRelease.TagName).
+		Int("total_assets", len(latestRelease.Assets)).
+		Msg("Searching for manifest in release assets")
+
 	if manifestAsset != nil {
 		// If the manifest exists in the release, fetch and return it directly
+		api.logger.Info().
+			Str("manifest_url", manifestAsset.BrowserDownloadURL).
+			Msg("Found manifest asset, fetching content")
+
 		manifestReq, _ := http.NewRequest(http.MethodGet, manifestAsset.BrowserDownloadURL, nil)
 		if token != "" {
 			manifestReq.Header.Set("Authorization", "token "+token)
 		}
 
 		manifestResp, err := http.DefaultClient.Do(manifestReq)
-		if err == nil && manifestResp.StatusCode == http.StatusOK {
+		if err != nil {
+			api.logger.Error().Err(err).Msg("Failed to fetch manifest from GitHub")
+		} else {
 			defer manifestResp.Body.Close()
-			manifestContent, err := io.ReadAll(manifestResp.Body)
-			if err == nil {
-				c.Header("Content-Type", "text/yaml")
-				c.Data(http.StatusOK, "text/yaml", manifestContent)
-				return
+			api.logger.Info().Int("status", manifestResp.StatusCode).Msg("Manifest fetch response")
+
+			if manifestResp.StatusCode == http.StatusOK {
+				manifestContent, err := io.ReadAll(manifestResp.Body)
+				if err == nil {
+					api.logger.Info().Int("size", len(manifestContent)).Msg("Successfully fetched manifest, returning")
+					c.Header("Content-Type", "text/yaml")
+					c.Data(http.StatusOK, "text/yaml", manifestContent)
+					return
+				} else {
+					api.logger.Error().Err(err).Msg("Failed to read manifest content")
+				}
 			}
 		}
 	}
