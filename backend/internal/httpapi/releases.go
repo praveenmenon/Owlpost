@@ -306,10 +306,11 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		return
 	}
 
-	// Generate YAML response (without sha512 - electron-updater will skip validation)
+	// Generate YAML response
 	yaml := fmt.Sprintf("version: %s\n", version)
 	yaml += fmt.Sprintf("releaseDate: %s\n", latestRelease.PublishedAt)
 	yaml += fmt.Sprintf("path: /api/desktop-updates/%s/download/%s\n", channel, mainAsset.Name)
+	yaml += "sha512: \n" // Empty sha512 - electron-updater will skip validation
 	yaml += fmt.Sprintf("size: %d\n", mainAsset.Size)
 
 	c.Header("Content-Type", "text/yaml")
