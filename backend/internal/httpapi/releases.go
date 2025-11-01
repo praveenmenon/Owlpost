@@ -249,15 +249,20 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 
 	if manifestAsset != nil {
 		// If the manifest exists in the release, fetch and return it directly
+		// Use GitHub API endpoint instead of browser_download_url for private repos
+		apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/assets/%d", owner, repo, manifestAsset.ID)
 		api.logger.Info().
-			Str("manifest_url", manifestAsset.BrowserDownloadURL).
-			Msg("Found manifest asset, fetching content")
-
-		manifestReq, _ := http.NewRequest(http.MethodGet, manifestAsset.BrowserDownloadURL, nil)
+			Str("manifest_url", apiURL).
+			Int64("asset_id", manifestAsset.ID).
+			Msg("Found manifest asset, fetching content via API")
+		
+		manifestReq, _ := http.NewRequest(http.MethodGet, apiURL, nil)
 		if token != "" {
 			manifestReq.Header.Set("Authorization", "token "+token)
 		}
-
+		// CRITICAL: Must set Accept header to get raw asset content (not JSON metadata)
+		manifestReq.Header.Set("Accept", "application/octet-stream")
+		
 		manifestResp, err := http.DefaultClient.Do(manifestReq)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to fetch manifest from GitHub")
