@@ -295,9 +295,13 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 	// electron-builder generates paths like "DataHopper-0.1.30-dev.dmg"
 	// We need to rewrite them to "/api/desktop-updates/{channel}/download/DataHopper-0.1.30-dev.dmg"
 	manifestStr := string(manifestContent)
-	manifestStr = strings.ReplaceAll(manifestStr, "\n    url: ", "\n    url: /api/desktop-updates/"+channel+"/download/")
-	manifestStr = strings.ReplaceAll(manifestStr, "\npath: ", "\npath: /api/desktop-updates/"+channel+"/download/")
+	downloadPrefix := "/api/desktop-updates/" + channel + "/download/"
 	
+	// Replace url: in files section (with 2 spaces indent)
+	manifestStr = strings.ReplaceAll(manifestStr, "  - url: ", "  - url: "+downloadPrefix)
+	// Replace path: at root level
+	manifestStr = strings.ReplaceAll(manifestStr, "\npath: ", "\npath: "+downloadPrefix)
+
 	api.logger.Info().
 		Int("original_size", len(manifestContent)).
 		Int("modified_size", len(manifestStr)).
