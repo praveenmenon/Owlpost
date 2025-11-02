@@ -291,25 +291,69 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		return
 	}
 
-	// Rewrite paths in manifest to use our download proxy
-	// electron-builder generates paths like "DataHopper-0.1.30-dev.dmg"
-	// We need to rewrite them to "/api/desktop-updates/{channel}/download/DataHopper-0.1.30-dev.dmg"
+	// Parse the manifest and extract the info we need
+	// electron-updater's generic provider expects a simple format, not the full electron-builder format
 	manifestStr := string(manifestContent)
-	downloadPrefix := "/api/desktop-updates/" + channel + "/download/"
 	
-	// Replace url: in files section (with 2 spaces indent)
-	manifestStr = strings.ReplaceAll(manifestStr, "  - url: ", "  - url: "+downloadPrefix)
-	// Replace path: at root level
-	manifestStr = strings.ReplaceAll(manifestStr, "\npath: ", "\npath: "+downloadPrefix)
-
+	// Extract version (first line after "version: ")
+	var version, sha512, releaseDate string
+	var size int64
+	
+	lines := strings.Split(manifestStr, "\n")
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "version: ") {
+			version = strings.TrimPrefix(line, "version: ")
+		} else if strings.HasPrefix(line, "path: ") && strings.Contains(line, "arm64") {
+			// Skip, we'll construct this
+		} else if strings.HasPrefix(line, "sha512: ") && len(line) > 60 {
+			// Only capture if it's the actual hash (not empty)
+			sha512 = strings.TrimPrefix(line, "sha512: ")
+		} else if strings.HasPrefix(line, "releaseDate: ") {
+			releaseDate = strings.TrimPrefix(line, "releaseDate: ")
+			releaseDate = strings.Trim(releaseDate, "'\"")
+		} else if strings.HasPrefix(line, "size: ") {
+			fmt.Sscanf(line, "size: %d", &size)
+			// If we found size after sha512, we have a complete entry - use it if it's arm64
+			if sha512 != "" && size > 0 {
+				// Check if this is the arm64 entry by looking at previous lines
+				for i := len(lines) - 1; i >= 0; i-- {
+					if strings.Contains(lines[i], "arm64") {
+						break // This is arm64, keep this sha512/size
+					}
+					if strings.Contains(lines[i], "- url:") && !strings.Contains(lines[i], "arm64") {
+						sha512 = "" // Reset, this was x64
+						size = 0
+						break
+					}
+				}
+			}
+		}
+	}
+	
+	// Construct simplified manifest for generic provider
+	// Use arm64 by default for M1/M2 Macs
+	downloadPath := fmt.Sprintf("/api/desktop-updates/%s/download/DataHopper-%s-arm64.dmg", channel, version)
+	
+	simplifiedManifest := fmt.Sprintf("version: %s\n", version)
+	simplifiedManifest += fmt.Sprintf("releaseDate: %s\n", releaseDate)
+	simplifiedManifest += fmt.Sprintf("path: %s\n", downloadPath)
+	if sha512 != "" {
+		simplifiedManifest += fmt.Sprintf("sha512: %s\n", sha512)
+	}
+	if size > 0 {
+		simplifiedManifest += fmt.Sprintf("size: %d\n", size)
+	}
+	
 	api.logger.Info().
 		Int("original_size", len(manifestContent)).
-		Int("modified_size", len(manifestStr)).
+		Int("simplified_size", len(simplifiedManifest)).
 		Str("filename", manifestAsset.Name).
-		Msg("Successfully fetched and modified manifest, returning to client")
+		Str("version", version).
+		Msg("Successfully fetched and simplified manifest, returning to client")
 
 	c.Header("Content-Type", "text/yaml")
-	c.String(http.StatusOK, manifestStr)
+	c.String(http.StatusOK, simplifiedManifest)
 }
 
 // GET /api/desktop-updates/download/*filepath
