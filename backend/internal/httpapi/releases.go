@@ -216,19 +216,8 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		Int("asset_count", len(latestRelease.Assets)).
 		Msg("Found latest release for channel")
 
-	// Extract version
-	version := strings.TrimPrefix(latestRelease.TagName, "v")
-
-	// Determine platform from filename (latest.yml, latest-mac.yml, latest-linux.yml)
+	// Extract filename from URL path
 	filename := c.Request.URL.Path[strings.LastIndex(c.Request.URL.Path, "/")+1:]
-	var platform string
-	if strings.Contains(filename, "-mac") {
-		platform = "mac"
-	} else if strings.Contains(filename, "-linux") {
-		platform = "linux"
-	} else {
-		platform = "win" // default to windows for latest.yml
-	}
 
 	// Find the manifest file (latest-mac.yml, latest-linux.yml, latest.yml) in release assets
 	var manifestAsset *ghAssetInfo
