@@ -51,7 +51,7 @@
     ],
     "mac": { 
       "category": "public.app-category.developer-tools", 
-      "target": ["dmg"],
+      "target": ["dmg", "zip"],
       "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png"
     },
     "win": { 
