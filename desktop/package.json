@@ -40,7 +40,10 @@
     },
     "files": [
       "dist/**",
-      "!node_modules/.cache/**"
+      "!node_modules/.cache/**",
+      "!dist/**/*.zip",
+      "!dist/**/*.dmg",
+      "!dist/**/*.blockmap"
     ],
     "extraResources": [
       {
