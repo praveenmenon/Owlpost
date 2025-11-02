@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"os"
 	"strings"
 
@@ -294,62 +295,91 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 	// Parse the manifest and extract the info we need
 	// electron-updater's generic provider expects a simple format, not the full electron-builder format
 	manifestStr := string(manifestContent)
-	
-	// Extract version (first line after "version: ")
-	var version, sha512, releaseDate string
-	var size int64
-	
-	lines := strings.Split(manifestStr, "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "version: ") {
-			version = strings.TrimPrefix(line, "version: ")
-		} else if strings.HasPrefix(line, "path: ") && strings.Contains(line, "arm64") {
-			// Skip, we'll construct this
-		} else if strings.HasPrefix(line, "sha512: ") && len(line) > 60 {
-			// Only capture if it's the actual hash (not empty)
-			sha512 = strings.TrimPrefix(line, "sha512: ")
-		} else if strings.HasPrefix(line, "releaseDate: ") {
-			releaseDate = strings.TrimPrefix(line, "releaseDate: ")
-			releaseDate = strings.Trim(releaseDate, "'\"")
-		} else if strings.HasPrefix(line, "size: ") {
-			fmt.Sscanf(line, "size: %d", &size)
-			// If we found size after sha512, we have a complete entry - use it if it's arm64
-			if sha512 != "" && size > 0 {
-				// Check if this is the arm64 entry by looking at previous lines
-				for i := len(lines) - 1; i >= 0; i-- {
-					if strings.Contains(lines[i], "arm64") {
-						break // This is arm64, keep this sha512/size
-					}
-					if strings.Contains(lines[i], "- url:") && !strings.Contains(lines[i], "arm64") {
-						sha512 = "" // Reset, this was x64
-						size = 0
-						break
-					}
-				}
-			}
-		}
-	}
-	
-	// Construct simplified manifest for generic provider
-	// Use arm64 by default for M1/M2 Macs
-	downloadPath := fmt.Sprintf("/api/desktop-updates/%s/download/DataHopper-%s-arm64.dmg", channel, version)
-	
+
+    // Extract version and releaseDate (top-level fields)
+    var version, releaseDate string
+    lines := strings.Split(manifestStr, "\n")
+    for _, raw := range lines {
+        line := strings.TrimSpace(raw)
+        if strings.HasPrefix(line, "version: ") {
+            version = strings.TrimPrefix(line, "version: ")
+        } else if strings.HasPrefix(line, "releaseDate: ") {
+            releaseDate = strings.TrimPrefix(line, "releaseDate: ")
+            releaseDate = strings.Trim(releaseDate, "'\"")
+        }
+    }
+
+    // Walk files array entries to select preferred asset: zip arm64 > zip any > dmg arm64 > dmg any
+    var selURL, selSha512 string
+    var selSize int64
+    var candidateURL, candidateSha string
+    var candidateSize int64
+    var isZip, isArm64 bool
+
+    for i := 0; i < len(lines); i++ {
+        line := strings.TrimSpace(lines[i])
+        if strings.HasPrefix(line, "- url: ") {
+            url := strings.TrimSpace(strings.TrimPrefix(line, "- url: "))
+            candidateURL = url
+            isZip = strings.Contains(url, ".zip")
+            isArm64 = strings.Contains(url, "arm64")
+            candidateSha = ""
+            candidateSize = 0
+            // lookahead for sha512 and size until next url or end
+            for j := i + 1; j < len(lines); j++ {
+                next := strings.TrimSpace(lines[j])
+                if strings.HasPrefix(next, "- url: ") {
+                    break
+                }
+                if strings.HasPrefix(next, "sha512: ") {
+                    candidateSha = strings.TrimSpace(strings.TrimPrefix(next, "sha512: "))
+                }
+                if strings.HasPrefix(next, "size: ") {
+                    var s int64
+                    fmt.Sscanf(next, "size: %d", &s)
+                    candidateSize = s
+                }
+            }
+            // choose by preference order
+            if isZip && isArm64 {
+                selURL, selSha512, selSize = candidateURL, candidateSha, candidateSize
+                break
+            }
+            if isZip && selURL == "" {
+                selURL, selSha512, selSize = candidateURL, candidateSha, candidateSize
+                // keep searching in case we find arm64 zip later
+            }
+            if !isZip && selURL == "" {
+                // temporary fallback to dmg; upgraded later if zip found
+                selURL, selSha512, selSize = candidateURL, candidateSha, candidateSize
+            }
+        }
+    }
+
+    // Construct simplified manifest for generic provider using selected asset
+    // If nothing was selected, fallback to dmg naming convention (shouldn't happen with valid manifest)
+    downloadBasename := path.Base(selURL)
+    if downloadBasename == "" {
+        downloadBasename = fmt.Sprintf("DataHopper-%s-arm64.dmg", version)
+    }
+    downloadPath := fmt.Sprintf("/api/desktop-updates/%s/download/%s", channel, downloadBasename)
+
 	simplifiedManifest := fmt.Sprintf("version: %s\n", version)
 	simplifiedManifest += fmt.Sprintf("releaseDate: %s\n", releaseDate)
 	simplifiedManifest += fmt.Sprintf("path: %s\n", downloadPath)
-	if sha512 != "" {
-		simplifiedManifest += fmt.Sprintf("sha512: %s\n", sha512)
-	}
-	if size > 0 {
-		simplifiedManifest += fmt.Sprintf("size: %d\n", size)
-	}
-	
+    if selSha512 != "" {
+        simplifiedManifest += fmt.Sprintf("sha512: %s\n", selSha512)
+    }
+    if selSize > 0 {
+        simplifiedManifest += fmt.Sprintf("size: %d\n", selSize)
+    }
+
 	api.logger.Info().
 		Int("original_size", len(manifestContent)).
 		Int("simplified_size", len(simplifiedManifest)).
 		Str("filename", manifestAsset.Name).
-		Str("version", version).
+        Str("version", version).
+        Str("asset", downloadBasename).
 		Msg("Successfully fetched and simplified manifest, returning to client")
 
 	c.Header("Content-Type", "text/yaml")
