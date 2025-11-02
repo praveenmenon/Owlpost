@@ -291,13 +291,21 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		return
 	}
 
+	// Rewrite paths in manifest to use our download proxy
+	// electron-builder generates paths like "DataHopper-0.1.30-dev.dmg"
+	// We need to rewrite them to "/api/desktop-updates/{channel}/download/DataHopper-0.1.30-dev.dmg"
+	manifestStr := string(manifestContent)
+	manifestStr = strings.ReplaceAll(manifestStr, "\n    url: ", "\n    url: /api/desktop-updates/"+channel+"/download/")
+	manifestStr = strings.ReplaceAll(manifestStr, "\npath: ", "\npath: /api/desktop-updates/"+channel+"/download/")
+	
 	api.logger.Info().
-		Int("size", len(manifestContent)).
+		Int("original_size", len(manifestContent)).
+		Int("modified_size", len(manifestStr)).
 		Str("filename", manifestAsset.Name).
-		Msg("Successfully fetched manifest from GitHub, returning to client")
+		Msg("Successfully fetched and modified manifest, returning to client")
 
 	c.Header("Content-Type", "text/yaml")
-	c.Data(http.StatusOK, "text/yaml", manifestContent)
+	c.String(http.StatusOK, manifestStr)
 }
 
 // GET /api/desktop-updates/download/*filepath
