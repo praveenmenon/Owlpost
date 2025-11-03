@@ -56,15 +56,11 @@
       "category": "public.app-category.developer-tools", 
       "target": ["dmg", "zip"],
       "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png",
-      "identity": null,
-      "signIgnore": [
-        "*.app/Contents/**"
-      ]
+      "identity": null
     },
     "win": { 
       "target": ["nsis"],
-      "icon": "../frontend/public/assets/datahopper_logo/win/datahopper_logo_256x256.png",
-      "verifyUpdateCodeSignature": false
+      "icon": "../frontend/public/assets/datahopper_logo/win/datahopper_logo_256x256.png"
     },
     "linux": { 
       "target": ["AppImage"],
