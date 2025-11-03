@@ -56,7 +56,7 @@
       "category": "public.app-category.developer-tools", 
       "target": ["dmg", "zip"],
       "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png",
-      "identity": null
+      "identity": "${CSC_IDENTITY_NAME}"
     },
     "win": { 
       "target": ["nsis"],
