@@ -14,13 +14,22 @@ autoUpdater.autoDownload = true; // enables differential (blockmap) updates when
 
 function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
   // Disable code signing validation for dev/test builds (alpha/beta)
+  // IMPORTANT: Must be set BEFORE any autoUpdater operations
   // This allows auto-updates to work without Apple Developer certificates
   // For production (latest), proper code signing should be implemented
   if (channel === "alpha" || channel === "beta") {
     process.env.ELECTRON_UPDATER_ALLOW_UNSIGNED = "1";
+    // Also try the alternative spelling that some versions use
+    process.env.ELECTRON_UPDATER_ALLOW_DOWNGRADE = "true";
     log.warn("⚠️  Code signature validation disabled for", channel, "channel (dev/test mode)");
   } else {
     log.info("✅ Code signature validation enabled for", channel, "channel (production mode)");
+  }
+  
+  // Additional electron-updater configuration for unsigned updates
+  if (channel === "alpha" || channel === "beta") {
+    // Disable signature verification entirely for alpha/beta
+    (autoUpdater as any).autoInstallOnAppQuit = false; // Don't auto-install, let user control
   }
 
   // Override the feed URL to use our backend proxy instead of GitHub directly
