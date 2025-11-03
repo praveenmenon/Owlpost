@@ -70,8 +70,35 @@ function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
   });
 
   autoUpdater.on("update-downloaded", (info) => {
-    log.info("update-downloaded: prompting user");
-    // Ask user if they want to restart now or later
+    const currentVersion = app.getVersion();
+    const downloadedVersion = info.version;
+    
+    log.info("update-downloaded: checking version", {
+      currentVersion,
+      downloadedVersion,
+      alreadyInstalled: currentVersion === downloadedVersion
+    });
+    
+    // If user already has this version installed (manually installed), don't show notification
+    if (currentVersion === downloadedVersion) {
+      log.info("Downloaded version matches current version - clearing stale update state");
+      // Clear the cached update state by clearing any pending update info
+      try {
+        // Clear electron-updater's internal cache if possible
+        const updateInfo = (autoUpdater as any).updateInfo;
+        if (updateInfo) {
+          log.info("Clearing cached update info");
+          (autoUpdater as any).updateInfo = null;
+        }
+      } catch (e) {
+        log.warn("Could not clear update cache", e);
+      }
+      // Don't send update-downloaded event to renderer - user already has this version
+      return;
+    }
+    
+    // Only show notification if it's actually a newer version
+    log.info("update-downloaded: prompting user for newer version");
     win?.webContents.send("update-downloaded", {
       version: info.version,
       releaseNotes: info.releaseNotes
@@ -88,6 +115,20 @@ function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
   ipcMain.handle("restart-and-install", () => {
     autoUpdater.quitAndInstall();
   });
+
+  // Clear any stale update notifications on startup
+  // Check if there's a cached "update downloaded" state for the current version
+  const currentVersion = app.getVersion();
+  try {
+    const cachedUpdateInfo = (autoUpdater as any).updateInfo;
+    if (cachedUpdateInfo && cachedUpdateInfo.version === currentVersion) {
+      log.info("Clearing stale update notification - already on version", { currentVersion });
+      (autoUpdater as any).updateInfo = null;
+    }
+  } catch (e) {
+    // Ignore errors - updateInfo might not be accessible yet
+    log.debug("Could not check for stale updates on startup", e);
+  }
 
   // Non-blocking automatic check after startup
   // Backend handles GitHub authentication; desktop app needs no token
