@@ -491,6 +491,9 @@ jobs:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+          CSC_IDENTITY_NAME: ""
+          CSC_LINK: ""
+          CSC_KEY_PASSWORD: ""
         run: npm run build
 
       - name: Verify DESKTOP_API_URL injection
@@ -546,6 +549,9 @@ jobs:
         env:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          CSC_IDENTITY_NAME: ""
+          CSC_LINK: ""
+          CSC_KEY_PASSWORD: ""
         run: npm run release:publish -- --mac dmg zip --x64 --arm64
 
       - name: Publish installers to GitHub Releases (win/linux)
@@ -554,6 +560,9 @@ jobs:
         env:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          CSC_IDENTITY_NAME: ""
+          CSC_LINK: ""
+          CSC_KEY_PASSWORD: ""
         run: npm run release:publish
 
       - name: Verify final package sizes
@@ -652,6 +661,9 @@ jobs:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+          CSC_IDENTITY_NAME: ""
+          CSC_LINK: ""
+          CSC_KEY_PASSWORD: ""
         run: npm run build
 
       - name: Verify DESKTOP_API_URL injection
@@ -690,6 +702,9 @@ jobs:
         env:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          CSC_IDENTITY_NAME: ""
+          CSC_LINK: ""
+          CSC_KEY_PASSWORD: ""
         run: npm run release:publish -- --mac dmg zip --x64 --arm64
 
       - name: Publish installers to GitHub Releases (win/linux)
@@ -698,6 +713,9 @@ jobs:
         env:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          CSC_IDENTITY_NAME: ""
+          CSC_LINK: ""
+          CSC_KEY_PASSWORD: ""
         run: npm run release:publish
 
       # Publishing moved to a separate job after all OS uploads complete
