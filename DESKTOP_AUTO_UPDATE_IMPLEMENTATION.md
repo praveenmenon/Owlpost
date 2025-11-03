@@ -175,10 +175,82 @@ curl -I https://dh-api-dev.run.app/api/desktop-updates/download/DataHopper-0.1.2
 - ✅ Desktop only talks to your backend API
 - ✅ Downloads use GitHub's signed S3 URLs (temporary, expire in ~5 mins)
 
+## Recent Updates
+
+### Code Signing Validation (2025-11-02)
+
+**Problem**: macOS auto-updates failed with error:
+```
+Code signature at URL did not pass validation: 
+code has no resources but signature indicates they must be present
+```
+
+**Cause**: GitHub Actions builds use ad-hoc signatures (no Apple Developer certificate), which macOS rejects during auto-update validation.
+
+**Solution**: Disabled code signature validation for alpha/beta channels:
+- Set `ELECTRON_UPDATER_ALLOW_UNSIGNED=1` for alpha and beta
+- Production (latest) channel still requires proper code signing
+- Allows dev/test builds to auto-update without Apple certificates
+
+**File Changed**: `desktop/src/main.ts`
+```typescript
+if (channel === "alpha" || channel === "beta") {
+  process.env.ELECTRON_UPDATER_ALLOW_UNSIGNED = "1";
+  log.warn("⚠️  Code signature validation disabled for", channel, "channel (dev/test mode)");
+}
+```
+
+### Stale Update Notifications (2025-11-02)
+
+**Problem**: App showed "Update Ready" notifications even when user already had that version installed (e.g., manually installed while update was pending).
+
+**Solution**: Added version comparison in `update-downloaded` handler:
+- Compares downloaded version with currently installed version
+- Skips notification if versions match
+- Clears cached update state on app startup if stale
+- Prevents confusing "install update you already have" prompts
+
+**File Changed**: `desktop/src/main.ts`
+
+### Manifest Format & ZIP Support (2025-11-02)
+
+**Problem**: 
+1. electron-updater's generic provider expects simplified YAML (not full electron-builder format)
+2. macOS auto-updates require `.zip` files, not `.dmg` (DMG is for manual installation only)
+3. Missing SHA512 checksums caused update verification failures
+
+**Solution**:
+1. **Backend now fetches actual `latest-mac.yml`** from GitHub release assets using authenticated API
+2. **Parses and simplifies manifest** for generic provider compatibility
+3. **Prioritizes ZIP files** for macOS: arm64 .zip > x64 .zip > arm64 .dmg > x64 .dmg
+4. **Rewrites paths** to point to backend proxy: `/api/desktop-updates/{channel}/download/{filename}`
+5. **Preserves SHA512 checksums** from original manifest for security
+
+**Files Changed**: 
+- `backend/internal/httpapi/releases.go` - Manifest fetching and simplification
+- `desktop/package.json` - Added `"zip"` to macOS build targets
+- `.github/workflows/deploy-dev.yml` - Publish both DMG and ZIP for macOS
+
+**CI/CD Update**:
+```yaml
+run: npm run release:publish -- --mac dmg zip --x64 --arm64
+```
+
+### Periodic Update Checks (Not Yet Implemented)
+
+**Current Behavior**: App only checks for updates once at startup (5 seconds after launch).
+
+**Limitation**: If app is running when a new release is published, user won't see the update until they restart.
+
+**Planned Enhancement**: Add periodic checks every 4-6 hours while app is running (similar to VSCode, Cursor, Slack).
+
 ## Future Enhancements
 
-- Add release notes to YAML (from GitHub release body)
-- Add SHA512 checksums for verification
-- Support multiple channels (alpha/beta/latest) via settings
-- Periodic update checks (every 4 hours while running)
+- ✅ ~~Add SHA512 checksums for verification~~ (Implemented)
+- ✅ ~~Support multiple channels (alpha/beta/latest)~~ (Implemented)
+- ⏳ Periodic update checks (every 4 hours while running)
+- ⏳ Add release notes to YAML (from GitHub release body)
+- ⏳ Proper Apple code signing for production (latest) channel
+- ⏳ "Check for Updates" menu item in Help menu
+- ⏳ Update notification badges/indicators
 
