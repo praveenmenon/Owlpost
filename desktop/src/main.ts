@@ -13,6 +13,16 @@ autoUpdater.logger = log;
 autoUpdater.autoDownload = true; // enables differential (blockmap) updates when available
 
 function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
+  // Disable code signing validation for dev/test builds (alpha/beta)
+  // This allows auto-updates to work without Apple Developer certificates
+  // For production (latest), proper code signing should be implemented
+  if (channel === "alpha" || channel === "beta") {
+    process.env.ELECTRON_UPDATER_ALLOW_UNSIGNED = "1";
+    log.warn("⚠️  Code signature validation disabled for", channel, "channel (dev/test mode)");
+  } else {
+    log.info("✅ Code signature validation enabled for", channel, "channel (production mode)");
+  }
+
   // Override the feed URL to use our backend proxy instead of GitHub directly
   const backendBase = getBackendBase();
   const feedURL = `${backendBase}/api/desktop-updates/${channel}`;
