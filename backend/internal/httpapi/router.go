@@ -93,6 +93,10 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		// Request execution
 		apiGroup.POST("/run", api.runRequest)
 
+		// Encoding/Decoding helpers for desktop local execution (hybrid)
+		apiGroup.POST("/encode", api.encodeBody)
+		apiGroup.POST("/decode", api.decodeBody)
+
 		// Transactional save-request endpoint under /api as well (compat)
 		apiGroup.POST("/save-request", api.saveRequest)
 
