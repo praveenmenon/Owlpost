@@ -680,3 +680,24 @@ func (s *Service) decodeProtobufResponse(messageType string, bodyBytes []byte) (
 func (s *Service) SetLogger(logger zerolog.Logger) {
 	s.logger = logger
 }
+
+// EncodeBody encodes dot-path body fields into protobuf bytes for the given message type.
+// It reuses the same cleaning, WKT transformation and coercion logic as normal request execution.
+func (s *Service) EncodeBody(messageType string, fields []types.BodyField) ([]byte, error) {
+    // Build body map from dot-path fields
+    items := make([]interface{}, len(fields))
+    for i, f := range fields {
+        items[i] = map[string]interface{}{ "path": f.Path, "value": f.Value }
+    }
+    bodyMap, err := dotpath.BuildFromFields(items)
+    if err != nil {
+        return nil, fmt.Errorf("failed to build body from fields: %w", err)
+    }
+    // Encode using existing pipeline
+    return s.encodeProtobufBody(messageType, bodyMap, fields)
+}
+
+// DecodeBody decodes protobuf bytes for the given message type into indented JSON string.
+func (s *Service) DecodeBody(messageType string, body []byte) (string, error) {
+    return s.decodeProtobufResponse(messageType, body)
+}
