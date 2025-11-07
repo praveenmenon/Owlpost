@@ -298,12 +298,119 @@ export const environmentsApi = {
 };
 
 // Request Runner API
+function isDesktop(): boolean {
+  return typeof window !== 'undefined' && !!window.dh && window.dh.platform === 'desktop';
+}
+
+function isLocalOrPrivateHost(urlStr: string): boolean {
+  try {
+    const u = new URL(urlStr);
+    const h = u.hostname.toLowerCase();
+    if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
+    if (h.endsWith('.local')) return true;
+    // IPv4 private ranges
+    if (/^10\./.test(h)) return true;
+    if (/^192\.168\./.test(h)) return true;
+    if (/^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(h)) return true;
+    // IPv6 link-local or ULA
+    if (/^fe80:/i.test(h) || /^fc[0-9a-f]{2}:/i.test(h) || /^fd[0-9a-f]{2}:/i.test(h)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function localExecEnabled(): boolean {
+  try {
+    if (!isDesktop()) return false;
+    const v = localStorage.getItem('dh.localExecPrivateHosts');
+    return v == null ? true : v === '1' || v === 'true';
+  } catch {
+    return true;
+  }
+}
+
+function buildObjectFromDotPaths(fields: { path: string; value: any }[]): any {
+  const root: any = {};
+  for (const { path, value } of fields || []) {
+    if (!path) continue;
+    const parts = path.split('.');
+    let cursor = root;
+    for (let i = 0; i < parts.length; i++) {
+      const key = parts[i];
+      const isLast = i === parts.length - 1;
+      if (isLast) {
+        cursor[key] = value;
+      } else {
+        if (typeof cursor[key] !== 'object' || cursor[key] === null) cursor[key] = {};
+        cursor = cursor[key];
+      }
+    }
+  }
+  return root;
+}
+
 export const runnerApi = {
-  run: (data: RunRequest): Promise<RunResponse> =>
-    apiRequest('/api/run', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+  run: async (data: RunRequest): Promise<RunResponse> => {
+    const shouldLocal = isDesktop() && localExecEnabled() && isLocalOrPrivateHost(data.url);
+    if (!shouldLocal) {
+      return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(data) });
+    }
+
+    // Hybrid local execution for private hosts
+    const headers: Record<string, string> = { ...(data.headers || {}) };
+    let bodyBase64: string | undefined;
+    let textBody: string | undefined;
+
+    if (data.protoMessage && (data.body?.length || 0) > 0) {
+      // Ask backend to encode protobuf
+      const enc = await apiRequest<{ contentType: string; bodyBase64: string }>('/api/encode', {
+        method: 'POST',
+        body: JSON.stringify({ messageType: data.protoMessage, fields: data.body || [] }),
+      });
+      headers['Content-Type'] = enc.contentType || 'application/x-protobuf';
+      bodyBase64 = enc.bodyBase64;
+    } else if ((data.body?.length || 0) > 0) {
+      headers['Content-Type'] = headers['Content-Type'] || 'application/json';
+      textBody = JSON.stringify(buildObjectFromDotPaths(data.body));
+    }
+
+    const res = await window.dh!.request({
+      url: data.url,
+      method: data.method,
+      headers,
+      body: textBody,
+      bodyBase64,
+    });
+
+    const status = res.status ?? 0;
+    const respHeaders = (res.headers as any) || {};
+    const contentType = respHeaders['content-type'] || respHeaders['Content-Type'] || '';
+    const bodyText = res.body ?? '';
+    const respBase64 = (res as any).bodyBase64 as string | undefined;
+
+    let decoded = '';
+    let decodeError = '';
+    if ((data.responseType || data.errorResponseType) && /application\/(x-protobuf|octet-stream)/i.test(String(contentType))) {
+      const b64 = respBase64 || (typeof bodyText === 'string' ? btoa(unescape(encodeURIComponent(bodyText))) : '');
+      const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
+        method: 'POST',
+        body: JSON.stringify({
+          responseType: data.responseType || '',
+          errorResponseType: data.errorResponseType || '',
+          status,
+          bodyBase64: b64,
+        }),
+      });
+      decoded = dec.decoded || '';
+      decodeError = dec.decodeError || '';
+    }
+
+    const raw = bodyText || (respBase64 ? `#binary(base64) ${respBase64.length}B` : '');
+    const flatHeaders: Record<string, string> = {};
+    Object.entries(respHeaders).forEach(([k, v]) => { flatHeaders[k] = Array.isArray(v) ? String(v[0]) : String(v as any); });
+    return { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw };
+  },
 };
 
 // Preferences API
