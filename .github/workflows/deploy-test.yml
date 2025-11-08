@@ -342,7 +342,7 @@ jobs:
       contents: write
     environment: test
     env:
-      DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
+      DH_CHANNEL: ${{ github.event.inputs.desktop_channel || 'beta' }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -434,7 +434,7 @@ jobs:
         os: [macos-latest, windows-latest, ubuntu-latest]
 
     env:
-      DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
+      DH_CHANNEL: ${{ github.event.inputs.desktop_channel || 'beta' }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.desktop-release-setup.outputs.version }}
       TAG: ${{ needs.desktop-release-setup.outputs.tag }}
@@ -473,7 +473,7 @@ jobs:
       - name: Build desktop (main/preload)
         working-directory: ./desktop
         env:
-          GA4_DEV_ID: ""
+          GA4_TEST_ID: G-39JSZXKSBJ
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
         run: npm run build
@@ -547,7 +547,7 @@ jobs:
       contents: write
     environment: test
     env:
-      DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
+      DH_CHANNEL: ${{ github.event.inputs.desktop_channel || 'beta' }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.desktop-release-setup.outputs.version }}
       TAG: ${{ needs.desktop-release-setup.outputs.tag }}

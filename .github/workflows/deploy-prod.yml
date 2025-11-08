@@ -365,7 +365,7 @@ jobs:
       contents: write
     environment: prod
     env:
-      DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
+      DH_CHANNEL: ${{ github.event.inputs.desktop_channel || 'latest' }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -458,7 +458,7 @@ jobs:
         os: [macos-latest, windows-latest, ubuntu-latest]
 
     env:
-      DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
+      DH_CHANNEL: ${{ github.event.inputs.desktop_channel || 'latest' }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.desktop-release-setup.outputs.version }}
       TAG: ${{ needs.desktop-release-setup.outputs.tag }}
@@ -719,7 +719,7 @@ jobs:
     permissions:
       contents: write
     env:
-      DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
+      DH_CHANNEL: ${{ github.event.inputs.desktop_channel || 'latest' }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.desktop-release-setup.outputs.version }}
       TAG: ${{ needs.desktop-release-setup.outputs.tag }}
