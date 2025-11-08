@@ -527,7 +527,7 @@ jobs:
         env:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
-        run: npm run release:publish -- --mac dmg --x64 --arm64
+        run: npm run release:publish -- --mac dmg zip --x64 --arm64
 
       - name: Publish installers to GitHub Releases (win/linux)
         if: ${{ matrix.os != 'macos-latest' }}
