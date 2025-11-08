@@ -25,10 +25,12 @@ declare global {
         method: string;
         headers?: Record<string, string>;
         body?: string | ArrayBuffer | Uint8Array;
+        bodyBase64?: string;
       }) => Promise<{
         status?: number;
         headers?: Record<string, string | string[]>;
         body?: string;
+        bodyBase64?: string;
       }>;
       
       // Auto-update methods

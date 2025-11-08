@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld("dh", {
     method: string;
     headers?: Record<string, string>;
     body?: string | Buffer;
+    bodyBase64?: string;
   }) => ipcRenderer.invoke("dh:request", opts),
   
   // Auto-update methods
@@ -62,7 +63,8 @@ declare global {
         method: string;
         headers?: Record<string, string>;
         body?: string | Buffer;
-      }) => Promise<{ status?: number; headers?: any; body?: string }>;
+        bodyBase64?: string;
+      }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
       
       // Auto-update methods
       checkForUpdates: () => Promise<any>;

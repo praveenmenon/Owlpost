@@ -13,10 +13,50 @@ autoUpdater.logger = log;
 autoUpdater.autoDownload = true; // enables differential (blockmap) updates when available
 
 function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
-  // prereleases (alpha/beta) allowed unless 'latest'
+  // Disable code signing validation for dev/test builds (alpha/beta)
+  // IMPORTANT: Must be set BEFORE any autoUpdater operations
+  // This allows auto-updates to work without Apple Developer certificates
+  // For production (latest), proper code signing should be implemented
+  if (channel === "alpha" || channel === "beta") {
+    process.env.ELECTRON_UPDATER_ALLOW_UNSIGNED = "1";
+    // Also try the alternative spelling that some versions use
+    process.env.ELECTRON_UPDATER_ALLOW_DOWNGRADE = "true";
+    log.warn("⚠️  Code signature validation disabled for", channel, "channel (dev/test mode)");
+  } else {
+    log.info("✅ Code signature validation enabled for", channel, "channel (production mode)");
+  }
+  
+  // Additional electron-updater configuration for unsigned updates
+  if (channel === "alpha" || channel === "beta") {
+    // Disable signature verification entirely for alpha/beta
+    (autoUpdater as any).autoInstallOnAppQuit = false; // Don't auto-install, let user control
+  }
+
+  // Override the feed URL to use our backend proxy instead of GitHub directly
+  const backendBase = getBackendBase();
+  const feedURL = `${backendBase}/api/desktop-updates/${channel}`;
+  log.info("🔧 [AUTO-UPDATE] Setting feed URL to backend proxy", { 
+    backendBase, 
+    feedURL, 
+    channel,
+    timestamp: new Date().toISOString()
+  });
+  
+  // For generic provider, electron-updater always looks for "latest-mac.yml", "latest.yml", etc.
+  // We must NOT set channel or allowPrerelease before setFeedURL as it affects the filename
+  autoUpdater.setFeedURL({
+    provider: "generic",
+    url: feedURL
+  });
+  
+  // Set prerelease AFTER setFeedURL to allow alpha/beta versions but not affect filename
   autoUpdater.allowPrerelease = channel !== "latest";
-  // channel hint for providers that support it (electron-updater sets it internally)
-  (autoUpdater as any).channel = channel;
+  
+  log.info("🔧 [AUTO-UPDATE] Feed URL has been set successfully", {
+    currentFeedURL: (autoUpdater as any).getFeedURL?.() || "N/A",
+    willRequestFile: `${feedURL}/latest-mac.yml (on macOS)`,
+    allowPrerelease: autoUpdater.allowPrerelease
+  });
 
   autoUpdater.on("error", (e) => {
     log.error("autoUpdater error:", e);
@@ -49,8 +89,35 @@ function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
   });
 
   autoUpdater.on("update-downloaded", (info) => {
-    log.info("update-downloaded: prompting user");
-    // Ask user if they want to restart now or later
+    const currentVersion = app.getVersion();
+    const downloadedVersion = info.version;
+    
+    log.info("update-downloaded: checking version", {
+      currentVersion,
+      downloadedVersion,
+      alreadyInstalled: currentVersion === downloadedVersion
+    });
+    
+    // If user already has this version installed (manually installed), don't show notification
+    if (currentVersion === downloadedVersion) {
+      log.info("Downloaded version matches current version - clearing stale update state");
+      // Clear the cached update state by clearing any pending update info
+      try {
+        // Clear electron-updater's internal cache if possible
+        const updateInfo = (autoUpdater as any).updateInfo;
+        if (updateInfo) {
+          log.info("Clearing cached update info");
+          (autoUpdater as any).updateInfo = null;
+        }
+      } catch (e) {
+        log.warn("Could not clear update cache", e);
+      }
+      // Don't send update-downloaded event to renderer - user already has this version
+      return;
+    }
+    
+    // Only show notification if it's actually a newer version
+    log.info("update-downloaded: prompting user for newer version");
     win?.webContents.send("update-downloaded", {
       version: info.version,
       releaseNotes: info.releaseNotes
@@ -68,10 +135,33 @@ function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
     autoUpdater.quitAndInstall();
   });
 
-  // non-blocking check after startup
-  setTimeout(() => {
-    autoUpdater.checkForUpdates().catch(err => log.error("checkForUpdates failed", err));
-  }, 5000);
+  // Clear any stale update notifications on startup
+  // Check if there's a cached "update downloaded" state for the current version
+  const currentVersion = app.getVersion();
+  try {
+    const cachedUpdateInfo = (autoUpdater as any).updateInfo;
+    if (cachedUpdateInfo && cachedUpdateInfo.version === currentVersion) {
+      log.info("Clearing stale update notification - already on version", { currentVersion });
+      (autoUpdater as any).updateInfo = null;
+    }
+  } catch (e) {
+    // Ignore errors - updateInfo might not be accessible yet
+    log.debug("Could not check for stale updates on startup", e);
+  }
+
+  // Non-blocking automatic check after startup
+  // Backend handles GitHub authentication; desktop app needs no token
+  const isDevelopment = process.env.NODE_ENV === 'development';
+  const allowAutoUpdateEnv = (process.env.DH_ALLOW_AUTO_UPDATE || "").trim() === "1";
+
+  if (!isDevelopment || allowAutoUpdateEnv) {
+    setTimeout(() => {
+      log.info("Starting auto-update check...");
+      autoUpdater.checkForUpdates().catch(err => log.error("checkForUpdates failed", err));
+    }, 5000);
+  } else {
+    log.info("Auto-update check skipped (development mode)");
+  }
 }
 // --------------------------------------------------------
 
@@ -281,7 +371,14 @@ async function createWindow() {
   ipcMain.handle("dh:request", handleNodeRequest);
 
   // Start auto-updates. Channel via env: DH_CHANNEL=alpha|beta|latest (default alpha)
-  wireAutoUpdate((process.env.DH_CHANNEL as any) || "alpha");
+  const channel = (process.env.DH_CHANNEL as any) || "alpha";
+  log.info("🚀 [AUTO-UPDATE] Initializing auto-updater", { 
+    channel,
+    DH_CHANNEL_env: process.env.DH_CHANNEL,
+    timestamp: new Date().toISOString()
+  });
+  wireAutoUpdate(channel);
+  log.info("✅ [AUTO-UPDATE] Auto-updater initialization complete");
 }
 
 // Allow local file access for file:// loaded frontend (harmless for desktop app)

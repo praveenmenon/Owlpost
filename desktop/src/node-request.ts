@@ -6,6 +6,7 @@ type NodeReq = {
   method: string;
   headers?: Record<string, string>;
   body?: string | Buffer;
+  bodyBase64?: string; // optional base64 body for binary/protobuf
 };
 
 function resolveUrl(url: string): string {
@@ -20,13 +21,29 @@ function resolveUrl(url: string): string {
 export async function handleNodeRequest(_event: any, req: NodeReq) {
   const fullUrl = resolveUrl(req.url);
   const init: any = { method: req.method, headers: req.headers || {} };
-  if (req.method !== 'GET' && req.method !== 'HEAD' && req.body != null) {
-    init.body = req.body;
-    init.duplex = 'half';
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    if (req.bodyBase64 != null) {
+      init.body = Buffer.from(req.bodyBase64, 'base64');
+      init.duplex = 'half';
+    } else if (req.body != null) {
+      init.body = req.body;
+      init.duplex = 'half';
+    }
   }
+
   const resp = await net.fetch(fullUrl, init);
-  const body = await resp.text();
   const headers: Record<string, string> = {};
   resp.headers.forEach((v, k) => (headers[k] = v));
-  return { status: resp.status, headers, body };
+  const contentType = headers['content-type'] || headers['Content-Type'] || '';
+
+  // Prefer text for common text content types; otherwise return base64 for binary/protobuf
+  const isText = /^(text\/|application\/(json|xml|javascript|x-www-form-urlencoded))/i.test(contentType || '');
+  if (isText) {
+    const body = await resp.text();
+    return { status: resp.status, headers, body };
+  }
+  const ab = await resp.arrayBuffer();
+  const buf = Buffer.from(new Uint8Array(ab));
+  const bodyBase64 = buf.toString('base64');
+  return { status: resp.status, headers, bodyBase64 };
 }

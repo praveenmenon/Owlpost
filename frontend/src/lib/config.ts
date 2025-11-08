@@ -36,3 +36,20 @@ export function getApiBase(): string {
   cachedBase = '';
   return cachedBase;
 }
+
+// Desktop-only preference: execute requests locally for private hosts
+export function getLocalExecPrivateHosts(): boolean {
+  try {
+    if (typeof window === 'undefined' || !(window as any).dh) return false;
+    const v = localStorage.getItem('dh.localExecPrivateHosts');
+    return v == null ? true : v === '1' || v === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function setLocalExecPrivateHosts(enabled: boolean): void {
+  try {
+    localStorage.setItem('dh.localExecPrivateHosts', enabled ? '1' : '0');
+  } catch {}
+}

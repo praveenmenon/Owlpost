@@ -10,16 +10,22 @@ const fs = require('fs');
 const path = require('path');
 
 const DESKTOP_API_URL = process.env.DESKTOP_API_URL || '';
+const DH_CHANNEL = process.env.DH_CHANNEL || 'alpha';
 const DEFAULT_URL = 'http://localhost:8080';
 
 // Use the env var if set, otherwise default to localhost for dev
 const apiUrl = DESKTOP_API_URL.trim() !== '' ? DESKTOP_API_URL.replace(/\/+$/, '') : DEFAULT_URL;
 
+// Derive update URL from API URL + channel
+const updateUrl = `${apiUrl}/api/desktop-updates/${DH_CHANNEL}`;
+
 console.log('[inject-env] ========================================');
-console.log('[inject-env] Injecting DESKTOP_API_URL into compiled files...');
-console.log('[inject-env] Raw env var:', JSON.stringify(process.env.DESKTOP_API_URL));
-console.log('[inject-env] After trim:', JSON.stringify(DESKTOP_API_URL.trim()));
+console.log('[inject-env] Injecting environment variables into compiled files...');
+console.log('[inject-env] Raw DESKTOP_API_URL:', JSON.stringify(process.env.DESKTOP_API_URL));
+console.log('[inject-env] Raw DH_CHANNEL:', JSON.stringify(process.env.DH_CHANNEL));
 console.log('[inject-env] Final API URL to inject:', apiUrl);
+console.log('[inject-env] Final Update URL to inject:', updateUrl);
+console.log('[inject-env] (Derived from DESKTOP_API_URL + DH_CHANNEL)');
 console.log('[inject-env] ========================================');
 
 const distDir = path.join(__dirname, '../dist');
@@ -42,8 +48,8 @@ files.forEach(file => {
   const originalContent = content;
   
   // Show a snippet before replacement
-  const processEnvMatches = content.match(/process\.env\.DESKTOP_API_URL/g) || [];
-  console.log(`[inject-env] ${file}: Found ${processEnvMatches.length} occurrence(s) of process.env.DESKTOP_API_URL`);
+  const apiMatches = content.match(/process\.env\.DESKTOP_API_URL/g) || [];
+  console.log(`[inject-env] ${file}: Found ${apiMatches.length} DESKTOP_API_URL occurrence(s)`);
   
   // Replace all occurrences of process.env.DESKTOP_API_URL with the literal string
   content = content.replace(
@@ -53,21 +59,28 @@ files.forEach(file => {
   
   if (content !== originalContent) {
     fs.writeFileSync(filePath, content, 'utf8');
-    const matches = (originalContent.match(/process\.env\.DESKTOP_API_URL/g) || []).length;
-    console.log(`[inject-env] ✓ Updated ${file} (${matches} replacement${matches === 1 ? '' : 's'})`);
+    const apiCount = (originalContent.match(/process\.env\.DESKTOP_API_URL/g) || []).length;
+    console.log(`[inject-env] ✓ Updated ${file} (${apiCount} replacement${apiCount === 1 ? '' : 's'})`);
     
-    // Show a snippet after replacement to verify
-    const apiUrlIndex = content.indexOf(apiUrl);
-    if (apiUrlIndex !== -1) {
-      const snippet = content.substring(Math.max(0, apiUrlIndex - 50), Math.min(content.length, apiUrlIndex + apiUrl.length + 50));
-      console.log(`[inject-env]   Snippet: ...${snippet}...`);
-    }
-    
-    replacementCount += matches;
+    replacementCount += apiCount;
   } else {
     console.log(`[inject-env] - No changes needed in ${file}`);
   }
 });
+
+// Also replace placeholder in package.json for electron-builder
+const packageJsonPath = path.join(__dirname, '../package.json');
+if (fs.existsSync(packageJsonPath)) {
+  let packageJson = fs.readFileSync(packageJsonPath, 'utf8');
+  const originalPackageJson = packageJson;
+  
+  packageJson = packageJson.replace(/\$\{DESKTOP_UPDATE_URL\}/g, updateUrl);
+  
+  if (packageJson !== originalPackageJson) {
+    fs.writeFileSync(packageJsonPath, packageJson, 'utf8');
+    console.log('[inject-env] ✓ Updated package.json with DESKTOP_UPDATE_URL');
+  }
+}
 
 console.log('[inject-env] ========================================');
 console.log(`[inject-env] Done! Total replacements: ${replacementCount}`);

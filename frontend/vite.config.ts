@@ -1,5 +1,21 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { readFileSync } from 'fs'
+import { resolve } from 'path'
+
+// Read version from package.json
+const packageJson = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8'))
+const version = packageJson.version
+
+// Compute version string with environment suffix
+const deployEnv = process.env.VITE_DEPLOY_ENV || 'dev'
+let appVersion = version
+if (deployEnv === 'dev') {
+  appVersion = `${version}-dev`
+} else if (deployEnv === 'test') {
+  appVersion = `${version}-test`
+}
+// prod gets no suffix, just the version
 
 // https://vitejs.dev/config/
 // Use relative base for Electron (file://) so assets resolve as ./assets/**
@@ -23,5 +39,7 @@ export default defineConfig(() => ({
   define: {
     // Replace GA4 measurement ID placeholder in HTML during build
     __GA4_MEASUREMENT_ID__: JSON.stringify(process.env.VITE_GA4_MEASUREMENT_ID || ''),
+    // Inject app version with environment suffix
+    'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
   },
 }))

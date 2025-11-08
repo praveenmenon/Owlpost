@@ -93,6 +93,10 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		// Request execution
 		apiGroup.POST("/run", api.runRequest)
 
+		// Encoding/Decoding helpers for desktop local execution (hybrid)
+		apiGroup.POST("/encode", api.encodeBody)
+		apiGroup.POST("/decode", api.decodeBody)
+
 		// Transactional save-request endpoint under /api as well (compat)
 		apiGroup.POST("/save-request", api.saveRequest)
 
@@ -103,5 +107,23 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		// Private GitHub releases proxy
 		apiGroup.GET("/releases/latest", api.getLatestRelease)
 		apiGroup.GET("/releases/download", api.downloadReleaseAsset)
+
+		// Desktop app auto-update endpoints (GET + HEAD)
+		apiGroup.GET("/desktop-updates/alpha/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.HEAD("/desktop-updates/alpha/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.GET("/desktop-updates/beta/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.HEAD("/desktop-updates/beta/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.GET("/desktop-updates/latest/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.HEAD("/desktop-updates/latest/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.GET("/desktop-updates/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.HEAD("/desktop-updates/download/*filepath", api.downloadDesktopAsset)
+		// Then manifest routes
+		apiGroup.GET("/desktop-updates/:channel/latest.yml", api.getDesktopUpdateManifest)
+		apiGroup.GET("/desktop-updates/:channel/latest-mac.yml", api.getDesktopUpdateManifest)
+		apiGroup.GET("/desktop-updates/:channel/latest-linux.yml", api.getDesktopUpdateManifest)
+
+		api.logger.Info().Msg("Desktop update routes registered")
 	}
+
+	api.logger.Info().Msg("All API routes registered")
 }

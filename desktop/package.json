@@ -33,15 +33,17 @@
   "build": {
     "appId": "com.datahopper.desktop",
     "productName": "DataHopper",
-    "publish": [{ 
-      "provider": "github", 
-      "owner": "praveenmenon", 
-      "repo": "Datahopper",
-      "private": true
-    }],
+    "publish": {
+      "provider": "github",
+      "owner": "praveenmenon",
+      "repo": "Datahopper"
+    },
     "files": [
       "dist/**",
-      "!node_modules/.cache/**"
+      "!node_modules/.cache/**",
+      "!dist/**/*.zip",
+      "!dist/**/*.dmg",
+      "!dist/**/*.blockmap"
     ],
     "extraResources": [
       {
@@ -52,8 +54,9 @@
     ],
     "mac": { 
       "category": "public.app-category.developer-tools", 
-      "target": ["dmg"],
-      "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png"
+      "target": ["dmg", "zip"],
+      "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png",
+      "identity": null
     },
     "win": { 
       "target": ["nsis"],
