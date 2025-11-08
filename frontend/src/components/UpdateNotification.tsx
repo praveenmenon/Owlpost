@@ -22,6 +22,39 @@ interface PendingUpdate {
 
 type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'error';
 
+// Simple semver comparison: returns true if newVersion > currentVersion
+function isNewerVersion(currentVersion: string, newVersion: string): boolean {
+  const cleanCurrent = currentVersion.replace(/^v/, '');
+  const cleanNew = newVersion.replace(/^v/, '');
+  
+  // Split version and prerelease parts
+  const [currentBase, currentPre] = cleanCurrent.split('-');
+  const [newBase, newPre] = cleanNew.split('-');
+  
+  // Compare base version (0.1.42 vs 0.1.41)
+  const currentParts = currentBase.split('.').map(Number);
+  const newParts = newBase.split('.').map(Number);
+  
+  for (let i = 0; i < Math.max(currentParts.length, newParts.length); i++) {
+    const curr = currentParts[i] || 0;
+    const newV = newParts[i] || 0;
+    if (newV > curr) return true;
+    if (newV < curr) return false;
+  }
+  
+  // Base versions are equal - check prerelease
+  // No prerelease (stable) > prerelease (dev/test)
+  if (!currentPre && newPre) return false; // stable > prerelease
+  if (currentPre && !newPre) return true;   // prerelease < stable
+  if (currentPre && newPre && currentPre !== newPre) {
+    // Both have prerelease - compare lexicographically
+    return newPre > currentPre;
+  }
+  
+  // Versions are identical
+  return false;
+}
+
 export function UpdateNotification() {
   const [updateState, setUpdateState] = useState<UpdateState>('idle');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -36,10 +69,23 @@ export function UpdateNotification() {
         const pendingUpdateStr = localStorage.getItem('dh:pendingUpdate');
         if (pendingUpdateStr) {
           const pendingUpdate: PendingUpdate = JSON.parse(pendingUpdateStr);
-          // Show pending update from previous session
-          setUpdateState('downloaded');
-          setUpdateInfo({ version: pendingUpdate.version });
-          setIsVisible(true);
+          
+          // Get current app version (for desktop builds)
+          const currentVersion = import.meta.env.VITE_APP_VERSION || '0.0.0';
+          
+          // Only show update if it's actually newer than current version
+          if (isNewerVersion(currentVersion, pendingUpdate.version)) {
+            setUpdateState('downloaded');
+            setUpdateInfo({ version: pendingUpdate.version });
+            setIsVisible(true);
+          } else {
+            // Clear stale pending update that's not newer than current version
+            console.log('Clearing stale pending update:', {
+              current: currentVersion,
+              pending: pendingUpdate.version
+            });
+            localStorage.removeItem('dh:pendingUpdate');
+          }
         }
       } catch (error) {
         console.error('Error checking pending update:', error);
@@ -77,6 +123,20 @@ export function UpdateNotification() {
     });
 
     dh.onUpdateDownloaded((info: UpdateInfo) => {
+      // Get current app version to verify this is actually a newer version
+      const currentVersion = import.meta.env.VITE_APP_VERSION || '0.0.0';
+      
+      // Only show update if it's actually newer than current version
+      if (!isNewerVersion(currentVersion, info.version)) {
+        console.log('Ignoring downloaded update (not newer than current):', {
+          current: currentVersion,
+          downloaded: info.version
+        });
+        // Clear any stale pending update
+        localStorage.removeItem('dh:pendingUpdate');
+        return;
+      }
+      
       setUpdateState('downloaded');
       setUpdateInfo(info);
       setIsVisible(true);
