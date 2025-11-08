@@ -30,19 +30,24 @@ Create **dev**, **test**, **prod** (Settings → Environments).
 
 **Per-environment *variables***  
 - `DATABASE_SECRET_NAME` → e.g. `dh-db-url-<env>`  
-- `JWT_SECRET_NAME` → e.g. `dh-jwt-<env>`  
 - `CORS_SECRET_NAME` → e.g. `dh-cors-<env>`  
 - `SESSION_SECRET_NAME` → e.g. `dh-session-secret-<env>`  
+- `AUTH0_CLIENT_SECRET_NAME` → e.g. `dh-auth0-client-secret-<env>` *(Secret Manager name)*
 - `FIREBASE_SITE` *(optional; set to enable frontend deploy)*
 - `RUNTIME_SERVICE_ACCOUNT` → e.g. `dh-runtime-<env>@<PROJECT_ID>.iam.gserviceaccount.com`
 - `CLOUDSQL_CONNECTION_NAME` → e.g. `dh-sql-<env>`
+- `DESKTOP_API_URL` → e.g. `https://dh-api-<env>.run.app` *(required for desktop builds)*
 - **Auth0 Configuration:**
   - `AUTH0_DOMAIN` → Your Auth0 domain
   - `AUTH0_CLIENT_ID` → Your Auth0 client ID
-  - `AUTH0_CLIENT_SECRET` → Your Auth0 client secret
-  - `AUTH0_CALLBACK_URL` → `https://your-api-<env>.run.app/callback`
 - **App Configuration:**
-  - `APP_URL` → `https://your-api-<env>.run.app`
+  - `APP_URL` → `https://dh-web-<env>.web.app` *(Firebase Hosting URL)*
+  - `SESSION_COOKIE_DOMAIN` → e.g. `.web.app` or your domain
+- **Environment-specific:**
+  - `RESET_SCHEMA` *(dev only)* → `true` to reset DB on deploy (use with caution)
+  - `CLOUD_RUN_SERVICE` → e.g. `dh-api-<env>`
+
+> **Secret Naming Convention:** Use `*_SECRET_NAME` pattern for variables that reference Secret Manager secret names. This distinguishes GitHub environment variables from GCP Secret Manager references.
 
 ---
 
@@ -109,31 +114,128 @@ gcloud iam service-accounts add-iam-policy-binding gh-deploy-prod@<PROJECT_ID>.i
 ```bash
 for env in dev test prod; do
   gcloud secrets create dh-db-url-$env --replication-policy=automatic || true
-  gcloud secrets create dh-jwt-$env    --replication-policy=automatic || true
   gcloud secrets create dh-cors-$env   --replication-policy=automatic || true
   gcloud secrets create dh-session-secret-$env --replication-policy=automatic || true
+  gcloud secrets create dh-auth0-client-secret-$env --replication-policy=automatic || true
   # Add versions with your real values:
-  # gcloud secrets versions add dh-db-url-$env --data-file=-
+  # echo -n "your-secret-value" | gcloud secrets versions add dh-db-url-$env --data-file=-
 done
+
+# Also create GH_TOKEN secret for GitHub release access (shared)
+gcloud secrets create GH_TOKEN --replication-policy=automatic || true
+# echo -n "your-github-token" | gcloud secrets versions add GH_TOKEN --data-file=-
 ```
 
 > Ensure your **Cloud Run runtime service account** has `roles/secretmanager.secretAccessor` on those secrets.
 
 ---
 
-## 3) Deploy
+## 3) Environment-Specific Behaviors
+
+All three environments (dev, test, prod) now have **consistent deployment patterns** with the following environment-specific differences:
+
+### Database Migrations
+
+All environments run database migrations automatically on deployment:
+
+- **DEV**: Optional `RESET_SCHEMA=true` allows dropping and recreating the schema before migrations (useful for rapid iteration)
+- **TEST**: Migrations only (no schema reset) to maintain test data stability between deployments
+- **PROD**: Migrations only (no reset option available) for maximum safety
+
+> ⚠️ **Migration Safety**: All environments use cached migration tools (cloud-sql-proxy + golang-migrate) for faster deployments. Migrations are transactional and run via Cloud SQL Proxy for security.
+
+### Cloud Run Configuration
+
+Resource allocation varies by environment:
+
+- **DEV**: `cpu=1, memory=512Mi, min=0, max=4, concurrency=80`
+- **TEST**: `cpu=1, memory=512Mi, min=0, max=4, concurrency=80`
+- **PROD**: `cpu=2, memory=1Gi, min=1, max=8, concurrency=160`
+
+### Desktop Releases
+
+All environments support desktop application builds:
+
+#### Manual Workflow Dispatch
+
+Trigger from GitHub Actions → Run workflow → Select channel:
+
+- **Channels**: `none` (skip desktop), `alpha`, `beta`, `latest`
+- **Version**: Leave blank for auto-increment or specify manually
+- Desktop builds run **after** API+frontend deployment succeeds
+
+#### Tag-Driven Releases
+
+Push tags to trigger automatic desktop releases:
+
+- **DEV**: `v{VERSION}-dev` (e.g., `v0.1.5-dev`)
+- **TEST**: `v{VERSION}-test` (e.g., `v0.1.5-test`)
+- **PROD**: `v{VERSION}` (e.g., `v0.1.5` or `v0.2.0-beta.1`)
+
+Channel detection for prod tags:
+- Contains `-alpha` → alpha channel
+- Contains `-beta` → beta channel  
+- Contains `-rc` or `-gamma` → gamma channel
+- Otherwise → latest (stable) channel
+
+#### Desktop Build Process
+
+1. **Frontend Build Job**: Builds frontend once for all platforms (performance optimization)
+2. **Release Setup Job**: Determines version, creates draft GitHub release
+3. **Desktop Build Jobs**: Parallel builds for macOS (x64+arm64), Windows, Linux
+4. **Publish Job**: Marks release as published after all builds complete
+
+> **Performance Note**: Frontend is built once and shared across all desktop platform builds via GitHub Actions artifacts.
+
+---
+
+## 4) Deploy
 
 - Push to **`dev`** → Deploy DEV  
 - Push to **`test`** → Deploy TEST  
 - Push to **`main`** → Deploy PROD  
 - Or run each workflow manually from **Actions**.
 
+### Desktop Deployments
+
+- **Workflow Dispatch**: Actions → Deploy {ENV} → Run workflow → Choose desktop channel
+- **Tag Push**: `git tag v0.1.5-dev && git push origin v0.1.5-dev` (adjust suffix per environment)
+
 ---
 
-## 4) Quick Troubleshooting
+## 5) Quick Troubleshooting
+
+### API Deployment Issues
 
 - **Auth fails** → verify `GCP_WORKLOAD_IDENTITY_PROVIDER` and the `principalSet` bindings.  
 - **Build fails** → confirm Docker builds with repo-root context and Dockerfile path is correct.  
-- **Secret not found** → ensure Secret Manager names match your environment variables.  
+- **Secret not found** → ensure Secret Manager names match your environment variables and follow `*_SECRET_NAME` convention.  
 - **Cloud Run errors** → check Cloud Logging for the service/revision.
 - **Configuration errors** → check that all required environment variables are set in GitHub Environments.
+- **Migration failures** → check Cloud SQL Proxy connection and database permissions.
+
+### Desktop Build Issues
+
+- **DESKTOP_API_URL not found** → verify `DESKTOP_API_URL` is set in environment variables for each environment.
+- **Frontend build fails** → check `GA4_{ENV}_ID` environment variable and frontend dependencies.
+- **Desktop package too small** → macOS builds should be ~800MB (includes both x64 and arm64); Windows/Linux ~400MB.
+- **Release not publishing** → ensure all platform builds complete successfully before the publish job runs.
+- **Version conflicts** → manual version input overrides auto-increment; check existing releases for conflicts.
+
+### Configuration Checklist
+
+Ensure these are set for **each environment** (dev, test, prod):
+
+**GitHub Secrets:**
+- `GCP_WORKLOAD_IDENTITY_PROVIDER` (shared across environments)
+- `GCP_SERVICE_ACCOUNT` (per environment)
+- `FIREBASE_TOKEN` (optional, for Firebase Hosting)
+
+**GitHub Variables:**
+- Core: `CLOUD_RUN_SERVICE`, `RUNTIME_SERVICE_ACCOUNT`, `CLOUDSQL_CONNECTION_NAME`
+- Secrets: `DATABASE_SECRET_NAME`, `CORS_SECRET_NAME`, `SESSION_SECRET_NAME`, `AUTH0_CLIENT_SECRET_NAME`
+- Auth0: `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`
+- App: `APP_URL`, `SESSION_COOKIE_DOMAIN`
+- Desktop: `DESKTOP_API_URL`
+- Frontend: `FIREBASE_SITE` (optional)
+- Dev only: `RESET_SCHEMA` (optional, use with caution)
