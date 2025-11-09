@@ -158,11 +158,15 @@ All environments support desktop application builds:
 
 #### Manual Workflow Dispatch
 
-Trigger from GitHub Actions → Run workflow → Select channel:
+Trigger from GitHub Actions → Run workflow → Toggle desktop build:
 
-- **Channels**: `none` (skip desktop), `alpha`, `beta`, `latest`
+- **Build Desktop**: Boolean toggle (true to build, false to skip)
 - **Version**: Leave blank for auto-increment or specify manually
 - Desktop builds run **after** API+frontend deployment succeeds
+- **Channel**: Automatically set based on environment:
+  - DEV → `dev` channel
+  - TEST → `test` channel
+  - PROD → `prod` channel
 
 #### Tag-Driven Releases
 
@@ -170,13 +174,12 @@ Push tags to trigger automatic desktop releases:
 
 - **DEV**: `v{VERSION}-dev` (e.g., `v0.1.5-dev`)
 - **TEST**: `v{VERSION}-test` (e.g., `v0.1.5-test`)
-- **PROD**: `v{VERSION}` (e.g., `v0.1.5` or `v0.2.0-beta.1`)
+- **PROD**: `v{VERSION}` (e.g., `v0.1.5`)
 
-Channel detection for prod tags:
-- Contains `-alpha` → alpha channel
-- Contains `-beta` → beta channel  
-- Contains `-rc` or `-gamma` → gamma channel
-- Otherwise → latest (stable) channel
+Channel detection from tags:
+- Contains `-dev` → dev channel
+- Contains `-test` → test channel
+- Otherwise → prod channel
 
 #### Desktop Build Process
 
@@ -198,8 +201,9 @@ Channel detection for prod tags:
 
 ### Desktop Deployments
 
-- **Workflow Dispatch**: Actions → Deploy {ENV} → Run workflow → Choose desktop channel
+- **Workflow Dispatch**: Actions → Deploy {ENV} → Run workflow → Toggle "Build Desktop"
 - **Tag Push**: `git tag v0.1.5-dev && git push origin v0.1.5-dev` (adjust suffix per environment)
+- **Channels**: Desktop apps use environment-specific channels (dev/test/prod) for auto-updates
 
 ---
 
