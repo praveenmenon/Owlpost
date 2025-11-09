@@ -12,12 +12,10 @@ on:
         type: choice
         required: true
         options: [dev]
-      desktop_channel:
-        description: "Desktop release channel (leave as none to skip desktop)"
-        type: choice
-        required: false
-        options: [none, alpha, beta, latest]
-        default: none
+      build_desktop:
+        description: "Build desktop application"
+        type: boolean
+        default: false
       version:
         description: "Desktop version (leave blank to auto-increment)"
         type: string
@@ -318,7 +316,7 @@ jobs:
   # Build frontend once for all desktop builds (performance optimization)
   frontend-build-desktop:
     name: Build Frontend for Desktop
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -328,6 +326,40 @@ jobs:
           node-version: 20
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
+      
+      - name: Determine version for frontend
+        id: version
+        shell: bash
+        run: |
+          INPUT_VER="${{ github.event.inputs.version }}"
+          if [ -n "$INPUT_VER" ]; then
+            VERSION="$INPUT_VER"
+          else
+            LATEST_TAG=$(gh release list --limit 100 --json tagName \
+              --jq '.[] | select(.tagName | contains("-dev")) | .tagName' | head -1 || echo "")
+            if [ -n "$LATEST_TAG" ]; then
+              CURR=${LATEST_TAG#v}
+              CURR=${CURR%-dev}
+            else
+              CURR=$(node -p "require('./desktop/package.json').version")
+            fi
+            if [[ "$CURR" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(.*)$ ]]; then
+              MAJOR=${BASH_REMATCH[1]}
+              MINOR=${BASH_REMATCH[2]}
+              PATCH=${BASH_REMATCH[3]}
+              PATCH=$((PATCH + 1))
+              VERSION="$MAJOR.$MINOR.$PATCH"
+            else
+              VERSION="$CURR"
+            fi
+          fi
+          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      
+      - name: Set frontend version
+        working-directory: ./frontend
+        run: npm version "${{ steps.version.outputs.VERSION }}-dev" --no-git-tag-version
       
       - name: Install and build frontend for desktop
         working-directory: ./frontend
@@ -348,13 +380,13 @@ jobs:
   # Manual desktop release - create release first, then build on all platforms
   desktop-release-setup:
     name: Setup Desktop Release
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
     needs: [deploy, frontend-build-desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
+      DH_CHANNEL: dev
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -415,29 +447,24 @@ jobs:
         run: |
           TAG="${{ env.TAG }}"
           VERSION="${{ env.VERSION }}"
-          CHANNEL="${{ env.DH_CHANNEL }}"
           
           # Check if release already exists
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists, will reuse it"
           else
             echo "Creating new release $TAG..."
-            PRERELEASE_FLAG=""
-            if [ "$CHANNEL" != "latest" ]; then
-              PRERELEASE_FLAG="--prerelease"
-            fi
             
             gh release create "$TAG" \
-              --title "DataHopper $VERSION [$CHANNEL]" \
-              --notes "Desktop release $VERSION for $CHANNEL channel" \
-              $PRERELEASE_FLAG \
+              --title "DataHopper $VERSION [dev]" \
+              --prerelease \
+              --notes "Desktop release $VERSION for dev channel" \
               --draft
             echo "Created draft release $TAG"
           fi
 
   desktop-release:
     name: Build Desktop (${{ matrix.os }})
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
     needs: desktop-release-setup
     environment: dev
     runs-on: ${{ matrix.os }}
@@ -449,7 +476,7 @@ jobs:
         os: [macos-latest, windows-latest, ubuntu-latest]
 
     env:
-      DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
+      DH_CHANNEL: dev
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.desktop-release-setup.outputs.version }}
       TAG: ${{ needs.desktop-release-setup.outputs.tag }}
@@ -619,6 +646,10 @@ jobs:
           GA4_DEV_ID: ""
         run: npm version "${{ env.VER }}" --no-git-tag-version
 
+      - name: Set frontend/package.json version from tag
+        working-directory: ./frontend
+        run: npm version "${{ env.VER }}" --no-git-tag-version
+
       # Build the web assets Electron will package
       - name: Install frontend deps
         working-directory: ./
@@ -704,13 +735,13 @@ jobs:
 
   desktop-release-publish:
     name: Publish GitHub Release (after all OS uploads)
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.desktop_channel && github.event.inputs.desktop_channel != 'none' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
     needs: [desktop-release, desktop-release-setup]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      DH_CHANNEL: ${{ github.event.inputs.desktop_channel }}
+      DH_CHANNEL: dev
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.desktop-release-setup.outputs.version }}
       TAG: ${{ needs.desktop-release-setup.outputs.tag }}
@@ -720,12 +751,7 @@ jobs:
         run: |
           TAG="${{ env.TAG }}"
           VERSION="${{ env.VERSION }}"
-          CHANNEL="${{ env.DH_CHANNEL }}"
           echo "Publishing release $TAG..."
-          if [ "$CHANNEL" = "latest" ]; then
-            gh release edit "$TAG" --draft=false --title "DataHopper $VERSION"
-          else
-            gh release edit "$TAG" --draft=false --prerelease --title "DataHopper $VERSION [$CHANNEL]"
-          fi
+          gh release edit "$TAG" --draft=false --prerelease --title "DataHopper $VERSION [dev]"
       - name: Show Release URL
         run: gh release view "${{ env.TAG }}" --json url --jq .url
