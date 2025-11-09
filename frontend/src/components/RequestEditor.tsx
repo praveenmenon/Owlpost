@@ -61,6 +61,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [hasUserResized, setHasUserResized] = useState<boolean>(false);
   const [showOverwriteModal, setShowOverwriteModal] = useState<boolean>(false);
   const [responseCollapsed, setResponseCollapsed] = useState<boolean>(false);
+  const [isSaved, setIsSaved] = useState<boolean>(false);
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
@@ -129,6 +130,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setTimeoutSeconds(request.timeoutSeconds || 30);
         setHeaders(request.headers || []);
         setBody(request.body || []);
+        setIsSaved(true); // Existing request is saved
         originalRef.current = {
           name: request.name || 'Untitled Request',
           method: request.method,
@@ -172,6 +174,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setMessageFields([]);
         setSchema(null);
         setResponse(null);
+        setIsSaved(false); // New request is not saved yet
         originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
         lastRequestIdRef.current = '';
       }
@@ -190,6 +193,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setMessageFields([]);
       setSchema(null);
       setResponse(null);
+      setIsSaved(false); // No collection means no saved request
       originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
     }
   }, [collection, requestId]);
@@ -498,7 +502,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   };
   const original = originalRef.current;
   const hasManualNameChange = !nameIsAuto && requestName.trim() !== (original.name || '').trim();
-  const hasChanges = (
+  const hasChanges = !isSaved ? (
+    // For new unsaved requests, show as having changes if URL is provided
+    url.trim() !== ''
+  ) : (
+    // For existing saved requests, compare against original values
     (method !== original.method) ||
     (url !== original.url) ||
     (requiresRequestType ? (protoMessage !== original.protoMessage) : false) ||
@@ -615,6 +623,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const handleSave = async () => {
     if (!collection) return;
+    // Require URL before allowing save
+    if (!url.trim()) {
+      return;
+    }
     try {
       const headersMap: Record<string, any> = {};
       headers.forEach(h => { if (h.key.trim()) headersMap[h.key.trim()] = h.value; });
@@ -643,6 +655,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
       queryClient.invalidateQueries('collections');
       if (collection.id) queryClient.invalidateQueries(['collection', collection.id]);
+      
+      // Mark as saved after successful save
+      setIsSaved(true);
+      
       originalRef.current = {
         name: requestName || 'Untitled Request',
         method,
@@ -689,7 +705,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             />
             <button
               onClick={handleSave}
-              disabled={!collection}
+              disabled={!collection || !hasChanges || !url.trim()}
               className="inline-flex items-center px-3 py-2 border border-border rounded-md text-sm font-medium text-muted bg-transparent hover:text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50"
             >
               {hasChanges ? (
@@ -698,7 +714,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   <Save className="h-4 w-4 mr-2" /> Save
                 </span>
               ) : (
-                <span className="relative inline-flex items-center text-muted">
+                <span className="relative inline-flex items-center text-success-fg">
                   <Check className="h-4 w-4 mr-2" /> Saved
                 </span>
               )}
