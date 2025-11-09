@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"github.com/datahopper/backend/internal/runner"
@@ -244,8 +245,58 @@ func (api *API) runRequest(c *gin.Context) {
 		return
 	}
 
-    // Do not auto-load registry; request execution should rely on explicitly
-    // loaded descriptors or per-collection unions handled elsewhere.
+	// Load proto files for the collection so we can encode/decode properly
+	if req.CollectionId != "" {
+		// Get user ID for filtering global protobufs
+		uid, hasUID := api.getUserID(c)
+		if !hasUID {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
+			return
+		}
+
+		// Load collection protobufs
+		collectionProtos := []struct{ Name, Content string }{}
+		if rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, req.CollectionId); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, content string
+				if scanErr := rows.Scan(&name, &content); scanErr == nil {
+					collectionProtos = append(collectionProtos, struct{ Name, Content string }{name, content})
+				}
+			}
+		}
+
+		// Load global protobufs (user-scoped)
+		globalProtos := []struct{ Name, Content string }{}
+		if rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, content string
+				if scanErr := rows.Scan(&name, &content); scanErr == nil {
+					globalProtos = append(globalProtos, struct{ Name, Content string }{name, content})
+				}
+			}
+		}
+
+		// Build fileContents map with collection precedence
+		fileContents := make(map[string][]byte)
+		// Add globals first
+		for _, g := range globalProtos {
+			fileContents[filepath.ToSlash(g.Name)] = []byte(g.Content)
+		}
+		// Add collection files (overwrites globals if same name)
+		for _, p := range collectionProtos {
+			fileContents[filepath.ToSlash(p.Name)] = []byte(p.Content)
+		}
+
+		// Register proto files if we have any
+		if len(fileContents) > 0 {
+			if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+				api.logger.Warn().Err(err).Str("collectionId", req.CollectionId).Msg("Failed to load proto files for collection")
+				// Continue anyway - the request might not need proto encoding/decoding
+			}
+		}
+	}
 
 	// Execute request
 	result, err := api.runner.Run(&req)
