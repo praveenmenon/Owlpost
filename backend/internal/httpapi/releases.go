@@ -140,11 +140,11 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 	// Map channel to environment suffix
 	var envSuffix string
 	switch channel {
-	case "alpha":
+	case "dev":
 		envSuffix = "-dev"
-	case "beta":
+	case "test":
 		envSuffix = "-test"
-	case "latest":
+	case "prod":
 		envSuffix = ""
 	default:
 		envSuffix = ""
@@ -188,7 +188,7 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		// Match by suffix
 		matched := false
 		if envSuffix == "" {
-			// Latest channel: no suffix, clean semver
+			// Prod channel: no suffix, clean semver
 			matched = !strings.Contains(release.TagName, "-dev") && !strings.Contains(release.TagName, "-test")
 		} else {
 			matched = strings.Contains(release.TagName, envSuffix)
@@ -402,14 +402,14 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 	// URL format: /api/desktop-updates/{channel}/download/{filename}
 	path := c.Request.URL.Path
 	var channel string
-	if strings.Contains(path, "/alpha/download/") {
-		channel = "alpha"
-	} else if strings.Contains(path, "/beta/download/") {
-		channel = "beta"
-	} else if strings.Contains(path, "/latest/download/") {
-		channel = "latest"
+	if strings.Contains(path, "/dev/download/") {
+		channel = "dev"
+	} else if strings.Contains(path, "/test/download/") {
+		channel = "test"
+	} else if strings.Contains(path, "/prod/download/") {
+		channel = "prod"
 	} else {
-		channel = "latest" // default fallback
+		channel = "prod" // default fallback
 	}
 
 	// Remove leading slash from filepath to get filename
@@ -429,8 +429,8 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 	}
 
 	if channel == "" {
-		channel = "latest"
-		api.logger.Info().Msg("channel param empty, defaulting to latest")
+		channel = "prod"
+		api.logger.Info().Msg("channel param empty, defaulting to prod")
 	}
 
 	api.logger.Debug().
@@ -460,11 +460,11 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 	// Map channel to environment suffix
 	var envSuffix string
 	switch channel {
-	case "alpha":
+	case "dev":
 		envSuffix = "-dev"
-	case "beta":
+	case "test":
 		envSuffix = "-test"
-	case "latest":
+	case "prod":
 		envSuffix = ""
 	default:
 		envSuffix = ""
@@ -518,7 +518,7 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		// Match by suffix
 		matched := false
 		if envSuffix == "" {
-			// Latest channel: no suffix, clean semver
+			// Prod channel: no suffix, clean semver
 			matched = !strings.Contains(release.TagName, "-dev") && !strings.Contains(release.TagName, "-test")
 		} else {
 			matched = strings.Contains(release.TagName, envSuffix)

@@ -12,12 +12,12 @@ log.initialize();
 autoUpdater.logger = log;
 autoUpdater.autoDownload = true; // enables differential (blockmap) updates when available
 
-function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
-  // Disable code signing validation for dev/test builds (alpha/beta)
+function wireAutoUpdate(channel: "dev" | "test" | "prod") {
+  // Disable code signing validation for dev/test builds
   // IMPORTANT: Must be set BEFORE any autoUpdater operations
   // This allows auto-updates to work without Apple Developer certificates
-  // For production (latest), proper code signing should be implemented
-  if (channel === "alpha" || channel === "beta") {
+  // For production (prod), proper code signing should be implemented
+  if (channel === "dev" || channel === "test") {
     process.env.ELECTRON_UPDATER_ALLOW_UNSIGNED = "1";
     // Also try the alternative spelling that some versions use
     process.env.ELECTRON_UPDATER_ALLOW_DOWNGRADE = "true";
@@ -27,8 +27,8 @@ function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
   }
   
   // Additional electron-updater configuration for unsigned updates
-  if (channel === "alpha" || channel === "beta") {
-    // Disable signature verification entirely for alpha/beta
+  if (channel === "dev" || channel === "test") {
+    // Disable signature verification entirely for dev/test
     (autoUpdater as any).autoInstallOnAppQuit = false; // Don't auto-install, let user control
   }
 
@@ -49,8 +49,8 @@ function wireAutoUpdate(channel: "alpha" | "beta" | "latest") {
     url: feedURL
   });
   
-  // Set prerelease AFTER setFeedURL to allow alpha/beta versions but not affect filename
-  autoUpdater.allowPrerelease = channel !== "latest";
+  // Set prerelease AFTER setFeedURL to allow dev/test versions but not affect filename
+  autoUpdater.allowPrerelease = channel !== "prod";
   
   log.info("🔧 [AUTO-UPDATE] Feed URL has been set successfully", {
     currentFeedURL: (autoUpdater as any).getFeedURL?.() || "N/A",
@@ -370,8 +370,8 @@ async function createWindow() {
   // Desktop-only transport (no CORS; can hit localhost)
   ipcMain.handle("dh:request", handleNodeRequest);
 
-  // Start auto-updates. Channel via env: DH_CHANNEL=alpha|beta|latest (default alpha)
-  const channel = (process.env.DH_CHANNEL as any) || "alpha";
+  // Start auto-updates. Channel via env: DH_CHANNEL=dev|test|prod (default dev)
+  const channel = (process.env.DH_CHANNEL as any) || "dev";
   log.info("🚀 [AUTO-UPDATE] Initializing auto-updater", { 
     channel,
     DH_CHANNEL_env: process.env.DH_CHANNEL,
