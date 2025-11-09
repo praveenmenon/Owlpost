@@ -706,16 +706,20 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             <button
               onClick={handleSave}
               disabled={!collection || !hasChanges || !url.trim()}
-              className="inline-flex items-center px-3 py-2 border border-border rounded-md text-sm font-medium text-muted bg-transparent hover:text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50"
+              className="inline-flex items-center px-3 py-2 border border-border rounded-md text-sm font-medium text-muted bg-transparent hover:enabled:text-fg hover:enabled:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {hasChanges ? (
                 <span className="relative inline-flex items-center">
                   <span className="mr-2 inline-block h-2 w-2 rounded-full bg-warning" />
                   <Save className="h-4 w-4 mr-2" /> Save
                 </span>
-              ) : (
+              ) : isSaved ? (
                 <span className="relative inline-flex items-center text-success-fg">
                   <Check className="h-4 w-4 mr-2" /> Saved
+                </span>
+              ) : (
+                <span className="relative inline-flex items-center">
+                  <Save className="h-4 w-4 mr-2" /> Save
                 </span>
               )}
             </button>
