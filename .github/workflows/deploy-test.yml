@@ -314,6 +314,40 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
       
+      - name: Determine version for frontend
+        id: version
+        shell: bash
+        run: |
+          INPUT_VER="${{ github.event.inputs.version }}"
+          if [ -n "$INPUT_VER" ]; then
+            VERSION="$INPUT_VER"
+          else
+            LATEST_TAG=$(gh release list --limit 100 --json tagName \
+              --jq '.[] | select(.tagName | contains("-test")) | .tagName' | head -1 || echo "")
+            if [ -n "$LATEST_TAG" ]; then
+              CURR=${LATEST_TAG#v}
+              CURR=${CURR%-test}
+            else
+              CURR=$(node -p "require('./desktop/package.json').version")
+            fi
+            if [[ "$CURR" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(.*)$ ]]; then
+              MAJOR=${BASH_REMATCH[1]}
+              MINOR=${BASH_REMATCH[2]}
+              PATCH=${BASH_REMATCH[3]}
+              PATCH=$((PATCH + 1))
+              VERSION="$MAJOR.$MINOR.$PATCH"
+            else
+              VERSION="$CURR"
+            fi
+          fi
+          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      
+      - name: Set frontend version
+        working-directory: ./frontend
+        run: npm version "${{ steps.version.outputs.VERSION }}-test" --no-git-tag-version
+      
       - name: Install and build frontend for desktop
         working-directory: ./frontend
         env:
@@ -498,6 +532,10 @@ jobs:
 
       - name: Set desktop/package.json version (-test suffix)
         working-directory: ./desktop
+        run: npm version "${{ env.VERSION }}-test" --no-git-tag-version
+
+      - name: Set frontend/package.json version (-test suffix)
+        working-directory: ./frontend
         run: npm version "${{ env.VERSION }}-test" --no-git-tag-version
 
       - name: Verify package size (before publish)

@@ -1,7 +1,7 @@
 {
   "name": "datahopper-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.45-dev",
   "main": "dist/main.js",
   "type": "commonjs",
   "description": "DataHopper desktop client (Electron)",
@@ -49,21 +49,30 @@
       {
         "from": "../frontend/dist",
         "to": "frontend/dist",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
-    "mac": { 
-      "category": "public.app-category.developer-tools", 
-      "target": ["dmg", "zip"],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png",
       "identity": null
     },
-    "win": { 
-      "target": ["nsis"],
+    "win": {
+      "target": [
+        "nsis"
+      ],
       "icon": "../frontend/public/assets/datahopper_logo/win/datahopper_logo_256x256.png"
     },
-    "linux": { 
-      "target": ["AppImage"],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
       "icon": "../frontend/public/assets/datahopper_logo/linux/datahopper_logo_512x512.png"
     }
   }
