@@ -77,6 +77,10 @@ jspm_packages/
 backend/.env
 backend/etc/config/config.dev.env
 
+# Backend compiled binary
+backend/api
+backend/main
+
 # Frontend envs
 frontend/.env*
 
