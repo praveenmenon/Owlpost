@@ -7,10 +7,70 @@ import { handleNodeRequest } from "./node-request.js";
 
 let win: BrowserWindow | null = null;
 
+// ---- Utility: Simple semver comparison ----
+/**
+ * Compare two semantic version strings
+ * Returns: 1 if a > b, -1 if a < b, 0 if equal
+ * Handles prerelease tags (e.g., 0.1.44-dev vs 0.1.43-dev)
+ */
+function compareVersions(a: string, b: string): number {
+  // Remove 'v' prefix if present
+  a = a.replace(/^v/, '');
+  b = b.replace(/^v/, '');
+  
+  // Split into [base, prerelease]
+  const splitA = a.split('-');
+  const splitB = b.split('-');
+  const baseA = splitA[0].split('.').map(Number);
+  const baseB = splitB[0].split('.').map(Number);
+  
+  // Compare base version (major.minor.patch)
+  for (let i = 0; i < Math.max(baseA.length, baseB.length); i++) {
+    const numA = baseA[i] || 0;
+    const numB = baseB[i] || 0;
+    if (numA > numB) return 1;
+    if (numA < numB) return -1;
+  }
+  
+  // Base versions are equal, check prerelease
+  const preA = splitA[1] || '';
+  const preB = splitB[1] || '';
+  
+  // No prerelease = stable = higher than prerelease
+  if (!preA && preB) return 1;
+  if (preA && !preB) return -1;
+  if (!preA && !preB) return 0;
+  
+  // Both have prerelease, compare alphabetically
+  if (preA > preB) return 1;
+  if (preA < preB) return -1;
+  return 0;
+}
+
 // ---- Enhanced auto-update wiring (user-controlled) ----
 log.initialize();
 autoUpdater.logger = log;
 autoUpdater.autoDownload = true; // enables differential (blockmap) updates when available
+
+// Self-test version comparison on startup (dev only)
+if (process.env.NODE_ENV !== 'production') {
+  log.info("=== Version Comparison Self-Test ===");
+  const tests = [
+    { a: "0.1.44-dev", b: "0.1.43-dev", expected: 1, desc: "0.1.44-dev > 0.1.43-dev" },
+    { a: "0.1.43-dev", b: "0.1.44-dev", expected: -1, desc: "0.1.43-dev < 0.1.44-dev" },
+    { a: "0.1.44-dev", b: "0.1.44-dev", expected: 0, desc: "0.1.44-dev = 0.1.44-dev" },
+    { a: "0.2.0", b: "0.1.44-dev", expected: 1, desc: "0.2.0 > 0.1.44-dev (major bump)" },
+    { a: "0.1.44", b: "0.1.44-dev", expected: 1, desc: "0.1.44 > 0.1.44-dev (stable > pre)" },
+    { a: "v0.1.44-dev", b: "0.1.43-dev", expected: 1, desc: "v prefix handling" },
+  ];
+  
+  tests.forEach(({ a, b, expected, desc }) => {
+    const result = compareVersions(a, b);
+    const pass = result === expected;
+    log.info(`${pass ? '✓' : '✗'} ${desc}: ${result} (expected ${expected})`);
+  });
+  log.info("=== End Self-Test ===");
+}
 
 function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   // Disable code signing validation for dev/test builds
@@ -70,7 +130,38 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   });
 
   autoUpdater.on("update-available", (info) => {
-    log.info("update-available:", info?.version);
+    const currentVersion = app.getVersion();
+    const availableVersion = info.version;
+    
+    log.info("update-available:", {
+      current: currentVersion,
+      available: availableVersion
+    });
+    
+    // Verify that the available version is actually newer
+    const versionComparison = compareVersions(availableVersion, currentVersion);
+    
+    if (versionComparison <= 0) {
+      log.warn("Available update is not newer than current version - canceling download", {
+        current: currentVersion,
+        available: availableVersion,
+        comparison: versionComparison === 0 ? 'equal' : 'older'
+      });
+      
+      // Cancel the automatic download
+      try {
+        (autoUpdater as any).downloadUpdate = () => {
+          log.info("Download blocked for stale update");
+        };
+      } catch (e) {
+        log.warn("Could not cancel auto-download", e);
+      }
+      
+      return;
+    }
+    
+    log.info("Available update is newer, allowing download");
+    
     // Notify user that update is downloading
     win?.webContents.send("update-available", {
       version: info.version,
@@ -98,12 +189,19 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       alreadyInstalled: currentVersion === downloadedVersion
     });
     
-    // If user already has this version installed (manually installed), don't show notification
-    if (currentVersion === downloadedVersion) {
-      log.info("Downloaded version matches current version - clearing stale update state");
-      // Clear the cached update state by clearing any pending update info
+    // Compare versions to ensure downloaded version is actually newer
+    const versionComparison = compareVersions(downloadedVersion, currentVersion);
+    
+    if (versionComparison <= 0) {
+      // Downloaded version is older or equal to current version
+      log.warn("Downloaded version is not newer than current version - ignoring stale update", {
+        current: currentVersion,
+        downloaded: downloadedVersion,
+        comparison: versionComparison === 0 ? 'equal' : 'older'
+      });
+      
+      // Clear the cached update state
       try {
-        // Clear electron-updater's internal cache if possible
         const updateInfo = (autoUpdater as any).updateInfo;
         if (updateInfo) {
           log.info("Clearing cached update info");
@@ -112,9 +210,15 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       } catch (e) {
         log.warn("Could not clear update cache", e);
       }
-      // Don't send update-downloaded event to renderer - user already has this version
+      
+      // Don't send update-downloaded event to renderer - not a real update
       return;
     }
+    
+    log.info("Downloaded version is newer, notifying user", {
+      current: currentVersion,
+      downloaded: downloadedVersion
+    });
     
     // Only show notification if it's actually a newer version
     log.info("update-downloaded: prompting user for newer version");
