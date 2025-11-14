@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 
 const DESKTOP_API_URL = process.env.DESKTOP_API_URL || '';
-const DH_CHANNEL = process.env.DH_CHANNEL || 'alpha';
+const DH_CHANNEL = process.env.DH_CHANNEL || 'dev';
 const DEFAULT_URL = 'http://localhost:8080';
 
 // Use the env var if set, otherwise default to localhost for dev
