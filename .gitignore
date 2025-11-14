@@ -97,6 +97,7 @@ desktop/*.blockmap
 desktop/*-mac.yml
 desktop/*-linux.yml
 desktop/latest*.yml
+desktop/rebuild-for-dev.sh
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache

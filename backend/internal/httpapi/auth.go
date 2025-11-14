@@ -465,10 +465,13 @@ func (api *API) authLogin(c *gin.Context) {
 
 	// For desktop flows, force an account selector to avoid silent re-login via IdP SSO.
 	// Allow an explicit prompt override via /login?prompt= for targeted debugging.
+	// Use prompt=login to force password entry instead of passkey when available.
 	promptParam := strings.TrimSpace(c.Query("prompt"))
 	if source == "desktop" || promptParam != "" {
 		if promptParam == "" {
-			promptParam = "select_account"
+			// Use "login" instead of "select_account" to force password entry
+			// This helps when passkey prompts aren't working in Electron
+			promptParam = "login"
 		}
 		q.Set("prompt", promptParam)
 	}

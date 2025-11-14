@@ -50,3 +50,4 @@ echo "desktop/dist/DataHopper-*.dmg"
 echo "=========================================="
 
 
+

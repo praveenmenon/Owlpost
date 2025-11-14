@@ -302,7 +302,10 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       // Disable sandbox to simplify file-based renderer in packaged app
-      sandbox: false
+      sandbox: false,
+      // Enable WebAuthn/passkey support for Google sign-in
+      // This allows system prompts (Touch ID, Face ID, etc.) to appear
+      webSecurity: true
     }
   });
 
