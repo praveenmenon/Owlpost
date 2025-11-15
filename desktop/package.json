@@ -1,7 +1,8 @@
 {
   "name": "datahopper-desktop",
   "private": true,
-  "version": "0.1.45-dev",
+  "version": "0.1.0-dev",
+  "_comment_version": "Baseline version - GitHub Actions auto-increments from latest release tag during build. See .github/workflows/deploy-dev.yml",
   "main": "dist/main.js",
   "type": "commonjs",
   "description": "DataHopper desktop client (Electron)",
@@ -61,7 +62,10 @@
         "zip"
       ],
       "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png",
-      "identity": null
+      "identity": null,
+      "gatekeeperAssess": false,
+      "hardenedRuntime": false,
+      "type": "development"
     },
     "win": {
       "target": [

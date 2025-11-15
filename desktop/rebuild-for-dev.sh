@@ -26,6 +26,8 @@ echo ""
 # Step 1: Rebuild frontend (already done, but doing again to be safe)
 echo "Step 1: Building frontend..."
 cd ../frontend
+export BUILD_TARGET=desktop
+export VITE_DEPLOY_ENV=dev
 npm run build
 echo "✓ Frontend built"
 echo ""

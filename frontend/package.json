@@ -1,7 +1,8 @@
 {
   "name": "datahopper-frontend",
   "private": true,
-  "version": "0.1.45",
+  "version": "0.1.0",
+  "_comment_version": "Baseline version - synced with desktop during GitHub Actions build. See .github/workflows/deploy-dev.yml",
   "type": "module",
   "scripts": {
     "dev": "vite",
