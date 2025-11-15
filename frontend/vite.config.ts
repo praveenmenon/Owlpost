@@ -4,7 +4,12 @@ import { readFileSync } from 'fs'
 import { resolve } from 'path'
 
 // Read version from package.json
-const packageJson = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8'))
+// For desktop builds, use desktop/package.json version, otherwise use frontend/package.json
+const isDesktopBuild = process.env.BUILD_TARGET === 'desktop'
+const packageJsonPath = isDesktopBuild 
+  ? resolve(__dirname, '../desktop/package.json')
+  : resolve(__dirname, 'package.json')
+const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf-8'))
 const version = packageJson.version
 
 // Compute version string with environment suffix
