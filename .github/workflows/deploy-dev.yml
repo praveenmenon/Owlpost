@@ -361,11 +361,19 @@ jobs:
         working-directory: ./frontend
         run: npm version "${{ steps.version.outputs.VERSION }}-dev" --no-git-tag-version
       
+      # Ensure desktop/package.json is set BEFORE building frontend so
+      # vite.config.ts can safely read it if APP_VERSION is not provided.
+      - name: Set desktop version (for VITE_APP_VERSION if needed)
+        working-directory: ./desktop
+        run: npm version "${{ steps.version.outputs.VERSION }}-dev" --no-git-tag-version
+      
       - name: Install and build frontend for desktop
         working-directory: ./frontend
         env:
           GA4_DEV_ID: ""
           BUILD_TARGET: desktop
+          # Prefer explicit version to decouple from package.json read order
+          APP_VERSION: ${{ steps.version.outputs.VERSION }}-dev
         run: |
           npm ci
           npm run build:desktop
@@ -574,6 +582,29 @@ jobs:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
         run: npm run release:publish -- --mac dmg zip --x64 --arm64
+      
+      # Ensure packaged app carries the same frontend bundle we built
+      - name: Verify packaged frontend matches built artifact (mac)
+        if: ${{ matrix.os == 'macos-latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC_HTML="frontend/dist/index.html"
+          PKG_HTML="desktop/dist/mac-arm64/DataHopper.app/Contents/Resources/frontend/dist/index.html"
+          if [ ! -f "$SRC_HTML" ] || [ ! -f "$PKG_HTML" ]; then
+            echo "Could not find $SRC_HTML or $PKG_HTML"
+            ls -lah desktop/dist || true
+            exit 1
+          fi
+          SRC_JS=$(grep -oE 'assets/index-[A-Za-z0-9]+\.js' "$SRC_HTML" | head -1)
+          PKG_JS=$(grep -oE 'assets/index-[A-Za-z0-9]+\.js' "$PKG_HTML" | head -1)
+          echo "Built frontend JS:  $SRC_JS"
+          echo "Packaged app JS:    $PKG_JS"
+          if [ "$SRC_JS" != "$PKG_JS" ]; then
+            echo "::error::Packaged app contains stale frontend bundle ($PKG_JS != $SRC_JS)"
+            exit 1
+          fi
+          echo "✓ Packaged frontend matches built artifact"
 
       - name: Publish installers to GitHub Releases (win/linux)
         if: ${{ matrix.os != 'macos-latest' }}

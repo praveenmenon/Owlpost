@@ -24,6 +24,9 @@ contextBridge.exposeInMainWorld("dh", {
   // Auto-update methods
   checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
   restartAndInstall: () => ipcRenderer.invoke("restart-and-install"),
+  // Version helpers
+  getAppVersion: () => ipcRenderer.invoke("get-app-version"),
+  isUpdateNewer: (version: string) => ipcRenderer.invoke("is-update-newer", version),
   
   // Update event listeners
   onUpdateChecking: (callback: () => void) => 
@@ -69,6 +72,9 @@ declare global {
       // Auto-update methods
       checkForUpdates: () => Promise<any>;
       restartAndInstall: () => void;
+      // Version helpers
+      getAppVersion: () => Promise<string>;
+      isUpdateNewer: (version: string) => Promise<boolean>;
       
       // Update event listeners
       onUpdateChecking: (callback: () => void) => void;
