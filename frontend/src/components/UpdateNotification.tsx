@@ -70,28 +70,33 @@ export function UpdateNotification() {
 
   // Check for pending updates on component mount
   useEffect(() => {
-    const checkPendingUpdate = () => {
+    const checkPendingUpdate = async () => {
       try {
         const pendingUpdateStr = localStorage.getItem('dh:pendingUpdate');
-        if (pendingUpdateStr) {
-          const pendingUpdate: PendingUpdate = JSON.parse(pendingUpdateStr);
-          
-          // Get current app version (for desktop builds)
-          const currentVersion = import.meta.env.VITE_APP_VERSION || '0.0.0';
-          
-          // Only show update if it's actually newer than current version
-          if (isNewerVersion(currentVersion, pendingUpdate.version)) {
+        if (!pendingUpdateStr) return;
+        const pendingUpdate: PendingUpdate = JSON.parse(pendingUpdateStr);
+
+        // Prefer runtime check via main process
+        if (window.dh?.isUpdateNewer) {
+          const newer = await window.dh.isUpdateNewer(pendingUpdate.version);
+          if (newer) {
             setUpdateState('downloaded');
             setUpdateInfo({ version: pendingUpdate.version });
             setIsVisible(true);
           } else {
-            // Clear stale pending update that's not newer than current version
-            console.log('Clearing stale pending update:', {
-              current: currentVersion,
-              pending: pendingUpdate.version
-            });
             localStorage.removeItem('dh:pendingUpdate');
           }
+          return;
+        }
+
+        // Fallback to local comparison if desktop helpers are unavailable
+        const currentVersion = '0.0.0';
+        if (isNewerVersion(currentVersion, pendingUpdate.version)) {
+          setUpdateState('downloaded');
+          setUpdateInfo({ version: pendingUpdate.version });
+          setIsVisible(true);
+        } else {
+          localStorage.removeItem('dh:pendingUpdate');
         }
       } catch (error) {
         console.error('Error checking pending update:', error);
@@ -130,16 +135,21 @@ export function UpdateNotification() {
       setIsVisible(false);
     });
 
-    dh.onUpdateDownloaded((info: UpdateInfo) => {
-      // Get current app version to verify this is actually a newer version
-      const currentVersion = import.meta.env.VITE_APP_VERSION || '0.0.0';
-      
+    dh.onUpdateDownloaded(async (info: UpdateInfo) => {
       // Only show update if it's actually newer than current version
-      if (!isNewerVersion(currentVersion, info.version)) {
-        console.log('Ignoring downloaded update (not newer than current):', {
-          current: currentVersion,
-          downloaded: info.version
-        });
+      let newer = false;
+      try {
+        if (window.dh?.isUpdateNewer) {
+          newer = await window.dh.isUpdateNewer(info.version);
+        } else {
+          // Extremely defensive fallback (should not be used in desktop)
+          newer = isNewerVersion('0.0.0', info.version);
+        }
+      } catch {
+        newer = false;
+      }
+
+      if (!newer) {
         // Clear any stale pending update
         localStorage.removeItem('dh:pendingUpdate');
         return;

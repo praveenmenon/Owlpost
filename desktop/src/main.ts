@@ -239,6 +239,18 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     autoUpdater.quitAndInstall();
   });
 
+  // Runtime version helpers for renderer (avoid relying on build-time constants)
+  ipcMain.handle("get-app-version", () => {
+    return app.getVersion();
+  });
+  ipcMain.handle("is-update-newer", (_evt, version: string) => {
+    try {
+      return compareVersions(version, app.getVersion()) > 0;
+    } catch {
+      return false;
+    }
+  });
+
   // Clear any stale update notifications on startup
   // Check if there's a cached "update downloaded" state for the current version
   const currentVersion = app.getVersion();
