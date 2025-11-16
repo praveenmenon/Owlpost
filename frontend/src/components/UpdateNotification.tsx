@@ -20,9 +20,13 @@ function isNewerVersion(currentVersion: string, newVersion: string): boolean {
   const cleanCurrent = currentVersion.replace(/^v/, '');
   const cleanNew = newVersion.replace(/^v/, '');
   
-  // Split version and prerelease parts
-  const [currentBase, currentPre] = cleanCurrent.split('-');
-  const [newBase, newPre] = cleanNew.split('-');
+  // Split version and prerelease parts (handle multiple dashes by joining the rest)
+  const currentSplit = cleanCurrent.split('-');
+  const newSplit = cleanNew.split('-');
+  const currentBase = currentSplit[0];
+  const currentPre = currentSplit.slice(1).join('-');
+  const newBase = newSplit[0];
+  const newPre = newSplit.slice(1).join('-');
   
   // Compare base version (0.1.42 vs 0.1.41)
   const currentParts = currentBase.split('.').map(Number);
@@ -40,7 +44,17 @@ function isNewerVersion(currentVersion: string, newVersion: string): boolean {
   if (!currentPre && newPre) return false; // stable > prerelease
   if (currentPre && !newPre) return true;   // prerelease < stable
   if (currentPre && newPre && currentPre !== newPre) {
-    // Both have prerelease - compare lexicographically
+    // Both have prerelease - extract any numeric suffix for comparison
+    // e.g., "dev" vs "dev", "52" vs "53", "alpha.1" vs "alpha.2"
+    const currentPreNum = parseInt(currentPre.match(/\d+/)?.[0] || '0', 10);
+    const newPreNum = parseInt(newPre.match(/\d+/)?.[0] || '0', 10);
+    
+    // If both have numeric parts, compare numerically
+    if (currentPreNum > 0 || newPreNum > 0) {
+      return newPreNum > currentPreNum;
+    }
+    
+    // Otherwise, compare lexicographically
     return newPre > currentPre;
   }
   
