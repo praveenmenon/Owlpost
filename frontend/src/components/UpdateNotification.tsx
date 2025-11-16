@@ -1,16 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Download, RefreshCw, X, AlertCircle } from 'lucide-react';
+import { Gift, AlertCircle } from 'lucide-react';
 
 interface UpdateInfo {
   version: string;
   releaseNotes?: string;
-}
-
-interface DownloadProgress {
-  percent: number;
-  bytesPerSecond: number;
-  total: number;
-  transferred: number;
 }
 
 interface PendingUpdate {
@@ -58,7 +51,6 @@ function isNewerVersion(currentVersion: string, newVersion: string): boolean {
 export function UpdateNotification() {
   const [updateState, setUpdateState] = useState<UpdateState>('idle');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
-  const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isVisible, setIsVisible] = useState<boolean>(false);
 
@@ -102,13 +94,15 @@ export function UpdateNotification() {
 
     dh.onUpdateChecking(() => {
       setUpdateState('checking');
-      setIsVisible(true);
+      // Don't show UI during checking
+      setIsVisible(false);
     });
 
     dh.onUpdateAvailable((info: UpdateInfo) => {
       setUpdateState('available');
       setUpdateInfo(info);
-      setIsVisible(true);
+      // Don't show UI when update is available, let it download silently
+      setIsVisible(false);
     });
 
     dh.onUpdateNotAvailable(() => {
@@ -116,10 +110,10 @@ export function UpdateNotification() {
       setIsVisible(false);
     });
 
-    dh.onDownloadProgress((progress: DownloadProgress) => {
+    dh.onDownloadProgress(() => {
       setUpdateState('downloading');
-      setDownloadProgress(progress);
-      setIsVisible(true);
+      // Don't show UI during download, let it happen silently
+      setIsVisible(false);
     });
 
     dh.onUpdateDownloaded((info: UpdateInfo) => {
@@ -196,18 +190,6 @@ export function UpdateNotification() {
     setIsVisible(false);
   };
 
-  const formatBytes = (bytes: number): string => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  };
-
-  const formatSpeed = (bytesPerSecond: number): string => {
-    return formatBytes(bytesPerSecond) + '/s';
-  };
-
   if (!isVisible) {
     return null;
   }
@@ -218,142 +200,51 @@ export function UpdateNotification() {
   }
 
   return (
-    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none">
-      <div className="pointer-events-auto rounded-md border border-border bg-card px-4 py-3 shadow-lg max-w-md w-full mx-4">
-        {updateState === 'checking' && (
-          <div className="flex items-center space-x-3">
-            <RefreshCw className="h-4 w-4 text-accent animate-spin" />
-            <span className="text-sm text-fg">Checking for updates...</span>
-          </div>
-        )}
-
-        {updateState === 'available' && (
-          <div className="flex items-center space-x-3">
-            <Download className="h-4 w-4 text-accent" />
-            <div className="flex-1">
-              <div className="text-sm font-medium text-fg">
-                Update Available: v{updateInfo?.version}
-              </div>
-              <div className="text-xs text-muted">
-                Downloading in the background...
-              </div>
-            </div>
-          </div>
-        )}
-
-        {updateState === 'downloading' && downloadProgress && (
-          <div className="space-y-2">
-            <div className="flex items-center space-x-3">
-              <Download className="h-4 w-4 text-accent" />
-              <div className="flex-1">
-                <div className="text-sm font-medium text-fg">
-                  Downloading Update...
-                </div>
-                <div className="text-xs text-muted">
-                  {formatSpeed(downloadProgress.bytesPerSecond)} • {formatBytes(downloadProgress.transferred)} / {formatBytes(downloadProgress.total)}
-                </div>
-              </div>
-            </div>
-            <div className="w-full bg-border rounded-full h-2">
-              <div 
-                className="bg-accent h-2 rounded-full transition-all duration-300" 
-                style={{ width: `${Math.round(downloadProgress.percent)}%` }}
-              />
-            </div>
-            <div className="text-xs text-muted text-center">
-              {Math.round(downloadProgress.percent)}%
-            </div>
-          </div>
-        )}
-
+    <div className="fixed bottom-4 right-4 z-50 animate-in slide-in-from-bottom-2 fade-in duration-300">
+      <div className="rounded-lg border border-border bg-card shadow-xl">
         {updateState === 'downloaded' && (
-          <div className="space-y-3">
-            <div className="flex items-start space-x-3">
-              <RefreshCw className="h-4 w-4 text-accent mt-0.5" />
-              <div className="flex-1">
-                <div className="text-sm font-medium text-fg">
-                  Update Ready: v{updateInfo?.version}
-                </div>
-                <div className="text-xs text-muted">
-                  Restart the app to install the update
-                </div>
-              </div>
+          <div className="flex items-center gap-3 px-4 py-3">
+            <Gift className="h-5 w-5 text-accent flex-shrink-0" />
+            <span className="text-sm text-fg whitespace-nowrap">
+              New update available: v{updateInfo?.version}
+            </span>
+            <div className="flex items-center gap-2 ml-auto">
               <button
                 onClick={handleLater}
-                className="p-1 rounded hover:bg-accent/10 transition-colors"
-                title="Remind me later"
-              >
-                <X className="h-3 w-3 text-muted" />
-              </button>
-            </div>
-            <div className="flex space-x-2">
-              <button
-                onClick={handleRestartAndInstall}
-                className="flex-1 px-3 py-1.5 text-xs font-medium rounded bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
-              >
-                Restart & Install
-              </button>
-              <button
-                onClick={handleLater}
-                className="px-3 py-1.5 text-xs font-medium rounded border border-border text-fg hover:bg-accent/10 transition-colors"
+                className="px-3 py-1.5 text-sm rounded text-muted hover:text-fg hover:bg-accent/10 transition-colors"
               >
                 Later
+              </button>
+              <button
+                onClick={handleRestartAndInstall}
+                className="px-4 py-1.5 text-sm font-medium rounded bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+              >
+                Install Now
               </button>
             </div>
           </div>
         )}
 
         {updateState === 'error' && (
-          <div className="space-y-3">
-            <div className="flex items-start space-x-3">
-              <AlertCircle className="h-4 w-4 text-danger mt-0.5" />
-              <div className="flex-1">
-                <div className="text-sm font-medium text-fg">
-                  Update Error
-                </div>
-                <div className="text-xs text-muted">
-                  {error || 'Failed to check for updates'}
-                </div>
-              </div>
-              <button
-                onClick={handleDismissError}
-                className="p-1 rounded hover:bg-accent/10 transition-colors"
-                title="Dismiss"
-              >
-                <X className="h-3 w-3 text-muted" />
-              </button>
-            </div>
-            <div className="flex space-x-2">
+          <div className="flex items-center gap-3 px-4 py-3">
+            <AlertCircle className="h-5 w-5 text-danger flex-shrink-0" />
+            <span className="text-sm text-fg">
+              {error || 'Failed to check for updates'}
+            </span>
+            <div className="flex items-center gap-2 ml-auto">
               <button
                 onClick={handleCheckForUpdates}
-                className="flex-1 px-3 py-1.5 text-xs font-medium rounded border border-border text-fg hover:bg-accent/10 transition-colors"
+                className="px-3 py-1.5 text-sm rounded text-muted hover:text-fg hover:bg-accent/10 transition-colors"
               >
                 Try Again
               </button>
               <button
                 onClick={handleDismissError}
-                className="px-3 py-1.5 text-xs font-medium rounded text-muted hover:text-fg transition-colors"
+                className="px-4 py-1.5 text-sm font-medium rounded bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
               >
                 Dismiss
               </button>
             </div>
-          </div>
-        )}
-
-        {updateState === 'idle' && (
-          <div className="flex items-center space-x-3">
-            <RefreshCw className="h-4 w-4 text-muted" />
-            <div className="flex-1">
-              <div className="text-sm text-fg">
-                Check for Updates
-              </div>
-            </div>
-            <button
-              onClick={handleCheckForUpdates}
-              className="px-3 py-1.5 text-xs font-medium rounded border border-border text-fg hover:bg-accent/10 transition-colors"
-            >
-              Check Now
-            </button>
           </div>
         )}
       </div>
