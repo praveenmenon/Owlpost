@@ -53,6 +53,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [messageFields, setMessageFields] = useState<MessageField[]>([]);
   const [schema, setSchema] = useState<MessageSchemaMeta | null>(null);
+  const [isLoadingMessageFields, setIsLoadingMessageFields] = useState<boolean>(false);
   const [activeLeftTab, setActiveLeftTab] = useState<'proto' | 'headers'>('proto');
 
   // Request area sizing
@@ -131,6 +132,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setHeaders(request.headers || []);
         setBody(request.body || []);
         setIsSaved(true); // Existing request is saved
+        // Reset loading state when loading a new request
+        setIsLoadingMessageFields(!!request.protoMessage);
         originalRef.current = {
           name: request.name || 'Untitled Request',
           method: request.method,
@@ -175,6 +178,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setSchema(null);
         setResponse(null);
         setIsSaved(false); // New request is not saved yet
+        setIsLoadingMessageFields(false);
         originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
         lastRequestIdRef.current = '';
       }
@@ -194,6 +198,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setSchema(null);
       setResponse(null);
       setIsSaved(false); // No collection means no saved request
+      setIsLoadingMessageFields(false);
       originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
     }
   }, [collection, requestId]);
@@ -203,6 +208,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   useEffect(() => {
     if (protoMessage) {
+      setIsLoadingMessageFields(true);
       (async () => {
         try { setSchema(await protoApi.getMessageSchema(protoMessage)); } catch { setSchema(null); }
         try {
@@ -210,11 +216,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           setMessageFields(r.fields);
         } catch {
           setMessageFields([]);
+        } finally {
+          setIsLoadingMessageFields(false);
         }
       })();
     } else {
       setMessageFields([]);
       setSchema(null);
+      setIsLoadingMessageFields(false);
     }
   }, [protoMessage]);
 
@@ -940,8 +949,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   className="bg-card p-3 rounded-md custom-scrollbar overflow-y-auto"
                   style={{ maxHeight: 'calc(100vh - 450px)', minHeight: '200px' }}
                 >
-                  {messageFields?.length ? (
+                  {protoMessage && isLoadingMessageFields ? (
+                    <div className="text-center py-4 text-muted text-sm">
+                      Loading message fields...
+                    </div>
+                  ) : messageFields?.length ? (
                     <NestedBodyEditor
+                      key={`${protoMessage}-${messageFields.length}`}
                       fields={messageFields}
                       values={body}
                       onChange={setBody}
