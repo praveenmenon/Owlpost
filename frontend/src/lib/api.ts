@@ -352,31 +352,63 @@ function buildObjectFromDotPaths(fields: { path: string; value: any }[]): any {
 
 export const runnerApi = {
   run: async (data: RunRequest): Promise<RunResponse> => {
-    const shouldLocal = isDesktop() && localExecEnabled() && isLocalOrPrivateHost(data.url);
+    // Resolve {{variable}} placeholders in URL, headers and body using provided variables
+    const variables: Record<string, string> = { ...(data.variables || {}) };
+    const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const resolveText = (input: any): any => {
+      if (typeof input !== 'string') return input;
+      let out = input;
+      try {
+        for (const [k, v] of Object.entries(variables)) {
+          out = out.replace(new RegExp(`\\{\\{\\s*${escapeRegExp(k)}\\s*\\}}`, 'g'), String(v ?? ''));
+        }
+      } catch {
+        // noop – fall back to original
+      }
+      return out;
+    };
+    const resolvedUrl = resolveText(data.url || '');
+    const resolvedHeaders: Record<string, string> = {};
+    Object.entries(data.headers || {}).forEach(([k, v]) => {
+      resolvedHeaders[k] = resolveText(v);
+    });
+    const resolvedFields = (data.body || []).map(({ path, value }) => ({
+      path,
+      value: resolveText(value),
+    }));
+
+    const shouldLocal = isDesktop() && localExecEnabled() && isLocalOrPrivateHost(resolvedUrl);
     if (!shouldLocal) {
-      return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(data) });
+      // Send the resolved request to the backend for consistency
+      const resolvedPayload: RunRequest = {
+        ...data,
+        url: resolvedUrl,
+        headers: resolvedHeaders,
+        body: resolvedFields,
+      };
+      return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(resolvedPayload) });
     }
 
     // Hybrid local execution for private hosts
-    const headers: Record<string, string> = { ...(data.headers || {}) };
+    const headers: Record<string, string> = { ...resolvedHeaders };
     let bodyBase64: string | undefined;
     let textBody: string | undefined;
 
-    if (data.protoMessage && (data.body?.length || 0) > 0) {
+    if (data.protoMessage && (resolvedFields?.length || 0) > 0) {
       // Ask backend to encode protobuf
       const enc = await apiRequest<{ contentType: string; bodyBase64: string }>('/api/encode', {
         method: 'POST',
-        body: JSON.stringify({ messageType: data.protoMessage, fields: data.body || [] }),
+        body: JSON.stringify({ messageType: data.protoMessage, fields: resolvedFields || [] }),
       });
       headers['Content-Type'] = enc.contentType || 'application/x-protobuf';
       bodyBase64 = enc.bodyBase64;
-    } else if ((data.body?.length || 0) > 0) {
+    } else if ((resolvedFields?.length || 0) > 0) {
       headers['Content-Type'] = headers['Content-Type'] || 'application/json';
-      textBody = JSON.stringify(buildObjectFromDotPaths(data.body));
+      textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
     }
 
     const res = await window.dh!.request({
-      url: data.url,
+      url: resolvedUrl,
       method: data.method,
       headers,
       body: textBody,

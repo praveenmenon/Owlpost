@@ -377,12 +377,14 @@ async function createWindow() {
         if (request.method !== 'GET' && request.method !== 'HEAD') {
           body = request.body;
           fetchOptions.body = body;
-          // Required when sending a ReadableStream body
-          if (body) {
+          // duplex: 'half' is only required for ReadableStream bodies, not strings/Buffers
+          if (body && typeof (body as any).getReader === 'function') {
             fetchOptions.duplex = 'half';
           }
         }
         
+        // Always include cookies so backend session persists across restarts
+        (fetchOptions as any).credentials = 'include';
         const response = await net.fetch(targetUrl, fetchOptions);
         log.info("Backend proxy response", { 
           status: response.status, 

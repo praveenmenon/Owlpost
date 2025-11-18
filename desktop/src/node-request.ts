@@ -23,13 +23,17 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   const init: any = { method: req.method, headers: req.headers || {} };
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     if (req.bodyBase64 != null) {
+      // Convert base64 to Buffer for binary/protobuf data
       init.body = Buffer.from(req.bodyBase64, 'base64');
-      init.duplex = 'half';
+      // duplex: 'half' is only needed for ReadableStream bodies, not Buffers
     } else if (req.body != null) {
       init.body = req.body;
-      init.duplex = 'half';
+      // duplex: 'half' is only needed for ReadableStream bodies, not string/Buffer bodies
     }
   }
+
+  // Ensure backend session cookies are sent with every request
+  (init as any).credentials = 'include';
 
   const resp = await net.fetch(fullUrl, init);
   const headers: Record<string, string> = {};

@@ -562,7 +562,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
 
       const requestData: RunRequest = {
-        method, url, protoMessage: protoMessage || undefined,
+        method,
+        // Use the client-resolved URL so desktop local-exec can correctly detect localhost/private hosts
+        url: resolvedUrl || url,
+        protoMessage: protoMessage || undefined,
         responseType: responseType || undefined,
         errorResponseType: errorResponseType || undefined,
         headers: headersMap, body: effectiveBody, timeoutSeconds, variables
