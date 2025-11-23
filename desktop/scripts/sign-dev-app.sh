@@ -27,3 +27,4 @@ codesign --force --deep --sign - "$APP_PATH"
 echo "✓ App signed with ad-hoc signature"
 echo "Note: Users will still need to right-click > Open on first launch"
 
+

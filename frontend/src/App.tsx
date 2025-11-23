@@ -29,14 +29,61 @@ function App() {
   }, []);
 
   useEffect(() => {
+    // Listen for logs from main process
+    if (window.dh?.platform === 'desktop') {
+      const handleLog = (logData: { level: string; message: string; data?: any }) => {
+        const level = logData?.level || 'info';
+        const message = logData?.message || '';
+        const data = logData?.data;
+        
+        if (level === 'error') {
+          console.error('[Main]', message, data);
+        } else if (level === 'warn') {
+          console.warn('[Main]', message, data);
+        } else {
+          console.log('[Main]', message, data);
+        }
+      };
+      
+      // @ts-ignore - electron IPC exposed via preload
+      if (window.electron?.ipcRenderer) {
+        // @ts-ignore
+        window.electron.ipcRenderer.on('log', handleLog);
+      }
+      
+      return () => {
+        // @ts-ignore
+        if (window.electron?.ipcRenderer) {
+          // @ts-ignore
+          window.electron.ipcRenderer.removeAllListeners('log');
+        }
+      };
+    }
+  }, []);
+  
+  useEffect(() => {
+    console.log('[App] Component mounted - checking authentication...');
+    
     (async () => {
       try {
         const { getApiBase } = await import('./lib/config');
         const base = getApiBase();
+        console.log('[App] 🔍 Checking authentication status at:', `${base}/me`);
+        console.log('[App] Making request with credentials: include');
+        
         const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
         const data = await resp.json() as { authenticated: boolean; user?: any };
+        
+        console.log('[App] ✅ Authentication check result:', data);
+        if (data.authenticated) {
+          console.log('[App] ✅ User is authenticated:', data.user?.email || data.user?.name || 'Unknown');
+        } else {
+          console.log('[App] ❌ User is NOT authenticated');
+        }
+        
         setSession(data);
-      } catch {
+      } catch (err) {
+        console.error('[App] ❌ Authentication check failed:', err);
         setSession({ authenticated: false });
       }
     })();

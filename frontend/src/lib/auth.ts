@@ -15,9 +15,19 @@ export function loginViaBackend(returnTo = "/app") {
   const isDesktop = !!(window as any).dh && (window as any).dh.platform === 'desktop';
   
   if (isDesktop) {
-    // Desktop: hit backend directly using apiBase from preload
     const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
-    const url = `${base}/login?returnTo=${encodeURIComponent(returnTo)}&source=desktop`;
+    // Use deep-link protocol for callback
+    const deepLinkReturn = 'datahopper://callback';
+    const url = `${base}/login?returnTo=${encodeURIComponent(deepLinkReturn)}&source=desktop`;
+    
+    if ((window as any).dh?.openAuthWindow) {
+      (window as any).dh.openAuthWindow(url).catch((err: any) => {
+        console.error('[AUTH] Failed to open auth window:', err);
+        // Fallback to direct navigation
+        window.location.href = url;
+      });
+      return;
+    }
     window.location.href = url;
   } else {
     // Normal web flow

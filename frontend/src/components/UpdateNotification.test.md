@@ -87,3 +87,4 @@ npm run test:ui
 - `UpdateNotification.test.ts` - Test file with all test cases
 - `vitest.config.ts` - Test runner configuration
 
+
