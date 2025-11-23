@@ -401,15 +401,35 @@ func (api *API) authLogin(c *gin.Context) {
 	sess := sessions.Default(c)
 	sess.Set(sessKeyOAuthState, state)
 	sess.Set(sessKeyNonce, nonce)
+
 	// Read returnTo from query params (GET) or form body (POST from desktop app)
-	if rt := strings.TrimSpace(c.Request.FormValue("returnTo")); rt != "" {
-		sess.Set(sessKeyReturnTo, rt)
+	returnToRaw := strings.TrimSpace(c.Query("returnTo"))
+	if returnToRaw == "" {
+		returnToRaw = strings.TrimSpace(c.Request.FormValue("returnTo"))
 	}
+
 	// Store source parameter (desktop vs web)
 	source := strings.TrimSpace(c.Query("source"))
 	if source != "" {
 		sess.Set("source", source)
 	}
+
+	// For desktop flows with deep-link support, modify returnTo
+	if source == "desktop" {
+		// Desktop flows should always use deep-link callback
+		if returnToRaw != "" && strings.HasPrefix(returnToRaw, "datahopper://") {
+			// If returnTo is already a deep-link, keep it
+			sess.Set(sessKeyReturnTo, returnToRaw)
+		} else {
+			// Default to deep-link callback for desktop (even if returnToRaw is empty)
+			// This ensures desktop OAuth flows always activate the app via protocol handler
+			sess.Set(sessKeyReturnTo, "datahopper://callback")
+		}
+	} else if returnToRaw != "" {
+		// Web flows: only set returnTo if provided
+		sess.Set(sessKeyReturnTo, returnToRaw)
+	}
+
 	if err := sess.Save(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session save failed"})
 		return
@@ -530,7 +550,82 @@ func (api *API) authCallback(c *gin.Context) {
 	// Auth0 may send code/state via query (GET) or form body (POST form_post response mode)
 	code := c.Request.FormValue("code")
 	gotState := c.Request.FormValue("state")
+
+	// If no code/state, check if user is already authenticated via session
+	// This handles the case where desktop deep-link hits /callback without params
 	if code == "" || gotState == "" {
+		// Check if user already has a valid session
+		if userJSON := sess.Get(sessKeyUserJSON); userJSON != nil {
+			api.logger.Info().Msg("/callback called without code/state but user already authenticated, redirecting to app")
+
+			// User is already authenticated, redirect to app
+			returnTo, _ := sess.Get(sessKeyReturnTo).(string)
+			if returnTo == "" {
+				returnTo = appURL
+			}
+
+			// If deep-link callback, redirect there
+			if strings.HasPrefix(returnTo, "datahopper://") {
+				// IMPORTANT: Append session cookie to deep-link URL so Electron can set it
+				// (same logic as normal OAuth flow below)
+				sessionCookie, err := c.Cookie("__session")
+				if err != nil || sessionCookie == "" {
+					api.logger.Warn().Err(err).Msg("Failed to get session cookie for deep-link redirect (already authenticated)")
+					// Fallback: still redirect but auth may fail
+				} else {
+					// Append session ID to deep-link URL as query parameter
+					// Use url.QueryEscape to properly encode the session cookie value
+					separator := "?"
+					if strings.Contains(returnTo, "?") {
+						separator = "&"
+					}
+					returnTo = returnTo + separator + "session=" + url.QueryEscape(sessionCookie)
+				}
+
+				api.logger.Info().
+					Str("returnTo", returnTo).
+					Bool("hasSession", sessionCookie != "").
+					Msg("Redirecting to desktop app via deep-link (already authenticated)")
+
+				// Clean up source and returnTo from session
+				sess.Delete("source")
+				sess.Delete(sessKeyReturnTo)
+				sess.Save()
+
+				c.Redirect(http.StatusFound, returnTo)
+				return
+			}
+
+			// If desktop source, redirect to app://
+			if source == "desktop" {
+				// Clean up source and returnTo from session
+				sess.Delete("source")
+				sess.Delete(sessKeyReturnTo)
+				sess.Save()
+
+				c.Redirect(http.StatusFound, "app://index.html/app")
+				return
+			}
+
+			// Web flow
+			// Clean up returnTo from session
+			sess.Delete(sessKeyReturnTo)
+			sess.Save()
+
+			if strings.HasPrefix(returnTo, "http") {
+				c.Redirect(http.StatusFound, returnTo)
+				return
+			}
+			c.Redirect(http.StatusFound, appURL)
+			return
+		}
+
+		// No code/state and no existing session - this is an error
+		api.logger.Warn().
+			Bool("hadCookie", c.Request.Header.Get("Cookie") != "").
+			Str("code", code).
+			Str("state", gotState).
+			Msg("invalid callback - no code/state and no existing session")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid callback"})
 		return
 	}
@@ -619,6 +714,43 @@ func (api *API) authCallback(c *gin.Context) {
 
 	if returnTo == "" {
 		returnTo = appURL
+	}
+
+	// If returnTo is a deep-link, redirect to it directly
+	// This will activate the desktop app via macOS protocol handler
+	if strings.HasPrefix(returnTo, "datahopper://") {
+		// IMPORTANT: The session cookie set by sess.Save() above stays in the browser's cookie store
+		// and won't automatically transfer to Electron's session. We need to pass the session ID
+		// through the deep-link URL so Electron can manually set the cookie.
+
+		// Get the session ID from the current request's cookie
+		sessionCookie, err := c.Cookie("__session")
+		if err != nil || sessionCookie == "" {
+			api.logger.Warn().Err(err).Msg("Failed to get session cookie for deep-link redirect")
+			// Fallback: still redirect but auth may fail
+		} else {
+			// Append session ID to deep-link URL as query parameter
+			// Use url.QueryEscape to properly encode the session cookie value
+			separator := "?"
+			if strings.Contains(returnTo, "?") {
+				separator = "&"
+			}
+			returnTo = returnTo + separator + "session=" + url.QueryEscape(sessionCookie)
+		}
+
+		api.logger.Info().
+			Str("returnTo", returnTo).
+			Str("source", source).
+			Bool("hasSession", sessionCookie != "").
+			Msg("Redirecting to desktop app via deep-link protocol")
+
+		// Clean up source from session
+		sess.Delete("source")
+		sess.Delete(sessKeyReturnTo)
+		sess.Save()
+
+		c.Redirect(http.StatusFound, returnTo)
+		return
 	}
 
 	// If request came from desktop, redirect to app:// URL

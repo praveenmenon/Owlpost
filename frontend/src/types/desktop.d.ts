@@ -14,6 +14,9 @@ declare global {
         bodyBase64?: string;
       }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
 
+      // OAuth deep-link support
+      openAuthWindow: (url: string) => Promise<void>;
+
       // Auto-update methods
       checkForUpdates: () => Promise<any>;
       restartAndInstall: () => void;
@@ -35,5 +38,6 @@ declare global {
     };
   }
 }
+
 
 
