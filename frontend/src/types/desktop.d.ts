@@ -36,6 +36,13 @@ declare global {
       // Cleanup listeners
       removeAllUpdateListeners: () => void;
     };
+    electron?: {
+      ipcRenderer: {
+        on(channel: string, callback: (...args: any[]) => void): void;
+        removeAllListeners(channel: string): void;
+        send(channel: string, ...args: any[]): void;
+      };
+    };
   }
 }
 

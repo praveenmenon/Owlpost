@@ -49,6 +49,9 @@ function App() {
       if (window.electron?.ipcRenderer) {
         // @ts-ignore
         window.electron.ipcRenderer.on('log', handleLog);
+        // Notify main process that renderer is ready to receive logs
+        // @ts-ignore
+        window.electron.ipcRenderer.send('dh:renderer-ready');
       }
       
       return () => {

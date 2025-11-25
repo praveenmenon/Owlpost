@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld("electron", {
     },
     removeAllListeners: (channel: string) => {
       ipcRenderer.removeAllListeners(channel);
+    },
+    send: (channel: string, ...args: any[]) => {
+      ipcRenderer.send(channel, ...args);
     }
   }
 });
@@ -21,6 +24,7 @@ const defaultApiBase = process.env.DESKTOP_API_URL && process.env.DESKTOP_API_UR
 // Log to help diagnose issues
 console.log('[preload] DESKTOP_API_URL raw:', process.env.DESKTOP_API_URL);
 console.log('[preload] defaultApiBase:', defaultApiBase);
+ipcRenderer.send('dh:renderer-ready', { context: 'preload-init' });
 
 contextBridge.exposeInMainWorld("dh", {
   platform: "desktop" as const,
