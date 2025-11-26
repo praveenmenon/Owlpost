@@ -29,6 +29,26 @@ let rendererReady = false;
 const pendingRendererLogs: QueuedRendererLog[] = [];
 let backendBaseCache: string | null = null;
 
+async function resolveInitialPath(): Promise<string> {
+  try {
+    const hasSessionCookie = await hasBackendSessionCookie();
+    const nextPath = hasSessionCookie ? '/app' : '/';
+    log.info('[STARTUP] initialAppPath selected:', nextPath);
+    if (!hasSessionCookie) {
+      emitRendererLog('warn', '[STARTUP] No session cookie present; user must log in');
+    } else {
+      emitRendererLog('info', '[STARTUP] Session detected, opening workspace');
+    }
+    return nextPath;
+  } catch (err: any) {
+    log.error('[STARTUP] Failed to resolve initial path:', err?.message);
+    emitRendererLog('error', '[STARTUP] Failed to resolve initial path; defaulting to home', {
+      error: err?.message
+    });
+    return '/';
+  }
+}
+
 function flushRendererLogs(target?: WebContents) {
   const webContents =
     target ||
@@ -617,14 +637,23 @@ async function createWindow(pathSuffix: string = '/') {
   
   // Monitor Set-Cookie headers from backend responses
   win.webContents.session.webRequest.onHeadersReceived({ urls: ['*://*/*'] }, async (details, callback) => {
-    const setCookieHeaders = details.responseHeaders?.['set-cookie'] || details.responseHeaders?.['Set-Cookie'];
-    if (setCookieHeaders) {
-      const cookieStrings = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
-      for (const cookieStr of cookieStrings) {
-        await handleBackendSetCookieHeader(cookieStr, details.url);
+    try {
+      const setCookieHeaders =
+        details.responseHeaders?.['set-cookie'] || details.responseHeaders?.['Set-Cookie'];
+      if (setCookieHeaders) {
+        const cookieStrings = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
+        for (const cookieStr of cookieStrings) {
+          await handleBackendSetCookieHeader(cookieStr, details.url);
+        }
       }
+    } catch (err: any) {
+      log.error('[SESSION] onHeadersReceived cookie handling failed', {
+        url: details.url,
+        error: err?.message
+      });
+    } finally {
+      callback({ responseHeaders: details.responseHeaders });
     }
-    callback({ responseHeaders: details.responseHeaders });
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -898,19 +927,7 @@ app.whenReady().then(async () => {
     callback(true); // Allow all permissions for OAuth flows
   });
 
-  // Check for existing session cookies at startup
-  try {
-    const hasSessionCookie = await hasBackendSessionCookie();
-    initialAppPath = hasSessionCookie ? '/app' : '/';
-    log.info('[STARTUP] initialAppPath selected:', initialAppPath);
-    emitRendererLog('info', '[STARTUP] initial route selected', { initialAppPath });
-    if (!hasSessionCookie) {
-      emitRendererLog('warn', '[STARTUP] No session cookie present; user must log in');
-    }
-  } catch (err: any) {
-    log.error('[STARTUP] Failed to check cookies:', err?.message);
-    initialAppPath = '/';
-  }
+  initialAppPath = await resolveInitialPath();
   
   if (!ipcHandlersRegistered) {
     ipcMain.handle("dh:request", handleNodeRequest);
@@ -927,6 +944,9 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+app.on("activate", async () => {
+  if (BrowserWindow.getAllWindows().length === 0) {
+    const pathSuffix = await resolveInitialPath();
+    createWindow(pathSuffix);
+  }
 });
