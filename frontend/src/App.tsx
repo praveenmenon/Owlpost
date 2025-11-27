@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
@@ -64,33 +64,93 @@ function App() {
     }
   }, []);
   
-  useEffect(() => {
-    console.log('[App] Component mounted - checking authentication...');
-    
-    (async () => {
-      try {
-        const { getApiBase } = await import('./lib/config');
-        const base = getApiBase();
-        console.log('[App] 🔍 Checking authentication status at:', `${base}/me`);
-        console.log('[App] Making request with credentials: include');
-        
-        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
-        const data = await resp.json() as { authenticated: boolean; user?: any };
-        
-        console.log('[App] ✅ Authentication check result:', data);
-        if (data.authenticated) {
-          console.log('[App] ✅ User is authenticated:', data.user?.email || data.user?.name || 'Unknown');
-        } else {
-          console.log('[App] ❌ User is NOT authenticated');
-        }
-        
-        setSession(data);
-      } catch (err) {
-        console.error('[App] ❌ Authentication check failed:', err);
-        setSession({ authenticated: false });
+  const refreshSession = useCallback(async () => {
+    console.log('[App] 🔄 Refreshing authentication state...');
+    try {
+      const { getApiBase } = await import('./lib/config');
+      const base = getApiBase();
+      console.log('[App] 🔍 Checking authentication status at:', `${base}/me`);
+      console.log('[App] Making request with credentials: include');
+      
+      const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
+      const data = await resp.json() as { authenticated: boolean; user?: any };
+      
+      console.log('[App] ✅ Authentication check result:', data);
+      if (data.authenticated) {
+        console.log('[App] ✅ User is authenticated:', data.user?.email || data.user?.name || 'Unknown');
+      } else {
+        console.log('[App] ❌ User is NOT authenticated');
       }
-    })();
+      
+      setSession(data);
+    } catch (err) {
+      console.error('[App] ❌ Authentication check failed:', err);
+      setSession({ authenticated: false });
+    }
   }, []);
+
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession]);
+
+  useEffect(() => {
+    if (window.dh?.platform !== 'desktop') {
+      return;
+    }
+    const handleSessionChanged = (payload?: { authenticated?: boolean }) => {
+      console.log('[App] 🔁 Received session change from main process:', payload);
+      refreshSession();
+    };
+    // @ts-ignore - electron IPC exposed via preload
+    const ipc = window.electron?.ipcRenderer;
+    if (!ipc) {
+      return;
+    }
+    // @ts-ignore
+    ipc.on('dh:session-changed', handleSessionChanged);
+    return () => {
+      // @ts-ignore
+      ipc.removeAllListeners?.('dh:session-changed');
+    };
+  }, [refreshSession]);
+
+  useEffect(() => {
+    if (window.dh?.platform !== 'desktop') {
+      return;
+    }
+    const handleFocus = () => {
+      if (!session?.authenticated) {
+        console.log('[App] 🔁 Window focused; session not authenticated, re-checking…');
+        refreshSession();
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && !session?.authenticated) {
+        console.log('[App] 🔁 Document visible; session not authenticated, re-checking…');
+        refreshSession();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [refreshSession, session?.authenticated]);
+
+  useEffect(() => {
+    if (window.dh?.platform !== 'desktop') {
+      return;
+    }
+    if (session?.authenticated) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      console.log('[App] 🔁 Polling /me while awaiting authentication…');
+      refreshSession();
+    }, 4000);
+    return () => window.clearInterval(interval);
+  }, [refreshSession, session?.authenticated]);
 
   // Auth gate for homepage (App itself must not call data hooks)
   if (!session) {

@@ -5,7 +5,6 @@ import path from "node:path";
 import fs from "node:fs";
 import { handleNodeRequest } from "./node-request.js";
 import {
-  clearBackendSessionCookie,
   hasBackendSessionCookie,
   setBackendSessionCookie,
   syncBackendSetCookie
@@ -15,7 +14,6 @@ let win: BrowserWindow | null = null;
 let authWindow: BrowserWindow | null = null;
 let initialAppPath: string = '/';
 let ipcHandlersRegistered = false;
-let pendingLogoutNavigation = false;
 
 type RendererLogLevel = "info" | "warn" | "error";
 
@@ -27,6 +25,8 @@ type QueuedRendererLog = {
 
 let rendererReady = false;
 const pendingRendererLogs: QueuedRendererLog[] = [];
+type SessionChangePayload = { authenticated: boolean };
+const pendingSessionEvents: SessionChangePayload[] = [];
 let backendBaseCache: string | null = null;
 
 async function resolveInitialPath(): Promise<string> {
@@ -65,9 +65,26 @@ function flushRendererLogs(target?: WebContents) {
   }
 }
 
+function flushSessionEvents(target?: WebContents) {
+  const webContents =
+    target ||
+    ((win && !win.isDestroyed() ? win.webContents : undefined) ??
+      BrowserWindow.getAllWindows()[0]?.webContents);
+
+  if (!webContents || webContents.isDestroyed()) {
+    return;
+  }
+
+  while (pendingSessionEvents.length > 0) {
+    const payload = pendingSessionEvents.shift()!;
+    webContents.send("dh:session-changed", payload);
+  }
+}
+
 ipcMain.on('dh:renderer-ready', (event) => {
   rendererReady = true;
   flushRendererLogs(event.sender);
+  flushSessionEvents(event.sender);
 });
 
 function emitRendererLog(level: RendererLogLevel, message: string, data?: Record<string, unknown>) {
@@ -84,6 +101,18 @@ function emitRendererLog(level: RendererLogLevel, message: string, data?: Record
     message,
     data,
   });
+}
+
+function emitRendererSessionChanged(authenticated: boolean) {
+  const target =
+    (win && !win.isDestroyed() ? win : BrowserWindow.getAllWindows()[0]) || null;
+
+  if (!target || target.isDestroyed() || !rendererReady) {
+    pendingSessionEvents.push({ authenticated });
+    return;
+  }
+
+  target.webContents.send("dh:session-changed", { authenticated });
 }
 
 // Google OAuth relies on third-party cookies. Modern Chromium blocks them via
@@ -497,7 +526,34 @@ async function handleBackendSetCookieHeader(header: string, sourceUrl: string) {
   if (!parsed) {
     return;
   }
-  await syncBackendSetCookie(parsed, sourceUrl);
+  const syncResult = await syncBackendSetCookie(parsed, sourceUrl);
+  if (syncResult === "signed-in") {
+    emitRendererSessionChanged(true);
+  } else if (syncResult === "signed-out") {
+    emitRendererSessionChanged(false);
+  }
+}
+
+async function completeAuthCallback(callbackUrl: string): Promise<{ nextLocation?: string }> {
+  log.info('[AUTH] Completing OAuth callback via net.fetch', { callbackUrl });
+  const response = await net.fetch(callbackUrl, {
+    method: "GET",
+    credentials: "include",
+    redirect: "manual",
+  } as any);
+
+  const setCookieHeaders = response.headers.getSetCookie?.() || [];
+  log.info('[AUTH] Callback response received', {
+    status: response.status,
+    hasCookies: setCookieHeaders.length > 0,
+    location: response.headers.get("location"),
+  });
+
+  for (const header of setCookieHeaders) {
+    await handleBackendSetCookieHeader(header, callbackUrl);
+  }
+
+  return { nextLocation: response.headers.get("location") || undefined };
 }
 
 async function openAuthWindow(loginUrl: string) {
@@ -583,6 +639,7 @@ async function createWindow(pathSuffix: string = '/') {
   win.webContents.once('did-finish-load', () => {
     rendererReady = true;
     flushRendererLogs();
+    flushSessionEvents();
   });
 
   // Configure window session to handle OAuth cookies properly
@@ -610,11 +667,6 @@ async function createWindow(pathSuffix: string = '/') {
       // Manually trigger the open-url handler (same as system protocol activation)
       app.emit('open-url', event, navigationUrl);
     } else {
-      if (navigationUrl.startsWith(`${backendBaseForWindow}/logout`)) {
-        pendingLogoutNavigation = true;
-        log.info('[NAVIGATION] Detected logout navigation', { navigationUrl });
-        emitRendererLog('info', '[NAVIGATION] Detected logout navigation', { navigationUrl });
-      }
       log.info('[NAVIGATION] will-navigate ->', navigationUrl);
       emitRendererLog('info', '[NAVIGATION] will-navigate', { navigationUrl });
     }
@@ -624,17 +676,11 @@ async function createWindow(pathSuffix: string = '/') {
   win.on('closed', () => {
     rendererReady = false;
     pendingRendererLogs.length = 0;
+    pendingSessionEvents.length = 0;
     win = null;
   });
   
   // Monitor navigation and response headers to catch cookies set during redirects
-  win.webContents.on('did-navigate', async (_event, url) => {
-    if (pendingLogoutNavigation && url.startsWith('app://')) {
-      pendingLogoutNavigation = false;
-      await clearBackendSessionCookie('logout-navigation');
-    }
-  });
-  
   // Monitor Set-Cookie headers from backend responses
   win.webContents.session.webRequest.onHeadersReceived({ urls: ['*://*/*'] }, async (details, callback) => {
     try {
@@ -836,6 +882,7 @@ app.on('open-url', async (event, url) => {
         try {
           await setBackendSessionCookie(sessionParam);
           emitRendererLog('info', '[PROTOCOL] ✅ Session cookie stored from deep-link');
+          emitRendererSessionChanged(true);
         } catch (err: any) {
           log.error('[PROTOCOL] ❌ Failed to set session cookie:', err?.message, err?.stack);
           emitRendererLog('error', '[PROTOCOL] ❌ Failed to set session cookie', {
@@ -857,21 +904,28 @@ app.on('open-url', async (event, url) => {
           win.focus();
         }
       } else {
-        // Forward to backend /callback endpoint with code/state params
-        // The backend will exchange the code for tokens and set the session cookie
+        // Complete Auth0 callback via net.fetch so we can capture cookies directly
         const callbackUrl = url.replace('datahopper://callback', getBackendBase() + '/callback');
-        
-        log.info('[PROTOCOL] Forwarding to backend callback with code/state:', callbackUrl);
-        emitRendererLog('info', '[PROTOCOL] Forwarding deep-link with code/state to backend', {
-          callbackUrl
-        });
-        
-        // Load in main window - backend will set cookie and redirect to app://index.html/app
-        if (win && !win.isDestroyed()) {
-          await win.loadURL(callbackUrl);
-          log.info('[PROTOCOL] Loading backend callback URL in main window:', callbackUrl);
-          win.show();
-          win.focus();
+        try {
+          const { nextLocation } = await completeAuthCallback(callbackUrl);
+          const target = nextLocation && nextLocation.startsWith('app://')
+            ? nextLocation
+            : 'app://index.html/app';
+          if (win && !win.isDestroyed()) {
+            await win.loadURL(target);
+            log.info('[PROTOCOL] Navigating to post-auth target', { target });
+            win.show();
+            win.focus();
+          }
+        } catch (err: any) {
+          log.error('[PROTOCOL] Failed to complete callback via net.fetch, falling back to window load', {
+            error: err?.message
+          });
+          if (win && !win.isDestroyed()) {
+            await win.loadURL(callbackUrl);
+            win.show();
+            win.focus();
+          }
         }
       }
     } catch (err: any) {

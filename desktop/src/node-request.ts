@@ -350,14 +350,16 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
           log.warn(`[node-request] Failed to parse Set-Cookie header:`, cookieStr);
           continue;
         }
-        const handled = await syncBackendSetCookie(cookieObj, fullUrl);
-        if (handled) {
+        const syncResult = await syncBackendSetCookie(cookieObj, fullUrl);
+        if (syncResult) {
+          const authenticated = syncResult === "signed-in";
           windows.forEach(win => {
             if (!win.isDestroyed()) {
               win.webContents.send('log', {
                 level: 'info',
                 message: `[node-request] ✅ Synced backend session cookie ${cookieObj.name}`
               });
+              win.webContents.send('dh:session-changed', { authenticated });
             }
           });
         }

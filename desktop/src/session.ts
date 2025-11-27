@@ -97,22 +97,24 @@ export async function clearBackendSessionCookie(reason: string) {
   }
 }
 
+export type SessionSyncResult = "signed-in" | "signed-out" | null;
+
 export async function syncBackendSetCookie(
   cookie: Electron.CookiesSetDetails,
   sourceUrl: string
-): Promise<boolean> {
+): Promise<SessionSyncResult> {
   if (!isBackendSessionCookie(cookie, sourceUrl)) {
-    return false;
+    return null;
   }
 
   if (!cookie.value) {
     await clearBackendSessionCookie("empty-cookie-value");
-    return true;
+    return "signed-out";
   }
 
   if (isExpired(cookie.expirationDate)) {
     await clearBackendSessionCookie("expired-set-cookie");
-    return true;
+    return "signed-out";
   }
 
   const backend = baseCookie();
@@ -132,6 +134,6 @@ export async function syncBackendSetCookie(
   await session.defaultSession.cookies.set(normalized);
   await session.defaultSession.cookies.flushStore();
   log.info("[SESSION] Synced backend session cookie from response");
-  return true;
+  return "signed-in";
 }
 
