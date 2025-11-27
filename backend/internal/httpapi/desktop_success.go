@@ -3,6 +3,8 @@ package httpapi
 import (
 	"html/template"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
 )
 
 var desktopSuccessTemplate = template.Must(template.New("desktop-success").Parse(`
