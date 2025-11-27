@@ -1,6 +1,7 @@
 import { ipcMain, BrowserWindow, net, session } from "electron";
 import { getBackendBase } from './backendBase.js';
 import log from 'electron-log';
+import { syncBackendSetCookie } from "./session.js";
 
 type NodeReq = {
   url: string;
@@ -338,78 +339,29 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   const headers: Record<string, string> = {};
   resp.headers.forEach((v, k) => (headers[k] = v));
   
-  // Sync cookies from response to sessions - PRIORITIZE defaultSession (persists across restarts)
-  // IMPORTANT: headers.get('set-cookie') only returns the FIRST cookie
-  // Use getSetCookie() to get ALL Set-Cookie headers (OAuth responses often have multiple)
   const setCookieHeaders = resp.headers.getSetCookie?.() || [];
   if (setCookieHeaders.length > 0) {
+    const windows = BrowserWindow.getAllWindows();
     try {
-      const windows = BrowserWindow.getAllWindows();
-      // PRIORITY: Sync to defaultSession FIRST (most important for persistence)
-      const sessionsToSync = [session.defaultSession];
-      // Then sync to window sessions as fallback
-      sessionsToSync.push(...windows.map(w => w.webContents.session));
-      
-      // getSetCookie() always returns an array of cookie strings
-      const cookieStrings = setCookieHeaders;
-      
-      log.info(`[node-request] Processing ${cookieStrings.length} Set-Cookie header(s) from response`);
-      
-      for (const cookieStr of cookieStrings) {
+      log.info(`[node-request] Processing ${setCookieHeaders.length} Set-Cookie header(s) from response`);
+      for (const cookieStr of setCookieHeaders) {
         const cookieObj = parseSetCookieHeader(cookieStr, fullUrl);
         if (!cookieObj) {
           log.warn(`[node-request] Failed to parse Set-Cookie header:`, cookieStr);
           continue;
         }
-        
-        const cookieInfo = {
-          name: cookieObj.name,
-          domain: cookieObj.domain || '(host-only)',
-          path: cookieObj.path,
-          secure: cookieObj.secure || false,
-          httpOnly: cookieObj.httpOnly || false,
-          sameSite: cookieObj.sameSite || 'Lax',
-          expirationDate: cookieObj.expirationDate,
-          expirationDateFormatted: cookieObj.expirationDate ? new Date(cookieObj.expirationDate * 1000).toISOString() : 'none'
-        };
-        
-        log.info(`[node-request] 🔄 Syncing cookie to ${sessionsToSync.length} sessions:`, cookieInfo);
-        windows.forEach(win => {
-          if (!win.isDestroyed()) {
-            win.webContents.send('log', {
-              level: 'info',
-              message: `[node-request] 🔄 Syncing cookie: ${cookieObj.name} to ${sessionsToSync.length} sessions`,
-              data: cookieInfo
-            });
-          }
-        });
-        
-        // Sync to all sessions - defaultSession first
-        for (const ses of sessionsToSync) {
-          try {
-            await ses.cookies.set(cookieObj);
-            const sessionName = ses === session.defaultSession ? 'defaultSession' : 'window session';
-            log.info(`[node-request] ✅ Successfully synced cookie ${cookieObj.name} to ${sessionName}`);
-            windows.forEach(win => {
-              if (!win.isDestroyed()) {
-                win.webContents.send('log', {
-                  level: 'info',
-                  message: `[node-request] ✅ Synced ${cookieObj.name} to ${sessionName}`
-                });
-              }
-            });
-          } catch (err: any) {
-            const sessionName = ses === session.defaultSession ? 'defaultSession' : 'window session';
-            log.error(`[node-request] ❌ Failed to sync cookie ${cookieObj.name} to ${sessionName}:`, err?.message || err);
-            windows.forEach(win => {
-              if (!win.isDestroyed()) {
-                win.webContents.send('log', {
-                  level: 'error',
-                  message: `[node-request] ❌ Failed to sync ${cookieObj.name} to ${sessionName}: ${err?.message || 'unknown error'}`
-                });
-              }
-            });
-          }
+        const syncResult = await syncBackendSetCookie(cookieObj, fullUrl);
+        if (syncResult) {
+          const authenticated = syncResult === "signed-in";
+          windows.forEach(win => {
+            if (!win.isDestroyed()) {
+              win.webContents.send('log', {
+                level: 'info',
+                message: `[node-request] ✅ Synced backend session cookie ${cookieObj.name}`
+              });
+              win.webContents.send('dh:session-changed', { authenticated });
+            }
+          });
         }
       }
     } catch (err: any) {

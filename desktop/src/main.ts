@@ -1,14 +1,119 @@
-import { app, BrowserWindow, ipcMain, protocol, net, session, shell } from "electron";
+import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents } from "electron";
 import { autoUpdater } from "electron-updater";
 import log from "electron-log";
 import path from "node:path";
 import fs from "node:fs";
 import { handleNodeRequest } from "./node-request.js";
+import {
+  hasBackendSessionCookie,
+  setBackendSessionCookie,
+  syncBackendSetCookie
+} from "./session.js";
 
 let win: BrowserWindow | null = null;
 let authWindow: BrowserWindow | null = null;
-let cookieChangeListener: ((event: any, cookie: Electron.Cookie, cause: string, removed: boolean) => void) | null = null;
-let cookieListenerSession: Electron.Session | null = null;
+let initialAppPath: string = '/';
+let ipcHandlersRegistered = false;
+
+type RendererLogLevel = "info" | "warn" | "error";
+
+type QueuedRendererLog = {
+  level: RendererLogLevel;
+  message: string;
+  data?: Record<string, unknown>;
+};
+
+let rendererReady = false;
+const pendingRendererLogs: QueuedRendererLog[] = [];
+type SessionChangePayload = { authenticated: boolean };
+const pendingSessionEvents: SessionChangePayload[] = [];
+let backendBaseCache: string | null = null;
+
+async function resolveInitialPath(): Promise<string> {
+  try {
+    const hasSessionCookie = await hasBackendSessionCookie();
+    const nextPath = hasSessionCookie ? '/app' : '/';
+    log.info('[STARTUP] initialAppPath selected:', nextPath);
+    if (!hasSessionCookie) {
+      emitRendererLog('warn', '[STARTUP] No session cookie present; user must log in');
+    } else {
+      emitRendererLog('info', '[STARTUP] Session detected, opening workspace');
+    }
+    return nextPath;
+  } catch (err: any) {
+    log.error('[STARTUP] Failed to resolve initial path:', err?.message);
+    emitRendererLog('error', '[STARTUP] Failed to resolve initial path; defaulting to home', {
+      error: err?.message
+    });
+    return '/';
+  }
+}
+
+function flushRendererLogs(target?: WebContents) {
+  const webContents =
+    target ||
+    ((win && !win.isDestroyed() ? win.webContents : undefined) ??
+      BrowserWindow.getAllWindows()[0]?.webContents);
+
+  if (!webContents || webContents.isDestroyed()) {
+    return;
+  }
+
+  while (pendingRendererLogs.length > 0) {
+    const logEntry = pendingRendererLogs.shift()!;
+    webContents.send("log", logEntry);
+  }
+}
+
+function flushSessionEvents(target?: WebContents) {
+  const webContents =
+    target ||
+    ((win && !win.isDestroyed() ? win.webContents : undefined) ??
+      BrowserWindow.getAllWindows()[0]?.webContents);
+
+  if (!webContents || webContents.isDestroyed()) {
+    return;
+  }
+
+  while (pendingSessionEvents.length > 0) {
+    const payload = pendingSessionEvents.shift()!;
+    webContents.send("dh:session-changed", payload);
+  }
+}
+
+ipcMain.on('dh:renderer-ready', (event) => {
+  rendererReady = true;
+  flushRendererLogs(event.sender);
+  flushSessionEvents(event.sender);
+});
+
+function emitRendererLog(level: RendererLogLevel, message: string, data?: Record<string, unknown>) {
+  const target =
+    (win && !win.isDestroyed() ? win : BrowserWindow.getAllWindows()[0]) || null;
+
+  if (!target || target.isDestroyed() || !rendererReady) {
+    pendingRendererLogs.push({ level, message, data });
+    return;
+  }
+
+  target.webContents.send("log", {
+    level,
+    message,
+    data,
+  });
+}
+
+function emitRendererSessionChanged(authenticated: boolean) {
+  const target =
+    (win && !win.isDestroyed() ? win : BrowserWindow.getAllWindows()[0]) || null;
+
+  if (!target || target.isDestroyed() || !rendererReady) {
+    pendingSessionEvents.push({ authenticated });
+    return;
+  }
+
+  target.webContents.send("dh:session-changed", { authenticated });
+}
 
 // Google OAuth relies on third-party cookies. Modern Chromium blocks them via
 // the SameSite defaults, so disable those flags globally for the desktop app.
@@ -25,6 +130,33 @@ app.commandLine.appendSwitch(
 const DESKTOP_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 13_6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 app.userAgentFallback = DESKTOP_USER_AGENT;
+
+const STATIC_ASSET_EXTENSIONS = new Set([
+  ".html",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".css",
+  ".json",
+  ".svg",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".ico",
+  ".webp",
+  ".avif",
+  ".bmp",
+  ".txt",
+  ".map",
+  ".webmanifest",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".otf",
+  ".eot",
+  ".wasm"
+]);
 
 // ---- Utility: Simple semver comparison ----
 /**
@@ -389,139 +521,39 @@ function parseSetCookieHeader(cookieStr: string, baseUrl: string): Electron.Cook
   }
 }
 
-/**
- * Sync cookies from a source session to defaultSession (which persists across app restarts)
- * This ensures cookies set during browser navigation are available to net.fetch() requests
- */
-async function syncCookiesToDefaultSession(sourceSession: Electron.Session, url: string) {
-  try {
-    const defaultSession = session.defaultSession;
-    const cookies = await sourceSession.cookies.get({ url });
-    
-    if (cookies.length === 0) return;
-    
-    log.info(`[SESSION-SYNC] Syncing ${cookies.length} cookies from window session to defaultSession for ${url}`);
-    
-    for (const cookie of cookies) {
-      try {
-        const cookieDetails: Electron.CookiesSetDetails = {
-          url: url,
-          name: cookie.name,
-          value: cookie.value,
-          domain: cookie.domain,
-          path: cookie.path || '/',
-          secure: cookie.secure,
-          httpOnly: cookie.httpOnly,
-          expirationDate: cookie.expirationDate,
-          sameSite: cookie.sameSite as 'strict' | 'lax' | 'no_restriction' | 'unspecified' | undefined
-        };
-        
-        await defaultSession.cookies.set(cookieDetails);
-        log.info(`[SESSION-SYNC] ✅ Synced cookie ${cookie.name} to defaultSession`, {
-          name: cookie.name,
-          domain: cookie.domain || '(host-only)',
-          path: cookie.path,
-          expirationDate: cookie.expirationDate ? new Date(cookie.expirationDate * 1000).toISOString() : 'none'
-        });
-      } catch (err: any) {
-        log.error(`[SESSION-SYNC] ❌ Failed to sync cookie ${cookie.name} to defaultSession:`, err?.message);
-      }
-    }
-  } catch (err: any) {
-    log.error(`[SESSION-SYNC] Error syncing cookies to defaultSession:`, err?.message);
+async function handleBackendSetCookieHeader(header: string, sourceUrl: string) {
+  const parsed = parseSetCookieHeader(header, sourceUrl);
+  if (!parsed) {
+    return;
+  }
+  const syncResult = await syncBackendSetCookie(parsed, sourceUrl);
+  if (syncResult === "signed-in") {
+    emitRendererSessionChanged(true);
+  } else if (syncResult === "signed-out") {
+    emitRendererSessionChanged(false);
   }
 }
 
-// Configure session to persist cookies across app restarts
-// This will be called after window is created to access its session
-function configureSessionPersistence(targetWindow: BrowserWindow) {
-  try {
-    const ses = targetWindow.webContents.session;
-    
-    // Remove old listener from OLD session if it exists
-    if (cookieChangeListener && cookieListenerSession) {
-      try {
-        cookieListenerSession.cookies.removeListener('changed', cookieChangeListener);
-        log.info('[SESSION] Removed old cookie listener from previous session');
-      } catch (err) {
-        log.debug('Could not remove old cookie listener', err);
-      }
-    }
-    
-    targetWindow.webContents.send('log', { 
-      level: 'info', 
-      message: '[SESSION] Configuring cookie persistence...' 
-    });
-    
-    // Create new listener that captures the targetWindow (not global win)
-    cookieChangeListener = (event, cookie, cause, removed) => {
-      // Check if the target window is still valid before trying to send messages
-      if (!targetWindow || targetWindow.isDestroyed()) {
-        log.debug('Cookie changed but target window is destroyed, skipping renderer log');
-        return;
-      }
-      
-      try {
-        if (!removed) {
-          const cookieInfo = { 
-            name: cookie.name, 
-            domain: cookie.domain,
-            path: cookie.path,
-            secure: cookie.secure,
-            httpOnly: cookie.httpOnly,
-            expirationDate: cookie.expirationDate,
-            expirationDateFormatted: cookie.expirationDate ? new Date(cookie.expirationDate * 1000).toISOString() : 'none',
-            cause 
-          };
-          
-          log.info('Cookie set/changed', cookieInfo);
-          
-          if (!targetWindow.isDestroyed()) {
-            targetWindow.webContents.send('log', { 
-              level: 'info', 
-              message: `[COOKIE] ✅ Cookie set/changed: ${cookie.name} (domain: ${cookie.domain}, path: ${cookie.path}, cause: ${cause})`,
-              data: cookieInfo
-            });
-          }
-        } else {
-          log.info('Cookie removed', { 
-            name: cookie.name, 
-            domain: cookie.domain,
-            path: cookie.path
-          });
-          
-          if (!targetWindow.isDestroyed()) {
-            targetWindow.webContents.send('log', { 
-              level: 'warn', 
-              message: `[COOKIE] ❌ Cookie removed: ${cookie.name} (domain: ${cookie.domain})` 
-            });
-          }
-        }
-      } catch (err: any) {
-        // Window might have been destroyed between checks
-        log.debug('Error in cookie change listener', { error: err?.message });
-      }
-    };
-    
-    // Store reference to the session where we're attaching the listener
-    cookieListenerSession = ses;
-    ses.cookies.on('changed', cookieChangeListener);
-    
-    // Ensure cookies are persisted (default session persists automatically)
-    log.info('Session configured for cookie persistence');
-    targetWindow.webContents.send('log', { 
-      level: 'info', 
-      message: '[SESSION] ✅ Cookie persistence configured' 
-    });
-  } catch (err: any) {
-    log.error('Failed to configure session persistence', { error: err?.message });
-    if (targetWindow && !targetWindow.isDestroyed()) {
-      targetWindow.webContents.send('log', { 
-        level: 'error', 
-        message: `[SESSION] ❌ Failed to configure cookie persistence: ${err?.message}` 
-      });
-    }
+async function completeAuthCallback(callbackUrl: string): Promise<{ nextLocation?: string }> {
+  log.info('[AUTH] Completing OAuth callback via net.fetch', { callbackUrl });
+  const response = await net.fetch(callbackUrl, {
+    method: "GET",
+    credentials: "include",
+    redirect: "manual",
+  } as any);
+
+  const setCookieHeaders = response.headers.getSetCookie?.() || [];
+  log.info('[AUTH] Callback response received', {
+    status: response.status,
+    hasCookies: setCookieHeaders.length > 0,
+    location: response.headers.get("location"),
+  });
+
+  for (const header of setCookieHeaders) {
+    await handleBackendSetCookieHeader(header, callbackUrl);
   }
+
+  return { nextLocation: response.headers.get("location") || undefined };
 }
 
 async function openAuthWindow(loginUrl: string) {
@@ -536,6 +568,7 @@ async function openAuthWindow(loginUrl: string) {
   // Use system browser instead of embedded BrowserWindow
   // This bypasses Google's embedded WebView restrictions
   log.info('[AUTH] Opening system browser for OAuth:', loginUrl);
+  emitRendererLog('info', '[AUTH] Opening system browser for OAuth', { loginUrl });
   
   // Show a brief notification to user
   if (win && !win.isDestroyed()) {
@@ -546,21 +579,32 @@ async function openAuthWindow(loginUrl: string) {
   }
   
   // Open URL in default browser (Safari/Chrome/etc)
-  await shell.openExternal(loginUrl);
+  try {
+    await shell.openExternal(loginUrl);
+    log.info('[AUTH] System browser openExternal resolved');
+    emitRendererLog('info', '[AUTH] System browser openExternal resolved');
+  } catch (err: any) {
+    log.error('[AUTH] Failed to open system browser:', err?.message);
+    emitRendererLog('error', '[AUTH] Failed to open system browser', { error: err?.message });
+    throw err;
+  }
   
   // Note: Callback will be handled by app.on('open-url') listener
   // which intercepts datahopper://callback?code=...&state=...
 }
 
 function getBackendBase(): string {
+  if (backendBaseCache) {
+    return backendBaseCache;
+  }
   // DESKTOP_API_URL is injected at build time by scripts/inject-env.js
   const envUrl = (process.env.DESKTOP_API_URL || "").trim();
-  const base = (envUrl || "http://localhost:8080").replace(/\/+$/, "");
-  log.info("Using backend base", { base });
-  return base;
+  backendBaseCache = (envUrl || "http://localhost:8080").replace(/\/+$/, "");
+  log.info("Using backend base", { base: backendBaseCache });
+  return backendBaseCache;
 }
 
-async function createWindow() {
+async function createWindow(pathSuffix: string = '/') {
   log.info("createWindow starting", {
     isPackaged: app.isPackaged,
     appPath: app.getAppPath(),
@@ -568,6 +612,7 @@ async function createWindow() {
     __dirname: __dirname,
     cwd: process.cwd()
   });
+  const backendBaseForWindow = getBackendBase();
 
   win = new BrowserWindow({
     width: 1280,
@@ -590,6 +635,12 @@ async function createWindow() {
   });
   
   win.webContents.setUserAgent(DESKTOP_USER_AGENT);
+  rendererReady = false;
+  win.webContents.once('did-finish-load', () => {
+    rendererReady = true;
+    flushRendererLogs();
+    flushSessionEvents();
+  });
 
   // Configure window session to handle OAuth cookies properly
   // This ensures Google OAuth cookies work across redirects (accounts.google.com -> Auth0 -> backend)
@@ -603,140 +654,52 @@ async function createWindow() {
     }
   );
   
+  // Intercept navigation to datahopper:// URLs (OAuth callback from browser)
+  // This prevents the WebView from trying to load datahopper:// URLs
+  // and instead triggers the protocol handler
+  win.webContents.on('will-navigate', (event, navigationUrl) => {
+    if (navigationUrl.startsWith('datahopper://')) {
+      event.preventDefault();
+      log.info('[NAVIGATION] Intercepted datahopper:// navigation in WebView:', navigationUrl);
+      log.info('[NAVIGATION] Re-routing intercepted URL through app protocol handler');
+      emitRendererLog('info', '[NAVIGATION] Intercepted deep-link inside WebView', { navigationUrl });
+      
+      // Manually trigger the open-url handler (same as system protocol activation)
+      app.emit('open-url', event, navigationUrl);
+    } else {
+      log.info('[NAVIGATION] will-navigate ->', navigationUrl);
+      emitRendererLog('info', '[NAVIGATION] will-navigate', { navigationUrl });
+    }
+  });
+  
   // Clean up when window is closed
   win.on('closed', () => {
-    // Remove cookie listener when window closes
-    // Use the stored session reference where the listener was actually attached
-    if (cookieChangeListener && cookieListenerSession) {
-      try {
-        cookieListenerSession.cookies.removeListener('changed', cookieChangeListener);
-        log.info('[SESSION] Removed cookie listener on window close');
-        cookieChangeListener = null;
-        cookieListenerSession = null;
-      } catch (err) {
-        log.debug('Could not remove cookie listener on window close', err);
-      }
-    }
+    rendererReady = false;
+    pendingRendererLogs.length = 0;
+    pendingSessionEvents.length = 0;
     win = null;
   });
   
   // Monitor navigation and response headers to catch cookies set during redirects
-  win.webContents.on('did-navigate', async (event, url) => {
-    try {
-      if (!win || win.isDestroyed()) return;
-      
-      win.webContents.send('log', { 
-        level: 'info', 
-        message: `[NAVIGATION] Navigated to: ${url}` 
-      });
-      
-      const ses = win.webContents.session;
-      const cookies = await ses.cookies.get({ url });
-      
-      const cookieInfo = { 
-        url, 
-        cookieCount: cookies.length,
-        cookies: cookies.map(c => ({ 
-          name: c.name, 
-          domain: c.domain || '(host-only)', 
-          path: c.path,
-          httpOnly: c.httpOnly,
-          secure: c.secure,
-          expirationDate: c.expirationDate,
-          expirationDateFormatted: c.expirationDate ? new Date(c.expirationDate * 1000).toISOString() : 'none'
-        }))
-      };
-      
-      log.info('Cookies after navigation', cookieInfo);
-      
-      // CRITICAL: Sync cookies from window session to defaultSession so they persist and are available to net.fetch()
-      if (cookies.length > 0) {
-        await syncCookiesToDefaultSession(ses, url);
-      }
-      
-      if (!win || win.isDestroyed()) return;
-      
-      if (cookies.length > 0) {
-        win.webContents.send('log', { 
-          level: 'info', 
-          message: `[NAVIGATION] ✅ Found ${cookies.length} cookies after navigation: ${cookies.map(c => c.name).join(', ')}`,
-          data: cookieInfo
-        });
-      } else {
-        win.webContents.send('log', { 
-          level: 'info', 
-          message: `[NAVIGATION] No cookies found for ${url}` 
-        });
-      }
-    } catch (err: any) {
-      log.debug('Failed to check cookies after navigation', { error: err?.message });
-      if (win && !win.isDestroyed()) {
-        win.webContents.send('log', { 
-          level: 'error', 
-          message: `[NAVIGATION] Error checking cookies: ${err?.message}` 
-        });
-      }
-    }
-  });
-  
-  // Also monitor response headers to catch Set-Cookie headers and sync to defaultSession
-  // CRITICAL: This must handle cookies from OAuth providers (Google, GitHub, Auth0)
+  // Monitor Set-Cookie headers from backend responses
   win.webContents.session.webRequest.onHeadersReceived({ urls: ['*://*/*'] }, async (details, callback) => {
-    const setCookieHeaders = details.responseHeaders?.['set-cookie'] || details.responseHeaders?.['Set-Cookie'];
-    if (setCookieHeaders) {
-      const isOAuthDomain = /\.(google\.com|auth0\.com|github\.com)/i.test(details.url);
-      log.info('[WEBREQUEST] Set-Cookie headers detected', {
-        url: details.url,
-        isOAuthDomain,
-        cookies: Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders]
-      });
-      
-      // CRITICAL: Parse and sync Set-Cookie headers to defaultSession immediately
-      // This catches cookies set during redirects (like Auth0 callback and Google OAuth)
-      const defaultSession = session.defaultSession;
-      const cookieStrings = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
-      
-      for (const cookieStr of cookieStrings) {
-        const cookieObj = parseSetCookieHeader(cookieStr, details.url);
-        if (cookieObj) {
-          try {
-            // For OAuth domains, ensure cookies are set with proper attributes
-            if (isOAuthDomain) {
-              // Google OAuth requires cookies to work - ensure they're set correctly
-              log.info(`[WEBREQUEST] [OAUTH] Setting cookie for OAuth domain: ${cookieObj.name}`, {
-                name: cookieObj.name,
-                domain: cookieObj.domain || '(host-only)',
-                url: details.url
-              });
-            }
-            
-            await defaultSession.cookies.set(cookieObj);
-            log.info(`[WEBREQUEST] ✅ Synced cookie ${cookieObj.name} to defaultSession from Set-Cookie header`, {
-              name: cookieObj.name,
-              domain: cookieObj.domain || '(host-only)',
-              path: cookieObj.path,
-              url: details.url,
-              isOAuthDomain
-            });
-            if (win && !win.isDestroyed()) {
-              win.webContents.send('log', {
-                level: 'info',
-                message: `[WEBREQUEST] ✅ Synced cookie ${cookieObj.name} to defaultSession${isOAuthDomain ? ' (OAuth)' : ''}`
-              });
-            }
-          } catch (err: any) {
-            log.error(`[WEBREQUEST] ❌ Failed to sync cookie ${cookieObj.name} to defaultSession:`, err?.message);
-            if (win && !win.isDestroyed()) {
-              win.webContents.send('log', {
-                level: 'error',
-                message: `[WEBREQUEST] ❌ Failed to sync cookie ${cookieObj.name}: ${err?.message}`
-              });
-            }
-          }
+    try {
+      const setCookieHeaders =
+        details.responseHeaders?.['set-cookie'] || details.responseHeaders?.['Set-Cookie'];
+      if (setCookieHeaders) {
+        const cookieStrings = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
+        for (const cookieStr of cookieStrings) {
+          await handleBackendSetCookieHeader(cookieStr, details.url);
         }
       }
+    } catch (err: any) {
+      log.error('[SESSION] onHeadersReceived cookie handling failed', {
+        url: details.url,
+        error: err?.message
+      });
+    } finally {
+      callback({ responseHeaders: details.responseHeaders });
     }
-    callback({ responseHeaders: details.responseHeaders });
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -745,18 +708,17 @@ async function createWindow() {
     : path.resolve(__dirname, "../../frontend/dist");
   
   log.info("distDir resolved", { distDir, devUrl: devUrl || "(none)" });
-
+  
   if (devUrl) {
-    await win.loadURL(devUrl);
+    const normalizedDevUrl = devUrl.endsWith('/') ? devUrl.slice(0, -1) : devUrl;
+    const targetDevUrl = pathSuffix === '/' ? devUrl : `${normalizedDevUrl}${pathSuffix}`;
+    log.info('[WINDOW] Loading dev URL', { targetDevUrl, pathSuffix });
+    await win.loadURL(targetDevUrl);
   } else {
-    await win.loadURL("app://index.html");
+    const targetProdUrl = pathSuffix === '/' ? "app://index.html" : `app://index.html${pathSuffix}`;
+    log.info('[WINDOW] Loading packaged URL', { targetProdUrl, pathSuffix });
+    await win.loadURL(targetProdUrl);
   }
-
-  // Desktop-only transport (no CORS; can hit localhost)
-  ipcMain.handle("dh:request", handleNodeRequest);
-  ipcMain.handle("dh:open-auth-window", (_event, loginUrl: string) => {
-    return openAuthWindow(loginUrl);
-  });
 
   // Start auto-updates. Channel via env: DH_CHANNEL=dev|test|prod (default dev)
   const channel = (process.env.DH_CHANNEL as any) || "dev";
@@ -831,12 +793,16 @@ async function registerProtocolHandler() {
     }
     
     // File serving
-    const hasFileExtension = /\.[a-z0-9]+$/i.test(u.pathname);
     let targetPathname = u.pathname.replace(/\/+$/, "");
     if (targetPathname === "" || targetPathname === "/") {
       targetPathname = "/index.html";
-    } else if (!hasFileExtension) {
-      targetPathname = "/index.html";
+    } else {
+      const ext = path.extname(targetPathname).toLowerCase();
+      const isStaticAssetRequest = ext !== "" && STATIC_ASSET_EXTENSIONS.has(ext);
+      if (!isStaticAssetRequest) {
+        // Treat non-asset paths (e.g. /app, /settings) as SPA routes → serve index.html
+        targetPathname = "/index.html";
+      }
     }
     
     const filePath = path.join(distDir, decodeURIComponent(targetPathname.replace(/^\//, "")));
@@ -880,6 +846,7 @@ async function registerProtocolHandler() {
 app.on('open-url', async (event, url) => {
   event.preventDefault();
   log.info('[PROTOCOL] Received deep-link:', url);
+  emitRendererLog('info', '[PROTOCOL] Received deep-link', { url });
   
   // Close auth window if it's still open
   if (authWindow && !authWindow.isDestroyed()) {
@@ -898,52 +865,67 @@ app.on('open-url', async (event, url) => {
       const hasCodeParam = urlObj.searchParams.has('code');
       const sessionParam = urlObj.searchParams.get('session');
       
+      log.info('[PROTOCOL] Parsed deep-link params:', {
+        hasCodeParam,
+        hasSessionParam: Boolean(sessionParam),
+        rawQuery: urlObj.search
+      });
+      emitRendererLog('info', '[PROTOCOL] Parsed deep-link params', {
+        hasCodeParam,
+        hasSessionParam: Boolean(sessionParam),
+        rawQuery: urlObj.search
+      });
+      
       // If session cookie was passed through deep-link, set it in Electron's session
       // This is critical because the browser's cookie store doesn't transfer to Electron
       if (sessionParam) {
         try {
-          const backendBase = getBackendBase();
-          const backendUrl = new URL(backendBase);
-          
-          await session.defaultSession.cookies.set({
-            url: backendBase,
-            name: '__session',
-            value: sessionParam,
-            domain: backendUrl.hostname,
-            path: '/',
-            secure: backendUrl.protocol === 'https:',
-            httpOnly: true,
-            sameSite: 'lax',
-            // Set expiration to 7 days (same as backend)
-            expirationDate: Math.floor(Date.now() / 1000) + (7 * 24 * 60 * 60)
-          });
-          
-          log.info('[PROTOCOL] ✅ Session cookie synced from deep-link to Electron session');
+          await setBackendSessionCookie(sessionParam);
+          emitRendererLog('info', '[PROTOCOL] ✅ Session cookie stored from deep-link');
+          emitRendererSessionChanged(true);
         } catch (err: any) {
-          log.error('[PROTOCOL] ❌ Failed to set session cookie:', err?.message);
+          log.error('[PROTOCOL] ❌ Failed to set session cookie:', err?.message, err?.stack);
+          emitRendererLog('error', '[PROTOCOL] ❌ Failed to set session cookie', {
+            error: err?.message
+          });
         }
+      } else {
+        log.warn('[PROTOCOL] Deep-link did not include session param; cookie sync will be skipped');
+        emitRendererLog('warn', '[PROTOCOL] Deep-link missing session param; cookie sync skipped');
       }
       
       if (!hasCodeParam) {
         // User is already authenticated (session passed via deep-link), just show the app
         log.info('[PROTOCOL] Deep-link callback without code param - user already authenticated');
+        emitRendererLog('info', '[PROTOCOL] Deep-link without code param; assuming authenticated');
         if (win && !win.isDestroyed()) {
           await win.loadURL('app://index.html/app');
           win.show();
           win.focus();
         }
       } else {
-        // Forward to backend /callback endpoint with code/state params
-        // The backend will exchange the code for tokens and set the session cookie
+        // Complete Auth0 callback via net.fetch so we can capture cookies directly
         const callbackUrl = url.replace('datahopper://callback', getBackendBase() + '/callback');
-        
-        log.info('[PROTOCOL] Forwarding to backend callback with code/state:', callbackUrl);
-        
-        // Load in main window - backend will set cookie and redirect to app://index.html/app
-        if (win && !win.isDestroyed()) {
-          await win.loadURL(callbackUrl);
-          win.show();
-          win.focus();
+        try {
+          const { nextLocation } = await completeAuthCallback(callbackUrl);
+          const target = nextLocation && nextLocation.startsWith('app://')
+            ? nextLocation
+            : 'app://index.html/app';
+          if (win && !win.isDestroyed()) {
+            await win.loadURL(target);
+            log.info('[PROTOCOL] Navigating to post-auth target', { target });
+            win.show();
+            win.focus();
+          }
+        } catch (err: any) {
+          log.error('[PROTOCOL] Failed to complete callback via net.fetch, falling back to window load', {
+            error: err?.message
+          });
+          if (win && !win.isDestroyed()) {
+            await win.loadURL(callbackUrl);
+            win.show();
+            win.focus();
+          }
         }
       }
     } catch (err: any) {
@@ -960,6 +942,17 @@ app.on('open-url', async (event, url) => {
 });
 
 app.whenReady().then(async () => {
+  // Ensure userData directory is set for persistent storage
+  const userDataPath = app.getPath('userData');
+  log.info('[APP] userData path:', userDataPath);
+  
+  // Verify session persistence is enabled
+  const storagePath = await session.defaultSession.getStoragePath();
+  log.info('[SESSION] Storage path:', storagePath || '(in-memory)');
+  if (!storagePath) {
+    log.warn('[SESSION] Storage path is empty; cookies may not persist to disk');
+  }
+  
   // Register datahopper:// protocol for OAuth callbacks
   // Must be called after app is ready
   if (!app.isDefaultProtocolClient('datahopper')) {
@@ -987,117 +980,27 @@ app.whenReady().then(async () => {
     log.info(`[SESSION] Permission requested: ${permission}`);
     callback(true); // Allow all permissions for OAuth flows
   });
+
+  initialAppPath = await resolveInitialPath();
   
-  createWindow();
-  
-  // Configure session persistence after window is created
-  if (win && !win.isDestroyed()) {
-    configureSessionPersistence(win);
-    
-    // Check existing cookies on startup - check multiple ways
-    // Send logs to renderer console immediately
-    if (!win.isDestroyed()) {
-      win.webContents.send('log', { 
-        level: 'info', 
-        message: '[STARTUP] Checking for existing cookies...' 
-      });
-    }
-    
-    try {
-      // CRITICAL: Check defaultSession FIRST (persists across app restarts)
-      const defaultSession = session.defaultSession;
-      const backendUrl = getBackendBase();
-      const urlObj = new URL(backendUrl);
-      
-      if (!win.isDestroyed()) {
-        win.webContents.send('log', { 
-          level: 'info', 
-          message: `[STARTUP] Checking cookies in defaultSession for backend: ${backendUrl}` 
-        });
-      }
-      
-      // Try to get cookies by URL first
-      let cookies = await defaultSession.cookies.get({ url: backendUrl });
-      
-      // If none found, try by domain
-      if (cookies.length === 0) {
-        cookies = await defaultSession.cookies.get({ domain: urlObj.hostname });
-      }
-      
-      // If still none, try base domain
-      if (cookies.length === 0 && urlObj.hostname.includes('.')) {
-        const domainParts = urlObj.hostname.split('.');
-        if (domainParts.length >= 2) {
-          const baseDomain = domainParts.slice(-2).join('.');
-          cookies = await defaultSession.cookies.get({ domain: baseDomain });
-        }
-      }
-      
-      // Also check ALL cookies in defaultSession for debugging
-      const allCookies = await defaultSession.cookies.get({});
-      
-      const now = Date.now() / 1000;
-      const cookieInfo = {
-        backendUrl,
-        session: 'defaultSession',
-        cookieCount: cookies.length,
-        totalCookiesInSession: allCookies.length,
-        cookies: cookies.map(c => ({ 
-          name: c.name, 
-          domain: c.domain || '(host-only)', 
-          path: c.path,
-          expirationDate: c.expirationDate,
-          expirationDateFormatted: c.expirationDate ? new Date(c.expirationDate * 1000).toISOString() : 'none',
-          expired: c.expirationDate ? c.expirationDate < now : false,
-          httpOnly: c.httpOnly,
-          secure: c.secure,
-          sameSite: c.sameSite
-        })),
-        allCookiesInSession: allCookies.map(c => ({ 
-          name: c.name, 
-          domain: c.domain || '(host-only)', 
-          path: c.path,
-          expirationDate: c.expirationDate,
-          expirationDateFormatted: c.expirationDate ? new Date(c.expirationDate * 1000).toISOString() : 'none',
-          expired: c.expirationDate ? c.expirationDate < now : false
-        }))
-      };
-      
-      log.info('[STARTUP] Cookies on app startup (defaultSession)', cookieInfo);
-      
-      // Send detailed info to renderer
-      if (!win || win.isDestroyed()) return;
-      
-      if (cookies.length > 0) {
-        const validCookies = cookies.filter(c => !c.expirationDate || c.expirationDate > now);
-        win.webContents.send('log', { 
-          level: 'info', 
-          message: `[STARTUP] ✅ Found ${cookies.length} cookies in defaultSession for backend: ${cookies.map(c => c.name).join(', ')} (${validCookies.length} valid)`,
-          data: cookieInfo
-        });
-      } else {
-        win.webContents.send('log', { 
-          level: 'warn', 
-          message: `[STARTUP] ❌ No cookies found in defaultSession for backend. Total cookies in defaultSession: ${allCookies.length}`,
-          data: cookieInfo
-        });
-      }
-    } catch (err: any) {
-      log.error('[STARTUP] Failed to check cookies on startup', { error: err?.message, stack: err?.stack });
-      if (win && !win.isDestroyed()) {
-        win.webContents.send('log', { 
-          level: 'error', 
-          message: `[STARTUP] Error checking cookies: ${err?.message}` 
-        });
-      }
-    }
+  if (!ipcHandlersRegistered) {
+    ipcMain.handle("dh:request", handleNodeRequest);
+    ipcMain.handle("dh:open-auth-window", (_event, loginUrl: string) => {
+      return openAuthWindow(loginUrl);
+    });
+    ipcHandlersRegistered = true;
   }
+  
+  createWindow(initialAppPath);
 });
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+app.on("activate", async () => {
+  if (BrowserWindow.getAllWindows().length === 0) {
+    const pathSuffix = await resolveInitialPath();
+    createWindow(pathSuffix);
+  }
 });

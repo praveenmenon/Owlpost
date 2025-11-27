@@ -512,7 +512,9 @@ func (api *API) authCallback(c *gin.Context) {
 	sess := sessions.Default(c)
 	source := ""
 	if s := sess.Get("source"); s != nil {
-		source = s.(string)
+		if typed, ok := s.(string); ok {
+			source = typed
+		}
 	}
 
 	cb := computeCallbackURL(c)
@@ -551,6 +553,8 @@ func (api *API) authCallback(c *gin.Context) {
 	code := c.Request.FormValue("code")
 	gotState := c.Request.FormValue("state")
 
+	displayName := sessionDisplayName(sess)
+
 	// If no code/state, check if user is already authenticated via session
 	// This handles the case where desktop deep-link hits /callback without params
 	if code == "" || gotState == "" {
@@ -564,46 +568,26 @@ func (api *API) authCallback(c *gin.Context) {
 				returnTo = appURL
 			}
 
-			// If deep-link callback, redirect there
-			if strings.HasPrefix(returnTo, "datahopper://") {
-				// IMPORTANT: Append session cookie to deep-link URL so Electron can set it
-				// (same logic as normal OAuth flow below)
-				sessionCookie, err := c.Cookie("__session")
-				if err != nil || sessionCookie == "" {
-					api.logger.Warn().Err(err).Msg("Failed to get session cookie for deep-link redirect (already authenticated)")
-					// Fallback: still redirect but auth may fail
-				} else {
-					// Append session ID to deep-link URL as query parameter
-					// Use url.QueryEscape to properly encode the session cookie value
-					separator := "?"
-					if strings.Contains(returnTo, "?") {
-						separator = "&"
-					}
-					returnTo = returnTo + separator + "session=" + url.QueryEscape(sessionCookie)
-				}
+			desktopFlow := source == "desktop" || strings.HasPrefix(returnTo, "datahopper://") || strings.HasPrefix(returnTo, "app://")
+			if desktopFlow {
+				deepLink, hasSession := buildDesktopDeepLink(c, returnTo)
 
 				api.logger.Info().
-					Str("returnTo", returnTo).
-					Bool("hasSession", sessionCookie != "").
-					Msg("Redirecting to desktop app via deep-link (already authenticated)")
+					Str("returnTo", deepLink).
+					Bool("hasSession", hasSession).
+					Msg("Serving desktop success page (already authenticated)")
 
 				// Clean up source and returnTo from session
 				sess.Delete("source")
 				sess.Delete(sessKeyReturnTo)
 				sess.Save()
 
-				c.Redirect(http.StatusFound, returnTo)
-				return
-			}
-
-			// If desktop source, redirect to app://
-			if source == "desktop" {
-				// Clean up source and returnTo from session
-				sess.Delete("source")
-				sess.Delete(sessKeyReturnTo)
-				sess.Save()
-
-				c.Redirect(http.StatusFound, "app://index.html/app")
+				api.renderDesktopSuccessPage(c, desktopSuccessViewData{
+					AppName:    "DataHopper",
+					UserName:   displayName,
+					DeepLink:   deepLink,
+					HasSession: hasSession,
+				})
 				return
 			}
 
@@ -710,6 +694,7 @@ func (api *API) authCallback(c *gin.Context) {
 
 	// Get returnTo from session
 	returnTo, _ := sess.Get(sessKeyReturnTo).(string)
+	isDesktopFlow := source == "desktop" || strings.HasPrefix(returnTo, "datahopper://") || strings.HasPrefix(returnTo, "app://")
 	// source is already retrieved earlier in this function for callback URL computation
 
 	if returnTo == "" {
@@ -719,54 +704,59 @@ func (api *API) authCallback(c *gin.Context) {
 	// If returnTo is a deep-link, redirect to it directly
 	// This will activate the desktop app via macOS protocol handler
 	if strings.HasPrefix(returnTo, "datahopper://") {
-		// IMPORTANT: The session cookie set by sess.Save() above stays in the browser's cookie store
-		// and won't automatically transfer to Electron's session. We need to pass the session ID
-		// through the deep-link URL so Electron can manually set the cookie.
+		deepLink, hasSession := buildDesktopDeepLink(c, returnTo)
 
-		// Get the session ID from the current request's cookie
-		sessionCookie, err := c.Cookie("__session")
-		if err != nil || sessionCookie == "" {
-			api.logger.Warn().Err(err).Msg("Failed to get session cookie for deep-link redirect")
-			// Fallback: still redirect but auth may fail
-		} else {
-			// Append session ID to deep-link URL as query parameter
-			// Use url.QueryEscape to properly encode the session cookie value
-			separator := "?"
-			if strings.Contains(returnTo, "?") {
-				separator = "&"
-			}
-			returnTo = returnTo + separator + "session=" + url.QueryEscape(sessionCookie)
+		if v, ok := user["name"].(string); ok && strings.TrimSpace(v) != "" {
+			displayName = v
+		} else if v, ok := user["email"].(string); ok && strings.TrimSpace(v) != "" {
+			displayName = v
 		}
 
 		api.logger.Info().
-			Str("returnTo", returnTo).
+			Str("returnTo", deepLink).
 			Str("source", source).
-			Bool("hasSession", sessionCookie != "").
-			Msg("Redirecting to desktop app via deep-link protocol")
+			Bool("hasSession", hasSession).
+			Msg("Handling desktop deep-link callback")
 
 		// Clean up source from session
 		sess.Delete("source")
 		sess.Delete(sessKeyReturnTo)
 		sess.Save()
 
-		c.Redirect(http.StatusFound, returnTo)
+		if isDesktopFlow {
+			api.renderDesktopSuccessPage(c, desktopSuccessViewData{
+				AppName:    "DataHopper",
+				UserName:   displayName,
+				DeepLink:   deepLink,
+				HasSession: hasSession,
+			})
+		} else {
+			c.Redirect(http.StatusFound, deepLink)
+		}
 		return
 	}
 
 	// If request came from desktop, redirect to app:// URL
-	if source == "desktop" {
-		desktopUrl := "app://index.html" + returnTo
+	if isDesktopFlow {
+		deepLink, hasSession := buildDesktopDeepLink(c, returnTo)
+
 		api.logger.Info().
-			Str("returnTo", desktopUrl).
+			Str("returnTo", deepLink).
 			Str("source", source).
-			Msg("Redirecting to desktop app after successful auth")
+			Bool("hasSession", hasSession).
+			Msg("Rendering desktop success page after auth")
 
 		// Clean up source from session
 		sess.Delete("source")
 		sess.Delete(sessKeyReturnTo)
 		sess.Save()
 
-		c.Redirect(http.StatusFound, desktopUrl)
+		api.renderDesktopSuccessPage(c, desktopSuccessViewData{
+			AppName:    "DataHopper",
+			UserName:   displayName,
+			DeepLink:   deepLink,
+			HasSession: hasSession,
+		})
 		return
 	}
 
@@ -825,6 +815,65 @@ func (api *API) authLogout(c *gin.Context) {
 	logoutURL := fmt.Sprintf("https://%s/v2/logout?client_id=%s&returnTo=%s",
 		domain, url.QueryEscape(clientID), url.QueryEscape(returnTo))
 	c.Redirect(http.StatusFound, logoutURL)
+}
+
+// buildDesktopDeepLink returns a deep-link URL that includes the latest __session cookie
+// so that the Electron app can import it immediately after Auth0 redirects back to the browser.
+// It reports whether the cookie could be attached.
+func buildDesktopDeepLink(c *gin.Context, candidate string) (string, bool) {
+	target := strings.TrimSpace(candidate)
+	if target == "" || !strings.HasPrefix(target, "datahopper://") {
+		target = "datahopper://callback"
+	}
+
+	u, err := url.Parse(target)
+	if err != nil {
+		u, _ = url.Parse("datahopper://callback")
+	}
+
+	sessionCookie, err := c.Cookie("__session")
+	if err != nil || strings.TrimSpace(sessionCookie) == "" {
+		return u.String(), false
+	}
+
+	q := u.Query()
+	q.Set("session", sessionCookie)
+	u.RawQuery = q.Encode()
+	return u.String(), true
+}
+
+func sessionDisplayName(sess sessions.Session) string {
+	if raw := sess.Get(sessKeyUserJSON); raw != nil {
+		var payload []byte
+		switch v := raw.(type) {
+		case string:
+			payload = []byte(v)
+		case []byte:
+			payload = v
+		}
+		if len(payload) > 0 {
+			var data map[string]any
+			if err := json.Unmarshal(payload, &data); err == nil {
+				if name, ok := data["name"].(string); ok && strings.TrimSpace(name) != "" {
+					return strings.TrimSpace(name)
+				}
+				if email, ok := data["email"].(string); ok && strings.TrimSpace(email) != "" {
+					return strings.TrimSpace(email)
+				}
+			}
+		}
+	}
+
+	if legacy, ok := sess.Get("user").(map[string]any); ok {
+		if name, ok := legacy["name"].(string); ok && strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
+		}
+		if email, ok := legacy["email"].(string); ok && strings.TrimSpace(email) != "" {
+			return strings.TrimSpace(email)
+		}
+	}
+
+	return ""
 }
 
 // authMe returns the authenticated user's compact profile from the session if present.

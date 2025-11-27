@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld("electron", {
     },
     removeAllListeners: (channel: string) => {
       ipcRenderer.removeAllListeners(channel);
+    },
+    send: (channel: string, ...args: any[]) => {
+      ipcRenderer.send(channel, ...args);
     }
   }
 });
