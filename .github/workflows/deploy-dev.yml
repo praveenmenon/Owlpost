@@ -604,7 +604,7 @@ jobs:
         run: npm run release:publish -- --mac dmg zip --x64 --arm64
       
       - name: Cleanup signing assets (mac)
-        if: ${{ matrix.os == 'macos-latest' }}
+        if: ${{ always() && matrix.os == 'macos-latest' }}
         working-directory: ./desktop
         run: rm -f certificate.p12
       
@@ -800,7 +800,7 @@ jobs:
         run: npm run release:publish -- --mac dmg zip --x64 --arm64
       
       - name: Cleanup signing assets (mac)
-        if: ${{ matrix.os == 'macos-latest' }}
+        if: ${{ always() && matrix.os == 'macos-latest' }}
         working-directory: ./desktop
         run: rm -f certificate.p12
 
