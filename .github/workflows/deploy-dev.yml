@@ -621,14 +621,23 @@ jobs:
             ls -lah desktop/dist || true
             exit 1
           fi
-          SRC_JS=$(grep -oE 'assets/index-[A-Za-z0-9]+\.js' "$SRC_HTML" | head -1)
-          PKG_JS=$(grep -oE 'assets/index-[A-Za-z0-9]+\.js' "$PKG_HTML" | head -1)
-          echo "Built frontend JS:  $SRC_JS"
-          echo "Packaged app JS:    $PKG_JS"
-          if [ "$SRC_JS" != "$PKG_JS" ]; then
-            echo "::error::Packaged app contains stale frontend bundle ($PKG_JS != $SRC_JS)"
+          
+          # Capture the hashed JS file each HTML references for debugging
+          SRC_JS=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$SRC_HTML" | head -1 || true)
+          PKG_JS=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$PKG_HTML" | head -1 || true)
+          echo "Built frontend JS:  ${SRC_JS:-<none found>}"
+          echo "Packaged app JS:    ${PKG_JS:-<none found>}"
+          
+          SRC_HASH=$(shasum -a 256 "$SRC_HTML" | awk '{print $1}')
+          PKG_HASH=$(shasum -a 256 "$PKG_HTML" | awk '{print $1}')
+          
+          if [ "$SRC_HASH" != "$PKG_HASH" ]; then
+            echo "::error::Packaged app contains stale or different frontend bundle"
+            echo "Source HTML hash:   $SRC_HASH"
+            echo "Packaged HTML hash: $PKG_HASH"
             exit 1
           fi
+          
           echo "✓ Packaged frontend matches built artifact"
 
       - name: Publish installers to GitHub Releases (win/linux)
