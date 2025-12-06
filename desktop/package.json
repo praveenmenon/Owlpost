@@ -19,7 +19,7 @@
     "release:publish": "electron-builder --publish always"
   },
   "devDependencies": {
-    "@electron/notarize": "^2.4.1",
+    "@electron/notarize": "^2.5.0",
     "@types/node": "^20.0.0",
     "concurrently": "^9.0.1",
     "cross-env": "^7.0.3",
