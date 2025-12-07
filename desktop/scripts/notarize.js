@@ -1,16 +1,14 @@
 const path = require("node:path");
 const { notarize } = require("@electron/notarize");
 
-const requiredEnv = [
-  "APPLE_ID",
-  "APPLE_APP_SPECIFIC_PASSWORD",
-  "APPLE_TEAM_ID",
-  "CSC_LINK",
-  "CSC_KEY_PASSWORD"
-];
+const requiredAppleEnv = ["APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"];
+const requiredSigningEnv = ["CSC_LINK", "CSC_KEY_PASSWORD"];
 
-const hasAllSigningEnv = () =>
-  requiredEnv.every((key) => typeof process.env[key] === "string" && process.env[key].length > 0);
+const hasAppleCredentials = () =>
+  requiredAppleEnv.every((key) => typeof process.env[key] === "string" && process.env[key].length > 0);
+
+const hasSigningCredentials = () =>
+  requiredSigningEnv.every((key) => typeof process.env[key] === "string" && process.env[key].length > 0);
 
 exports.default = async function notarizeIfNeeded(context) {
   const { electronPlatformName, appOutDir, packager } = context;
@@ -19,8 +17,8 @@ exports.default = async function notarizeIfNeeded(context) {
     return;
   }
 
-  if (!hasAllSigningEnv()) {
-    console.log("Skipping notarization – missing Apple signing credentials in env.");
+  if (!hasAppleCredentials() || !hasSigningCredentials()) {
+    console.log("Skipping notarization – missing Apple ID or signing credentials in env.");
     return;
   }
 
