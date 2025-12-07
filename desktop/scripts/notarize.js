@@ -12,28 +12,31 @@ const hasSigningCredentials = () =>
   requiredSigningEnv.every((key) => typeof process.env[key] === "string" && process.env[key].length > 0);
 
 function staple(targetPath) {
+  console.log(`[notarize-app] Stapling ${targetPath}`);
   const result = spawnSync("xcrun", ["stapler", "staple", targetPath], { stdio: "inherit" });
   if (result.status !== 0) {
     throw new Error(`Stapling failed for ${targetPath}`);
   }
+  console.log(`[notarize-app] Staple succeeded for ${targetPath}`);
 }
 
 exports.default = async function notarizeIfNeeded(context) {
   const { electronPlatformName, appOutDir, packager } = context;
 
   if (electronPlatformName !== "darwin") {
+    console.log("[notarize-app] Skipping notarization (non-mac build).");
     return;
   }
 
   if (!hasAppleCredentials() || !hasSigningCredentials()) {
-    console.log("Skipping notarization – missing Apple ID or signing credentials in env.");
+    console.log("[notarize-app] Skipping – missing Apple ID or signing credentials.");
     return;
   }
 
   const appName = packager.appInfo.productFilename;
   const appPath = path.join(appOutDir, `${appName}.app`);
 
-  console.log(`Submitting ${appName}.app for notarization...`);
+  console.log(`[notarize-app] Submitting ${appName}.app for notarization...`);
 
   await notarize({
     tool: "notarytool",
@@ -44,7 +47,8 @@ exports.default = async function notarizeIfNeeded(context) {
     teamId: process.env.APPLE_TEAM_ID
   });
 
-  console.log("Notarization complete, stapling app bundle...");
+  console.log("[notarize-app] Notarization complete, stapling app bundle...");
   staple(appPath);
+  console.log("[notarize-app] App bundle stapled.");
 };
 

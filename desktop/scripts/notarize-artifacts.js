@@ -22,15 +22,17 @@ exports.default = async function notarizeArtifacts(context) {
   const { electronPlatformName, artifactPaths, packager } = context;
 
   if (electronPlatformName !== "darwin") {
+    console.log("[notarize-artifacts] Skipping – non-mac build.");
     return;
   }
 
   if (!Array.isArray(artifactPaths) || artifactPaths.length === 0) {
+    console.log("[notarize-artifacts] No artifacts to process.");
     return;
   }
 
   if (!hasAppleCredentials() || !hasSigningCredentials()) {
-    console.log("Skipping artifact notarization – missing Apple ID or signing credentials in env.");
+    console.log("[notarize-artifacts] Skipping – missing Apple ID or signing credentials.");
     return;
   }
 
@@ -40,7 +42,7 @@ exports.default = async function notarizeArtifacts(context) {
   });
 
   for (const artifact of notarizable) {
-    console.log(`Submitting artifact for notarization: ${artifact}`);
+    console.log(`[notarize-artifacts] Submitting ${artifact} for notarization...`);
     await notarize({
       tool: "notarytool",
       appBundleId: packager.appInfo.bundleId,
@@ -49,8 +51,9 @@ exports.default = async function notarizeArtifacts(context) {
       appleIdPassword: process.env.APPLE_APP_SPECIFIC_PASSWORD,
       teamId: process.env.APPLE_TEAM_ID
     });
-    console.log(`Stapling notarized artifact: ${artifact}`);
+    console.log(`[notarize-artifacts] Notarization complete. Stapling ${artifact}...`);
     staple(artifact);
+    console.log(`[notarize-artifacts] Staple succeeded for ${artifact}`);
   }
 };
 
