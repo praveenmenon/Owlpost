@@ -47,9 +47,12 @@ const registerCleanup = (cb) => {
   process.once("uncaughtException", handler("uncaughtException"));
 };
 
+const shouldPrepareAppleCert = () =>
+  process.platform === "darwin" || process.argv.slice(2).some((arg) => arg.startsWith("--mac"));
+
 const ensureSigningAssets = () => {
-  if (process.env[SKIP_ENV] === "1") {
-    console.log("[signing] SKIP_SIGNING_ASSETS=1, skipping certificate preparation.");
+  if (process.env[SKIP_ENV] === "1" || !shouldPrepareAppleCert()) {
+    console.log("[signing] Apple signing assets skipped for this platform/target.");
     return;
   }
 
@@ -94,14 +97,19 @@ const run = () => {
   ensureSigningAssets();
 
   const args = process.argv.slice(2);
-  const result = spawnSync(
-    "electron-builder",
-    args,
-    {
-      stdio: "inherit",
-      env: process.env
-    }
-  );
+  const binName = process.platform === "win32" ? "electron-builder.cmd" : "electron-builder";
+  const localBin = path.join(__dirname, "..", "node_modules", ".bin", binName);
+  const executable = fs.existsSync(localBin) ? localBin : binName;
+  const result = spawnSync(executable, args, {
+    stdio: "inherit",
+    env: process.env,
+    shell: process.platform === "win32"
+  });
+
+  if (result.error) {
+    console.error("[signing] electron-builder failed to launch:", result.error);
+    process.exit(1);
+  }
 
   const code = result.status ?? 1;
   process.exit(code);
