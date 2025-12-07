@@ -585,13 +585,23 @@ jobs:
         working-directory: ./desktop
         run: rm -f certificate.p12
 
-      - name: Publish installers to GitHub Releases (win/linux)
-        if: ${{ matrix.os != 'macos-latest' }}
+      - name: Publish installers to GitHub Releases (windows)
+        if: ${{ matrix.os == 'windows-latest' }}
         working-directory: ./desktop
         env:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
-        run: npm run release:publish
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+        run: npm run release:publish -- --win nsis
+
+      - name: Publish installers to GitHub Releases (linux)
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+        run: npm run release:publish -- --linux AppImage
 
   # Publish GitHub Release after all OS uploads complete
   desktop-release-publish:
