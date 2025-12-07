@@ -1,4 +1,5 @@
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const { notarize } = require("@electron/notarize");
 
 const requiredAppleEnv = ["APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"];
@@ -9,6 +10,13 @@ const hasAppleCredentials = () =>
 
 const hasSigningCredentials = () =>
   requiredSigningEnv.every((key) => typeof process.env[key] === "string" && process.env[key].length > 0);
+
+function staple(targetPath) {
+  const result = spawnSync("xcrun", ["stapler", "staple", targetPath], { stdio: "inherit" });
+  if (result.status !== 0) {
+    throw new Error(`Stapling failed for ${targetPath}`);
+  }
+}
 
 exports.default = async function notarizeIfNeeded(context) {
   const { electronPlatformName, appOutDir, packager } = context;
@@ -36,6 +44,7 @@ exports.default = async function notarizeIfNeeded(context) {
     teamId: process.env.APPLE_TEAM_ID
   });
 
-  console.log("Notarization complete.");
+  console.log("Notarization complete, stapling app bundle...");
+  staple(appPath);
 };
 
