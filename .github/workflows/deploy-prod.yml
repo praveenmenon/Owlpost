@@ -611,38 +611,61 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "Verifying .app bundles..."
+          FAIL=0
+          
+          echo "== Signing environment (non-secret) =="
+          echo "CSC_LINK=${CSC_LINK:-<unset>}"
+          echo "CSC_KEY_PASSWORD=${CSC_KEY_PASSWORD:+<set>}"
+          echo "APPLE_ID=${APPLE_ID:+<set>}"
+          echo "APPLE_APP_SPECIFIC_PASSWORD=${APPLE_APP_SPECIFIC_PASSWORD:+<set>}"
+          echo "APPLE_TEAM_ID=${APPLE_TEAM_ID:+<set>}"
+          if command -v security >/dev/null 2>&1; then
+            echo "== Keychain identities (codesigning) =="
+            security find-identity -v -p codesigning || true
+          fi
+          
+          echo "== Verifying .app bundles =="
           APPS_FOUND=0
           for app in desktop/dist/mac*/DataHopper.app; do
             if [ -d "$app" ]; then
               APPS_FOUND=1
-              echo "== $app =="
-              codesign --verify --deep --strict --verbose=4 "$app"
-              spctl -a -vv "$app"
-              xcrun stapler validate -v "$app"
+              echo "---- $app ----"
+              echo "Resources:"
+              ls -lah "$app/Contents" || true
+              ls -lah "$app/Contents/Resources" || true
+              echo "codesign -dv:"
+              codesign -dv --verbose=4 "$app" 2>&1 || true
+              echo "codesign --verify:"
+              codesign --verify --deep --strict --verbose=4 "$app" || FAIL=1
+              echo "spctl:"
+              spctl -a -vv "$app" || FAIL=1
+              echo "stapler:"
+              xcrun stapler validate -v "$app" || FAIL=1
             fi
           done
           if [ "$APPS_FOUND" -eq 0 ]; then
             echo "::error::No DataHopper.app found under desktop/dist/mac*"
             ls -lah desktop/dist || true
-            exit 1
+            FAIL=1
           fi
           
-          echo "Verifying DMGs..."
+          echo "== Verifying DMGs =="
           DMG_FOUND=0
           for dmg in desktop/dist/*.dmg; do
             if [ -f "$dmg" ]; then
               DMG_FOUND=1
-              echo "== $dmg =="
-              spctl -a -vv --type install "$dmg"
-              xcrun stapler validate -v "$dmg"
+              echo "---- $dmg ----"
+              spctl -a -vv --type install "$dmg" || FAIL=1
+              xcrun stapler validate -v "$dmg" || FAIL=1
             fi
           done
           if [ "$DMG_FOUND" -eq 0 ]; then
             echo "::error::No .dmg found under desktop/dist/"
             ls -lah desktop/dist || true
-            exit 1
+            FAIL=1
           fi
+          
+          exit "$FAIL"
       
       - name: Cleanup signing assets (mac)
         if: ${{ always() && matrix.os == 'macos-latest' }}
