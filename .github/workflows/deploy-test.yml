@@ -588,9 +588,11 @@ jobs:
           # Export signing + notarization env for subsequent steps
           echo "CSC_LINK=$PWD/certificate.p12" >> "$GITHUB_ENV"
           echo "CSC_KEY_PASSWORD=$APPLE_CERT_PASSWORD" >> "$GITHUB_ENV"
-          echo "APPLE_ID=$APPLE_ID" >> "$GITHUB_ENV"
-          echo "APPLE_APP_SPECIFIC_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD" >> "$GITHUB_ENV"
-          echo "APPLE_TEAM_ID=$APPLE_TEAM_ID" >> "$GITHUB_ENV"
+          # Use DH_* variables so electron-builder's built-in notarization doesn't crash on 24.13.3;
+          # our afterSign hook reads DH_* (with fallback to APPLE_* for local builds).
+          echo "DH_APPLE_ID=$APPLE_ID" >> "$GITHUB_ENV"
+          echo "DH_APPLE_APP_SPECIFIC_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD" >> "$GITHUB_ENV"
+          echo "DH_APPLE_TEAM_ID=$APPLE_TEAM_ID" >> "$GITHUB_ENV"
 
       # Publish: mac builds BOTH archs; others unchanged
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
