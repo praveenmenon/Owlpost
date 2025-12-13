@@ -25,6 +25,15 @@ const hasAppleCredentials = () =>
 const hasSigningCredentials = () =>
   requiredSigningEnv.every((key) => typeof process.env[key] === "string" && process.env[key].length > 0);
 
+const exec = (cmd, args) => {
+  const result = spawnSync(cmd, args, { encoding: "utf8" });
+  return {
+    status: typeof result.status === "number" ? result.status : -1,
+    stdout: result.stdout || "",
+    stderr: result.stderr || ""
+  };
+};
+
 const staple = (targetPath) => {
   const result = spawnSync("xcrun", ["stapler", "staple", targetPath], { stdio: "inherit" });
   if (result.status !== 0) {
@@ -32,10 +41,55 @@ const staple = (targetPath) => {
   }
 };
 
-exports.default = async function notarizeArtifacts(context) {
-  const { electronPlatformName, artifactPaths, packager } = context;
+function findSigningIdentity(appName) {
+  const candidates = [
+    path.join(process.cwd(), "dist", "mac", `${appName}.app`),
+    path.join(process.cwd(), "dist", "mac-arm64", `${appName}.app`),
+    path.join(process.cwd(), "dist", "mac-x64", `${appName}.app`)
+  ];
 
-  if (electronPlatformName !== "darwin") {
+  for (const candidate of candidates) {
+    const dv = exec("codesign", ["-dv", "--verbose=4", candidate]);
+    if (dv.status === 0 || (dv.stderr && dv.stderr.includes("Authority="))) {
+      const out = `${dv.stdout}\n${dv.stderr}`;
+      const m = out.match(/^Authority=(Developer ID Application:.*)$/m);
+      if (m && m[1]) {
+        return m[1].trim();
+      }
+    }
+  }
+  return "";
+}
+
+function signDmgIfNeeded(dmgPath, identity) {
+  const probe = exec("codesign", ["-dv", "--verbose=2", dmgPath]);
+  const alreadySigned =
+    probe.status === 0 &&
+    !/code object is not signed at all/i.test(`${probe.stdout}\n${probe.stderr}`) &&
+    !/source=no usable signature/i.test(`${probe.stdout}\n${probe.stderr}`);
+
+  if (alreadySigned) {
+    console.log(`[notarize-artifacts] DMG already signed: ${dmgPath}`);
+    return;
+  }
+
+  if (!identity) {
+    throw new Error(`[notarize-artifacts] Cannot sign DMG (no Developer ID Application identity found): ${dmgPath}`);
+  }
+
+  console.log(`[notarize-artifacts] Signing DMG with ${identity}`);
+  const res = exec("codesign", ["--force", "--sign", identity, "--timestamp", dmgPath]);
+  if (res.status !== 0) {
+    throw new Error(`[notarize-artifacts] DMG codesign failed: ${dmgPath}\n${res.stderr || res.stdout}`);
+  }
+}
+
+exports.default = async function notarizeArtifacts(context) {
+  const { artifactPaths, packager } = context;
+
+  // NOTE: Some electron-builder hook contexts don't include electronPlatformName reliably.
+  // Use process.platform as the source of truth.
+  if (process.platform !== "darwin") {
     console.log("[notarize-artifacts] Skipping – non-mac build.");
     return;
   }
@@ -47,8 +101,19 @@ exports.default = async function notarizeArtifacts(context) {
 
   if (!hasAppleCredentials() || !hasSigningCredentials()) {
     console.log("[notarize-artifacts] Skipping – missing Apple ID or signing credentials.");
+    console.log(`[notarize-artifacts] hasAppleCredentials=${hasAppleCredentials()} hasSigningCredentials=${hasSigningCredentials()}`);
+    console.log(
+      `[notarize-artifacts] env: DH_APPLE_ID=${process.env.DH_APPLE_ID ? "<set>" : "<unset>"} ` +
+        `DH_APPLE_APP_SPECIFIC_PASSWORD=${process.env.DH_APPLE_APP_SPECIFIC_PASSWORD ? "<set>" : "<unset>"} ` +
+        `DH_APPLE_TEAM_ID=${process.env.DH_APPLE_TEAM_ID ? "<set>" : "<unset>"} ` +
+        `CSC_LINK=${process.env.CSC_LINK ? "<set>" : "<unset>"} CSC_KEY_PASSWORD=${process.env.CSC_KEY_PASSWORD ? "<set>" : "<unset>"}`
+    );
     return;
   }
+
+  const appName = packager?.appInfo?.productFilename || "DataHopper";
+  const identity = findSigningIdentity(appName);
+  console.log(`[notarize-artifacts] Using appName=${appName} identity=${identity ? "<found>" : "<missing>"}`);
 
   const notarizable = artifactPaths.filter((artifact) => {
     const ext = path.extname(artifact).toLowerCase();
@@ -56,6 +121,10 @@ exports.default = async function notarizeArtifacts(context) {
   });
 
   for (const artifact of notarizable) {
+    const ext = path.extname(artifact).toLowerCase();
+    if (ext === ".dmg") {
+      signDmgIfNeeded(artifact, identity);
+    }
     console.log(`[notarize-artifacts] Submitting ${artifact} for notarization...`);
     await notarize({
       tool: "notarytool",
