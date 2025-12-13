@@ -37,6 +37,71 @@ const exec = (cmd, args) => {
   };
 };
 
+const createTempSigningKeychain = () => {
+  const cscLink = process.env.CSC_LINK;
+  const cscKeyPassword = process.env.CSC_KEY_PASSWORD;
+  if (typeof cscLink !== "string" || cscLink.length === 0 || typeof cscKeyPassword !== "string" || cscKeyPassword.length === 0) {
+    return { keychainFile: "", identity: "" };
+  }
+  if (!fs.existsSync(cscLink)) {
+    console.log("[notarize-artifacts] CSC_LINK file does not exist; cannot create temp keychain for DMG signing.");
+    return { keychainFile: "", identity: "" };
+  }
+
+  const tmpDir = process.env.APP_BUILDER_TMP_DIR || os.tmpdir();
+  const keychainFile = path.join(tmpDir, `dh-dmg-${crypto.randomBytes(8).toString("hex")}.keychain`);
+  const keychainPassword = crypto.randomBytes(16).toString("base64");
+
+  const sec = (args) => exec("/usr/bin/security", args);
+  const must = (res, step) => {
+    if (res.status !== 0) {
+      throw new Error(`[notarize-artifacts] ${step} failed: ${res.stderr || res.stdout}`);
+    }
+  };
+
+  try {
+    must(sec(["create-keychain", "-p", keychainPassword, keychainFile]), "create-keychain");
+    must(sec(["unlock-keychain", "-p", keychainPassword, keychainFile]), "unlock-keychain");
+    must(sec(["set-keychain-settings", keychainFile]), "set-keychain-settings");
+    // Import cert and allow codesign to access it non-interactively.
+    must(sec(["import", cscLink, "-k", keychainFile, "-T", "/usr/bin/codesign", "-P", cscKeyPassword]), "security import");
+    must(
+      sec(["set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", keychainPassword, keychainFile]),
+      "set-key-partition-list"
+    );
+
+    // Find a Developer ID Application identity in this keychain and use the SHA-1 hash.
+    const ids = sec(["find-identity", "-v", "-p", "codesigning", keychainFile]);
+    const out = `${ids.stdout}\n${ids.stderr}`;
+    const line = out
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l.includes("Developer ID Application:"));
+    const m = line ? line.match(/([0-9A-F]{40})/) : null;
+    const identity = m && m[1] ? m[1] : "";
+
+    console.log(`[notarize-artifacts] Temp keychain created for DMG signing: ${identity ? "<identity-found>" : "<identity-missing>"}`);
+    return { keychainFile, identity };
+  } catch (e) {
+    try {
+      sec(["delete-keychain", keychainFile]);
+    } catch {
+      // ignore
+    }
+    console.log(`[notarize-artifacts] Temp keychain setup failed: ${String(e && e.message ? e.message : e)}`);
+    return { keychainFile: "", identity: "" };
+  }
+};
+
+const deleteKeychainIfExists = (keychainFile) => {
+  if (typeof keychainFile !== "string" || keychainFile.length === 0) return;
+  try {
+    exec("/usr/bin/security", ["delete-keychain", keychainFile]);
+  } catch {
+    // ignore
+  }
+};
+
 const listUserKeychains = () => {
   const res = exec("/usr/bin/security", ["list-keychains", "-d", "user"]);
   const out = `${res.stdout}\n${res.stderr}`.trim();
@@ -183,6 +248,10 @@ exports.default = async function notarizeArtifacts(context) {
   const computedKeychainFile = computeElectronBuilderKeychainFile();
   const computedExists = fs.existsSync(computedKeychainFile);
   const keychains = resolveSigningKeychains(keychainFile);
+  const tempKeychain = createTempSigningKeychain();
+  if (tempKeychain.keychainFile) {
+    keychains.unshift(tempKeychain.keychainFile);
+  }
   console.log(
     `[notarize-artifacts] keychainFile=${keychainFile ? "<set>" : "<unset>"} ` +
       `CSC_KEYCHAIN=${process.env.CSC_KEYCHAIN ? "<set>" : "<unset>"} ` +
@@ -196,23 +265,28 @@ exports.default = async function notarizeArtifacts(context) {
     return ext === ".dmg" || ext === ".zip";
   });
 
-  for (const artifact of notarizable) {
-    const ext = path.extname(artifact).toLowerCase();
-    if (ext === ".dmg") {
-      signDmgIfNeeded(artifact, identity, keychains);
+  try {
+    for (const artifact of notarizable) {
+      const ext = path.extname(artifact).toLowerCase();
+      if (ext === ".dmg") {
+        const dmgIdentity = tempKeychain.identity || identity;
+        signDmgIfNeeded(artifact, dmgIdentity, keychains);
+      }
+      console.log(`[notarize-artifacts] Submitting ${artifact} for notarization...`);
+      await notarize({
+        tool: "notarytool",
+        appBundleId: packager.appInfo.bundleId,
+        appPath: artifact,
+        appleId: readEnvFirst(appleEnv.appleId),
+        appleIdPassword: readEnvFirst(appleEnv.appleIdPassword),
+        teamId: readEnvFirst(appleEnv.teamId)
+      });
+      console.log(`[notarize-artifacts] Notarization complete. Stapling ${artifact}...`);
+      staple(artifact);
+      console.log(`[notarize-artifacts] Staple succeeded for ${artifact}`);
     }
-    console.log(`[notarize-artifacts] Submitting ${artifact} for notarization...`);
-    await notarize({
-      tool: "notarytool",
-      appBundleId: packager.appInfo.bundleId,
-      appPath: artifact,
-      appleId: readEnvFirst(appleEnv.appleId),
-      appleIdPassword: readEnvFirst(appleEnv.appleIdPassword),
-      teamId: readEnvFirst(appleEnv.teamId)
-    });
-    console.log(`[notarize-artifacts] Notarization complete. Stapling ${artifact}...`);
-    staple(artifact);
-    console.log(`[notarize-artifacts] Staple succeeded for ${artifact}`);
+  } finally {
+    deleteKeychainIfExists(tempKeychain.keychainFile);
   }
 };
 
