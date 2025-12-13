@@ -605,6 +605,44 @@ jobs:
           CSC_LINK: ./certificate.p12
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
         run: npm run release:publish -- --mac dmg zip --x64 --arm64
+
+      - name: Verify macOS signing + notarization (Gatekeeper)
+        if: ${{ matrix.os == 'macos-latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Verifying .app bundles..."
+          APPS_FOUND=0
+          for app in desktop/dist/mac*/DataHopper.app; do
+            if [ -d "$app" ]; then
+              APPS_FOUND=1
+              echo "== $app =="
+              codesign --verify --deep --strict --verbose=4 "$app"
+              spctl -a -vv "$app"
+              xcrun stapler validate -v "$app"
+            fi
+          done
+          if [ "$APPS_FOUND" -eq 0 ]; then
+            echo "::error::No DataHopper.app found under desktop/dist/mac*"
+            ls -lah desktop/dist || true
+            exit 1
+          fi
+          
+          echo "Verifying DMGs..."
+          DMG_FOUND=0
+          for dmg in desktop/dist/*.dmg; do
+            if [ -f "$dmg" ]; then
+              DMG_FOUND=1
+              echo "== $dmg =="
+              spctl -a -vv --type install "$dmg"
+              xcrun stapler validate -v "$dmg"
+            fi
+          done
+          if [ "$DMG_FOUND" -eq 0 ]; then
+            echo "::error::No .dmg found under desktop/dist/"
+            ls -lah desktop/dist || true
+            exit 1
+          fi
       
       - name: Cleanup signing assets (mac)
         if: ${{ always() && matrix.os == 'macos-latest' }}
@@ -787,6 +825,44 @@ jobs:
           CSC_LINK: ./certificate.p12
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
         run: npm run release:publish -- --mac dmg zip --x64 --arm64
+
+      - name: Verify macOS signing + notarization (Gatekeeper)
+        if: ${{ matrix.os == 'macos-latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Verifying .app bundles..."
+          APPS_FOUND=0
+          for app in desktop/dist/mac*/DataHopper.app; do
+            if [ -d "$app" ]; then
+              APPS_FOUND=1
+              echo "== $app =="
+              codesign --verify --deep --strict --verbose=4 "$app"
+              spctl -a -vv "$app"
+              xcrun stapler validate -v "$app"
+            fi
+          done
+          if [ "$APPS_FOUND" -eq 0 ]; then
+            echo "::error::No DataHopper.app found under desktop/dist/mac*"
+            ls -lah desktop/dist || true
+            exit 1
+          fi
+          
+          echo "Verifying DMGs..."
+          DMG_FOUND=0
+          for dmg in desktop/dist/*.dmg; do
+            if [ -f "$dmg" ]; then
+              DMG_FOUND=1
+              echo "== $dmg =="
+              spctl -a -vv --type install "$dmg"
+              xcrun stapler validate -v "$dmg"
+            fi
+          done
+          if [ "$DMG_FOUND" -eq 0 ]; then
+            echo "::error::No .dmg found under desktop/dist/"
+            ls -lah desktop/dist || true
+            exit 1
+          fi
       
       - name: Cleanup signing assets (mac)
         if: ${{ always() && matrix.os == 'macos-latest' }}
