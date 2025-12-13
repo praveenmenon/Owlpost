@@ -2,11 +2,25 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { notarize } = require("@electron/notarize");
 
-const requiredAppleEnv = ["APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"];
+const appleEnv = {
+  appleId: ["DH_APPLE_ID", "APPLE_ID"],
+  appleIdPassword: ["DH_APPLE_APP_SPECIFIC_PASSWORD", "APPLE_APP_SPECIFIC_PASSWORD"],
+  teamId: ["DH_APPLE_TEAM_ID", "APPLE_TEAM_ID"]
+};
 const requiredSigningEnv = ["CSC_LINK", "CSC_KEY_PASSWORD"];
 
+const readEnvFirst = (keys) => {
+  for (const key of keys) {
+    const v = process.env[key];
+    if (typeof v === "string" && v.length > 0) return v;
+  }
+  return "";
+};
+
 const hasAppleCredentials = () =>
-  requiredAppleEnv.every((key) => typeof process.env[key] === "string" && process.env[key].length > 0);
+  readEnvFirst(appleEnv.appleId).length > 0 &&
+  readEnvFirst(appleEnv.appleIdPassword).length > 0 &&
+  readEnvFirst(appleEnv.teamId).length > 0;
 
 const hasSigningCredentials = () =>
   requiredSigningEnv.every((key) => typeof process.env[key] === "string" && process.env[key].length > 0);
@@ -42,9 +56,9 @@ exports.default = async function notarizeIfNeeded(context) {
     tool: "notarytool",
     appBundleId: packager.appInfo.bundleId,
     appPath,
-    appleId: process.env.APPLE_ID,
-    appleIdPassword: process.env.APPLE_APP_SPECIFIC_PASSWORD,
-    teamId: process.env.APPLE_TEAM_ID
+    appleId: readEnvFirst(appleEnv.appleId),
+    appleIdPassword: readEnvFirst(appleEnv.appleIdPassword),
+    teamId: readEnvFirst(appleEnv.teamId)
   });
 
   console.log("[notarize-app] Notarization complete, stapling app bundle...");
