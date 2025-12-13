@@ -17,7 +17,8 @@
     "build": "tsc -p tsconfig.json && node scripts/inject-env.js",
     "package": "node scripts/run-electron-builder.js",
     "package:unsigned": "cross-env SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false node scripts/run-electron-builder.js",
-    "release:publish": "node scripts/run-electron-builder.js --publish always"
+    "release:publish": "node scripts/run-electron-builder.js --publish always",
+    "verify:macos": "node scripts/verify-macos-artifact.js"
   },
   "devDependencies": {
     "@electron/notarize": "^2.5.0",
@@ -66,7 +67,6 @@
         "zip"
       ],
       "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png",
-      "identity": null,
       "gatekeeperAssess": true,
       "hardenedRuntime": true,
       "type": "distribution",
