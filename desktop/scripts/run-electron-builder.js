@@ -50,6 +50,8 @@ const registerCleanup = (cb) => {
 const shouldPrepareAppleCert = () =>
   process.platform === "darwin" || process.argv.slice(2).some((arg) => arg.startsWith("--mac"));
 
+const hasNonEmptyEnv = (key) => typeof process.env[key] === "string" && process.env[key].length > 0;
+
 const ensureSigningAssets = () => {
   if (process.env[SKIP_ENV] === "1" || !shouldPrepareAppleCert()) {
     console.log("[signing] Apple signing assets skipped for this platform/target.");
@@ -60,10 +62,23 @@ const ensureSigningAssets = () => {
   const password = process.env[CERT_PASSWORD_ENV];
 
   if (!base64 || !password) {
-    if (!process.env.CSC_IDENTITY_AUTO_DISCOVERY) {
-      process.env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
+    // If CSC_LINK/CSC_KEY_PASSWORD are already provided (e.g. via CI), do NOT
+    // disable identity discovery. electron-builder needs to discover the identity
+    // from the imported certificate to codesign the app.
+    const hasCscLink = hasNonEmptyEnv("CSC_LINK");
+    const hasCscKeyPassword = hasNonEmptyEnv("CSC_KEY_PASSWORD");
+
+    if (!hasCscLink || !hasCscKeyPassword) {
+      if (!process.env.CSC_IDENTITY_AUTO_DISCOVERY) {
+        process.env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
+      }
+      console.log(
+        "[signing] Missing Apple certificate env vars and no CSC_LINK/CSC_KEY_PASSWORD provided; proceeding without signing assets."
+      );
+      return;
     }
-    console.log("[signing] Missing Apple certificate env vars; proceeding without signing assets.");
+
+    console.log("[signing] Using existing CSC_LINK/CSC_KEY_PASSWORD (certificate already provided by environment).");
     return;
   }
 
