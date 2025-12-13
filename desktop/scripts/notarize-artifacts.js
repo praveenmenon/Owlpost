@@ -49,7 +49,7 @@ const createTempSigningKeychain = () => {
   }
 
   const tmpDir = process.env.APP_BUILDER_TMP_DIR || os.tmpdir();
-  const keychainFile = path.join(tmpDir, `dh-dmg-${crypto.randomBytes(8).toString("hex")}.keychain`);
+  const requestedKeychainFile = path.join(tmpDir, `dh-dmg-${crypto.randomBytes(8).toString("hex")}.keychain`);
   const keychainPassword = crypto.randomBytes(16).toString("base64");
 
   const sec = (args) => exec("/usr/bin/security", args);
@@ -60,11 +60,29 @@ const createTempSigningKeychain = () => {
   };
 
   try {
-    must(sec(["create-keychain", "-p", keychainPassword, keychainFile]), "create-keychain");
+    must(sec(["create-keychain", "-p", keychainPassword, requestedKeychainFile]), "create-keychain");
+
+    // macOS can create a "-db" suffixed keychain file on disk even if ".keychain" is provided.
+    const keychainFile = fs.existsSync(requestedKeychainFile)
+      ? requestedKeychainFile
+      : fs.existsSync(`${requestedKeychainFile}-db`)
+        ? `${requestedKeychainFile}-db`
+        : requestedKeychainFile;
+
     must(sec(["unlock-keychain", "-p", keychainPassword, keychainFile]), "unlock-keychain");
     must(sec(["set-keychain-settings", keychainFile]), "set-keychain-settings");
+
+    // Add to search list so codesign can resolve identity properly.
+    const list = listUserKeychains();
+    if (!list.includes(keychainFile)) {
+      must(sec(["list-keychains", "-d", "user", "-s", keychainFile, ...list]), "list-keychains -s");
+    }
+
     // Import cert and allow codesign to access it non-interactively.
-    must(sec(["import", cscLink, "-k", keychainFile, "-T", "/usr/bin/codesign", "-P", cscKeyPassword]), "security import");
+    must(
+      sec(["import", cscLink, "-k", keychainFile, "-T", "/usr/bin/codesign", "-T", "/usr/bin/productbuild", "-P", cscKeyPassword]),
+      "security import"
+    );
     must(
       sec(["set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", keychainPassword, keychainFile]),
       "set-key-partition-list"
@@ -84,7 +102,8 @@ const createTempSigningKeychain = () => {
     return { keychainFile, identity };
   } catch (e) {
     try {
-      sec(["delete-keychain", keychainFile]);
+      sec(["delete-keychain", requestedKeychainFile]);
+      sec(["delete-keychain", `${requestedKeychainFile}-db`]);
     } catch {
       // ignore
     }
@@ -97,6 +116,10 @@ const deleteKeychainIfExists = (keychainFile) => {
   if (typeof keychainFile !== "string" || keychainFile.length === 0) return;
   try {
     exec("/usr/bin/security", ["delete-keychain", keychainFile]);
+    // If caller passed ".keychain" but system created ".keychain-db", try both.
+    if (!keychainFile.endsWith("-db")) {
+      exec("/usr/bin/security", ["delete-keychain", `${keychainFile}-db`]);
+    }
   } catch {
     // ignore
   }
