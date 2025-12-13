@@ -34,6 +34,12 @@ const exec = (cmd, args) => {
   };
 };
 
+const getSigningKeychainArgs = () => {
+  // electron-builder imports CSC_LINK into a temporary keychain and exposes it as CSC_KEYCHAIN.
+  const keychain = process.env.CSC_KEYCHAIN;
+  return typeof keychain === "string" && keychain.length > 0 ? ["--keychain", keychain] : [];
+};
+
 const staple = (targetPath) => {
   const result = spawnSync("xcrun", ["stapler", "staple", targetPath], { stdio: "inherit" });
   if (result.status !== 0) {
@@ -62,7 +68,7 @@ function findSigningIdentity(appName) {
 }
 
 function signDmgIfNeeded(dmgPath, identity) {
-  const probe = exec("codesign", ["-dv", "--verbose=2", dmgPath]);
+  const probe = exec("codesign", ["-dv", "--verbose=2", ...getSigningKeychainArgs(), dmgPath]);
   const alreadySigned =
     probe.status === 0 &&
     !/code object is not signed at all/i.test(`${probe.stdout}\n${probe.stderr}`) &&
@@ -78,7 +84,7 @@ function signDmgIfNeeded(dmgPath, identity) {
   }
 
   console.log(`[notarize-artifacts] Signing DMG with ${identity}`);
-  const res = exec("codesign", ["--force", "--sign", identity, "--timestamp", dmgPath]);
+  const res = exec("codesign", ["--force", "--sign", identity, "--timestamp", ...getSigningKeychainArgs(), dmgPath]);
   if (res.status !== 0) {
     throw new Error(`[notarize-artifacts] DMG codesign failed: ${dmgPath}\n${res.stderr || res.stdout}`);
   }
@@ -113,6 +119,7 @@ exports.default = async function notarizeArtifacts(context) {
 
   const appName = packager?.appInfo?.productFilename || "DataHopper";
   const identity = findSigningIdentity(appName);
+  console.log(`[notarize-artifacts] CSC_KEYCHAIN=${process.env.CSC_KEYCHAIN ? "<set>" : "<unset>"}`);
   console.log(`[notarize-artifacts] Using appName=${appName} identity=${identity ? "<found>" : "<missing>"}`);
 
   const notarizable = artifactPaths.filter((artifact) => {
