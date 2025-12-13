@@ -34,9 +34,11 @@ const exec = (cmd, args) => {
   };
 };
 
-const getSigningKeychainArgs = () => {
-  // electron-builder imports CSC_LINK into a temporary keychain and exposes it as CSC_KEYCHAIN.
-  const keychain = process.env.CSC_KEYCHAIN;
+const getSigningKeychainArgs = (keychainFile) => {
+  // electron-builder imports CSC_LINK into a temporary keychain (keychainFile).
+  // It is not always exported via CSC_KEYCHAIN, so we accept an explicit arg.
+  const keychain =
+    typeof keychainFile === "string" && keychainFile.length > 0 ? keychainFile : process.env.CSC_KEYCHAIN;
   return typeof keychain === "string" && keychain.length > 0 ? ["--keychain", keychain] : [];
 };
 
@@ -67,8 +69,9 @@ function findSigningIdentity(appName) {
   return "";
 }
 
-function signDmgIfNeeded(dmgPath, identity) {
-  const probe = exec("codesign", ["-dv", "--verbose=2", ...getSigningKeychainArgs(), dmgPath]);
+function signDmgIfNeeded(dmgPath, identity, keychainFile) {
+  const keychainArgs = getSigningKeychainArgs(keychainFile);
+  const probe = exec("codesign", ["-dv", "--verbose=2", ...keychainArgs, dmgPath]);
   const alreadySigned =
     probe.status === 0 &&
     !/code object is not signed at all/i.test(`${probe.stdout}\n${probe.stderr}`) &&
@@ -84,7 +87,7 @@ function signDmgIfNeeded(dmgPath, identity) {
   }
 
   console.log(`[notarize-artifacts] Signing DMG with ${identity}`);
-  const res = exec("codesign", ["--force", "--sign", identity, "--timestamp", ...getSigningKeychainArgs(), dmgPath]);
+  const res = exec("codesign", ["--force", "--sign", identity, "--timestamp", ...keychainArgs, dmgPath]);
   if (res.status !== 0) {
     throw new Error(`[notarize-artifacts] DMG codesign failed: ${dmgPath}\n${res.stderr || res.stdout}`);
   }
@@ -119,7 +122,13 @@ exports.default = async function notarizeArtifacts(context) {
 
   const appName = packager?.appInfo?.productFilename || "DataHopper";
   const identity = findSigningIdentity(appName);
-  console.log(`[notarize-artifacts] CSC_KEYCHAIN=${process.env.CSC_KEYCHAIN ? "<set>" : "<unset>"}`);
+  let keychainFile = "";
+  try {
+    keychainFile = (await packager?.codeSigningInfo?.value)?.keychainFile || "";
+  } catch {
+    keychainFile = "";
+  }
+  console.log(`[notarize-artifacts] keychainFile=${keychainFile ? "<set>" : "<unset>"} CSC_KEYCHAIN=${process.env.CSC_KEYCHAIN ? "<set>" : "<unset>"}`);
   console.log(`[notarize-artifacts] Using appName=${appName} identity=${identity ? "<found>" : "<missing>"}`);
 
   const notarizable = artifactPaths.filter((artifact) => {
@@ -130,7 +139,7 @@ exports.default = async function notarizeArtifacts(context) {
   for (const artifact of notarizable) {
     const ext = path.extname(artifact).toLowerCase();
     if (ext === ".dmg") {
-      signDmgIfNeeded(artifact, identity);
+      signDmgIfNeeded(artifact, identity, keychainFile);
     }
     console.log(`[notarize-artifacts] Submitting ${artifact} for notarization...`);
     await notarize({
