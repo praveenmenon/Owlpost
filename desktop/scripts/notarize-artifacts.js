@@ -1,4 +1,7 @@
 const path = require("node:path");
+const crypto = require("node:crypto");
+const os = require("node:os");
+const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const { notarize } = require("@electron/notarize");
 
@@ -40,6 +43,16 @@ const getSigningKeychainArgs = (keychainFile) => {
   const keychain =
     typeof keychainFile === "string" && keychainFile.length > 0 ? keychainFile : process.env.CSC_KEYCHAIN;
   return typeof keychain === "string" && keychain.length > 0 ? ["--keychain", keychain] : [];
+};
+
+const computeElectronBuilderKeychainFile = () => {
+  // Mirrors app-builder-lib's createKeychain() implementation:
+  // path.join(APP_BUILDER_TMP_DIR || os.tmpdir(), sha256(currentDir + "app-builder") + ".keychain")
+  // Where currentDir is the project directory electron-builder runs from.
+  const tmpDir = process.env.APP_BUILDER_TMP_DIR || os.tmpdir();
+  const currentDir = process.cwd();
+  const hex = crypto.createHash("sha256").update(currentDir).update("app-builder").digest("hex");
+  return path.join(tmpDir, `${hex}.keychain`);
 };
 
 const staple = (targetPath) => {
@@ -128,7 +141,16 @@ exports.default = async function notarizeArtifacts(context) {
   } catch {
     keychainFile = "";
   }
-  console.log(`[notarize-artifacts] keychainFile=${keychainFile ? "<set>" : "<unset>"} CSC_KEYCHAIN=${process.env.CSC_KEYCHAIN ? "<set>" : "<unset>"}`);
+  const computedKeychainFile = computeElectronBuilderKeychainFile();
+  const computedExists = fs.existsSync(computedKeychainFile);
+  if (!keychainFile && !process.env.CSC_KEYCHAIN && computedExists) {
+    keychainFile = computedKeychainFile;
+  }
+  console.log(
+    `[notarize-artifacts] keychainFile=${keychainFile ? "<set>" : "<unset>"} ` +
+      `CSC_KEYCHAIN=${process.env.CSC_KEYCHAIN ? "<set>" : "<unset>"} ` +
+      `computedKeychain=${computedExists ? "<exists>" : "<missing>"}`
+  );
   console.log(`[notarize-artifacts] Using appName=${appName} identity=${identity ? "<found>" : "<missing>"}`);
 
   const notarizable = artifactPaths.filter((artifact) => {
