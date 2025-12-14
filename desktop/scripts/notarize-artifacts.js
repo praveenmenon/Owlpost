@@ -283,10 +283,22 @@ exports.default = async function notarizeArtifacts(context) {
   );
   console.log(`[notarize-artifacts] Using appName=${appName} identity=${identity ? "<found>" : "<missing>"}`);
 
+  // Only DMG files can be signed and notarized. ZIP files are just archives of the already-signed .app bundle
+  // and cannot be signed/notarized themselves. The .app bundle inside the ZIP is already signed and notarized.
   const notarizable = artifactPaths.filter((artifact) => {
     const ext = path.extname(artifact).toLowerCase();
-    return ext === ".dmg" || ext === ".zip";
+    return ext === ".dmg";
   });
+
+  // Log which artifacts we're skipping (ZIP files)
+  const skipped = artifactPaths.filter((artifact) => {
+    const ext = path.extname(artifact).toLowerCase();
+    return ext === ".zip";
+  });
+  if (skipped.length > 0) {
+    console.log(`[notarize-artifacts] Skipping ZIP files (cannot be signed/notarized): ${skipped.join(", ")}`);
+    console.log(`[notarize-artifacts] ZIP files contain already-signed .app bundles and don't need notarization.`);
+  }
 
   let appBundleId = packager?.appInfo?.bundleId || "";
   if (!appBundleId) {
@@ -302,6 +314,11 @@ exports.default = async function notarizeArtifacts(context) {
   console.log(`[notarize-artifacts] appBundleId=${appBundleId ? "<set>" : "<unset>"} (packager=${packager ? "<set>" : "<unset>"})`);
   if (!appBundleId) {
     throw new Error("[notarize-artifacts] Cannot notarize artifacts: appBundleId is not available.");
+  }
+
+  if (notarizable.length === 0) {
+    console.log("[notarize-artifacts] No DMG files to notarize.");
+    return;
   }
 
   try {
