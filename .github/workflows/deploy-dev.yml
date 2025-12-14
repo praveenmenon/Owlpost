@@ -618,6 +618,9 @@ jobs:
           echo "DH_APPLE_TEAM_ID=$APPLE_TEAM_ID" >> "$GITHUB_ENV"
 
       # Publish: mac builds BOTH archs; others unchanged
+      # Note: CI builds run on GitHub Actions runners which don't have FileProvider/iCloud sync,
+      # so the clean-xattrs.js script (afterPack hook) should successfully remove FinderInfo xattrs
+      # without them being re-materialized. This avoids the "detritus not allowed" codesign error.
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
         if: ${{ matrix.os == 'macos-latest' }}
         working-directory: ./desktop
@@ -626,6 +629,35 @@ jobs:
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
         run: npm run release:publish -- --mac dmg zip --x64 --arm64
+
+      - name: Verify xattr cleanup (CI builds should have no FinderInfo)
+        if: ${{ matrix.os == 'macos-latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "== Verifying xattr cleanup (CI runners don't have FileProvider) =="
+          for app in desktop/dist/mac*/DataHopper.app; do
+            if [ -d "$app" ]; then
+              echo "Checking $app for FinderInfo xattrs..."
+              # Check for FinderInfo on app bundle root
+              if xattr -l "$app" 2>/dev/null | grep -q "com.apple.FinderInfo"; then
+                echo "::warning::Found FinderInfo xattr on $app (should have been cleaned by afterPack hook)"
+                xattr -l "$app" | grep "com.apple.FinderInfo" || true
+              else
+                echo "✓ No FinderInfo xattr found on $app (cleanup successful)"
+              fi
+              # Check GPU helper app
+              GPU_HELPER="$app/Contents/Frameworks/DataHopper Helper (GPU).app"
+              if [ -d "$GPU_HELPER" ]; then
+                if xattr -l "$GPU_HELPER" 2>/dev/null | grep -q "com.apple.FinderInfo"; then
+                  echo "::warning::Found FinderInfo xattr on GPU helper app (should have been cleaned)"
+                  xattr -l "$GPU_HELPER" | grep "com.apple.FinderInfo" || true
+                else
+                  echo "✓ No FinderInfo xattr found on GPU helper app (cleanup successful)"
+                fi
+              fi
+            fi
+          done
 
       - name: Verify macOS signing + notarization (Gatekeeper)
         if: ${{ matrix.os == 'macos-latest' }}
@@ -889,6 +921,9 @@ jobs:
           chmod 600 certificate.p12
 
       # Publish: mac builds BOTH archs; others unchanged
+      # Note: CI builds run on GitHub Actions runners which don't have FileProvider/iCloud sync,
+      # so the clean-xattrs.js script (afterPack hook) should successfully remove FinderInfo xattrs
+      # without them being re-materialized. This avoids the "detritus not allowed" codesign error.
       - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
         if: ${{ matrix.os == 'macos-latest' }}
         working-directory: ./desktop
@@ -902,6 +937,35 @@ jobs:
           CSC_LINK: ./certificate.p12
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
         run: npm run release:publish -- --mac dmg zip --x64 --arm64
+
+      - name: Verify xattr cleanup (CI builds should have no FinderInfo)
+        if: ${{ matrix.os == 'macos-latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "== Verifying xattr cleanup (CI runners don't have FileProvider) =="
+          for app in desktop/dist/mac*/DataHopper.app; do
+            if [ -d "$app" ]; then
+              echo "Checking $app for FinderInfo xattrs..."
+              # Check for FinderInfo on app bundle root
+              if xattr -l "$app" 2>/dev/null | grep -q "com.apple.FinderInfo"; then
+                echo "::warning::Found FinderInfo xattr on $app (should have been cleaned by afterPack hook)"
+                xattr -l "$app" | grep "com.apple.FinderInfo" || true
+              else
+                echo "✓ No FinderInfo xattr found on $app (cleanup successful)"
+              fi
+              # Check GPU helper app
+              GPU_HELPER="$app/Contents/Frameworks/DataHopper Helper (GPU).app"
+              if [ -d "$GPU_HELPER" ]; then
+                if xattr -l "$GPU_HELPER" 2>/dev/null | grep -q "com.apple.FinderInfo"; then
+                  echo "::warning::Found FinderInfo xattr on GPU helper app (should have been cleaned)"
+                  xattr -l "$GPU_HELPER" | grep "com.apple.FinderInfo" || true
+                else
+                  echo "✓ No FinderInfo xattr found on GPU helper app (cleanup successful)"
+                fi
+              fi
+            fi
+          done
 
       - name: Verify macOS signing + notarization (Gatekeeper)
         if: ${{ matrix.os == 'macos-latest' }}

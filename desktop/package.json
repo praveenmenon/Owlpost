@@ -58,6 +58,7 @@
         ]
       }
     ],
+    "afterPack": "scripts/clean-xattrs.js",
     "afterSign": "scripts/notarize.js",
     "afterAllArtifactBuild": "scripts/notarize-artifacts.js",
     "mac": {

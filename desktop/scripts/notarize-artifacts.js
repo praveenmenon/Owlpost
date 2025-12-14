@@ -288,6 +288,22 @@ exports.default = async function notarizeArtifacts(context) {
     return ext === ".dmg" || ext === ".zip";
   });
 
+  let appBundleId = packager?.appInfo?.bundleId || "";
+  if (!appBundleId) {
+    try {
+      // Fallback for hook contexts where packager is undefined.
+      // This file lives at desktop/scripts/, so ../package.json is desktop/package.json.
+      const pkg = require("../package.json");
+      appBundleId = (pkg && pkg.build && typeof pkg.build.appId === "string" && pkg.build.appId) || "";
+    } catch {
+      appBundleId = "";
+    }
+  }
+  console.log(`[notarize-artifacts] appBundleId=${appBundleId ? "<set>" : "<unset>"} (packager=${packager ? "<set>" : "<unset>"})`);
+  if (!appBundleId) {
+    throw new Error("[notarize-artifacts] Cannot notarize artifacts: appBundleId is not available.");
+  }
+
   try {
     for (const artifact of notarizable) {
       const ext = path.extname(artifact).toLowerCase();
@@ -298,7 +314,7 @@ exports.default = async function notarizeArtifacts(context) {
       console.log(`[notarize-artifacts] Submitting ${artifact} for notarization...`);
       await notarize({
         tool: "notarytool",
-        appBundleId: packager.appInfo.bundleId,
+        appBundleId,
         appPath: artifact,
         appleId: readEnvFirst(appleEnv.appleId),
         appleIdPassword: readEnvFirst(appleEnv.appleIdPassword),
