@@ -820,6 +820,9 @@ func (api *API) authLogout(c *gin.Context) {
 // buildDesktopDeepLink returns a deep-link URL that includes the latest __session cookie
 // so that the Electron app can import it immediately after Auth0 redirects back to the browser.
 // It reports whether the cookie could be attached.
+//
+// IMPORTANT: We must read the session cookie from the Set-Cookie response header that was just
+// set by sess.Save(), NOT from c.Cookie() which reads from the request (stale cookie from browser).
 func buildDesktopDeepLink(c *gin.Context, candidate string) (string, bool) {
 	target := strings.TrimSpace(candidate)
 	if target == "" || !strings.HasPrefix(target, "datahopper://") {
@@ -831,9 +834,31 @@ func buildDesktopDeepLink(c *gin.Context, candidate string) (string, bool) {
 		u, _ = url.Parse("datahopper://callback")
 	}
 
-	sessionCookie, err := c.Cookie("__session")
-	if err != nil || strings.TrimSpace(sessionCookie) == "" {
-		return u.String(), false
+	// Read the session cookie from the response Set-Cookie header (just set by sess.Save())
+	// NOT from c.Cookie() which reads the stale request cookie from the browser
+	var sessionCookie string
+	setCookieHeaders := c.Writer.Header()["Set-Cookie"]
+	for _, header := range setCookieHeaders {
+		// Parse "name=value; attributes..." format
+		if strings.HasPrefix(header, sessionCookieName+"=") {
+			parts := strings.SplitN(header, ";", 2)
+			if len(parts) > 0 {
+				nameValue := strings.SplitN(parts[0], "=", 2)
+				if len(nameValue) == 2 {
+					sessionCookie = nameValue[1]
+					break
+				}
+			}
+		}
+	}
+
+	// Fallback to request cookie if Set-Cookie header not found (shouldn't happen normally)
+	if sessionCookie == "" {
+		var err error
+		sessionCookie, err = c.Cookie(sessionCookieName)
+		if err != nil || strings.TrimSpace(sessionCookie) == "" {
+			return u.String(), false
+		}
 	}
 
 	q := u.Query()
