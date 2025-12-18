@@ -109,14 +109,13 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		apiGroup.GET("/releases/download", api.downloadReleaseAsset)
 
 		// Desktop app auto-update endpoints (GET + HEAD)
-		apiGroup.GET("/desktop-updates/alpha/download/*filepath", api.downloadDesktopAsset)
-		apiGroup.HEAD("/desktop-updates/alpha/download/*filepath", api.downloadDesktopAsset)
-		apiGroup.GET("/desktop-updates/beta/download/*filepath", api.downloadDesktopAsset)
-		apiGroup.HEAD("/desktop-updates/beta/download/*filepath", api.downloadDesktopAsset)
-		apiGroup.GET("/desktop-updates/latest/download/*filepath", api.downloadDesktopAsset)
-		apiGroup.HEAD("/desktop-updates/latest/download/*filepath", api.downloadDesktopAsset)
-		apiGroup.GET("/desktop-updates/download/*filepath", api.downloadDesktopAsset)
-		apiGroup.HEAD("/desktop-updates/download/*filepath", api.downloadDesktopAsset)
+		// Supports three channels: dev, test, prod
+		apiGroup.GET("/desktop-updates/dev/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.HEAD("/desktop-updates/dev/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.GET("/desktop-updates/test/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.HEAD("/desktop-updates/test/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.GET("/desktop-updates/prod/download/*filepath", api.downloadDesktopAsset)
+		apiGroup.HEAD("/desktop-updates/prod/download/*filepath", api.downloadDesktopAsset)
 		// Then manifest routes
 		apiGroup.GET("/desktop-updates/:channel/latest.yml", api.getDesktopUpdateManifest)
 		apiGroup.GET("/desktop-updates/:channel/latest-mac.yml", api.getDesktopUpdateManifest)

@@ -1,7 +1,8 @@
 {
   "name": "datahopper-desktop",
   "private": true,
-  "version": "0.1.45-dev",
+  "version": "0.1.0-dev",
+  "_comment_version": "Baseline version - GitHub Actions auto-increments from latest release tag during build. See .github/workflows/deploy-dev.yml",
   "main": "dist/main.js",
   "type": "commonjs",
   "description": "DataHopper desktop client (Electron)",
@@ -14,10 +15,13 @@
     "dev": "cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .",
     "dev:with-web": "concurrently -k \"npm --prefix ../frontend run dev\" \"wait-on tcp:3000 && cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .\"",
     "build": "tsc -p tsconfig.json && node scripts/inject-env.js",
-    "package": "electron-builder",
-    "release:publish": "electron-builder --publish always"
+    "package": "node scripts/run-electron-builder.js",
+    "package:unsigned": "cross-env SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false node scripts/run-electron-builder.js",
+    "release:publish": "node scripts/run-electron-builder.js --publish always",
+    "verify:macos": "node scripts/verify-macos-artifact.js"
   },
   "devDependencies": {
+    "@electron/notarize": "^2.5.0",
     "@types/node": "^20.0.0",
     "concurrently": "^9.0.1",
     "cross-env": "^7.0.3",
@@ -54,6 +58,9 @@
         ]
       }
     ],
+    "afterPack": "scripts/clean-xattrs.js",
+    "afterSign": "scripts/notarize.js",
+    "afterAllArtifactBuild": "scripts/notarize-artifacts.js",
     "mac": {
       "category": "public.app-category.developer-tools",
       "target": [
@@ -61,7 +68,11 @@
         "zip"
       ],
       "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png",
-      "identity": null
+      "gatekeeperAssess": true,
+      "hardenedRuntime": true,
+      "type": "distribution",
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist"
     },
     "win": {
       "target": [

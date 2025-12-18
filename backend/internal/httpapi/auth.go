@@ -401,15 +401,35 @@ func (api *API) authLogin(c *gin.Context) {
 	sess := sessions.Default(c)
 	sess.Set(sessKeyOAuthState, state)
 	sess.Set(sessKeyNonce, nonce)
+
 	// Read returnTo from query params (GET) or form body (POST from desktop app)
-	if rt := strings.TrimSpace(c.Request.FormValue("returnTo")); rt != "" {
-		sess.Set(sessKeyReturnTo, rt)
+	returnToRaw := strings.TrimSpace(c.Query("returnTo"))
+	if returnToRaw == "" {
+		returnToRaw = strings.TrimSpace(c.Request.FormValue("returnTo"))
 	}
+
 	// Store source parameter (desktop vs web)
 	source := strings.TrimSpace(c.Query("source"))
 	if source != "" {
 		sess.Set("source", source)
 	}
+
+	// For desktop flows with deep-link support, modify returnTo
+	if source == "desktop" {
+		// Desktop flows should always use deep-link callback
+		if returnToRaw != "" && strings.HasPrefix(returnToRaw, "datahopper://") {
+			// If returnTo is already a deep-link, keep it
+			sess.Set(sessKeyReturnTo, returnToRaw)
+		} else {
+			// Default to deep-link callback for desktop (even if returnToRaw is empty)
+			// This ensures desktop OAuth flows always activate the app via protocol handler
+			sess.Set(sessKeyReturnTo, "datahopper://callback")
+		}
+	} else if returnToRaw != "" {
+		// Web flows: only set returnTo if provided
+		sess.Set(sessKeyReturnTo, returnToRaw)
+	}
+
 	if err := sess.Save(); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "session save failed"})
 		return
@@ -465,10 +485,13 @@ func (api *API) authLogin(c *gin.Context) {
 
 	// For desktop flows, force an account selector to avoid silent re-login via IdP SSO.
 	// Allow an explicit prompt override via /login?prompt= for targeted debugging.
+	// Use prompt=login to force password entry instead of passkey when available.
 	promptParam := strings.TrimSpace(c.Query("prompt"))
 	if source == "desktop" || promptParam != "" {
 		if promptParam == "" {
-			promptParam = "select_account"
+			// Use "login" instead of "select_account" to force password entry
+			// This helps when passkey prompts aren't working in Electron
+			promptParam = "login"
 		}
 		q.Set("prompt", promptParam)
 	}
@@ -489,7 +512,9 @@ func (api *API) authCallback(c *gin.Context) {
 	sess := sessions.Default(c)
 	source := ""
 	if s := sess.Get("source"); s != nil {
-		source = s.(string)
+		if typed, ok := s.(string); ok {
+			source = typed
+		}
 	}
 
 	cb := computeCallbackURL(c)
@@ -527,7 +552,64 @@ func (api *API) authCallback(c *gin.Context) {
 	// Auth0 may send code/state via query (GET) or form body (POST form_post response mode)
 	code := c.Request.FormValue("code")
 	gotState := c.Request.FormValue("state")
+
+	displayName := sessionDisplayName(sess)
+
+	// If no code/state, check if user is already authenticated via session
+	// This handles the case where desktop deep-link hits /callback without params
 	if code == "" || gotState == "" {
+		// Check if user already has a valid session
+		if userJSON := sess.Get(sessKeyUserJSON); userJSON != nil {
+			api.logger.Info().Msg("/callback called without code/state but user already authenticated, redirecting to app")
+
+			// User is already authenticated, redirect to app
+			returnTo, _ := sess.Get(sessKeyReturnTo).(string)
+			if returnTo == "" {
+				returnTo = appURL
+			}
+
+			desktopFlow := source == "desktop" || strings.HasPrefix(returnTo, "datahopper://") || strings.HasPrefix(returnTo, "app://")
+			if desktopFlow {
+				deepLink, hasSession := buildDesktopDeepLink(c, returnTo)
+
+				api.logger.Info().
+					Str("returnTo", deepLink).
+					Bool("hasSession", hasSession).
+					Msg("Serving desktop success page (already authenticated)")
+
+				// Clean up source and returnTo from session
+				sess.Delete("source")
+				sess.Delete(sessKeyReturnTo)
+				sess.Save()
+
+				api.renderDesktopSuccessPage(c, desktopSuccessViewData{
+					AppName:    "DataHopper",
+					UserName:   displayName,
+					DeepLink:   deepLink,
+					HasSession: hasSession,
+				})
+				return
+			}
+
+			// Web flow
+			// Clean up returnTo from session
+			sess.Delete(sessKeyReturnTo)
+			sess.Save()
+
+			if strings.HasPrefix(returnTo, "http") {
+				c.Redirect(http.StatusFound, returnTo)
+				return
+			}
+			c.Redirect(http.StatusFound, appURL)
+			return
+		}
+
+		// No code/state and no existing session - this is an error
+		api.logger.Warn().
+			Bool("hadCookie", c.Request.Header.Get("Cookie") != "").
+			Str("code", code).
+			Str("state", gotState).
+			Msg("invalid callback - no code/state and no existing session")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid callback"})
 		return
 	}
@@ -612,26 +694,69 @@ func (api *API) authCallback(c *gin.Context) {
 
 	// Get returnTo from session
 	returnTo, _ := sess.Get(sessKeyReturnTo).(string)
+	isDesktopFlow := source == "desktop" || strings.HasPrefix(returnTo, "datahopper://") || strings.HasPrefix(returnTo, "app://")
 	// source is already retrieved earlier in this function for callback URL computation
 
 	if returnTo == "" {
 		returnTo = appURL
 	}
 
-	// If request came from desktop, redirect to app:// URL
-	if source == "desktop" {
-		desktopUrl := "app://index.html" + returnTo
+	// If returnTo is a deep-link, redirect to it directly
+	// This will activate the desktop app via macOS protocol handler
+	if strings.HasPrefix(returnTo, "datahopper://") {
+		deepLink, hasSession := buildDesktopDeepLink(c, returnTo)
+
+		if v, ok := user["name"].(string); ok && strings.TrimSpace(v) != "" {
+			displayName = v
+		} else if v, ok := user["email"].(string); ok && strings.TrimSpace(v) != "" {
+			displayName = v
+		}
+
 		api.logger.Info().
-			Str("returnTo", desktopUrl).
+			Str("returnTo", deepLink).
 			Str("source", source).
-			Msg("Redirecting to desktop app after successful auth")
+			Bool("hasSession", hasSession).
+			Msg("Handling desktop deep-link callback")
 
 		// Clean up source from session
 		sess.Delete("source")
 		sess.Delete(sessKeyReturnTo)
 		sess.Save()
 
-		c.Redirect(http.StatusFound, desktopUrl)
+		if isDesktopFlow {
+			api.renderDesktopSuccessPage(c, desktopSuccessViewData{
+				AppName:    "DataHopper",
+				UserName:   displayName,
+				DeepLink:   deepLink,
+				HasSession: hasSession,
+			})
+		} else {
+			c.Redirect(http.StatusFound, deepLink)
+		}
+		return
+	}
+
+	// If request came from desktop, redirect to app:// URL
+	if isDesktopFlow {
+		deepLink, hasSession := buildDesktopDeepLink(c, returnTo)
+
+		api.logger.Info().
+			Str("returnTo", deepLink).
+			Str("source", source).
+			Bool("hasSession", hasSession).
+			Msg("Rendering desktop success page after auth")
+
+		// Clean up source from session
+		sess.Delete("source")
+		sess.Delete(sessKeyReturnTo)
+		sess.Save()
+
+		api.renderDesktopSuccessPage(c, desktopSuccessViewData{
+			AppName:    "DataHopper",
+			UserName:   displayName,
+			DeepLink:   deepLink,
+			HasSession: hasSession,
+		})
 		return
 	}
 
@@ -690,6 +815,65 @@ func (api *API) authLogout(c *gin.Context) {
 	logoutURL := fmt.Sprintf("https://%s/v2/logout?client_id=%s&returnTo=%s",
 		domain, url.QueryEscape(clientID), url.QueryEscape(returnTo))
 	c.Redirect(http.StatusFound, logoutURL)
+}
+
+// buildDesktopDeepLink returns a deep-link URL that includes the latest __session cookie
+// so that the Electron app can import it immediately after Auth0 redirects back to the browser.
+// It reports whether the cookie could be attached.
+func buildDesktopDeepLink(c *gin.Context, candidate string) (string, bool) {
+	target := strings.TrimSpace(candidate)
+	if target == "" || !strings.HasPrefix(target, "datahopper://") {
+		target = "datahopper://callback"
+	}
+
+	u, err := url.Parse(target)
+	if err != nil {
+		u, _ = url.Parse("datahopper://callback")
+	}
+
+	sessionCookie, err := c.Cookie("__session")
+	if err != nil || strings.TrimSpace(sessionCookie) == "" {
+		return u.String(), false
+	}
+
+	q := u.Query()
+	q.Set("session", sessionCookie)
+	u.RawQuery = q.Encode()
+	return u.String(), true
+}
+
+func sessionDisplayName(sess sessions.Session) string {
+	if raw := sess.Get(sessKeyUserJSON); raw != nil {
+		var payload []byte
+		switch v := raw.(type) {
+		case string:
+			payload = []byte(v)
+		case []byte:
+			payload = v
+		}
+		if len(payload) > 0 {
+			var data map[string]any
+			if err := json.Unmarshal(payload, &data); err == nil {
+				if name, ok := data["name"].(string); ok && strings.TrimSpace(name) != "" {
+					return strings.TrimSpace(name)
+				}
+				if email, ok := data["email"].(string); ok && strings.TrimSpace(email) != "" {
+					return strings.TrimSpace(email)
+				}
+			}
+		}
+	}
+
+	if legacy, ok := sess.Get("user").(map[string]any); ok {
+		if name, ok := legacy["name"].(string); ok && strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
+		}
+		if email, ok := legacy["email"].(string); ok && strings.TrimSpace(email) != "" {
+			return strings.TrimSpace(email)
+		}
+	}
+
+	return ""
 }
 
 // authMe returns the authenticated user's compact profile from the session if present.

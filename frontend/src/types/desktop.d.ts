@@ -1,0 +1,50 @@
+export {};
+
+declare global {
+  interface Window {
+    dh?: {
+      platform: "desktop";
+      apiBase?: string;
+      // Core request bridge
+      request: (opts: {
+        url: string;
+        method: string;
+        headers?: Record<string, string>;
+        body?: string | ArrayBuffer | Uint8Array;
+        bodyBase64?: string;
+      }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
+
+      // OAuth deep-link support
+      openAuthWindow: (url: string) => Promise<void>;
+
+      // Auto-update methods
+      checkForUpdates: () => Promise<any>;
+      restartAndInstall: () => void;
+
+      // Version helpers (runtime truth from main)
+      getAppVersion: () => Promise<string>;
+      isUpdateNewer: (version: string) => Promise<boolean>;
+
+      // Update event listeners
+      onUpdateChecking: (callback: () => void) => void;
+      onUpdateAvailable: (callback: (info: any) => void) => void;
+      onUpdateNotAvailable: (callback: () => void) => void;
+      onDownloadProgress: (callback: (progress: any) => void) => void;
+      onUpdateDownloaded: (callback: (info: any) => void) => void;
+      onUpdateError: (callback: (error: string) => void) => void;
+
+      // Cleanup listeners
+      removeAllUpdateListeners: () => void;
+    };
+    electron?: {
+      ipcRenderer: {
+        on(channel: string, callback: (...args: any[]) => void): void;
+        removeAllListeners(channel: string): void;
+        send(channel: string, ...args: any[]): void;
+      };
+    };
+  }
+}
+
+
+

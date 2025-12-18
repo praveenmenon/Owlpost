@@ -53,6 +53,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [messageFields, setMessageFields] = useState<MessageField[]>([]);
   const [schema, setSchema] = useState<MessageSchemaMeta | null>(null);
+  const [isLoadingMessageFields, setIsLoadingMessageFields] = useState<boolean>(false);
   const [activeLeftTab, setActiveLeftTab] = useState<'proto' | 'headers'>('proto');
 
   // Request area sizing
@@ -61,6 +62,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [hasUserResized, setHasUserResized] = useState<boolean>(false);
   const [showOverwriteModal, setShowOverwriteModal] = useState<boolean>(false);
   const [responseCollapsed, setResponseCollapsed] = useState<boolean>(false);
+  const [isSaved, setIsSaved] = useState<boolean>(false);
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
@@ -129,6 +131,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setTimeoutSeconds(request.timeoutSeconds || 30);
         setHeaders(request.headers || []);
         setBody(request.body || []);
+        setIsSaved(true); // Existing request is saved
+        // Reset loading state when loading a new request
+        setIsLoadingMessageFields(!!request.protoMessage);
         originalRef.current = {
           name: request.name || 'Untitled Request',
           method: request.method,
@@ -172,6 +177,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setMessageFields([]);
         setSchema(null);
         setResponse(null);
+        setIsSaved(false); // New request is not saved yet
+        setIsLoadingMessageFields(false);
         originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
         lastRequestIdRef.current = '';
       }
@@ -190,6 +197,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setMessageFields([]);
       setSchema(null);
       setResponse(null);
+      setIsSaved(false); // No collection means no saved request
+      setIsLoadingMessageFields(false);
       originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
     }
   }, [collection, requestId]);
@@ -199,6 +208,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   useEffect(() => {
     if (protoMessage) {
+      setIsLoadingMessageFields(true);
       (async () => {
         try { setSchema(await protoApi.getMessageSchema(protoMessage)); } catch { setSchema(null); }
         try {
@@ -206,11 +216,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           setMessageFields(r.fields);
         } catch {
           setMessageFields([]);
+        } finally {
+          setIsLoadingMessageFields(false);
         }
       })();
     } else {
       setMessageFields([]);
       setSchema(null);
+      setIsLoadingMessageFields(false);
     }
   }, [protoMessage]);
 
@@ -498,7 +511,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   };
   const original = originalRef.current;
   const hasManualNameChange = !nameIsAuto && requestName.trim() !== (original.name || '').trim();
-  const hasChanges = (
+  const hasChanges = !isSaved ? (
+    // For new unsaved requests, show as having changes if URL is provided
+    url.trim() !== ''
+  ) : (
+    // For existing saved requests, compare against original values
     (method !== original.method) ||
     (url !== original.url) ||
     (requiresRequestType ? (protoMessage !== original.protoMessage) : false) ||
@@ -554,7 +571,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
 
       const requestData: RunRequest = {
-        method, url, protoMessage: protoMessage || undefined,
+        method,
+        // Use the client-resolved URL so desktop local-exec can correctly detect localhost/private hosts
+        url: resolvedUrl || url,
+        protoMessage: protoMessage || undefined,
         responseType: responseType || undefined,
         errorResponseType: errorResponseType || undefined,
         headers: headersMap, body: effectiveBody, timeoutSeconds, variables
@@ -615,6 +635,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const handleSave = async () => {
     if (!collection) return;
+    // Require URL before allowing save
+    if (!url.trim()) {
+      return;
+    }
     try {
       const headersMap: Record<string, any> = {};
       headers.forEach(h => { if (h.key.trim()) headersMap[h.key.trim()] = h.value; });
@@ -643,6 +667,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
       queryClient.invalidateQueries('collections');
       if (collection.id) queryClient.invalidateQueries(['collection', collection.id]);
+      
+      // Mark as saved after successful save
+      setIsSaved(true);
+      
       originalRef.current = {
         name: requestName || 'Untitled Request',
         method,
@@ -689,17 +717,21 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             />
             <button
               onClick={handleSave}
-              disabled={!collection}
-              className="inline-flex items-center px-3 py-2 border border-border rounded-md text-sm font-medium text-muted bg-transparent hover:text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50"
+              disabled={!collection || !hasChanges || !url.trim()}
+              className="inline-flex items-center px-3 py-2 border border-border rounded-md text-sm font-medium text-muted bg-transparent hover:enabled:text-fg hover:enabled:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {hasChanges ? (
                 <span className="relative inline-flex items-center">
                   <span className="mr-2 inline-block h-2 w-2 rounded-full bg-warning" />
                   <Save className="h-4 w-4 mr-2" /> Save
                 </span>
-              ) : (
-                <span className="relative inline-flex items-center text-muted">
+              ) : isSaved ? (
+                <span className="relative inline-flex items-center text-success-fg">
                   <Check className="h-4 w-4 mr-2" /> Saved
+                </span>
+              ) : (
+                <span className="relative inline-flex items-center">
+                  <Save className="h-4 w-4 mr-2" /> Save
                 </span>
               )}
             </button>
@@ -917,8 +949,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   className="bg-card p-3 rounded-md custom-scrollbar overflow-y-auto"
                   style={{ maxHeight: 'calc(100vh - 450px)', minHeight: '200px' }}
                 >
-                  {messageFields?.length ? (
+                  {protoMessage && isLoadingMessageFields ? (
+                    <div className="text-center py-4 text-muted text-sm">
+                      Loading message fields...
+                    </div>
+                  ) : messageFields?.length ? (
                     <NestedBodyEditor
+                      key={`${protoMessage}-${messageFields.length}`}
                       fields={messageFields}
                       values={body}
                       onChange={setBody}

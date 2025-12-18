@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+
+/**
+ * Wrapper around electron-builder that prepares signing assets when the
+ * required Apple certificate env vars are present. This lets CI decode the
+ * certificate on the fly without persisting CSC_LINK/APPLE_CERT_PASSWORD secrets.
+ */
+
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const CERT_ENV = "APPLE_CERTIFICATE_BASE64";
+const CERT_PASSWORD_ENV = "APPLE_CERT_PASSWORD";
+const SKIP_ENV = "SKIP_SIGNING_ASSETS";
+const CERT_FILENAME = "certificate.p12";
+
+let cleanupRegistered = false;
+const cleanupCallbacks = [];
+
+const registerCleanup = (cb) => {
+  cleanupCallbacks.push(cb);
+  if (cleanupRegistered) {
+    return;
+  }
+  cleanupRegistered = true;
+  const handler = (event) => (err) => {
+    while (cleanupCallbacks.length > 0) {
+      const fn = cleanupCallbacks.pop();
+      try {
+        fn();
+      } catch (cleanupErr) {
+        console.error("[signing] Cleanup error:", cleanupErr);
+      }
+    }
+    if (event === "uncaughtException") {
+      console.error(err);
+      process.exit(1);
+    } else if (event !== "exit") {
+      process.exit(1);
+    }
+  };
+
+  process.once("exit", handler("exit"));
+  process.once("SIGINT", handler("SIGINT"));
+  process.once("SIGTERM", handler("SIGTERM"));
+  process.once("uncaughtException", handler("uncaughtException"));
+};
+
+const shouldPrepareAppleCert = () =>
+  process.platform === "darwin" || process.argv.slice(2).some((arg) => arg.startsWith("--mac"));
+
+const hasNonEmptyEnv = (key) => typeof process.env[key] === "string" && process.env[key].length > 0;
+
+const ensureSigningAssets = () => {
+  if (process.env[SKIP_ENV] === "1" || !shouldPrepareAppleCert()) {
+    console.log("[signing] Apple signing assets skipped for this platform/target.");
+    return;
+  }
+
+  const base64 = process.env[CERT_ENV];
+  const password = process.env[CERT_PASSWORD_ENV];
+
+  if (!base64 || !password) {
+    // If CSC_LINK/CSC_KEY_PASSWORD are already provided (e.g. via CI), do NOT
+    // disable identity discovery. electron-builder needs to discover the identity
+    // from the imported certificate to codesign the app.
+    const hasCscLink = hasNonEmptyEnv("CSC_LINK");
+    const hasCscKeyPassword = hasNonEmptyEnv("CSC_KEY_PASSWORD");
+
+    if (!hasCscLink || !hasCscKeyPassword) {
+      if (!process.env.CSC_IDENTITY_AUTO_DISCOVERY) {
+        process.env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
+      }
+      console.log(
+        "[signing] Missing Apple certificate env vars and no CSC_LINK/CSC_KEY_PASSWORD provided; proceeding without signing assets."
+      );
+      return;
+    }
+
+    console.log("[signing] Using existing CSC_LINK/CSC_KEY_PASSWORD (certificate already provided by environment).");
+    return;
+  }
+
+  const certPath = path.join(__dirname, "..", CERT_FILENAME);
+
+  try {
+    fs.writeFileSync(certPath, Buffer.from(base64, "base64"));
+    fs.chmodSync(certPath, 0o600);
+    process.env.CSC_LINK = certPath;
+    process.env.CSC_KEY_PASSWORD = password;
+    process.env.APPLE_CERT_PASSWORD = password;
+    console.log(`[signing] Prepared ${CERT_FILENAME} at ${certPath}`);
+  } catch (err) {
+    console.error("[signing] Failed to write certificate file:", err);
+    process.exit(1);
+  }
+
+  registerCleanup(() => {
+    if (fs.existsSync(certPath)) {
+      try {
+        fs.rmSync(certPath);
+        console.log("[signing] Removed temporary certificate.p12");
+      } catch (err) {
+        console.error("[signing] Failed to remove temporary certificate:", err);
+      }
+    }
+  });
+};
+
+const run = () => {
+  ensureSigningAssets();
+
+  const args = process.argv.slice(2);
+  const binName = process.platform === "win32" ? "electron-builder.cmd" : "electron-builder";
+  const localBin = path.join(__dirname, "..", "node_modules", ".bin", binName);
+  const executable = fs.existsSync(localBin) ? localBin : binName;
+  const result = spawnSync(executable, args, {
+    stdio: "inherit",
+    env: process.env,
+    shell: process.platform === "win32"
+  });
+
+  if (result.error) {
+    console.error("[signing] electron-builder failed to launch:", result.error);
+    process.exit(1);
+  }
+
+  const code = result.status ?? 1;
+  process.exit(code);
+};
+
+run();
+
+

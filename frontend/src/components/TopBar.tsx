@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Settings, Pencil, Trash2, User, Lock, Bell, Book, HelpCircle, LogOut } from 'lucide-react';
+import { Settings, Pencil, Trash2, User, Book, HelpCircle, LogOut } from 'lucide-react';
 import { Environment } from '../lib/types';
 import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { SettingsModal } from './SettingsModal';
@@ -42,7 +42,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   const envButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const [theme, setThemeState] = useState<ThemeMode>(() => getStoredTheme() ?? 'system');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
-  const [limitedAccess, setLimitedAccess] = useState(false);
 
   // Environment mutations (wire TopBar modal to backend)
   const createEnvironment = useCreateEnvironment();
@@ -221,20 +220,6 @@ export const TopBar: React.FC<TopBarProps> = ({
                       <Settings className="h-4 w-4" />
                       <span>Settings</span>
                     </button>
-                    <button
-                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { setShowProfileMenu(false); alert('Privacy coming soon'); }}
-                    >
-                      <Lock className="h-4 w-4" />
-                      <span>Privacy</span>
-                    </button>
-                    <button
-                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { setShowProfileMenu(false); alert('Notifications coming soon'); }}
-                    >
-                      <Bell className="h-4 w-4" />
-                      <span>Notifications</span>
-                    </button>
                     <div className="my-2 border-t border-border" />
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
@@ -250,22 +235,6 @@ export const TopBar: React.FC<TopBarProps> = ({
                       <HelpCircle className="h-4 w-4" />
                       <span>Help Center</span>
                     </button>
-                    <div className="my-2 border-t border-border" />
-                    <div className="flex items-center justify-between px-3 py-2 text-sm">
-                      <div className="flex items-center gap-3">
-                        <span>Limited Access</span>
-                      </div>
-                      <button
-                        type="button"
-                        aria-pressed={limitedAccess}
-                        onClick={() => setLimitedAccess(v => !v)}
-                        className="relative inline-flex h-5 w-9 items-center rounded-full border border-border"
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-fg transition-transform ${limitedAccess ? 'translate-x-4' : 'translate-x-0'}`}
-                        />
-                      </button>
-                    </div>
                     <div className="my-2 border-t border-border" />
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm text-danger-fg hover:bg-danger/15"

@@ -3,17 +3,26 @@ import react from '@vitejs/plugin-react'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 
-// Read version from package.json
-const packageJson = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8'))
-const version = packageJson.version
+// Read version from package.json (unless APP_VERSION override provided)
+// For desktop builds, use desktop/package.json version, otherwise use frontend/package.json
+const isDesktopBuild = process.env.BUILD_TARGET === 'desktop'
+const packageJsonPath = isDesktopBuild 
+  ? resolve(__dirname, '../desktop/package.json')
+  : resolve(__dirname, 'package.json')
+const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf-8'))
+// Allow CI to inject a precise version via APP_VERSION to avoid ordering issues
+const baseVersion = process.env.APP_VERSION || packageJson.version
 
 // Compute version string with environment suffix
 const deployEnv = process.env.VITE_DEPLOY_ENV || 'dev'
-let appVersion = version
-if (deployEnv === 'dev') {
-  appVersion = `${version}-dev`
-} else if (deployEnv === 'test') {
-  appVersion = `${version}-test`
+let appVersion = baseVersion
+// Only append suffix if APP_VERSION wasn't explicitly provided
+if (!process.env.APP_VERSION) {
+  if (deployEnv === 'dev') {
+    appVersion = `${baseVersion}-dev`
+  } else if (deployEnv === 'test') {
+    appVersion = `${baseVersion}-test`
+  }
 }
 // prod gets no suffix, just the version
 

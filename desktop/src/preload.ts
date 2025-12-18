@@ -1,5 +1,20 @@
 import { contextBridge, ipcRenderer } from "electron";
 
+// Expose IPC for logging
+contextBridge.exposeInMainWorld("electron", {
+  ipcRenderer: {
+    on: (channel: string, callback: (...args: any[]) => void) => {
+      ipcRenderer.on(channel, (event, ...args) => callback(...args));
+    },
+    removeAllListeners: (channel: string) => {
+      ipcRenderer.removeAllListeners(channel);
+    },
+    send: (channel: string, ...args: any[]) => {
+      ipcRenderer.send(channel, ...args);
+    }
+  }
+});
+
 // Expose a stable object immediately; fill apiBase asynchronously right after
 // Provide a safe, synchronous default for dev so login works immediately
 const defaultApiBase = process.env.DESKTOP_API_URL && process.env.DESKTOP_API_URL.trim() !== ""
@@ -20,10 +35,14 @@ contextBridge.exposeInMainWorld("dh", {
     body?: string | Buffer;
     bodyBase64?: string;
   }) => ipcRenderer.invoke("dh:request", opts),
+  openAuthWindow: (url: string) => ipcRenderer.invoke("dh:open-auth-window", url),
   
   // Auto-update methods
   checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
   restartAndInstall: () => ipcRenderer.invoke("restart-and-install"),
+  // Version helpers
+  getAppVersion: () => ipcRenderer.invoke("get-app-version"),
+  isUpdateNewer: (version: string) => ipcRenderer.invoke("is-update-newer", version),
   
   // Update event listeners
   onUpdateChecking: (callback: () => void) => 
@@ -65,10 +84,14 @@ declare global {
         body?: string | Buffer;
         bodyBase64?: string;
       }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
+      openAuthWindow: (url: string) => Promise<void>;
       
       // Auto-update methods
       checkForUpdates: () => Promise<any>;
       restartAndInstall: () => void;
+      // Version helpers
+      getAppVersion: () => Promise<string>;
+      isUpdateNewer: (version: string) => Promise<boolean>;
       
       // Update event listeners
       onUpdateChecking: (callback: () => void) => void;

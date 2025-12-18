@@ -1,11 +1,162 @@
-import { app, BrowserWindow, ipcMain, protocol, net } from "electron";
+import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents } from "electron";
 import { autoUpdater } from "electron-updater";
 import log from "electron-log";
 import path from "node:path";
 import fs from "node:fs";
 import { handleNodeRequest } from "./node-request.js";
+import {
+  hasBackendSessionCookie,
+  setBackendSessionCookie,
+  syncBackendSetCookie
+} from "./session.js";
 
 let win: BrowserWindow | null = null;
+let authWindow: BrowserWindow | null = null;
+let initialAppPath: string = '/';
+let ipcHandlersRegistered = false;
+
+type RendererLogLevel = "info" | "warn" | "error";
+
+type QueuedRendererLog = {
+  level: RendererLogLevel;
+  message: string;
+  data?: Record<string, unknown>;
+};
+
+let rendererReady = false;
+const pendingRendererLogs: QueuedRendererLog[] = [];
+type SessionChangePayload = { authenticated: boolean };
+const pendingSessionEvents: SessionChangePayload[] = [];
+let backendBaseCache: string | null = null;
+
+async function resolveInitialPath(): Promise<string> {
+  try {
+    const hasSessionCookie = await hasBackendSessionCookie();
+    const nextPath = hasSessionCookie ? '/app' : '/';
+    log.info('[STARTUP] initialAppPath selected:', nextPath);
+    if (!hasSessionCookie) {
+      emitRendererLog('warn', '[STARTUP] No session cookie present; user must log in');
+    } else {
+      emitRendererLog('info', '[STARTUP] Session detected, opening workspace');
+    }
+    return nextPath;
+  } catch (err: any) {
+    log.error('[STARTUP] Failed to resolve initial path:', err?.message);
+    emitRendererLog('error', '[STARTUP] Failed to resolve initial path; defaulting to home', {
+      error: err?.message
+    });
+    return '/';
+  }
+}
+
+function flushRendererLogs(target?: WebContents) {
+  const webContents =
+    target ||
+    ((win && !win.isDestroyed() ? win.webContents : undefined) ??
+      BrowserWindow.getAllWindows()[0]?.webContents);
+
+  if (!webContents || webContents.isDestroyed()) {
+    return;
+  }
+
+  while (pendingRendererLogs.length > 0) {
+    const logEntry = pendingRendererLogs.shift()!;
+    webContents.send("log", logEntry);
+  }
+}
+
+function flushSessionEvents(target?: WebContents) {
+  const webContents =
+    target ||
+    ((win && !win.isDestroyed() ? win.webContents : undefined) ??
+      BrowserWindow.getAllWindows()[0]?.webContents);
+
+  if (!webContents || webContents.isDestroyed()) {
+    return;
+  }
+
+  while (pendingSessionEvents.length > 0) {
+    const payload = pendingSessionEvents.shift()!;
+    webContents.send("dh:session-changed", payload);
+  }
+}
+
+ipcMain.on('dh:renderer-ready', (event) => {
+  rendererReady = true;
+  flushRendererLogs(event.sender);
+  flushSessionEvents(event.sender);
+});
+
+function emitRendererLog(level: RendererLogLevel, message: string, data?: Record<string, unknown>) {
+  const target =
+    (win && !win.isDestroyed() ? win : BrowserWindow.getAllWindows()[0]) || null;
+
+  if (!target || target.isDestroyed() || !rendererReady) {
+    pendingRendererLogs.push({ level, message, data });
+    return;
+  }
+
+  target.webContents.send("log", {
+    level,
+    message,
+    data,
+  });
+}
+
+function emitRendererSessionChanged(authenticated: boolean) {
+  const target =
+    (win && !win.isDestroyed() ? win : BrowserWindow.getAllWindows()[0]) || null;
+
+  if (!target || target.isDestroyed() || !rendererReady) {
+    pendingSessionEvents.push({ authenticated });
+    return;
+  }
+
+  target.webContents.send("dh:session-changed", { authenticated });
+}
+
+// Google OAuth relies on third-party cookies. Modern Chromium blocks them via
+// the SameSite defaults, so disable those flags globally for the desktop app.
+app.commandLine.appendSwitch(
+  "disable-features",
+  [
+    "SameSiteByDefaultCookies",
+    "CookiesWithoutSameSiteMustBeSecure",
+    "BlockInsecurePrivateNetworkRequests"
+  ].join(",")
+);
+
+// Use a modern Chrome user agent so Google treats this webview like a normal browser.
+const DESKTOP_USER_AGENT =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 13_6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+app.userAgentFallback = DESKTOP_USER_AGENT;
+
+const STATIC_ASSET_EXTENSIONS = new Set([
+  ".html",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".css",
+  ".json",
+  ".svg",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".ico",
+  ".webp",
+  ".avif",
+  ".bmp",
+  ".txt",
+  ".map",
+  ".webmanifest",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".otf",
+  ".eot",
+  ".wasm"
+]);
 
 // ---- Utility: Simple semver comparison ----
 /**
@@ -239,6 +390,18 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     autoUpdater.quitAndInstall();
   });
 
+  // Runtime version helpers for renderer (avoid relying on build-time constants)
+  ipcMain.handle("get-app-version", () => {
+    return app.getVersion();
+  });
+  ipcMain.handle("is-update-newer", (_evt, version: string) => {
+    try {
+      return compareVersions(version, app.getVersion()) > 0;
+    } catch {
+      return false;
+    }
+  });
+
   // Clear any stale update notifications on startup
   // Check if there's a cached "update downloaded" state for the current version
   const currentVersion = app.getVersion();
@@ -274,15 +437,174 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { secure: true, standard: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
 
-function getBackendBase(): string {
-  // DESKTOP_API_URL is injected at build time by scripts/inject-env.js
-  const envUrl = (process.env.DESKTOP_API_URL || "").trim();
-  const base = (envUrl || "http://localhost:8080").replace(/\/+$/, "");
-  log.info("Using backend base", { base });
-  return base;
+/**
+ * Parse a Set-Cookie header string into an Electron CookiesSetDetails object
+ * Handles all cookie attributes: domain, path, expires, max-age, secure, httpOnly, sameSite
+ */
+function parseSetCookieHeader(cookieStr: string, baseUrl: string): Electron.CookiesSetDetails | null {
+  try {
+    const parts = cookieStr.split(';').map(s => s.trim());
+    if (parts.length === 0) return null;
+    
+    const nameValuePart = parts[0];
+    const equalsIndex = nameValuePart.indexOf('=');
+    if (equalsIndex === -1) return null;
+    
+    const name = nameValuePart.substring(0, equalsIndex).trim();
+    const value = nameValuePart.substring(equalsIndex + 1).trim();
+    
+    if (!name) return null;
+    
+    const urlObj = new URL(baseUrl);
+    const cookieObj: any = {
+      url: baseUrl.split('?')[0],
+      name: name,
+      value: value,
+    };
+    
+    for (let i = 1; i < parts.length; i++) {
+      const attr = parts[i];
+      const equalsIdx = attr.indexOf('=');
+      const keyLower = (equalsIdx === -1 ? attr : attr.substring(0, equalsIdx)).toLowerCase().trim();
+      const val = equalsIdx === -1 ? '' : attr.substring(equalsIdx + 1).trim().replace(/^["']|["']$/g, '');
+      
+      if (keyLower === 'domain') {
+        cookieObj.domain = val;
+      } else if (keyLower === 'path') {
+        cookieObj.path = val || '/';
+      } else if (keyLower === 'max-age') {
+        const maxAge = parseInt(val, 10);
+        if (!isNaN(maxAge)) {
+          cookieObj.expirationDate = Date.now() / 1000 + maxAge;
+        }
+      } else if (keyLower === 'expires') {
+        const expiresDate = new Date(val);
+        if (!isNaN(expiresDate.getTime())) {
+          cookieObj.expirationDate = expiresDate.getTime() / 1000;
+        }
+      } else if (keyLower === 'secure') {
+        cookieObj.secure = true;
+      } else if (keyLower === 'httponly' || keyLower === 'http-only') {
+        cookieObj.httpOnly = true;
+      } else if (keyLower === 'samesite') {
+        const sameSiteLower = val.toLowerCase();
+        if (sameSiteLower === 'strict') {
+          cookieObj.sameSite = 'strict';
+        } else if (sameSiteLower === 'lax') {
+          cookieObj.sameSite = 'lax';
+        } else if (sameSiteLower === 'none') {
+          cookieObj.sameSite = 'no_restriction';
+        } else {
+          cookieObj.sameSite = 'lax';
+        }
+      }
+    }
+    
+    // Default to root path if not specified
+    // Session cookies from backend (like __session) should be available site-wide
+    if (!cookieObj.path) {
+      cookieObj.path = '/';
+    }
+    
+    if (!cookieObj.expirationDate) {
+      cookieObj.expirationDate = Date.now() / 1000 + (7 * 24 * 60 * 60);
+    }
+    
+    if (cookieObj.secure === undefined) {
+      cookieObj.secure = urlObj.protocol === 'https:';
+    }
+    
+    return cookieObj;
+  } catch (err: any) {
+    log.error(`[SESSION-SYNC] Failed to parse Set-Cookie header:`, err?.message, cookieStr);
+    return null;
+  }
 }
 
-async function createWindow() {
+async function handleBackendSetCookieHeader(header: string, sourceUrl: string) {
+  const parsed = parseSetCookieHeader(header, sourceUrl);
+  if (!parsed) {
+    return;
+  }
+  const syncResult = await syncBackendSetCookie(parsed, sourceUrl);
+  if (syncResult === "signed-in") {
+    emitRendererSessionChanged(true);
+  } else if (syncResult === "signed-out") {
+    emitRendererSessionChanged(false);
+  }
+}
+
+async function completeAuthCallback(callbackUrl: string): Promise<{ nextLocation?: string }> {
+  log.info('[AUTH] Completing OAuth callback via net.fetch', { callbackUrl });
+  const response = await net.fetch(callbackUrl, {
+    method: "GET",
+    credentials: "include",
+    redirect: "manual",
+  } as any);
+
+  const setCookieHeaders = response.headers.getSetCookie?.() || [];
+  log.info('[AUTH] Callback response received', {
+    status: response.status,
+    hasCookies: setCookieHeaders.length > 0,
+    location: response.headers.get("location"),
+  });
+
+  for (const header of setCookieHeaders) {
+    await handleBackendSetCookieHeader(header, callbackUrl);
+  }
+
+  return { nextLocation: response.headers.get("location") || undefined };
+}
+
+async function openAuthWindow(loginUrl: string) {
+  try {
+    // Ensure URL is valid; fallback to backend /login if not
+    new URL(loginUrl);
+  } catch {
+    const base = getBackendBase();
+    loginUrl = `${base}/login?source=desktop`;
+  }
+  
+  // Use system browser instead of embedded BrowserWindow
+  // This bypasses Google's embedded WebView restrictions
+  log.info('[AUTH] Opening system browser for OAuth:', loginUrl);
+  emitRendererLog('info', '[AUTH] Opening system browser for OAuth', { loginUrl });
+  
+  // Show a brief notification to user
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('log', {
+      level: 'info',
+      message: '[AUTH] Opening your browser for secure sign-in...'
+    });
+  }
+  
+  // Open URL in default browser (Safari/Chrome/etc)
+  try {
+    await shell.openExternal(loginUrl);
+    log.info('[AUTH] System browser openExternal resolved');
+    emitRendererLog('info', '[AUTH] System browser openExternal resolved');
+  } catch (err: any) {
+    log.error('[AUTH] Failed to open system browser:', err?.message);
+    emitRendererLog('error', '[AUTH] Failed to open system browser', { error: err?.message });
+    throw err;
+  }
+  
+  // Note: Callback will be handled by app.on('open-url') listener
+  // which intercepts datahopper://callback?code=...&state=...
+}
+
+function getBackendBase(): string {
+  if (backendBaseCache) {
+    return backendBaseCache;
+  }
+  // DESKTOP_API_URL is injected at build time by scripts/inject-env.js
+  const envUrl = (process.env.DESKTOP_API_URL || "").trim();
+  backendBaseCache = (envUrl || "http://localhost:8080").replace(/\/+$/, "");
+  log.info("Using backend base", { base: backendBaseCache });
+  return backendBaseCache;
+}
+
+async function createWindow(pathSuffix: string = '/') {
   log.info("createWindow starting", {
     isPackaged: app.isPackaged,
     appPath: app.getAppPath(),
@@ -290,6 +612,7 @@ async function createWindow() {
     __dirname: __dirname,
     cwd: process.cwd()
   });
+  const backendBaseForWindow = getBackendBase();
 
   win = new BrowserWindow({
     width: 1280,
@@ -302,7 +625,80 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       // Disable sandbox to simplify file-based renderer in packaged app
-      sandbox: false
+      sandbox: false,
+      // Enable WebAuthn/passkey support for Google sign-in
+      // This allows system prompts (Touch ID, Face ID, etc.) to appear
+      webSecurity: true,
+      // Use default session (persists cookies automatically)
+      // Don't specify partition - use default session for cookie persistence
+    }
+  });
+  
+  win.webContents.setUserAgent(DESKTOP_USER_AGENT);
+  rendererReady = false;
+  win.webContents.once('did-finish-load', () => {
+    rendererReady = true;
+    flushRendererLogs();
+    flushSessionEvents();
+  });
+
+  // Configure window session to handle OAuth cookies properly
+  // This ensures Google OAuth cookies work across redirects (accounts.google.com -> Auth0 -> backend)
+  win.webContents.session.webRequest.onBeforeSendHeaders(
+    { urls: ['https://accounts.google.com/*', 'https://*.google.com/*', 'https://*.auth0.com/*'] },
+    (details, callback) => {
+      // Ensure cookies are included in requests to OAuth providers
+      const headers = details.requestHeaders || {};
+      log.debug(`[OAUTH] Sending request to ${details.url}`);
+      callback({ requestHeaders: headers });
+    }
+  );
+  
+  // Intercept navigation to datahopper:// URLs (OAuth callback from browser)
+  // This prevents the WebView from trying to load datahopper:// URLs
+  // and instead triggers the protocol handler
+  win.webContents.on('will-navigate', (event, navigationUrl) => {
+    if (navigationUrl.startsWith('datahopper://')) {
+      event.preventDefault();
+      log.info('[NAVIGATION] Intercepted datahopper:// navigation in WebView:', navigationUrl);
+      log.info('[NAVIGATION] Re-routing intercepted URL through app protocol handler');
+      emitRendererLog('info', '[NAVIGATION] Intercepted deep-link inside WebView', { navigationUrl });
+      
+      // Manually trigger the open-url handler (same as system protocol activation)
+      app.emit('open-url', event, navigationUrl);
+    } else {
+      log.info('[NAVIGATION] will-navigate ->', navigationUrl);
+      emitRendererLog('info', '[NAVIGATION] will-navigate', { navigationUrl });
+    }
+  });
+  
+  // Clean up when window is closed
+  win.on('closed', () => {
+    rendererReady = false;
+    pendingRendererLogs.length = 0;
+    pendingSessionEvents.length = 0;
+    win = null;
+  });
+  
+  // Monitor navigation and response headers to catch cookies set during redirects
+  // Monitor Set-Cookie headers from backend responses
+  win.webContents.session.webRequest.onHeadersReceived({ urls: ['*://*/*'] }, async (details, callback) => {
+    try {
+      const setCookieHeaders =
+        details.responseHeaders?.['set-cookie'] || details.responseHeaders?.['Set-Cookie'];
+      if (setCookieHeaders) {
+        const cookieStrings = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
+        for (const cookieStr of cookieStrings) {
+          await handleBackendSetCookieHeader(cookieStr, details.url);
+        }
+      }
+    } catch (err: any) {
+      log.error('[SESSION] onHeadersReceived cookie handling failed', {
+        url: details.url,
+        error: err?.message
+      });
+    } finally {
+      callback({ responseHeaders: details.responseHeaders });
     }
   });
 
@@ -312,167 +708,17 @@ async function createWindow() {
     : path.resolve(__dirname, "../../frontend/dist");
   
   log.info("distDir resolved", { distDir, devUrl: devUrl || "(none)" });
-
-  // Register loader for app:// scheme using modern handler that serves files directly
-  protocol.handle("app", async (request) => {
-    const u = new URL(request.url);
-    
-    // Log everything about the request
-    log.info("app:// request received", {
-      url: request.url,
-      pathname: u.pathname,
-      method: request.method,
-      hostname: u.hostname,
-      distDir: distDir,
-      isPackaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-      __dirname: __dirname
-    });
-    
-    // API routes: proxy to backend (localhost:8080 or env var)
-    // Note: /login and /logout redirect to external Auth0, so we DON'T proxy them
-    // Instead, we'll redirect the browser to the backend URL directly
-    const proxyRoutes = ['/me', '/callback'];
-    const isProxyRoute = proxyRoutes.includes(u.pathname) || u.pathname.startsWith('/api/');
-    const isLoginLogoutRoute = ['/login', '/logout'].includes(u.pathname);
-    
-    // For login/logout, redirect directly to backend URL so browser can navigate to Auth0
-    if (isLoginLogoutRoute) {
-      const backendUrl = getBackendBase();
-      const targetUrl = `${backendUrl}${u.pathname}${u.search}`;
-      log.info("Redirecting to backend for auth flow", { targetUrl });
-      return Response.redirect(targetUrl, 302);
-    }
-    
-    if (isProxyRoute) {
-      const backendUrl = getBackendBase();
-      const targetUrl = `${backendUrl}${u.pathname}${u.search}`;
-      log.info("Resolved backend URL", { backendUrl, targetUrl });
-      
-      log.info("Proxying to backend", { targetUrl, method: request.method });
-      
-      try {
-        // For POST/PUT/PATCH requests, we need to forward the body
-        let body = undefined;
-        const fetchOptions: any = {
-          method: request.method,
-          headers: request.headers,
-        };
-        
-        if (request.method !== 'GET' && request.method !== 'HEAD') {
-          body = request.body;
-          fetchOptions.body = body;
-          // Required when sending a ReadableStream body
-          if (body) {
-            fetchOptions.duplex = 'half';
-          }
-        }
-        
-        const response = await net.fetch(targetUrl, fetchOptions);
-        log.info("Backend proxy response", { 
-          status: response.status, 
-          statusText: response.statusText,
-          targetUrl,
-          hasBody: !!body
-        });
-        return response;
-      } catch (err: any) {
-        log.error("Backend proxy failed", { error: err?.message, targetUrl, stack: err?.stack });
-        return new Response(JSON.stringify({ error: "Backend unavailable" }), {
-          status: 503,
-          headers: { "Content-Type": "application/json" }
-        });
-      }
-    }
-    
-    // For file requests with extensions, serve the actual file
-    const hasFileExtension = /\.[a-z0-9]+$/i.test(u.pathname);
-    
-    // Strip trailing slashes and handle empty/root paths
-    let targetPathname = u.pathname.replace(/\/+$/, ""); // remove trailing slashes
-    if (targetPathname === "" || targetPathname === "/") {
-      targetPathname = "/index.html";
-    } else if (!hasFileExtension) {
-      // SPA fallback: any route without a file extension should load index.html
-      // This lets React Router handle client-side navigation
-      log.info("SPA fallback: serving index.html for route", { pathname: u.pathname });
-      targetPathname = "/index.html";
-    }
-    
-    const filePath = path.join(distDir, decodeURIComponent(targetPathname.replace(/^\//, "")));
-    
-    log.info("app:// resolved path", {
-      originalPathname: u.pathname,
-      targetPathname: targetPathname,
-      filePath: filePath,
-      fileExists: fs.existsSync(filePath),
-      hasFileExtension: hasFileExtension
-    });
-    
-    // Check if distDir exists
-    if (!fs.existsSync(distDir)) {
-      log.error("distDir does not exist!", { distDir });
-      return new Response("dist directory not found", { 
-        status: 500, 
-        headers: { "Content-Type": "text/plain" } 
-      });
-    }
-    
-    // List what's actually in distDir (only for index.html requests to avoid spam)
-    if (targetPathname === "/index.html") {
-      try {
-        const files = fs.readdirSync(distDir);
-        log.info("distDir contents", { distDir, files });
-      } catch (err) {
-        log.error("Cannot read distDir", { distDir, error: String(err) });
-      }
-    }
-
-    // Minimal content-type resolution
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType =
-      ext === ".html" ? "text/html; charset=UTF-8" :
-      ext === ".js"   ? "text/javascript; charset=UTF-8" :
-      ext === ".css"  ? "text/css; charset=UTF-8" :
-      ext === ".json" ? "application/json; charset=UTF-8" :
-      ext === ".svg"  ? "image/svg+xml" :
-      ext === ".png"  ? "image/png" :
-      ext === ".ico"  ? "image/x-icon" :
-      "application/octet-stream";
-
-    // Check if file exists before trying to read
-    if (!fs.existsSync(filePath)) {
-      const parentDir = path.dirname(filePath);
-      const parentExists = fs.existsSync(parentDir);
-      log.error("File does not exist", { 
-        filePath, 
-        parentDir, 
-        parentExists,
-        parentContents: parentExists ? fs.readdirSync(parentDir) : []
-      });
-      return new Response("File not found", { status: 404, headers: { "Content-Type": "text/plain" } });
-    }
-
-    try {
-      const buf = await fs.promises.readFile(filePath);
-      log.info("File read successfully", { filePath, size: buf.length });
-      // Create standalone ArrayBuffer (not SharedArrayBuffer) from Node Buffer
-      const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-      return new Response(ab, { status: 200, headers: { "Content-Type": contentType } });
-    } catch (err: any) {
-      log.error("app:// handler failed reading file", { filePath, error: err?.message, stack: err?.stack });
-      return new Response("Error reading file", { status: 500, headers: { "Content-Type": "text/plain" } });
-    }
-  });
-
+  
   if (devUrl) {
-    await win.loadURL(devUrl);
+    const normalizedDevUrl = devUrl.endsWith('/') ? devUrl.slice(0, -1) : devUrl;
+    const targetDevUrl = pathSuffix === '/' ? devUrl : `${normalizedDevUrl}${pathSuffix}`;
+    log.info('[WINDOW] Loading dev URL', { targetDevUrl, pathSuffix });
+    await win.loadURL(targetDevUrl);
   } else {
-    await win.loadURL("app://index.html");
+    const targetProdUrl = pathSuffix === '/' ? "app://index.html" : `app://index.html${pathSuffix}`;
+    log.info('[WINDOW] Loading packaged URL', { targetProdUrl, pathSuffix });
+    await win.loadURL(targetProdUrl);
   }
-
-  // Desktop-only transport (no CORS; can hit localhost)
-  ipcMain.handle("dh:request", handleNodeRequest);
 
   // Start auto-updates. Channel via env: DH_CHANNEL=dev|test|prod (default dev)
   const channel = (process.env.DH_CHANNEL as any) || "dev";
@@ -488,12 +734,273 @@ async function createWindow() {
 // Allow local file access for file:// loaded frontend (harmless for desktop app)
 app.commandLine.appendSwitch('allow-file-access-from-files');
 
-app.whenReady().then(createWindow);
+// Register protocol handler BEFORE creating window
+async function registerProtocolHandler() {
+  const distDir = app.isPackaged
+    ? path.join(process.resourcesPath, "frontend", "dist")
+    : path.resolve(__dirname, "../../frontend/dist");
+  
+  protocol.handle("app", async (request) => {
+    const u = new URL(request.url);
+    
+    log.info("app:// request received", {
+      url: request.url,
+      pathname: u.pathname,
+      method: request.method,
+      distDir: distDir
+    });
+    
+    // API routes: proxy to backend
+    const proxyRoutes = ['/me', '/callback'];
+    const isProxyRoute = proxyRoutes.includes(u.pathname) || u.pathname.startsWith('/api/');
+    const isLoginLogoutRoute = ['/login', '/logout'].includes(u.pathname);
+    
+    if (isLoginLogoutRoute) {
+      const backendUrl = getBackendBase();
+      const targetUrl = `${backendUrl}${u.pathname}${u.search}`;
+      log.info("Redirecting to backend for auth flow", { targetUrl });
+      return Response.redirect(targetUrl, 302);
+    }
+    
+    if (isProxyRoute) {
+      const backendUrl = getBackendBase();
+      const targetUrl = `${backendUrl}${u.pathname}${u.search}`;
+      try {
+        let body = undefined;
+        const fetchOptions: any = {
+          method: request.method,
+          headers: request.headers,
+        };
+        
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+          body = request.body;
+          fetchOptions.body = body;
+          if (body && typeof (body as any).getReader === 'function') {
+            fetchOptions.duplex = 'half';
+          }
+        }
+        
+        (fetchOptions as any).credentials = 'include';
+        const response = await net.fetch(targetUrl, fetchOptions);
+        return response;
+      } catch (err: any) {
+        log.error("Backend proxy failed", { error: err?.message, targetUrl });
+        return new Response(JSON.stringify({ error: "Backend unavailable" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+    
+    // File serving
+    let targetPathname = u.pathname.replace(/\/+$/, "");
+    if (targetPathname === "" || targetPathname === "/") {
+      targetPathname = "/index.html";
+    } else {
+      const ext = path.extname(targetPathname).toLowerCase();
+      const isStaticAssetRequest = ext !== "" && STATIC_ASSET_EXTENSIONS.has(ext);
+      if (!isStaticAssetRequest) {
+        // Treat non-asset paths (e.g. /app, /settings) as SPA routes → serve index.html
+        targetPathname = "/index.html";
+      }
+    }
+    
+    const filePath = path.join(distDir, decodeURIComponent(targetPathname.replace(/^\//, "")));
+    
+    if (!fs.existsSync(distDir)) {
+      log.error("distDir does not exist!", { distDir });
+      return new Response("dist directory not found", { 
+        status: 500, 
+        headers: { "Content-Type": "text/plain" } 
+      });
+    }
+    
+    if (!fs.existsSync(filePath)) {
+      log.error("File does not exist", { filePath });
+      return new Response("File not found", { status: 404, headers: { "Content-Type": "text/plain" } });
+    }
+    
+    try {
+      const buf = await fs.promises.readFile(filePath);
+      const ext = path.extname(filePath).toLowerCase();
+      const contentType =
+        ext === ".html" ? "text/html; charset=UTF-8" :
+        ext === ".js"   ? "text/javascript; charset=UTF-8" :
+        ext === ".css"  ? "text/css; charset=UTF-8" :
+        ext === ".json" ? "application/json; charset=UTF-8" :
+        ext === ".svg"  ? "image/svg+xml" :
+        ext === ".png"  ? "image/png" :
+        ext === ".ico"  ? "image/x-icon" :
+        "application/octet-stream";
+      
+      const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+      return new Response(ab, { status: 200, headers: { "Content-Type": contentType } });
+    } catch (err: any) {
+      log.error("app:// handler failed reading file", { filePath, error: err?.message });
+      return new Response("Error reading file", { status: 500, headers: { "Content-Type": "text/plain" } });
+    }
+  });
+}
+
+// Handle deep-link activation (macOS: open-url event)
+app.on('open-url', async (event, url) => {
+  event.preventDefault();
+  log.info('[PROTOCOL] Received deep-link:', url);
+  emitRendererLog('info', '[PROTOCOL] Received deep-link', { url });
+  
+  // Close auth window if it's still open
+  if (authWindow && !authWindow.isDestroyed()) {
+    authWindow.close();
+    authWindow = null;
+  }
+  
+  // Parse callback URL to extract Auth0 code/state
+  // Example: datahopper://callback or datahopper://callback?code=...&state=...
+  if (url.startsWith('datahopper://callback')) {
+    try {
+      // If the backend already authenticated the user and set the session cookie,
+      // it redirects to datahopper://callback (without query params).
+      // In this case, just show the main window - no need to hit /callback again.
+      const urlObj = new URL(url);
+      const hasCodeParam = urlObj.searchParams.has('code');
+      const sessionParam = urlObj.searchParams.get('session');
+      
+      log.info('[PROTOCOL] Parsed deep-link params:', {
+        hasCodeParam,
+        hasSessionParam: Boolean(sessionParam),
+        rawQuery: urlObj.search
+      });
+      emitRendererLog('info', '[PROTOCOL] Parsed deep-link params', {
+        hasCodeParam,
+        hasSessionParam: Boolean(sessionParam),
+        rawQuery: urlObj.search
+      });
+      
+      // If session cookie was passed through deep-link, set it in Electron's session
+      // This is critical because the browser's cookie store doesn't transfer to Electron
+      if (sessionParam) {
+        try {
+          await setBackendSessionCookie(sessionParam);
+          emitRendererLog('info', '[PROTOCOL] ✅ Session cookie stored from deep-link');
+          emitRendererSessionChanged(true);
+        } catch (err: any) {
+          log.error('[PROTOCOL] ❌ Failed to set session cookie:', err?.message, err?.stack);
+          emitRendererLog('error', '[PROTOCOL] ❌ Failed to set session cookie', {
+            error: err?.message
+          });
+        }
+      } else {
+        log.warn('[PROTOCOL] Deep-link did not include session param; cookie sync will be skipped');
+        emitRendererLog('warn', '[PROTOCOL] Deep-link missing session param; cookie sync skipped');
+      }
+      
+      if (!hasCodeParam) {
+        // User is already authenticated (session passed via deep-link), just show the app
+        log.info('[PROTOCOL] Deep-link callback without code param - user already authenticated');
+        emitRendererLog('info', '[PROTOCOL] Deep-link without code param; assuming authenticated');
+        if (win && !win.isDestroyed()) {
+          await win.loadURL('app://index.html/app');
+          win.show();
+          win.focus();
+        }
+      } else {
+        // Complete Auth0 callback via net.fetch so we can capture cookies directly
+        const callbackUrl = url.replace('datahopper://callback', getBackendBase() + '/callback');
+        try {
+          const { nextLocation } = await completeAuthCallback(callbackUrl);
+          const target = nextLocation && nextLocation.startsWith('app://')
+            ? nextLocation
+            : 'app://index.html/app';
+          if (win && !win.isDestroyed()) {
+            await win.loadURL(target);
+            log.info('[PROTOCOL] Navigating to post-auth target', { target });
+            win.show();
+            win.focus();
+          }
+        } catch (err: any) {
+          log.error('[PROTOCOL] Failed to complete callback via net.fetch, falling back to window load', {
+            error: err?.message
+          });
+          if (win && !win.isDestroyed()) {
+            await win.loadURL(callbackUrl);
+            win.show();
+            win.focus();
+          }
+        }
+      }
+    } catch (err: any) {
+      log.error('[PROTOCOL] Failed to handle callback:', err?.message);
+    }
+  } else if (url.startsWith('datahopper://')) {
+    // Other deep-link routes (future extension)
+    log.info('[PROTOCOL] Other deep-link route:', url);
+    if (win && !win.isDestroyed()) {
+      win.show();
+      win.focus();
+    }
+  }
+});
+
+app.whenReady().then(async () => {
+  // Ensure userData directory is set for persistent storage
+  const userDataPath = app.getPath('userData');
+  log.info('[APP] userData path:', userDataPath);
+  
+  // Verify session persistence is enabled
+  const storagePath = await session.defaultSession.getStoragePath();
+  log.info('[SESSION] Storage path:', storagePath || '(in-memory)');
+  if (!storagePath) {
+    log.warn('[SESSION] Storage path is empty; cookies may not persist to disk');
+  }
+  
+  // Register datahopper:// protocol for OAuth callbacks
+  // Must be called after app is ready
+  if (!app.isDefaultProtocolClient('datahopper')) {
+    app.setAsDefaultProtocolClient('datahopper');
+    log.info('[PROTOCOL] Registered datahopper:// protocol handler');
+  }
+  
+  await registerProtocolHandler();
+  
+  // Configure defaultSession to allow third-party cookies for OAuth flows
+  // Google OAuth requires cookies to work across domains (accounts.google.com -> Auth0 -> backend)
+  const defaultSession = session.defaultSession;
+  defaultSession.setUserAgent(DESKTOP_USER_AGENT);
+  
+  // Set up webRequest handler to allow cookies for OAuth domains
+  defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    // Ensure cookies are sent with requests to OAuth providers
+    const headers = details.requestHeaders || {};
+    // Don't modify headers, just ensure cookies are included
+    callback({ requestHeaders: headers });
+  });
+  
+  // Allow all permissions for OAuth flows (camera, microphone, etc. for WebAuthn/passkeys)
+  defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    log.info(`[SESSION] Permission requested: ${permission}`);
+    callback(true); // Allow all permissions for OAuth flows
+  });
+
+  initialAppPath = await resolveInitialPath();
+  
+  if (!ipcHandlersRegistered) {
+    ipcMain.handle("dh:request", handleNodeRequest);
+    ipcMain.handle("dh:open-auth-window", (_event, loginUrl: string) => {
+      return openAuthWindow(loginUrl);
+    });
+    ipcHandlersRegistered = true;
+  }
+  
+  createWindow(initialAppPath);
+});
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+app.on("activate", async () => {
+  if (BrowserWindow.getAllWindows().length === 0) {
+    const pathSuffix = await resolveInitialPath();
+    createWindow(pathSuffix);
+  }
 });
