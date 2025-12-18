@@ -1,0 +1,134 @@
+import React, { useEffect, useState } from 'react';
+import { Sparkles, X } from 'lucide-react';
+
+interface PendingReleaseNotes {
+  version: string;
+  releaseNotes: string;
+  installedAt: number;
+}
+
+/**
+ * Modal that displays release notes after an auto-update.
+ * Only shows when the app was updated via the auto-updater (not manual installs).
+ */
+export const ReleaseNotesModal: React.FC = () => {
+  const [releaseInfo, setReleaseInfo] = useState<PendingReleaseNotes | null>(null);
+  const [isOpen, setIsOpen] = useState(false);
+
+  useEffect(() => {
+    // Only check in desktop environment
+    if (!window.dh?.getPendingReleaseNotes) return;
+
+    const checkPendingReleaseNotes = async () => {
+      try {
+        const pending = await window.dh!.getPendingReleaseNotes();
+        if (pending) {
+          setReleaseInfo(pending);
+          setIsOpen(true);
+        }
+      } catch (err) {
+        console.error('Failed to check pending release notes:', err);
+      }
+    };
+
+    checkPendingReleaseNotes();
+  }, []);
+
+  const handleClose = async () => {
+    setIsOpen(false);
+    // Clear the pending release notes so modal doesn't show again
+    try {
+      await window.dh?.clearPendingReleaseNotes();
+    } catch (err) {
+      console.error('Failed to clear pending release notes:', err);
+    }
+  };
+
+  if (!isOpen || !releaseInfo) return null;
+
+  // Parse release notes - they can be markdown or plain text
+  const formatReleaseNotes = (notes: string): string[] => {
+    if (!notes) return ['Bug fixes and performance improvements.'];
+    
+    // Split by newlines and filter empty lines
+    const lines = notes.split('\n').filter(line => line.trim());
+    
+    // If no meaningful content, provide default
+    if (lines.length === 0) {
+      return ['Bug fixes and performance improvements.'];
+    }
+    
+    return lines;
+  };
+
+  const noteLines = formatReleaseNotes(releaseInfo.releaseNotes);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      {/* Backdrop */}
+      <div 
+        className="absolute inset-0 bg-backdrop backdrop-blur-sm" 
+        onClick={handleClose} 
+      />
+      
+      {/* Modal */}
+      <div className="relative z-10 w-full max-w-lg bg-card text-fg rounded-xl shadow-2xl border border-border overflow-hidden animate-in zoom-in-95 fade-in duration-200">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-gradient-to-r from-accent/10 to-transparent">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-lg bg-accent/15">
+              <Sparkles className="h-5 w-5 text-accent" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-fg">
+                Updated to v{releaseInfo.version}
+              </h2>
+              <p className="text-xs text-muted mt-0.5">
+                DataHopper has been updated successfully
+              </p>
+            </div>
+          </div>
+          <button 
+            onClick={handleClose} 
+            className="p-1.5 rounded-md text-muted hover:text-fg hover:bg-accent/10 transition-colors"
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Content */}
+        <div className="px-6 py-5">
+          <h3 className="text-sm font-medium text-fg mb-3">What's New</h3>
+          <div className="space-y-2 max-h-64 overflow-y-auto custom-scrollbar">
+            {noteLines.map((line, index) => {
+              // Remove markdown list markers for cleaner display
+              const cleanLine = line.replace(/^[-*•]\s*/, '').trim();
+              if (!cleanLine) return null;
+              
+              return (
+                <div 
+                  key={index} 
+                  className="flex items-start gap-2 text-sm text-muted"
+                >
+                  <span className="text-accent mt-1.5 flex-shrink-0">•</span>
+                  <span>{cleanLine}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-4 border-t border-border bg-card/50">
+          <button
+            onClick={handleClose}
+            className="w-full px-4 py-2.5 text-sm font-medium rounded-lg bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+          >
+            Got it, thanks!
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
