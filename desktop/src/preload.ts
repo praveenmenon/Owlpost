@@ -39,10 +39,14 @@ contextBridge.exposeInMainWorld("dh", {
   
   // Auto-update methods
   checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
-  restartAndInstall: () => ipcRenderer.invoke("restart-and-install"),
+  restartAndInstall: (updateInfo?: { version: string; releaseNotes?: string }) => 
+    ipcRenderer.invoke("restart-and-install", updateInfo),
   // Version helpers
   getAppVersion: () => ipcRenderer.invoke("get-app-version"),
   isUpdateNewer: (version: string) => ipcRenderer.invoke("is-update-newer", version),
+  // Release notes modal (shown after auto-update)
+  getPendingReleaseNotes: () => ipcRenderer.invoke("get-pending-release-notes"),
+  clearPendingReleaseNotes: () => ipcRenderer.invoke("clear-pending-release-notes"),
   
   // Update event listeners
   onUpdateChecking: (callback: () => void) => 
@@ -88,10 +92,13 @@ declare global {
       
       // Auto-update methods
       checkForUpdates: () => Promise<any>;
-      restartAndInstall: () => void;
+      restartAndInstall: (updateInfo?: { version: string; releaseNotes?: string }) => void;
       // Version helpers
       getAppVersion: () => Promise<string>;
       isUpdateNewer: (version: string) => Promise<boolean>;
+      // Release notes modal (shown after auto-update)
+      getPendingReleaseNotes: () => Promise<{ version: string; releaseNotes: string; installedAt: number } | null>;
+      clearPendingReleaseNotes: () => Promise<boolean>;
       
       // Update event listeners
       onUpdateChecking: (callback: () => void) => void;

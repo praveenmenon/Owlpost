@@ -386,8 +386,55 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   });
 
   // User-triggered restart and install
-  ipcMain.handle("restart-and-install", () => {
+  // Store update info before restart so we can show release notes after update
+  ipcMain.handle("restart-and-install", async (_event, updateInfoArg?: { version: string; releaseNotes?: string }) => {
+    try {
+      // Get update info from argument or from autoUpdater cache
+      const updateInfo = updateInfoArg || (autoUpdater as any).updateInfo;
+      if (updateInfo) {
+        const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+        const pendingData = {
+          version: updateInfo.version,
+          releaseNotes: updateInfo.releaseNotes || '',
+          installedAt: Date.now()
+        };
+        fs.writeFileSync(pendingUpdatePath, JSON.stringify(pendingData, null, 2));
+        log.info('[AUTO-UPDATE] Saved pending update info for post-restart modal', { version: updateInfo.version });
+      }
+    } catch (err: any) {
+      log.error('[AUTO-UPDATE] Failed to save pending update info:', err?.message);
+    }
     autoUpdater.quitAndInstall();
+  });
+
+  // Check for pending release notes (shown after auto-update restart)
+  ipcMain.handle("get-pending-release-notes", () => {
+    try {
+      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      if (fs.existsSync(pendingUpdatePath)) {
+        const data = JSON.parse(fs.readFileSync(pendingUpdatePath, 'utf-8'));
+        log.info('[AUTO-UPDATE] Found pending release notes', { version: data.version });
+        return data;
+      }
+    } catch (err: any) {
+      log.error('[AUTO-UPDATE] Failed to read pending update info:', err?.message);
+    }
+    return null;
+  });
+
+  // Clear pending release notes after modal is shown
+  ipcMain.handle("clear-pending-release-notes", () => {
+    try {
+      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      if (fs.existsSync(pendingUpdatePath)) {
+        fs.unlinkSync(pendingUpdatePath);
+        log.info('[AUTO-UPDATE] Cleared pending release notes');
+        return true;
+      }
+    } catch (err: any) {
+      log.error('[AUTO-UPDATE] Failed to clear pending update info:', err?.message);
+    }
+    return false;
   });
 
   // Runtime version helpers for renderer (avoid relying on build-time constants)

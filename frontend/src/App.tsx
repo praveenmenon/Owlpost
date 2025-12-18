@@ -10,6 +10,7 @@ import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
 import { FirstRunChecklist } from './components/FirstRunChecklist';
 import { UpdateNotification } from './components/UpdateNotification';
+import { ReleaseNotesModal } from './components/ReleaseNotesModal';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
 import { trackCollectionSelection, trackEnvironmentSelection } from './analytics';
@@ -759,6 +760,9 @@ function MainArea({ userKey }: { userKey: string }) {
 
       {/* Update Notification - positioned above everything */}
       <UpdateNotification />
+      
+      {/* Release Notes Modal - shown after auto-update */}
+      <ReleaseNotesModal />
 
       {/* Fixed footer at the viewport bottom; content reserves space via pb-[--footer-h] */}
       <footer className="fixed bottom-0 left-0 right-0 h-[var(--footer-h)] flex items-center px-4 text-xs text-muted border-t border-border bg-bg z-30">

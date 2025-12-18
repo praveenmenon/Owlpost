@@ -183,7 +183,11 @@ export function UpdateNotification() {
   const handleRestartAndInstall = () => {
     // Clear pending update since we're installing
     localStorage.removeItem('dh:pendingUpdate');
-    window.dh?.restartAndInstall();
+    // Pass update info so main process can save it for post-restart release notes modal
+    window.dh?.restartAndInstall(updateInfo ? { 
+      version: updateInfo.version, 
+      releaseNotes: updateInfo.releaseNotes 
+    } : undefined);
   };
 
   const handleLater = () => {
