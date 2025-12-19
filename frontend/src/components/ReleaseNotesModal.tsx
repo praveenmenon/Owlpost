@@ -1,10 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeSanitize from 'rehype-sanitize';
 
 interface PendingReleaseNotes {
-  version: string;
-  releaseNotes: unknown;
-  installedAt: number;
+  schemaVersion: 2;
+  previousVersion: string;
+  targetVersion: string;
+  releaseNotes: string;
+  createdAt: number;
+  source: "auto-update";
 }
 
 /**
@@ -15,43 +21,9 @@ export const ReleaseNotesModal: React.FC = () => {
   const [releaseInfo, setReleaseInfo] = useState<PendingReleaseNotes | null>(null);
   const [isOpen, setIsOpen] = useState(false);
 
-  function normalizeReleaseNotes(notes: unknown): string {
-    if (!notes) return '';
-    if (typeof notes === 'string') return notes;
-    if (Array.isArray(notes)) {
-      return notes
-        .map((entry) => {
-          if (!entry) return '';
-          if (typeof entry === 'string') return entry;
-          if (typeof entry === 'object') {
-            const note = (entry as any).note;
-            if (typeof note === 'string') return note;
-            const text = (entry as any).text;
-            if (typeof text === 'string') return text;
-          }
-          try {
-            return JSON.stringify(entry);
-          } catch {
-            return String(entry);
-          }
-        })
-        .filter((s) => String(s).trim())
-        .join('\n');
-    }
-    try {
-      return JSON.stringify(notes);
-    } catch {
-      return String(notes);
-    }
-  }
-
-  // Parse release notes - they can be markdown or plain text
-  const formatReleaseNotes = (notes: unknown): string[] => {
-    const text = normalizeReleaseNotes(notes);
-    if (!text) return ['Bug fixes and performance improvements.'];
-    const lines = text.split('\n').filter(line => line.trim());
-    return lines.length > 0 ? lines : ['Bug fixes and performance improvements.'];
-  };
+  const markdown =
+    (releaseInfo?.releaseNotes || '').trim() ||
+    'Bug fixes and performance improvements.';
 
   useEffect(() => {
     // Only check in desktop environment
@@ -76,14 +48,13 @@ export const ReleaseNotesModal: React.FC = () => {
   // fetch them from backend (which proxies GitHub release body).
   useEffect(() => {
     if (!isOpen || !releaseInfo) return;
-    const existing = normalizeReleaseNotes(releaseInfo.releaseNotes);
-    if (existing.trim()) return;
+    if ((releaseInfo.releaseNotes || '').trim()) return;
 
     const fetchNotes = async () => {
       try {
         const { getApiBase } = await import('../lib/config');
         const base = getApiBase();
-        const version = String(releaseInfo.version || '').trim();
+        const version = String(releaseInfo.targetVersion || '').trim();
         const channel = version.includes('-dev') ? 'dev' : version.includes('-test') ? 'test' : 'prod';
         const tag = version.startsWith('v') ? version : `v${version}`;
         const resp = await fetch(
@@ -101,7 +72,7 @@ export const ReleaseNotesModal: React.FC = () => {
     };
 
     fetchNotes();
-  }, [isOpen, releaseInfo?.version]);
+  }, [isOpen, releaseInfo?.targetVersion]);
 
   const handleClose = async () => {
     setIsOpen(false);
@@ -114,8 +85,6 @@ export const ReleaseNotesModal: React.FC = () => {
   };
 
   if (!isOpen || !releaseInfo) return null;
-
-  const noteLines = formatReleaseNotes(releaseInfo.releaseNotes);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -135,7 +104,7 @@ export const ReleaseNotesModal: React.FC = () => {
             </div>
             <div>
               <h2 className="text-base font-semibold text-fg">
-                Updated to v{releaseInfo.version}
+                Updated to v{releaseInfo.targetVersion}
               </h2>
               <p className="text-xs text-muted mt-0.5">
                 DataHopper has been updated successfully
@@ -154,22 +123,60 @@ export const ReleaseNotesModal: React.FC = () => {
         {/* Content */}
         <div className="px-6 py-5">
           <h3 className="text-sm font-medium text-fg mb-3">What's New</h3>
-          <div className="space-y-2 max-h-64 overflow-y-auto custom-scrollbar">
-            {noteLines.map((line, index) => {
-              // Remove markdown list markers for cleaner display
-              const cleanLine = line.replace(/^[-*•]\s*/, '').trim();
-              if (!cleanLine) return null;
-              
-              return (
-                <div 
-                  key={index} 
-                  className="flex items-start gap-2 text-sm text-muted"
-                >
-                  <span className="text-accent mt-1.5 flex-shrink-0">•</span>
-                  <span>{cleanLine}</span>
-                </div>
-              );
-            })}
+          <div className="max-h-64 overflow-y-auto custom-scrollbar text-sm">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              rehypePlugins={[rehypeSanitize]}
+              skipHtml
+              components={{
+                h1: ({ children }) => <h1 className="text-base font-semibold text-fg mt-4 first:mt-0">{children}</h1>,
+                h2: ({ children }) => <h2 className="text-sm font-semibold text-fg mt-4 first:mt-0">{children}</h2>,
+                h3: ({ children }) => <h3 className="text-sm font-semibold text-fg mt-3 first:mt-0">{children}</h3>,
+                p: ({ children }) => <p className="text-muted leading-6 mt-2 first:mt-0">{children}</p>,
+                ul: ({ children }) => <ul className="mt-2 pl-5 list-disc text-muted space-y-1">{children}</ul>,
+                ol: ({ children }) => <ol className="mt-2 pl-5 list-decimal text-muted space-y-1">{children}</ol>,
+                li: ({ children }) => <li className="leading-6">{children}</li>,
+                a: ({ href, children }) => (
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-accent underline underline-offset-4 hover:text-accent/90"
+                  >
+                    {children}
+                  </a>
+                ),
+                code: ({ className, children }) => {
+                  const hasLang = typeof className === 'string' && className.startsWith('language-');
+                  if (hasLang) {
+                    return (
+                      <code className="block w-full overflow-x-auto rounded-md border border-border bg-bg px-3 py-2 font-mono text-xs text-fg">
+                        {children}
+                      </code>
+                    );
+                  }
+                  return (
+                    <code className="rounded bg-accent/10 px-1 py-0.5 font-mono text-xs text-fg">
+                      {children}
+                    </code>
+                  );
+                },
+                pre: ({ children }) => <pre className="mt-2">{children}</pre>,
+                blockquote: ({ children }) => (
+                  <blockquote className="mt-2 border-l-2 border-border pl-3 text-muted">{children}</blockquote>
+                ),
+                hr: () => <hr className="my-3 border-border" />,
+                table: ({ children }) => (
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="w-full border-collapse text-muted">{children}</table>
+                  </div>
+                ),
+                th: ({ children }) => <th className="border-b border-border px-2 py-1 text-left text-fg">{children}</th>,
+                td: ({ children }) => <td className="border-b border-border px-2 py-1">{children}</td>,
+              }}
+            >
+              {markdown}
+            </ReactMarkdown>
           </div>
         </div>
 
