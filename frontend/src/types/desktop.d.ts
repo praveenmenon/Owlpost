@@ -26,7 +26,14 @@ declare global {
       isUpdateNewer: (version: string) => Promise<boolean>;
 
       // Release notes modal (shown after auto-update)
-      getPendingReleaseNotes: () => Promise<{ version: string; releaseNotes: string; installedAt: number } | null>;
+      getPendingReleaseNotes: () => Promise<{
+        schemaVersion: 2;
+        previousVersion: string;
+        targetVersion: string;
+        releaseNotes: string;
+        createdAt: number;
+        source: "auto-update";
+      } | null>;
       clearPendingReleaseNotes: () => Promise<boolean>;
 
       // Update event listeners

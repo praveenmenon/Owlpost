@@ -233,6 +233,55 @@ function normalizeReleaseNotes(releaseNotes: unknown): string {
   }
 }
 
+type PendingUpdateMarkerV2 = {
+  schemaVersion: 2;
+  /** Version running when user clicked "Install Now" */
+  previousVersion: string;
+  /** Version expected after relaunch */
+  targetVersion: string;
+  /** Normalized markdown */
+  releaseNotes: string;
+  /** When user clicked install */
+  createdAt: number;
+  /** Proof this came from in-app updater flow */
+  source: "auto-update";
+};
+
+function isPendingUpdateMarkerV2(x: unknown): x is PendingUpdateMarkerV2 {
+  if (!x || typeof x !== "object") return false;
+  const o = x as any;
+  return (
+    o.schemaVersion === 2 &&
+    typeof o.previousVersion === "string" &&
+    typeof o.targetVersion === "string" &&
+    typeof o.releaseNotes === "string" &&
+    typeof o.createdAt === "number" &&
+    o.source === "auto-update"
+  );
+}
+
+function readPendingUpdateMarkerV2(pendingUpdatePath: string): PendingUpdateMarkerV2 | null {
+  if (!fs.existsSync(pendingUpdatePath)) {
+    return null;
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(pendingUpdatePath, "utf-8")) as unknown;
+    if (isPendingUpdateMarkerV2(raw)) {
+      return raw;
+    }
+    // Legacy schema (or corrupt) -> clear to avoid stale modals on future launches
+    log.warn("[AUTO-UPDATE] Found legacy/corrupt pending update marker; clearing.", {});
+    fs.unlinkSync(pendingUpdatePath);
+    return null;
+  } catch (err: any) {
+    log.warn("[AUTO-UPDATE] Failed to parse pending update marker; clearing.", { error: err?.message });
+    try {
+      fs.unlinkSync(pendingUpdatePath);
+    } catch {}
+    return null;
+  }
+}
+
 // ---- Enhanced auto-update wiring (user-controlled) ----
 log.initialize();
 autoUpdater.logger = log;
@@ -428,13 +477,19 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       const updateInfo = updateInfoArg || (autoUpdater as any).updateInfo;
       if (updateInfo) {
         const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
-        const pendingData = {
-          version: updateInfo.version,
+        const pendingData: PendingUpdateMarkerV2 = {
+          schemaVersion: 2,
+          previousVersion: app.getVersion(),
+          targetVersion: String(updateInfo.version || "").trim(),
           releaseNotes: normalizeReleaseNotes(updateInfo.releaseNotes),
-          installedAt: Date.now()
+          createdAt: Date.now(),
+          source: "auto-update",
         };
         fs.writeFileSync(pendingUpdatePath, JSON.stringify(pendingData, null, 2));
-        log.info('[AUTO-UPDATE] Saved pending update info for post-restart modal', { version: updateInfo.version });
+        log.info('[AUTO-UPDATE] Saved pending update info for post-restart modal', {
+          previousVersion: pendingData.previousVersion,
+          targetVersion: pendingData.targetVersion,
+        });
       }
     } catch (err: any) {
       log.error('[AUTO-UPDATE] Failed to save pending update info:', err?.message);
@@ -446,11 +501,45 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   ipcMain.handle("get-pending-release-notes", () => {
     try {
       const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
-      if (fs.existsSync(pendingUpdatePath)) {
-        const data = JSON.parse(fs.readFileSync(pendingUpdatePath, 'utf-8'));
-        log.info('[AUTO-UPDATE] Found pending release notes', { version: data.version });
-        return data;
+      const marker = readPendingUpdateMarkerV2(pendingUpdatePath);
+      if (!marker) {
+        return null;
       }
+
+      const currentVersion = app.getVersion();
+      const targetVersion = String(marker.targetVersion || "").trim();
+
+      // Version mismatch: never show stale modal; clear marker.
+      if (!targetVersion || currentVersion !== targetVersion) {
+        log.warn("[AUTO-UPDATE] Pending update marker targetVersion does not match running version; clearing.", {
+          currentVersion,
+          targetVersion,
+        });
+        try {
+          fs.unlinkSync(pendingUpdatePath);
+        } catch {}
+        return null;
+      }
+
+      // Fresh install / no-op safety: if previous == target, do not show.
+      if (marker.previousVersion === marker.targetVersion) {
+        log.warn("[AUTO-UPDATE] Pending update marker has no version transition; clearing.", {
+          currentVersion,
+        });
+        try {
+          fs.unlinkSync(pendingUpdatePath);
+        } catch {}
+        return null;
+      }
+
+      // One-shot consumption: return once, then delete so it won't show on future launches
+      // (prevents leftover modals after reinstalling the same version).
+      const payload = marker;
+      try {
+        fs.unlinkSync(pendingUpdatePath);
+        log.info("[AUTO-UPDATE] Consumed pending release notes marker", { targetVersion });
+      } catch {}
+      return payload;
     } catch (err: any) {
       log.error('[AUTO-UPDATE] Failed to read pending update info:', err?.message);
     }
