@@ -260,7 +260,19 @@ function isPendingUpdateMarkerV2(x: unknown): x is PendingUpdateMarkerV2 {
   );
 }
 
-function readPendingUpdateMarkerV2(pendingUpdatePath: string): PendingUpdateMarkerV2 | null {
+type PendingUpdateMarkerV1 = {
+  version?: unknown;
+  releaseNotes?: unknown;
+  installedAt?: unknown;
+};
+
+function isPendingUpdateMarkerV1(x: unknown): x is Required<Pick<PendingUpdateMarkerV1, "version">> & PendingUpdateMarkerV1 {
+  if (!x || typeof x !== "object") return false;
+  const o = x as any;
+  return typeof o.version === "string" && String(o.version).trim().length > 0;
+}
+
+function readPendingUpdateMarker(pendingUpdatePath: string): PendingUpdateMarkerV2 | null {
   if (!fs.existsSync(pendingUpdatePath)) {
     return null;
   }
@@ -269,8 +281,24 @@ function readPendingUpdateMarkerV2(pendingUpdatePath: string): PendingUpdateMark
     if (isPendingUpdateMarkerV2(raw)) {
       return raw;
     }
-    // Legacy schema (or corrupt) -> clear to avoid stale modals on future launches
-    log.warn("[AUTO-UPDATE] Found legacy/corrupt pending update marker; clearing.", {});
+    // Legacy schema (written by older builds): { version, releaseNotes?, installedAt? }
+    // We can safely migrate it to v2 format so upgrades from older versions still show the modal once.
+    if (isPendingUpdateMarkerV1(raw)) {
+      const o = raw as any;
+      const legacyInstalledAt =
+        typeof o.installedAt === "number" && Number.isFinite(o.installedAt) ? o.installedAt : Date.now();
+      return {
+        schemaVersion: 2,
+        previousVersion: "legacy",
+        targetVersion: String(o.version).trim(),
+        releaseNotes: normalizeReleaseNotes(o.releaseNotes),
+        createdAt: legacyInstalledAt,
+        source: "auto-update",
+      };
+    }
+
+    // Unknown/corrupt -> clear to avoid stale modals on future launches
+    log.warn("[AUTO-UPDATE] Found corrupt pending update marker; clearing.", {});
     fs.unlinkSync(pendingUpdatePath);
     return null;
   } catch (err: any) {
@@ -501,7 +529,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   ipcMain.handle("get-pending-release-notes", () => {
     try {
       const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
-      const marker = readPendingUpdateMarkerV2(pendingUpdatePath);
+      const marker = readPendingUpdateMarker(pendingUpdatePath);
       if (!marker) {
         return null;
       }
@@ -525,6 +553,22 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       if (marker.previousVersion === marker.targetVersion) {
         log.warn("[AUTO-UPDATE] Pending update marker has no version transition; clearing.", {
           currentVersion,
+        });
+        try {
+          fs.unlinkSync(pendingUpdatePath);
+        } catch {}
+        return null;
+      }
+
+      // Fresh install / stale file safety:
+      // Only show shortly after the updater-triggered relaunch, not days/weeks later.
+      // This prevents old markers from showing up after downloading a "fresh installer".
+      const maxAgeMs = 30 * 60 * 1000; // 30 minutes
+      const ageMs = Date.now() - marker.createdAt;
+      if (!(ageMs >= 0 && ageMs <= maxAgeMs)) {
+        log.warn("[AUTO-UPDATE] Pending update marker is too old; clearing.", {
+          targetVersion,
+          ageMs,
         });
         try {
           fs.unlinkSync(pendingUpdatePath);
