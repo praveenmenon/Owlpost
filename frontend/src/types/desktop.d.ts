@@ -19,11 +19,15 @@ declare global {
 
       // Auto-update methods
       checkForUpdates: () => Promise<any>;
-      restartAndInstall: () => void;
+      restartAndInstall: (updateInfo?: { version: string; releaseNotes?: string }) => void;
 
       // Version helpers (runtime truth from main)
       getAppVersion: () => Promise<string>;
       isUpdateNewer: (version: string) => Promise<boolean>;
+
+      // Release notes modal (shown after auto-update)
+      getPendingReleaseNotes: () => Promise<{ version: string; releaseNotes: string; installedAt: number } | null>;
+      clearPendingReleaseNotes: () => Promise<boolean>;
 
       // Update event listeners
       onUpdateChecking: (callback: () => void) => void;
