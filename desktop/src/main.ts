@@ -519,6 +519,47 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { secure: true, standard: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
 
+function renderFatalHtml(title: string, details: Record<string, unknown>) {
+  const safe = (v: unknown) => {
+    try {
+      return String(v ?? "");
+    } catch {
+      return "";
+    }
+  };
+  const rows = Object.entries(details)
+    .map(([k, v]) => `<tr><td style="padding:6px 10px;color:#aab4bf;">${k}</td><td style="padding:6px 10px;color:#e6edf3;word-break:break-all;">${safe(v)}</td></tr>`)
+    .join("");
+  return `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>${title}</title>
+  </head>
+  <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111418;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:24px;">
+    <div style="max-width:820px;width:100%;background:#161b22;border:1px solid #2a3139;border-radius:12px;padding:18px 18px 14px;">
+      <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;">
+        <div>
+          <div style="font-size:16px;font-weight:700;line-height:1.25;">${title}</div>
+          <div style="margin-top:6px;color:#aab4bf;font-size:13px;line-height:1.4;">
+            The desktop app couldn't load its UI bundle. This usually means the packaged build is missing <code style="color:#e6edf3;">frontend/dist</code>.
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:14px;overflow:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          ${rows}
+        </table>
+      </div>
+      <div style="margin-top:14px;color:#aab4bf;font-size:12px;line-height:1.4;">
+        If this happened right after an auto-update, please reinstall the previous version and re-run the release build ensuring the frontend is built before packaging.
+      </div>
+    </div>
+  </body>
+</html>`;
+}
+
 /**
  * Parse a Set-Cookie header string into an Electron CookiesSetDetails object
  * Handles all cookie attributes: domain, path, expires, max-age, secure, httpOnly, sameSite
@@ -890,16 +931,27 @@ async function registerProtocolHandler() {
     const filePath = path.join(distDir, decodeURIComponent(targetPathname.replace(/^\//, "")));
     
     if (!fs.existsSync(distDir)) {
-      log.error("distDir does not exist!", { distDir });
-      return new Response("dist directory not found", { 
-        status: 500, 
-        headers: { "Content-Type": "text/plain" } 
+      log.error("distDir does not exist!", { distDir, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath });
+      const html = renderFatalHtml("DataHopper failed to load", {
+        distDir,
+        isPackaged: app.isPackaged,
+        resourcesPath: process.resourcesPath,
+        appPath: app.getAppPath(),
+        cwd: process.cwd(),
+      });
+      return new Response(html, {
+        status: 500,
+        headers: { "Content-Type": "text/html; charset=UTF-8" },
       });
     }
     
     if (!fs.existsSync(filePath)) {
       log.error("File does not exist", { filePath });
-      return new Response("File not found", { status: 404, headers: { "Content-Type": "text/plain" } });
+      const html = renderFatalHtml("DataHopper UI file missing", {
+        filePath,
+        distDir,
+      });
+      return new Response(html, { status: 404, headers: { "Content-Type": "text/html; charset=UTF-8" } });
     }
     
     try {

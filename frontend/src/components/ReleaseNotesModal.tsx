@@ -15,37 +15,6 @@ export const ReleaseNotesModal: React.FC = () => {
   const [releaseInfo, setReleaseInfo] = useState<PendingReleaseNotes | null>(null);
   const [isOpen, setIsOpen] = useState(false);
 
-  useEffect(() => {
-    // Only check in desktop environment
-    if (!window.dh?.getPendingReleaseNotes) return;
-
-    const checkPendingReleaseNotes = async () => {
-      try {
-        const pending = await window.dh!.getPendingReleaseNotes();
-        if (pending) {
-          setReleaseInfo(pending);
-          setIsOpen(true);
-        }
-      } catch (err) {
-        console.error('Failed to check pending release notes:', err);
-      }
-    };
-
-    checkPendingReleaseNotes();
-  }, []);
-
-  const handleClose = async () => {
-    setIsOpen(false);
-    // Clear the pending release notes so modal doesn't show again
-    try {
-      await window.dh?.clearPendingReleaseNotes();
-    } catch (err) {
-      console.error('Failed to clear pending release notes:', err);
-    }
-  };
-
-  if (!isOpen || !releaseInfo) return null;
-
   function normalizeReleaseNotes(notes: unknown): string {
     if (!notes) return '';
     if (typeof notes === 'string') return notes;
@@ -84,24 +53,43 @@ export const ReleaseNotesModal: React.FC = () => {
     return lines.length > 0 ? lines : ['Bug fixes and performance improvements.'];
   };
 
+  useEffect(() => {
+    // Only check in desktop environment
+    if (!window.dh?.getPendingReleaseNotes) return;
+
+    const checkPendingReleaseNotes = async () => {
+      try {
+        const pending = await window.dh!.getPendingReleaseNotes();
+        if (pending) {
+          setReleaseInfo(pending);
+          setIsOpen(true);
+        }
+      } catch (err) {
+        console.error('Failed to check pending release notes:', err);
+      }
+    };
+
+    checkPendingReleaseNotes();
+  }, []);
+
   // If pending-update.json didn't contain release notes (generic updater feed),
   // fetch them from backend (which proxies GitHub release body).
   useEffect(() => {
-    const current = releaseInfo;
-    if (!current) return;
-    const existing = normalizeReleaseNotes(current.releaseNotes);
+    if (!isOpen || !releaseInfo) return;
+    const existing = normalizeReleaseNotes(releaseInfo.releaseNotes);
     if (existing.trim()) return;
 
     const fetchNotes = async () => {
       try {
         const { getApiBase } = await import('../lib/config');
         const base = getApiBase();
-        const version = String(current.version || '').trim();
+        const version = String(releaseInfo.version || '').trim();
         const channel = version.includes('-dev') ? 'dev' : version.includes('-test') ? 'test' : 'prod';
         const tag = version.startsWith('v') ? version : `v${version}`;
-        const resp = await fetch(`${base}/api/desktop-updates/${channel}/release-notes?tag=${encodeURIComponent(tag)}`, {
-          credentials: 'include',
-        });
+        const resp = await fetch(
+          `${base}/api/desktop-updates/${channel}/release-notes?tag=${encodeURIComponent(tag)}`,
+          { credentials: 'include' }
+        );
         if (!resp.ok) return;
         const data = (await resp.json()) as { releaseNotes?: string };
         const body = (data?.releaseNotes || '').trim();
@@ -113,8 +101,19 @@ export const ReleaseNotesModal: React.FC = () => {
     };
 
     fetchNotes();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [releaseInfo?.version]);
+  }, [isOpen, releaseInfo?.version]);
+
+  const handleClose = async () => {
+    setIsOpen(false);
+    // Clear the pending release notes so modal doesn't show again
+    try {
+      await window.dh?.clearPendingReleaseNotes();
+    } catch (err) {
+      console.error('Failed to clear pending release notes:', err);
+    }
+  };
+
+  if (!isOpen || !releaseInfo) return null;
 
   const noteLines = formatReleaseNotes(releaseInfo.releaseNotes);
 
