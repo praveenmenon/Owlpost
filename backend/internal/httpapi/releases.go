@@ -17,6 +17,7 @@ type ghRelease struct {
 	TagName     string        `json:"tag_name"`
 	Draft       bool          `json:"draft"`
 	PublishedAt string        `json:"published_at"`
+	Body        string        `json:"body"`
 	Assets      []ghAssetInfo `json:"assets"`
 }
 
@@ -384,6 +385,110 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 
 	c.Header("Content-Type", "text/yaml")
 	c.String(http.StatusOK, simplifiedManifest)
+}
+
+// GET /api/desktop-updates/:channel/release-notes?tag=v0.1.83-dev
+// Returns the GitHub release body for the latest release in a channel (or a specific tag).
+func (api *API) getDesktopReleaseNotes(c *gin.Context) {
+	channel := c.Param("channel")
+	if channel == "" {
+		channel = "prod"
+	}
+
+	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
+	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
+	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+	}
+	if owner == "" || repo == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing GITHUB_OWNER or GITHUB_REPO"})
+		return
+	}
+
+	// Map channel to environment suffix
+	var envSuffix string
+	switch channel {
+	case "dev":
+		envSuffix = "-dev"
+	case "test":
+		envSuffix = "-test"
+	case "prod":
+		envSuffix = ""
+	default:
+		envSuffix = ""
+	}
+
+	// Optional explicit tag (preferred when provided)
+	explicitTag := strings.TrimSpace(c.Query("tag"))
+
+	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
+	if token != "" {
+		req.Header.Set("Authorization", "token "+token)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("github request failed")
+		c.JSON(http.StatusBadGateway, gin.H{"error": "github request failed"})
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		api.logger.Error().Int("status", resp.StatusCode).Msg("github responded with error")
+		c.JSON(resp.StatusCode, gin.H{"error": "github responded with error"})
+		return
+	}
+
+	var releases []ghRelease
+	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+		api.logger.Error().Err(err).Msg("invalid github response")
+		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid github response"})
+		return
+	}
+
+	var picked ghRelease
+	if explicitTag != "" {
+		for _, r := range releases {
+			if r.Draft {
+				continue
+			}
+			if r.TagName == explicitTag {
+				picked = r
+				break
+			}
+		}
+	} else {
+		// Find latest published release matching channel
+		for _, r := range releases {
+			if r.Draft {
+				continue
+			}
+			matched := false
+			if envSuffix == "" {
+				matched = !strings.Contains(r.TagName, "-dev") && !strings.Contains(r.TagName, "-test")
+			} else {
+				matched = strings.Contains(r.TagName, envSuffix)
+			}
+			if matched {
+				picked = r
+				break
+			}
+		}
+	}
+
+	if picked.TagName == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "release not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"tag":          picked.TagName,
+		"version":      strings.TrimPrefix(picked.TagName, "v"),
+		"releaseNotes": picked.Body,
+	})
 }
 
 // GET /api/desktop-updates/download/*filepath

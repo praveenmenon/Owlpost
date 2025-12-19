@@ -84,6 +84,38 @@ export const ReleaseNotesModal: React.FC = () => {
     return lines.length > 0 ? lines : ['Bug fixes and performance improvements.'];
   };
 
+  // If pending-update.json didn't contain release notes (generic updater feed),
+  // fetch them from backend (which proxies GitHub release body).
+  useEffect(() => {
+    const current = releaseInfo;
+    if (!current) return;
+    const existing = normalizeReleaseNotes(current.releaseNotes);
+    if (existing.trim()) return;
+
+    const fetchNotes = async () => {
+      try {
+        const { getApiBase } = await import('../lib/config');
+        const base = getApiBase();
+        const version = String(current.version || '').trim();
+        const channel = version.includes('-dev') ? 'dev' : version.includes('-test') ? 'test' : 'prod';
+        const tag = version.startsWith('v') ? version : `v${version}`;
+        const resp = await fetch(`${base}/api/desktop-updates/${channel}/release-notes?tag=${encodeURIComponent(tag)}`, {
+          credentials: 'include',
+        });
+        if (!resp.ok) return;
+        const data = (await resp.json()) as { releaseNotes?: string };
+        const body = (data?.releaseNotes || '').trim();
+        if (!body) return;
+        setReleaseInfo((prev) => (prev ? { ...prev, releaseNotes: body } : prev));
+      } catch (err) {
+        console.error('Failed to fetch release notes:', err);
+      }
+    };
+
+    fetchNotes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [releaseInfo?.version]);
+
   const noteLines = formatReleaseNotes(releaseInfo.releaseNotes);
 
   return (
