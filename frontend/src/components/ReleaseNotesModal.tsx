@@ -3,7 +3,7 @@ import { Sparkles, X } from 'lucide-react';
 
 interface PendingReleaseNotes {
   version: string;
-  releaseNotes: string;
+  releaseNotes: unknown;
   installedAt: number;
 }
 
@@ -46,19 +46,42 @@ export const ReleaseNotesModal: React.FC = () => {
 
   if (!isOpen || !releaseInfo) return null;
 
-  // Parse release notes - they can be markdown or plain text
-  const formatReleaseNotes = (notes: string): string[] => {
-    if (!notes) return ['Bug fixes and performance improvements.'];
-    
-    // Split by newlines and filter empty lines
-    const lines = notes.split('\n').filter(line => line.trim());
-    
-    // If no meaningful content, provide default
-    if (lines.length === 0) {
-      return ['Bug fixes and performance improvements.'];
+  function normalizeReleaseNotes(notes: unknown): string {
+    if (!notes) return '';
+    if (typeof notes === 'string') return notes;
+    if (Array.isArray(notes)) {
+      return notes
+        .map((entry) => {
+          if (!entry) return '';
+          if (typeof entry === 'string') return entry;
+          if (typeof entry === 'object') {
+            const note = (entry as any).note;
+            if (typeof note === 'string') return note;
+            const text = (entry as any).text;
+            if (typeof text === 'string') return text;
+          }
+          try {
+            return JSON.stringify(entry);
+          } catch {
+            return String(entry);
+          }
+        })
+        .filter((s) => String(s).trim())
+        .join('\n');
     }
-    
-    return lines;
+    try {
+      return JSON.stringify(notes);
+    } catch {
+      return String(notes);
+    }
+  }
+
+  // Parse release notes - they can be markdown or plain text
+  const formatReleaseNotes = (notes: unknown): string[] => {
+    const text = normalizeReleaseNotes(notes);
+    if (!text) return ['Bug fixes and performance improvements.'];
+    const lines = text.split('\n').filter(line => line.trim());
+    return lines.length > 0 ? lines : ['Bug fixes and performance improvements.'];
   };
 
   const noteLines = formatReleaseNotes(releaseInfo.releaseNotes);

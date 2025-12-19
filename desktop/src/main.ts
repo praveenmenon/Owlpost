@@ -198,6 +198,41 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+function normalizeReleaseNotes(releaseNotes: unknown): string {
+  if (!releaseNotes) {
+    return "";
+  }
+  if (typeof releaseNotes === "string") {
+    return releaseNotes;
+  }
+  if (Array.isArray(releaseNotes)) {
+    // electron-updater (GitHub provider) can send ReleaseNoteInfo[] (or strings)
+    return releaseNotes
+      .map((entry) => {
+        if (!entry) return "";
+        if (typeof entry === "string") return entry;
+        if (typeof entry === "object") {
+          const note = (entry as any).note;
+          if (typeof note === "string") return note;
+          const text = (entry as any).text;
+          if (typeof text === "string") return text;
+        }
+        try {
+          return JSON.stringify(entry);
+        } catch {
+          return String(entry);
+        }
+      })
+      .filter((s) => String(s).trim())
+      .join("\n");
+  }
+  try {
+    return JSON.stringify(releaseNotes);
+  } catch {
+    return String(releaseNotes);
+  }
+}
+
 // ---- Enhanced auto-update wiring (user-controlled) ----
 log.initialize();
 autoUpdater.logger = log;
@@ -375,7 +410,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     log.info("update-downloaded: prompting user for newer version");
     win?.webContents.send("update-downloaded", {
       version: info.version,
-      releaseNotes: info.releaseNotes
+      releaseNotes: normalizeReleaseNotes(info.releaseNotes)
     });
     // NO automatic quitAndInstall() here - user controls when to install
   });
@@ -387,7 +422,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
 
   // User-triggered restart and install
   // Store update info before restart so we can show release notes after update
-  ipcMain.handle("restart-and-install", async (_event, updateInfoArg?: { version: string; releaseNotes?: string }) => {
+  ipcMain.handle("restart-and-install", async (_event, updateInfoArg?: { version: string; releaseNotes?: unknown }) => {
     try {
       // Get update info from argument or from autoUpdater cache
       const updateInfo = updateInfoArg || (autoUpdater as any).updateInfo;
@@ -395,7 +430,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
         const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
         const pendingData = {
           version: updateInfo.version,
-          releaseNotes: updateInfo.releaseNotes || '',
+          releaseNotes: normalizeReleaseNotes(updateInfo.releaseNotes),
           installedAt: Date.now()
         };
         fs.writeFileSync(pendingUpdatePath, JSON.stringify(pendingData, null, 2));
