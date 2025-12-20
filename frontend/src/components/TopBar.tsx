@@ -48,6 +48,32 @@ export const TopBar: React.FC<TopBarProps> = ({
   const updateEnvironment = useUpdateEnvironment();
   const deleteEnvironment = useDeleteEnvironment();
 
+  // Listen for menu commands from desktop app (macOS native menu)
+  React.useEffect(() => {
+    if (!window.dh?.onMenuCommand) return;
+    
+    const handleMenuCommand = (command: string) => {
+      console.log('[TopBar] Menu command received:', command);
+      switch (command) {
+        case 'open-settings':
+          setShowSettings(true);
+          break;
+        case 'open-help-guide':
+          // Could trigger help guide modal or navigate
+          console.log('[TopBar] Help guide requested from menu');
+          break;
+        default:
+          console.log('[TopBar] Unknown menu command:', command);
+      }
+    };
+    
+    window.dh.onMenuCommand(handleMenuCommand);
+    
+    return () => {
+      window.dh?.removeMenuCommandListener?.();
+    };
+  }, []);
+  
   // Close dropdown when clicking outside
   React.useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
