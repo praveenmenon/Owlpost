@@ -70,6 +70,13 @@ contextBridge.exposeInMainWorld("dh", {
     ipcRenderer.removeAllListeners("download-progress");
     ipcRenderer.removeAllListeners("update-downloaded");
     ipcRenderer.removeAllListeners("update-error");
+  },
+  
+  // Menu command listeners (from native menu bar)
+  onMenuCommand: (callback: (command: string) => void) => 
+    ipcRenderer.on("dh:menu-command", (_, command) => callback(command)),
+  removeMenuCommandListener: () => {
+    ipcRenderer.removeAllListeners("dh:menu-command");
   }
 });
 
@@ -117,6 +124,10 @@ declare global {
       
       // Cleanup listeners
       removeAllUpdateListeners: () => void;
+      
+      // Menu command listeners (from native menu bar)
+      onMenuCommand: (callback: (command: string) => void) => void;
+      removeMenuCommandListener: () => void;
     };
   }
 }

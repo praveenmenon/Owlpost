@@ -46,6 +46,10 @@ declare global {
 
       // Cleanup listeners
       removeAllUpdateListeners: () => void;
+      
+      // Menu command listeners (from native menu bar)
+      onMenuCommand: (callback: (command: string) => void) => void;
+      removeMenuCommandListener: () => void;
     };
     electron?: {
       ipcRenderer: {

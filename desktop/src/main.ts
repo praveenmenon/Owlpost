@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents } from "electron";
+import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents, Menu } from "electron";
 import { autoUpdater } from "electron-updater";
 import log from "electron-log";
 import path from "node:path";
@@ -653,21 +653,24 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
 /**
  * Trigger an update check with debouncing to avoid duplicate checks
  * when multiple events fire (e.g., close + quit in quick succession).
+ * 
+ * @param source - Identifier for logging (e.g., "startup", "macos-window-close")
+ * @param bypassDebounce - If true, skip the debounce check (useful for window-close events)
  */
-function triggerUpdateCheckDebounced(source: string): void {
-  const now = Date.now();
-  const elapsed = now - lastUpdateCheckTimestamp;
-  
-  if (elapsed < UPDATE_CHECK_DEBOUNCE_MS) {
-    log.info(`[UPDATE] Skipping update check (${source}) — last check was ${Math.round(elapsed / 1000)}s ago`);
-    return;
-  }
-  
+function triggerUpdateCheckDebounced(source: string, bypassDebounce = false): void {
   const isDevelopment = process.env.NODE_ENV === 'development';
   const allowAutoUpdateEnv = (process.env.DH_ALLOW_AUTO_UPDATE || "").trim() === "1";
   
   if (isDevelopment && !allowAutoUpdateEnv) {
-    log.info(`[UPDATE] Skipping update check (${source}) — development mode`);
+    log.info(`[UPDATE] Skipping update check (${source}) — development mode. Set DH_ALLOW_AUTO_UPDATE=1 to enable.`);
+    return;
+  }
+  
+  const now = Date.now();
+  const elapsed = now - lastUpdateCheckTimestamp;
+  
+  if (!bypassDebounce && elapsed < UPDATE_CHECK_DEBOUNCE_MS) {
+    log.info(`[UPDATE] Skipping update check (${source}) — last check was ${Math.round(elapsed / 1000)}s ago`);
     return;
   }
   
@@ -675,6 +678,157 @@ function triggerUpdateCheckDebounced(source: string): void {
   log.info(`[UPDATE] Triggering update check (${source})`);
   autoUpdater.checkForUpdates().catch(err => log.error(`[UPDATE] checkForUpdates failed (${source}):`, err));
 }
+
+// --------------------------------------------------------
+// Application Menu Setup
+// --------------------------------------------------------
+
+/**
+ * Send a command to the renderer to navigate/open a specific view
+ */
+function sendMenuCommand(command: string): void {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send("dh:menu-command", command);
+  }
+}
+
+/**
+ * Set up the custom application menu with proper branding and menu items
+ */
+function setupApplicationMenu(): void {
+  const isMac = process.platform === "darwin";
+  
+  const template: Electron.MenuItemConstructorOptions[] = [
+    // App menu (macOS only)
+    ...(isMac ? [{
+      label: "DataHopper",
+      submenu: [
+        { 
+          label: "About DataHopper",
+          role: "about" as const
+        },
+        {
+          label: "Check for Updates…",
+          click: () => {
+            log.info("[MENU] Check for Updates clicked");
+            triggerUpdateCheckDebounced("menu-check-for-updates", true);
+          }
+        },
+        { type: "separator" as const },
+        {
+          label: "Settings…",
+          accelerator: "Cmd+,",
+          click: () => {
+            log.info("[MENU] Settings clicked");
+            sendMenuCommand("open-settings");
+          }
+        },
+        { type: "separator" as const },
+        { role: "services" as const },
+        { type: "separator" as const },
+        { role: "hide" as const },
+        { role: "hideOthers" as const },
+        { role: "unhide" as const },
+        { type: "separator" as const },
+        { role: "quit" as const }
+      ]
+    }] : []),
+    
+    // File menu
+    {
+      label: "File",
+      submenu: [
+        isMac ? { role: "close" as const } : { role: "quit" as const }
+      ]
+    },
+    
+    // Edit menu
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo" as const },
+        { role: "redo" as const },
+        { type: "separator" as const },
+        { role: "cut" as const },
+        { role: "copy" as const },
+        { role: "paste" as const },
+        ...(isMac ? [
+          { role: "pasteAndMatchStyle" as const },
+          { role: "delete" as const },
+          { role: "selectAll" as const }
+        ] : [
+          { role: "delete" as const },
+          { type: "separator" as const },
+          { role: "selectAll" as const }
+        ])
+      ]
+    },
+    
+    // View menu
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" as const },
+        { role: "forceReload" as const },
+        { role: "toggleDevTools" as const },
+        { type: "separator" as const },
+        { role: "resetZoom" as const },
+        { role: "zoomIn" as const },
+        { role: "zoomOut" as const },
+        { type: "separator" as const },
+        { role: "togglefullscreen" as const }
+      ]
+    },
+    
+    // Window menu
+    {
+      label: "Window",
+      submenu: [
+        { role: "minimize" as const },
+        { role: "zoom" as const },
+        ...(isMac ? [
+          { type: "separator" as const },
+          { role: "front" as const },
+          { type: "separator" as const },
+          { role: "window" as const }
+        ] : [
+          { role: "close" as const }
+        ])
+      ]
+    },
+    
+    // Help menu
+    {
+      label: "Help",
+      submenu: [
+        {
+          label: "Help Guide",
+          click: () => {
+            sendMenuCommand("open-help-guide");
+          }
+        },
+        {
+          label: "Help Center",
+          click: async () => {
+            await shell.openExternal("https://datahopper.dev/help");
+          }
+        },
+        { type: "separator" as const },
+        {
+          label: "Report an Issue",
+          click: async () => {
+            await shell.openExternal("https://github.com/praveenmenon/Datahopper/issues");
+          }
+        }
+      ]
+    }
+  ];
+  
+  const menu = Menu.buildFromTemplate(template);
+  Menu.setApplicationMenu(menu);
+  log.info("[MENU] Application menu set up");
+}
+
 // --------------------------------------------------------
 
 // Register custom protocol so we can serve packaged assets without file:// restrictions
@@ -959,11 +1113,12 @@ async function createWindow(pathSuffix: string = '/') {
   });
   
   // macOS: Trigger update check when user closes the window (red button / Cmd+W)
-  // This fires BEFORE the window is destroyed, while app stays resident
+  // This fires BEFORE the window is destroyed, while app stays resident.
+  // We bypass debounce here since closing the window is a deliberate user action.
   if (process.platform === "darwin") {
     win.on('close', () => {
       log.info("[UPDATE] Main window closing on macOS — triggering update check");
-      triggerUpdateCheckDebounced("macos-window-close");
+      triggerUpdateCheckDebounced("macos-window-close", true); // bypass debounce
     });
   }
   
@@ -1296,6 +1451,9 @@ app.whenReady().then(async () => {
     });
     ipcHandlersRegistered = true;
   }
+  
+  // Set up custom application menu (macOS)
+  setupApplicationMenu();
   
   createWindow(initialAppPath);
 });
