@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { X, Palette, Download, RefreshCw, Check, AlertCircle } from 'lucide-react';
+import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 
 type ThemeMode = 'light' | 'dark' | 'system';
-type SettingsTab = 'theme' | 'update';
+type SettingsTab = 'theme' | 'update' | 'about';
 
 interface UpdateInfo {
   version: string;
@@ -178,6 +178,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setActiveTab('about')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
+                  activeTab === 'about' 
+                    ? 'bg-accent/10 text-accent border-l-2 border-accent' 
+                    : 'text-fg hover:bg-accent/5'
+                }`}
+              >
+                <Info className="h-4 w-4" />
+                <span>About</span>
+              </button>
             </nav>
           </aside>
 
@@ -439,6 +451,136 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     View all releases on GitHub →
                   </a>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'about' && (
+              <div className="p-6 space-y-6">
+                <div>
+                  <h3 className="text-base font-medium text-fg mb-1">About DataHopper</h3>
+                  <p className="text-sm text-muted mb-6">
+                    DataHopper is a powerful Protobuf API client that makes it easy to test and interact with your APIs.
+                  </p>
+                </div>
+
+                {/* App Information */}
+                <div className="space-y-4">
+                  {currentVersion && (
+                    <div className="p-4 rounded-lg border border-border bg-card">
+                      <div className="flex items-baseline gap-3">
+                        <span className="text-lg font-semibold text-fg">
+                          DataHopper {currentVersion}
+                        </span>
+                        <span className="text-xs text-muted">Desktop App</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Links Section */}
+                  <div className="space-y-3">
+                    <h4 className="text-sm font-medium text-fg">Resources</h4>
+                    <div className="space-y-2">
+                      <a
+                        href="https://datahopper.dev"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm text-fg">Website</span>
+                        </div>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </a>
+
+                      <a
+                        href="https://docs.datahopper.app"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm text-fg">Documentation</span>
+                        </div>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </a>
+
+                      <a
+                        href="https://support.datahopper.app"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm text-fg">Help Center</span>
+                        </div>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </a>
+
+                      <a
+                        href="https://github.com/praveenmenon/Datahopper"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm text-fg">GitHub</span>
+                        </div>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </a>
+                    </div>
+                  </div>
+
+                  {/* Legal Links */}
+                  <div className="pt-4 border-t border-border space-y-3">
+                    <h4 className="text-sm font-medium text-fg">Legal</h4>
+                    <div className="space-y-2">
+                      <a
+                        href="/privacy"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <span className="text-sm text-fg">Privacy Policy</span>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </a>
+
+                      <a
+                        href="/terms"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <span className="text-sm text-fg">Terms & Conditions</span>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </a>
+                    </div>
+                  </div>
+
+                  {/* Support Contact */}
+                  <div className="pt-4 border-t border-border">
+                    <h4 className="text-sm font-medium text-fg mb-2">Support</h4>
+                    <p className="text-xs text-muted mb-3">
+                      Need help? Have questions or feedback?
+                    </p>
+                    <div className="space-y-2">
+                      <a
+                        href="mailto:support@datahopper.app"
+                        className="flex items-center gap-2 text-sm text-accent hover:underline"
+                      >
+                        <span>support@datahopper.app</span>
+                      </a>
+                      <a
+                        href="https://github.com/praveenmenon/Datahopper/issues"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center gap-2 text-sm text-accent hover:underline"
+                      >
+                        <span>Report an issue on GitHub</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
