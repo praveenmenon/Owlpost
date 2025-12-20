@@ -15,6 +15,10 @@ let authWindow: BrowserWindow | null = null;
 let initialAppPath: string = '/';
 let ipcHandlersRegistered = false;
 
+// Debounce update checks to avoid duplicates when multiple close/quit events fire
+let lastUpdateCheckTimestamp = 0;
+const UPDATE_CHECK_DEBOUNCE_MS = 30_000; // 30 seconds
+
 type RendererLogLevel = "info" | "warn" | "error";
 
 type QueuedRendererLog = {
@@ -639,11 +643,37 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   if (!isDevelopment || allowAutoUpdateEnv) {
     setTimeout(() => {
       log.info("Starting auto-update check...");
-      autoUpdater.checkForUpdates().catch(err => log.error("checkForUpdates failed", err));
+      triggerUpdateCheckDebounced("startup");
     }, 5000);
   } else {
     log.info("Auto-update check skipped (development mode)");
   }
+}
+
+/**
+ * Trigger an update check with debouncing to avoid duplicate checks
+ * when multiple events fire (e.g., close + quit in quick succession).
+ */
+function triggerUpdateCheckDebounced(source: string): void {
+  const now = Date.now();
+  const elapsed = now - lastUpdateCheckTimestamp;
+  
+  if (elapsed < UPDATE_CHECK_DEBOUNCE_MS) {
+    log.info(`[UPDATE] Skipping update check (${source}) — last check was ${Math.round(elapsed / 1000)}s ago`);
+    return;
+  }
+  
+  const isDevelopment = process.env.NODE_ENV === 'development';
+  const allowAutoUpdateEnv = (process.env.DH_ALLOW_AUTO_UPDATE || "").trim() === "1";
+  
+  if (isDevelopment && !allowAutoUpdateEnv) {
+    log.info(`[UPDATE] Skipping update check (${source}) — development mode`);
+    return;
+  }
+  
+  lastUpdateCheckTimestamp = now;
+  log.info(`[UPDATE] Triggering update check (${source})`);
+  autoUpdater.checkForUpdates().catch(err => log.error(`[UPDATE] checkForUpdates failed (${source}):`, err));
 }
 // --------------------------------------------------------
 
@@ -927,6 +957,15 @@ async function createWindow(pathSuffix: string = '/') {
       emitRendererLog('info', '[NAVIGATION] will-navigate', { navigationUrl });
     }
   });
+  
+  // macOS: Trigger update check when user closes the window (red button / Cmd+W)
+  // This fires BEFORE the window is destroyed, while app stays resident
+  if (process.platform === "darwin") {
+    win.on('close', () => {
+      log.info("[UPDATE] Main window closing on macOS — triggering update check");
+      triggerUpdateCheckDebounced("macos-window-close");
+    });
+  }
   
   // Clean up when window is closed
   win.on('closed', () => {
