@@ -883,7 +883,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                           disabled={noMessageTypes}
                           searchable
                           searchPlaceholder="Search message types..."
-                          emptyMessage={collection ? `No protos registered for \"${collection.name}\"` : 'No message types available'}
+                          emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
                         />
                       </div>
                     </div>
@@ -904,7 +904,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         disabled={noMessageTypes}
                         searchable
                         searchPlaceholder="Search message types..."
-                        emptyMessage={collection ? `No protos registered for \"${collection.name}\"` : 'No message types available'}
+                        emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
                       />
                     </div>
                   </div>
@@ -924,7 +924,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         disabled={noMessageTypes}
                         searchable
                         searchPlaceholder="Search message types..."
-                        emptyMessage={collection ? `No protos registered for \"${collection.name}\"` : 'No message types available'}
+                        emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
                       />
                     </div>
                   </div>
