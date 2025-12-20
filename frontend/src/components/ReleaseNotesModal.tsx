@@ -95,7 +95,7 @@ export const ReleaseNotesModal: React.FC = () => {
       />
       
       {/* Modal */}
-      <div className="relative z-10 w-full max-w-lg bg-card text-fg rounded-xl shadow-2xl border border-border overflow-hidden animate-in zoom-in-95 fade-in duration-200">
+      <div className="relative z-10 w-full max-w-5xl mx-4 min-h-[60vh] max-h-[92vh] min-h-0 bg-card text-fg rounded-xl shadow-2xl border border-border overflow-hidden flex flex-col animate-in zoom-in-95 fade-in duration-200">
         {/* Header */}
         <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-gradient-to-r from-accent/10 to-transparent">
           <div className="flex items-center gap-3">
@@ -121,9 +121,9 @@ export const ReleaseNotesModal: React.FC = () => {
         </div>
 
         {/* Content */}
-        <div className="px-6 py-5">
+        <div className="px-6 py-5 flex-1 min-h-0">
           <h3 className="text-sm font-medium text-fg mb-3">What's New</h3>
-          <div className="max-h-64 overflow-y-auto custom-scrollbar text-sm">
+          <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar text-sm">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               rehypePlugins={[rehypeSanitize]}
