@@ -129,19 +129,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
   };
 
-  const formatDate = (dateStr?: string) => {
-    if (!dateStr) return '';
-    try {
-      return new Date(dateStr).toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric'
-      });
-    } catch {
-      return dateStr;
-    }
-  };
-
   if (!isOpen) return null;
 
   const isDesktop = !!window.dh?.platform;

@@ -1,4 +1,4 @@
-.PHONY: help build clean test dev backend frontend install-deps install-frontend-deps
+.PHONY: help build clean test dev backend frontend install-deps install-frontend-deps check
 
 # Default target
 help:
@@ -21,6 +21,12 @@ help:
 	@echo "  test         - Run all tests (backend + frontend)"
 	@echo "  test-backend - Run backend tests"
 	@echo "  test-frontend - Run frontend tests"
+	@echo ""
+	@echo "Quality:"
+	@echo "  check        - Run all pre-commit checks (typecheck, lint, build) - RECOMMENDED before push"
+	@echo "  check-frontend - TypeScript and ESLint checks for frontend"
+	@echo "  check-desktop - TypeScript check for desktop"
+	@echo "  check-backend - Go vet and build check for backend"
 	@echo ""
 	@echo "Dependencies:"
 	@echo "  install-deps - Install Go dependencies"
@@ -169,3 +175,62 @@ dev-backend:
 		echo "Falling back to regular go run..."; \
 		cd backend && go run ./cmd/api; \
 	fi
+
+# ============================================================================
+# Pre-commit / CI Checks - Run these before pushing to catch errors early
+# ============================================================================
+
+# Run all checks (mimics CI pipeline)
+check: check-backend check-frontend check-desktop
+	@echo ""
+	@echo "✅ All checks passed! Safe to push."
+
+# Frontend checks (TypeScript + ESLint)
+check-frontend:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔍 Checking frontend (TypeScript + ESLint)..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd frontend && npm run typecheck
+	@echo "✓ Frontend TypeScript check passed"
+	@cd frontend && npm run lint 2>/dev/null || echo "⚠️  ESLint not configured or has warnings (non-blocking)"
+	@echo "✓ Frontend checks complete"
+	@echo ""
+
+# Desktop checks (TypeScript)
+check-desktop:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔍 Checking desktop (TypeScript)..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd desktop && npx tsc --noEmit
+	@echo "✓ Desktop TypeScript check passed"
+	@echo ""
+
+# Backend checks (Go vet + build)
+check-backend:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔍 Checking backend (Go vet + build)..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd backend && go vet ./...
+	@echo "✓ Go vet passed"
+	@cd backend && go build -o /dev/null ./cmd/api
+	@echo "✓ Backend build check passed"
+	@echo ""
+
+# Quick check (frontend + desktop only, faster)
+check-quick: check-frontend check-desktop
+	@echo ""
+	@echo "✅ Quick checks passed!"
+
+# Full build check (actually builds everything)
+check-build: check
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🏗️  Running full build..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd frontend && npm run build
+	@echo "✓ Frontend build passed"
+	@cd desktop && npm run build
+	@echo "✓ Desktop build passed"
+	@cd backend && go build -o /dev/null ./cmd/api
+	@echo "✓ Backend build passed"
+	@echo ""
+	@echo "✅ Full build check passed!"

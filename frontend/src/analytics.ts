@@ -77,7 +77,6 @@ export const trackEvent = (eventName: string, parameters?: Record<string, any>):
 function gaDebug(...args: any[]) {
   try {
     if (localStorage.getItem('dh:ga4_debug') === 'true') {
-      // eslint-disable-next-line no-console
       console.log(...args);
     }
   } catch {}

@@ -728,7 +728,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                         };
                         const shortFile = (s?: string) => {
                           if (!s) return '';
-                          const parts = s.split(/[\\\/]/);
+                          const parts = s.split(/[\\/]/);
                           return parts[parts.length - 1] || s;
                         };
                         const shortVersion = (s?: string) => {

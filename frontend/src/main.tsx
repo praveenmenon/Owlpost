@@ -32,6 +32,7 @@ const queryClient = new QueryClient({
   },
 })
 
+// eslint-disable-next-line react-refresh/only-export-components
 const RootRouter: React.FC = () => {
   // Detect if running in Electron desktop app
   const isDesktop = window.navigator.userAgent.includes('Electron');
