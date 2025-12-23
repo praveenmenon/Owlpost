@@ -50,5 +50,7 @@ export default defineConfig(() => ({
     __GA4_MEASUREMENT_ID__: JSON.stringify(process.env.VITE_GA4_MEASUREMENT_ID || ''),
     // Inject app version with environment suffix
     'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
+    // Inject canonical web app URL (from GitHub env APP_URL)
+    'import.meta.env.VITE_APP_URL': JSON.stringify(process.env.APP_URL || process.env.VITE_APP_URL || ''),
   },
 }))

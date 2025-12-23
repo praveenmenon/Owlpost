@@ -132,8 +132,16 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setHeaders(request.headers || []);
         setBody(request.body || []);
         setIsSaved(true); // Existing request is saved
-        // Reset loading state when loading a new request
-        setIsLoadingMessageFields(!!request.protoMessage);
+        // Only set loading state to true if the protoMessage is DIFFERENT from what's currently loaded.
+        // This handles two cases:
+        // 1. Reloading the same request after save (same protoMessage) - don't reload fields
+        // 2. Saving a new request that gets a new ID (same protoMessage) - don't reload fields
+        // The protoMessage useEffect only runs when protoMessage changes, so if we set loading=true
+        // but protoMessage doesn't change, we'd be stuck in loading state forever.
+        const currentProtoMessage = originalRef.current?.protoMessage || '';
+        const newProtoMessage = request.protoMessage || '';
+        const protoMessageChanged = currentProtoMessage !== newProtoMessage;
+        setIsLoadingMessageFields(protoMessageChanged && !!newProtoMessage);
         originalRef.current = {
           name: request.name || 'Untitled Request',
           method: request.method,

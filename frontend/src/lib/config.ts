@@ -1,4 +1,5 @@
 let cachedBase: string | null = null;
+let cachedAppUrl: string | null = null;
 
 export function getApiBase(): string {
   if (cachedBase !== null) return cachedBase;
@@ -35,6 +36,38 @@ export function getApiBase(): string {
   // No explicit base → assume same-origin (Firebase Hosting or local proxy)
   cachedBase = '';
   return cachedBase;
+}
+
+// Canonical web app URL for the current environment (dev/test/prod).
+// Used for opening website/docs/privacy/terms in the system browser from desktop.
+export function getAppUrlBase(): string {
+  if (cachedAppUrl !== null) return cachedAppUrl;
+
+  const injected = String((import.meta as any).env?.VITE_APP_URL || '').trim();
+  if (injected) {
+    cachedAppUrl = injected.replace(/\/+$/, '');
+    return cachedAppUrl;
+  }
+
+  // If we're on the hosted web app (http/https), use same-origin.
+  if (typeof window !== 'undefined' && window.location && window.location.protocol !== 'app:') {
+    cachedAppUrl = window.location.origin.replace(/\/+$/, '');
+    return cachedAppUrl;
+  }
+
+  // Fallbacks when running in desktop (app://) and no APP_URL was injected.
+  const v = String((import.meta as any).env?.VITE_APP_VERSION || '');
+  if (v.includes('-dev')) {
+    cachedAppUrl = 'https://dh-web-dev.web.app';
+    return cachedAppUrl;
+  }
+  if (v.includes('-test')) {
+    cachedAppUrl = 'https://dh-web-test.web.app';
+    return cachedAppUrl;
+  }
+
+  cachedAppUrl = 'https://datahopper.dev';
+  return cachedAppUrl;
 }
 
 // Desktop-only preference: execute requests locally for private hosts

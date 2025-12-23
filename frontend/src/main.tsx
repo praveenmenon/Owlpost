@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from 'react-query'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import App from './App.tsx'
 import './index.css'
-import { initThemeEarly, setTheme } from './lib/theme'
+import { initThemeEarly, applyTheme } from './lib/theme'
 import { ProfilePage } from './components/ProfilePage'
 import { Home } from './components/Home/Home'
 import { DesktopHome } from './components/DesktopHome'
@@ -34,15 +34,19 @@ const queryClient = new QueryClient({
 
 // eslint-disable-next-line react-refresh/only-export-components
 const RootRouter: React.FC = () => {
-  // Detect if running in Electron desktop app
-  const isDesktop = window.navigator.userAgent.includes('Electron');
+  // Detect if running in Electron desktop app.
+  // We cannot rely on userAgent containing "Electron" because the desktop app
+  // intentionally sets a Chrome UA for OAuth compatibility.
+  const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
 
   useEffect(() => {
-    // Force dark theme for landing pages
-    setTheme('dark')
-    
-    // Initialize Google Analytics 4
-    initializeGA4()
+    // Marketing pages (web) are always dark-themed, but we should NOT overwrite
+    // the user's stored desktop theme preference on app relaunch.
+    if (!isDesktop) {
+      // Apply only (do not persist)
+      applyTheme('dark');
+      initializeGA4();
+    }
   }, [])
 
   return (

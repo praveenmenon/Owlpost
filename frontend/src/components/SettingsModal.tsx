@@ -33,6 +33,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | null>(null);
   const [autoDownloadEnabled, setAutoDownloadEnabled] = useState(true);
+  const [appUrlBase, setAppUrlBase] = useState<string>('');
 
   // Fetch current version and release notes on mount
   useEffect(() => {
@@ -40,6 +41,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     
     const fetchVersionInfo = async () => {
       try {
+        // Resolve environment-specific website base URL (APP_URL)
+        const { getAppUrlBase } = await import('../lib/config');
+        setAppUrlBase(getAppUrlBase());
+
         // Get current app version
         if (window.dh?.getAppVersion) {
           const version = await window.dh.getAppVersion();
@@ -127,6 +132,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       version: pendingUpdate.version, 
       releaseNotes: pendingUpdate.releaseNotes 
     });
+  };
+
+  const openExternal = async (url: string) => {
+    try {
+      if (window.dh?.openExternal) {
+        await window.dh.openExternal(url);
+        return;
+      }
+    } catch {
+      // fall back to window.open
+    }
+    window.open(url, '_blank', 'noreferrer');
   };
 
   if (!isOpen) return null;
@@ -477,57 +494,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   )}
 
+                  {appUrlBase && (
+                    <div className="text-xs text-muted">
+                      Website environment: <span className="text-fg">{appUrlBase}</span>
+                    </div>
+                  )}
+
                   {/* Links Section */}
                   <div className="space-y-3">
                     <h4 className="text-sm font-medium text-fg">Resources</h4>
                     <div className="space-y-2">
-                      <a
-                        href="https://datahopper.dev"
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/home`)}
                         className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <div className="flex items-center gap-3">
                           <span className="text-sm text-fg">Website</span>
                         </div>
                         <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
-                      </a>
+                      </button>
 
-                      <a
-                        href="https://docs.datahopper.app"
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/docs`)}
                         className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <div className="flex items-center gap-3">
                           <span className="text-sm text-fg">Documentation</span>
                         </div>
                         <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
-                      </a>
+                      </button>
 
-                      <a
-                        href="https://support.datahopper.app"
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => openExternal('https://support.datahopper.app')}
                         className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <div className="flex items-center gap-3">
                           <span className="text-sm text-fg">Help Center</span>
                         </div>
                         <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
-                      </a>
+                      </button>
 
-                      <a
-                        href="https://github.com/praveenmenon/Datahopper"
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => openExternal('https://github.com/praveenmenon/Datahopper')}
                         className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <div className="flex items-center gap-3">
                           <span className="text-sm text-fg">GitHub</span>
                         </div>
                         <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
-                      </a>
+                      </button>
                     </div>
                   </div>
 
@@ -535,25 +554,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="pt-4 border-t border-border space-y-3">
                     <h4 className="text-sm font-medium text-fg">Legal</h4>
                     <div className="space-y-2">
-                      <a
-                        href="/privacy"
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/privacy`)}
                         className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <span className="text-sm text-fg">Privacy Policy</span>
                         <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
-                      </a>
+                      </button>
 
-                      <a
-                        href="/terms"
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/terms`)}
                         className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <span className="text-sm text-fg">Terms & Conditions</span>
                         <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
-                      </a>
+                      </button>
                     </div>
                   </div>
 
@@ -564,21 +581,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       Need help? Have questions or feedback?
                     </p>
                     <div className="space-y-2">
-                      <a
-                        href="mailto:support@datahopper.app"
+                      <button
+                        type="button"
+                        onClick={() => openExternal('mailto:support@datahopper.app')}
                         className="flex items-center gap-2 text-sm text-accent hover:underline"
                       >
                         <span>support@datahopper.app</span>
-                      </a>
-                      <a
-                        href="https://github.com/praveenmenon/Datahopper/issues"
-                        target="_blank"
-                        rel="noreferrer"
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openExternal('https://github.com/praveenmenon/Datahopper/issues')}
                         className="flex items-center gap-2 text-sm text-accent hover:underline"
                       >
                         <span>Report an issue on GitHub</span>
                         <ExternalLink className="h-3 w-3" />
-                      </a>
+                      </button>
                     </div>
                   </div>
                 </div>

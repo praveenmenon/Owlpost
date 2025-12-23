@@ -16,6 +16,8 @@ declare global {
 
       // OAuth deep-link support
       openAuthWindow: (url: string) => Promise<void>;
+      // Open external links in system browser (desktop only)
+      openExternal?: (url: string) => Promise<boolean>;
 
       // Auto-update methods
       checkForUpdates: () => Promise<any>;
