@@ -32,6 +32,13 @@ declare global {
         body?: string;
         bodyBase64?: string;
       }>;
+
+      // Open external links in system browser (desktop only)
+      openExternal?: (url: string) => Promise<boolean>;
+      
+      // Theme persistence (for smooth window startup without white flash)
+      saveThemePreference?: (theme: string) => Promise<boolean>;
+      getThemePreference?: () => Promise<string>;
       
       // Auto-update methods
       checkForUpdates: () => Promise<any>;

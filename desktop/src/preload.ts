@@ -36,6 +36,11 @@ contextBridge.exposeInMainWorld("dh", {
     bodyBase64?: string;
   }) => ipcRenderer.invoke("dh:request", opts),
   openAuthWindow: (url: string) => ipcRenderer.invoke("dh:open-auth-window", url),
+  openExternal: (url: string) => ipcRenderer.invoke("dh:open-external", url),
+  
+  // Theme persistence (for smooth window startup without white flash)
+  saveThemePreference: (theme: string) => ipcRenderer.invoke("dh:save-theme-preference", theme),
+  getThemePreference: () => ipcRenderer.invoke("dh:get-theme-preference"),
   
   // Auto-update methods
   checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
@@ -96,6 +101,11 @@ declare global {
         bodyBase64?: string;
       }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
       openAuthWindow: (url: string) => Promise<void>;
+      openExternal: (url: string) => Promise<boolean>;
+      
+      // Theme persistence (for smooth window startup without white flash)
+      saveThemePreference: (theme: string) => Promise<boolean>;
+      getThemePreference: () => Promise<string>;
       
       // Auto-update methods
       checkForUpdates: () => Promise<any>;

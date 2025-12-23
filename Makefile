@@ -1,4 +1,4 @@
-.PHONY: help build clean test dev backend frontend install-deps install-frontend-deps check
+.PHONY: help build clean test dev backend frontend desktop install-deps install-frontend-deps check
 
 # Default target
 help:
@@ -8,6 +8,7 @@ help:
 	@echo "  dev          - Start both backend and frontend in development mode"
 	@echo "  backend      - Start only the backend server"
 	@echo "  frontend     - Start only the frontend dev server"
+	@echo "  desktop      - Start backend, frontend, and desktop app locally"
 	@echo ""
 	@echo "Building:"
 	@echo "  build        - Build both backend binary and frontend assets"
@@ -50,6 +51,17 @@ backend:
 frontend:
 	@echo "Starting DataHopper frontend..."
 	@cd frontend && npm run dev
+
+desktop:
+	@echo "Starting DataHopper backend, frontend, and desktop app..."
+	@echo "Backend will run on port 8080"
+	@echo "Frontend dev server will run on port 3000"
+	@echo ""
+	@echo "Building desktop TypeScript..."
+	@cd desktop && npm run build
+	@echo ""
+	@cd backend && go run ./cmd/api & \
+	cd desktop && npm run dev:with-web
 
 # Google Analytics 4 Measurement IDs
 GA4_DEV_ID ?= # leaving empty for dev

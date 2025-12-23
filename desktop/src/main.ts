@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents, Menu } from "electron";
+import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents, Menu, nativeTheme } from "electron";
 import { autoUpdater } from "electron-updater";
 import log from "electron-log";
 import path from "node:path";
@@ -18,6 +18,92 @@ let ipcHandlersRegistered = false;
 // Debounce update checks to avoid duplicates when multiple close/quit events fire
 let lastUpdateCheckTimestamp = 0;
 const UPDATE_CHECK_DEBOUNCE_MS = 30_000; // 30 seconds
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Theme Settings Persistence (for smooth window startup without white flash)
+// ─────────────────────────────────────────────────────────────────────────────
+
+type ThemeMode = 'light' | 'dark' | 'system';
+
+interface DesktopSettings {
+  theme: ThemeMode;
+}
+
+const DEFAULT_SETTINGS: DesktopSettings = { theme: 'dark' };
+
+// Background colors matching CSS tokens in frontend/src/index.css
+// Light: --bg: 255 255 255 → #ffffff
+// Dark:  --bg: 17 20 24    → #111418
+const THEME_BACKGROUNDS: Record<ThemeMode | 'resolved-dark' | 'resolved-light', string> = {
+  dark: '#111418',
+  light: '#ffffff',
+  system: '#111418', // Fallback, will be resolved dynamically
+  'resolved-dark': '#111418',
+  'resolved-light': '#ffffff',
+};
+
+function getSettingsPath(): string {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+
+function readDesktopSettings(): DesktopSettings {
+  try {
+    const settingsPath = getSettingsPath();
+    if (fs.existsSync(settingsPath)) {
+      const raw = fs.readFileSync(settingsPath, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.theme === 'string' && ['light', 'dark', 'system'].includes(parsed.theme)) {
+        return { theme: parsed.theme as ThemeMode };
+      }
+    }
+  } catch (err) {
+    log.warn('[SETTINGS] Failed to read settings.json:', err);
+  }
+  return DEFAULT_SETTINGS;
+}
+
+function writeDesktopSettings(settings: DesktopSettings): boolean {
+  try {
+    const settingsPath = getSettingsPath();
+    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf-8');
+    log.info('[SETTINGS] Saved settings:', settings);
+    return true;
+  } catch (err) {
+    log.error('[SETTINGS] Failed to write settings.json:', err);
+    return false;
+  }
+}
+
+function getBackgroundColorForTheme(): string {
+  const settings = readDesktopSettings();
+  const theme = settings.theme;
+
+  if (theme === 'system') {
+    // Use Electron's nativeTheme to check system preference
+    const isDark = nativeTheme.shouldUseDarkColors;
+    log.info('[SETTINGS] System theme detected:', isDark ? 'dark' : 'light');
+    return isDark ? THEME_BACKGROUNDS['resolved-dark'] : THEME_BACKGROUNDS['resolved-light'];
+  }
+
+  return THEME_BACKGROUNDS[theme] || THEME_BACKGROUNDS.dark;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Dev/Prod URL Helper (ensures OAuth callbacks use dev server in dev mode)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Returns the correct frontend URL for a given path, using the Vite dev server
+ * when in development mode or the app:// protocol in production.
+ */
+function getFrontendUrl(pathSuffix: string = '/'): string {
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    const normalizedDevUrl = devUrl.endsWith('/') ? devUrl.slice(0, -1) : devUrl;
+    return pathSuffix === '/' ? devUrl : `${normalizedDevUrl}${pathSuffix}`;
+  }
+  return pathSuffix === '/' ? 'app://index.html' : `app://index.html${pathSuffix}`;
+}
 
 type RendererLogLevel = "info" | "warn" | "error";
 
@@ -621,6 +707,44 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     }
   });
 
+  // Open external links in the system browser (avoid Electron blank popup windows)
+  ipcMain.handle("dh:open-external", async (_evt, url: string) => {
+    try {
+      const raw = String(url || "").trim();
+      if (!raw) return false;
+      // Allow only safe schemes
+      const u = new URL(raw);
+      const allowed = u.protocol === "https:" || u.protocol === "http:" || u.protocol === "mailto:";
+      if (!allowed) {
+        log.warn("[MENU] Blocked openExternal for disallowed protocol", { url: raw, protocol: u.protocol });
+        return false;
+      }
+      await shell.openExternal(raw);
+      return true;
+    } catch (err: any) {
+      log.error("[MENU] Failed to openExternal", { url, error: err?.message });
+      return false;
+    }
+  });
+
+  // Save theme preference to settings file (used for smooth window startup)
+  ipcMain.handle("dh:save-theme-preference", (_evt, theme: string) => {
+    const validThemes: ThemeMode[] = ['light', 'dark', 'system'];
+    if (!validThemes.includes(theme as ThemeMode)) {
+      log.warn('[SETTINGS] Invalid theme received:', theme);
+      return false;
+    }
+    const settings = readDesktopSettings();
+    settings.theme = theme as ThemeMode;
+    return writeDesktopSettings(settings);
+  });
+
+  // Get current stored theme preference
+  ipcMain.handle("dh:get-theme-preference", () => {
+    const settings = readDesktopSettings();
+    return settings.theme;
+  });
+
   // Clear any stale update notifications on startup
   // Check if there's a cached "update downloaded" state for the current version
   const currentVersion = app.getVersion();
@@ -1054,11 +1178,20 @@ async function createWindow(pathSuffix: string = '/') {
   });
   const backendBaseForWindow = getBackendBase();
 
+  // Get the background color matching the user's stored theme preference
+  // This prevents the white flash on startup
+  const backgroundColor = getBackgroundColorForTheme();
+  log.info('[WINDOW] Creating window with background color:', backgroundColor);
+
   win = new BrowserWindow({
     width: 1280,
     height: 800,
     title: "DataHopper",
     icon: path.join(__dirname, "../../frontend/public/assets/datahopper_logo/datahopper_logo_256x256.png"),
+    // Prevent white flash: don't show until content is ready
+    show: false,
+    // Match user's theme preference as fallback color
+    backgroundColor,
     webPreferences: {
       // Preload runs in isolated context — safest bridge to renderer
       preload: path.join(__dirname, "preload.js"),
@@ -1072,6 +1205,12 @@ async function createWindow(pathSuffix: string = '/') {
       // Use default session (persists cookies automatically)
       // Don't specify partition - use default session for cookie persistence
     }
+  });
+
+  // Show window only when content is fully rendered (prevents white flash)
+  win.once('ready-to-show', () => {
+    log.info('[WINDOW] ready-to-show fired, showing window');
+    win?.show();
   });
   
   win.webContents.setUserAgent(DESKTOP_USER_AGENT);
@@ -1360,7 +1499,9 @@ app.on('open-url', async (event, url) => {
         log.info('[PROTOCOL] Deep-link callback without code param - user already authenticated');
         emitRendererLog('info', '[PROTOCOL] Deep-link without code param; assuming authenticated');
         if (win && !win.isDestroyed()) {
-          await win.loadURL('app://index.html/app');
+          const targetUrl = getFrontendUrl('/app');
+          log.info('[PROTOCOL] Navigating to app (no code)', { targetUrl });
+          await win.loadURL(targetUrl);
           win.show();
           win.focus();
         }
@@ -1369,12 +1510,11 @@ app.on('open-url', async (event, url) => {
         const callbackUrl = url.replace('datahopper://callback', getBackendBase() + '/callback');
         try {
           const { nextLocation } = await completeAuthCallback(callbackUrl);
-          const target = nextLocation && nextLocation.startsWith('app://')
-            ? nextLocation
-            : 'app://index.html/app';
+          // Use getFrontendUrl to ensure dev server is used in dev mode
+          const target = getFrontendUrl('/app');
           if (win && !win.isDestroyed()) {
             await win.loadURL(target);
-            log.info('[PROTOCOL] Navigating to post-auth target', { target });
+            log.info('[PROTOCOL] Navigating to post-auth target', { target, originalNextLocation: nextLocation });
             win.show();
             win.focus();
           }
