@@ -17,6 +17,7 @@ import { useQueryClient } from 'react-query';
 import { Dropdown } from './Dropdown';
 import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage } from '../analytics';
 import { TransportPlatform } from '../platform/transport';
+import { useScrollLock } from '../lib/useScrollLock';
 
 interface RequestEditorProps {
   collection: Collection | null;
@@ -63,6 +64,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [showOverwriteModal, setShowOverwriteModal] = useState<boolean>(false);
   const [responseCollapsed, setResponseCollapsed] = useState<boolean>(false);
   const [isSaved, setIsSaved] = useState<boolean>(false);
+
+  useScrollLock(showOverwriteModal, 'RequestEditorOverwriteModal');
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();

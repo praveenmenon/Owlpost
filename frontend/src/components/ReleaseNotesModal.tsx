@@ -3,6 +3,7 @@ import { Sparkles, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
+import { useScrollLock } from '../lib/useScrollLock';
 
 interface PendingReleaseNotes {
   schemaVersion: 2;
@@ -20,6 +21,8 @@ interface PendingReleaseNotes {
 export const ReleaseNotesModal: React.FC = () => {
   const [releaseInfo, setReleaseInfo] = useState<PendingReleaseNotes | null>(null);
   const [isOpen, setIsOpen] = useState(false);
+
+  useScrollLock(isOpen, 'ReleaseNotesModal');
 
   const markdown =
     (releaseInfo?.releaseNotes || '').trim() ||

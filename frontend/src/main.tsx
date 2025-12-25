@@ -5,7 +5,6 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import App from './App.tsx'
 import './index.css'
 import { initThemeEarly, applyTheme } from './lib/theme'
-import { ProfilePage } from './components/ProfilePage'
 import { Home } from './components/Home/Home'
 import { DesktopHome } from './components/DesktopHome'
 import { DemoPage } from './components/Home/DemoPage'
@@ -63,7 +62,7 @@ const RootRouter: React.FC = () => {
         <Route path="/download" element={<DownloadPage />} />
         <Route path="/download/:platform" element={<DownloadPage />} />
         <Route path="/app" element={<App />} />
-        <Route path="/profile" element={<ProfilePage />} />
+        <Route path="/profile" element={<App />} />
         <Route path="/login" element={<LoginRedirect />} />
         {/* Fallback to app for any unmatched routes */}
         <Route path="*" element={<App />} />

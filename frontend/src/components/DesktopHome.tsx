@@ -1,4 +1,4 @@
-import { loginViaBackend } from '../lib/auth';
+import { loginViaBackend, signupViaBackend } from '../lib/auth';
 
 export function DesktopHome() {
   return (
@@ -28,7 +28,7 @@ export function DesktopHome() {
           <p className="text-sm text-muted">
             Don't have an account?{' '}
             <button
-              onClick={() => loginViaBackend('/app')}
+              onClick={() => signupViaBackend('/app')}
               className="text-accent hover:underline"
             >
               Sign Up

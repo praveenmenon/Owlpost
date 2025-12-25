@@ -3,6 +3,7 @@ import { X, FileText, FolderOpen, Upload } from 'lucide-react';
 import { useQueryClient } from 'react-query';
 import { collectionProtobufApi, protoApi } from '../lib/api';
 import { useCollections } from '../lib/useData';
+import { useScrollLock } from '../lib/useScrollLock';
 import { 
   trackProtobufRegistration, 
   trackProtobufValidation, 
@@ -29,6 +30,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
   showScopeSidebar = true,
   allowUploads = true
 }) => {
+  useScrollLock(isOpen, 'RegisterProtoWorkspace');
   const queryClient = useQueryClient();
   const { data: collections = [] } = useCollections();
 

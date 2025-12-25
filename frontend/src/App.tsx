@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
@@ -14,6 +16,7 @@ import { ReleaseNotesModal } from './components/ReleaseNotesModal';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
 import { trackCollectionSelection, trackEnvironmentSelection } from './analytics';
+import { ProfileModal } from './components/ProfileModal';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
@@ -165,6 +168,12 @@ function App() {
     );
   }
   if (!session.authenticated) {
+    const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
+    // Desktop UX: always show the DesktopHome login screen ("/home") when signed out.
+    // This prevents a brief flash of the /app "Log in with Auth0" screen before the app redirects.
+    if (isDesktop) {
+      return <Navigate to="/home" replace />;
+    }
     return (
       <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
         <div className="text-center space-y-4">
@@ -188,6 +197,8 @@ function App() {
 
 function MainArea({ userKey }: { userKey: string }) {
   const queryClient = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
   const [activeEnvironment, setActiveEnvironment] = useState<string>('');
@@ -233,9 +244,19 @@ function MainArea({ userKey }: { userKey: string }) {
   const [envSkipped, setEnvSkipped] = useState<boolean>(() => {
     try { return localStorage.getItem(`dh:firstRun:envSkipped:${userKey}`) === 'true'; } catch { return false; }
   });
-  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
+    try { return localStorage.getItem(`onboarding_dismissed:${userKey}`) === 'true'; } catch { return false; }
+  });
+  const [onboardingHydrated, setOnboardingHydrated] = useState<boolean>(() => {
+    try { return localStorage.getItem(`onboarding_dismissed:${userKey}`) != null; } catch { return false; }
+  });
   const setupDismissed = onboardingDismissed;
   const prevSetupDismissedRef = useRef<boolean>(setupDismissed);
+
+  const bootstrapReady = !collectionsLoading && !environmentsLoading && !messageTypesLoading;
+  const shouldShowFirstRunChecklist = onboardingHydrated && !setupDismissed;
+  const isProfileOpen = location.pathname === '/profile';
+
 
   // Visual statuses for checklist steps
   const [protosStatus, setProtosStatus] = useState<'ready' | 'inprogress' | 'done' | 'error' | 'skipped'>('ready');
@@ -322,11 +343,13 @@ function MainArea({ userKey }: { userKey: string }) {
 
   // Ensure banner is open for truly new users (no protos and no collections)
   useEffect(() => {
+    // Avoid "flash" during bootstrap: only auto-expand after we know onboarding state + data.
+    if (!bootstrapReady || !onboardingHydrated || setupDismissed) return;
     if (!protosDone && !collectionsDone && firstRunCollapsed) {
       setFirstRunCollapsed(false);
       try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, 'false'); } catch {}
     }
-  }, [protosDone, collectionsDone, userKey]);
+  }, [bootstrapReady, onboardingHydrated, setupDismissed, protosDone, collectionsDone, firstRunCollapsed, userKey]);
 
   // Demote TopBar "Register protos" button when checklist expanded
   useEffect(() => {
@@ -368,17 +391,24 @@ function MainArea({ userKey }: { userKey: string }) {
         const pref = await preferencesApi.get();
         // Load onboarding dismissed state from backend (fallback to local)
         if (typeof pref?.onboardingDismissed === 'boolean') {
-          setOnboardingDismissed(!!pref.onboardingDismissed);
+          const dismissed = !!pref.onboardingDismissed;
+          setOnboardingDismissed(dismissed);
+          setOnboardingHydrated(true);
+          try { localStorage.setItem(`onboarding_dismissed:${userKey}`, dismissed ? 'true' : 'false'); } catch {}
         } else {
           const localDismissed = localStorage.getItem(`onboarding_dismissed:${userKey}`);
-          setOnboardingDismissed(localDismissed === 'true');
+          const dismissed = localDismissed === 'true';
+          setOnboardingDismissed(dismissed);
+          setOnboardingHydrated(true);
         }
         const fromBackend = pref?.activeEnvironment as string | undefined;
         candidate = fromBackend || localStorage.getItem(`activeEnvironment:${userKey}`) || '';
       } catch {
         candidate = localStorage.getItem(`activeEnvironment:${userKey}`) || '';
         const localDismissed = localStorage.getItem(`onboarding_dismissed:${userKey}`);
-        setOnboardingDismissed(localDismissed === 'true');
+        const dismissed = localDismissed === 'true';
+        setOnboardingDismissed(dismissed);
+        setOnboardingHydrated(true);
       }
       if (candidate && environments.length > 0 && environments.find(env => env.name === candidate)) {
         setActiveEnvironment(candidate);
@@ -528,6 +558,10 @@ function MainArea({ userKey }: { userKey: string }) {
 
   return (
     <div className="min-h-screen bg-bg text-fg flex flex-col overflow-hidden">
+      <ProfileModal
+        isOpen={isProfileOpen}
+        onClose={() => navigate('/app')}
+      />
       <TopBar 
         environments={environments}
         activeEnvironment={activeEnvironment}
@@ -597,7 +631,7 @@ function MainArea({ userKey }: { userKey: string }) {
         
         <div className="flex-1 min-h-0 flex flex-col min-w-0 overflow-hidden">
           {/* First-run Checklist banner */}
-          {!setupDismissed && (
+          {shouldShowFirstRunChecklist && (
             <FirstRunChecklist
               protosDone={protosDone}
               collectionsDone={collectionsDone}
@@ -655,7 +689,7 @@ function MainArea({ userKey }: { userKey: string }) {
           )}
 
           {/* Center canvas must fill height so collapsed Response can push to footer */}
-          <div className={(firstRunCollapsed === false && (!requiredComplete) ? 'hidden ' : '') + 'flex-1 min-h-0 flex flex-col'}>
+          <div className={(shouldShowFirstRunChecklist && firstRunCollapsed === false && (!requiredComplete) ? 'hidden ' : '') + 'flex-1 min-h-0 flex flex-col'}>
             <RequestEditor 
               collection={selectedCollection}
               requestId={selectedRequest}
