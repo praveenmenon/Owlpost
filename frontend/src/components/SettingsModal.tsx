@@ -3,6 +3,7 @@ import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
+import { useScrollLock } from '../lib/useScrollLock';
 
 type ThemeMode = 'light' | 'dark' | 'system';
 type SettingsTab = 'theme' | 'update' | 'about';
@@ -26,6 +27,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   theme, 
   onThemeChange 
 }) => {
+  useScrollLock(isOpen, 'SettingsModal');
   const [activeTab, setActiveTab] = useState<SettingsTab>('theme');
   const [currentVersion, setCurrentVersion] = useState<string>('');
   const [currentReleaseNotes, setCurrentReleaseNotes] = useState<string>('');
