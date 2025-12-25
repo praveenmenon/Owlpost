@@ -483,11 +483,26 @@ func (api *API) authLogin(c *gin.Context) {
 		q.Set("audience", audience)
 	}
 
+	// Allow UI hinting (e.g., force signup screen).
+	// Auth0 supports screen_hint=signup to prefer the signup tab.
+	screenHint := strings.TrimSpace(c.Query("screen_hint"))
+	if screenHint == "signup" {
+		q.Set("screen_hint", "signup")
+	}
+
 	// For desktop flows, force an account selector to avoid silent re-login via IdP SSO.
 	// Allow an explicit prompt override via /login?prompt= for targeted debugging.
 	// Use prompt=login to force password entry instead of passkey when available.
 	promptParam := strings.TrimSpace(c.Query("prompt"))
-	if source == "desktop" || promptParam != "" {
+	// IMPORTANT: If the caller asked for signup, we must still prevent silent SSO.
+	// Without prompt=login, Auth0 may immediately redirect back if a session exists,
+	// which looks like "Sign Up instantly logs me in".
+	if screenHint == "signup" {
+		if promptParam == "" {
+			promptParam = "login"
+		}
+		q.Set("prompt", promptParam)
+	} else if source == "desktop" || promptParam != "" {
 		if promptParam == "" {
 			// Use "login" instead of "select_account" to force password entry
 			// This helps when passkey prompts aren't working in Electron
