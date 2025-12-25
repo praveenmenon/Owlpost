@@ -114,7 +114,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
               <button
                 type="button"
                 className="inline-flex items-center gap-2 text-danger-fg hover:underline"
-                onClick={() => logoutViaBackend('/app')}
+                onClick={() => logoutViaBackend('/')}
               >
                 <LogOut className="w-4 h-4" />
                 Sign Out

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
@@ -167,6 +168,12 @@ function App() {
     );
   }
   if (!session.authenticated) {
+    const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
+    // Desktop UX: always show the DesktopHome login screen ("/home") when signed out.
+    // This prevents a brief flash of the /app "Log in with Auth0" screen before the app redirects.
+    if (isDesktop) {
+      return <Navigate to="/home" replace />;
+    }
     return (
       <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
         <div className="text-center space-y-4">
