@@ -40,6 +40,9 @@ declare global {
       saveThemePreference?: (theme: string) => Promise<boolean>;
       getThemePreference?: () => Promise<string>;
       
+      // App info
+      getAppVersion?: () => Promise<string>;
+      
       // Auto-update methods
       checkForUpdates: () => Promise<any>;
       restartAndInstall: (updateInfo?: { version: string; releaseNotes?: string }) => void;

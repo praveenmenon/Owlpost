@@ -41,6 +41,8 @@ func (api *API) setupAuth(router *gin.Engine) {
 	router.POST("/callback", api.authCallback) // Auth0 form_post response mode
 	router.GET("/logout", api.authLogout)
 	router.GET("/me", api.authMe)
+	router.POST("/me/change-password", api.authChangePassword)
+	router.DELETE("/me", api.authDeleteAccount)
 
 	// Enable only for local debugging (uncomment the guard if desired).
 	// if strings.TrimSpace(os.Getenv("DEBUG_AUTH")) == "1" {
@@ -689,6 +691,7 @@ func (api *API) authCallback(c *gin.Context) {
 		}(),
 		"name":      optString(user, "name"),
 		"email":     optString(user, "email"),
+		"picture":   optString(user, "picture"),
 		"exp":       now.Add(time.Duration(tok.ExpiresIn) * time.Second).Unix(),
 		"lastLogin": now.Unix(),
 	}
@@ -919,6 +922,7 @@ func sessionDisplayName(sess sessions.Session) string {
 // authMe returns the authenticated user's compact profile from the session if present.
 // It supports the preferred JSON-packed "uj" format and retains backward-compatible
 // fallbacks to older map-shaped session storage.
+// Also returns authProvider and canChangePassword for profile/security UI.
 func (api *API) authMe(c *gin.Context) {
 	sess := sessions.Default(c)
 
@@ -928,6 +932,39 @@ func (api *API) authMe(c *gin.Context) {
 		Interface("user", sess.Get("user")).
 		Interface("user_id", sess.Get(sessKeyUserID)).
 		Msg("DEBUG /me session check")
+
+	// Helper to build response with auth provider info
+	buildResponse := func(u map[string]any) gin.H {
+		sub, _ := u["sub"].(string)
+		authProvider, _ := parseProviderSubject(sub)
+
+		// Database connection users can change password; social/enterprise cannot
+		// Auth0 database connections have "auth0" prefix or no pipe delimiter
+		canChangePassword := authProvider == "auth0" || !strings.Contains(sub, "|")
+
+		// Map provider to friendly name
+		providerDisplayName := authProvider
+		switch authProvider {
+		case "auth0":
+			providerDisplayName = "Email"
+		case "google-oauth2":
+			providerDisplayName = "Google"
+		case "github":
+			providerDisplayName = "GitHub"
+		case "windowslive":
+			providerDisplayName = "Microsoft"
+		case "waad":
+			providerDisplayName = "Azure AD"
+		}
+
+		return gin.H{
+			"authenticated":       true,
+			"user":                u,
+			"authProvider":        authProvider,
+			"authProviderDisplay": providerDisplayName,
+			"canChangePassword":   canChangePassword,
+		}
+	}
 
 	// Preferred compact JSON shape.
 	if v := sess.Get(sessKeyUserJSON); v != nil {
@@ -941,7 +978,7 @@ func (api *API) authMe(c *gin.Context) {
 		if len(raw) > 0 {
 			var u map[string]any
 			if err := json.Unmarshal(raw, &u); err == nil {
-				c.JSON(http.StatusOK, gin.H{"authenticated": true, "user": u})
+				c.JSON(http.StatusOK, buildResponse(u))
 				return
 			}
 		}
@@ -955,13 +992,239 @@ func (api *API) authMe(c *gin.Context) {
 				mu[ks] = v
 			}
 		}
-		c.JSON(http.StatusOK, gin.H{"authenticated": true, "user": mu})
+		c.JSON(http.StatusOK, buildResponse(mu))
 		return
 	}
 	if user, ok := sess.Get("user").(map[string]any); ok && user != nil {
-		c.JSON(http.StatusOK, gin.H{"authenticated": true, "user": user})
+		c.JSON(http.StatusOK, buildResponse(user))
 		return
 	}
 
 	c.JSON(http.StatusUnauthorized, gin.H{"authenticated": false})
+}
+
+type deleteAccountRequest struct {
+	Confirm string `json:"confirm"`
+}
+
+// authDeleteAccount permanently deletes the authenticated user's local DataHopper data (Option A).
+// The user's Auth0 account is NOT deleted. If they log in again, they will start fresh.
+func (api *API) authDeleteAccount(c *gin.Context) {
+	if apiRunnerPool == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database not configured"})
+		return
+	}
+
+	var req deleteAccountRequest
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Confirm) != "DELETE" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "confirmation_required"})
+		return
+	}
+
+	sess := sessions.Default(c)
+
+	// Extract sub from session user JSON
+	var ownerSub string
+	if v := sess.Get(sessKeyUserJSON); v != nil {
+		var raw []byte
+		switch t := v.(type) {
+		case string:
+			raw = []byte(t)
+		case []byte:
+			raw = t
+		}
+		if len(raw) > 0 {
+			var u map[string]any
+			if err := json.Unmarshal(raw, &u); err == nil {
+				if s, ok := u["sub"].(string); ok {
+					ownerSub = strings.TrimSpace(s)
+				}
+			}
+		}
+	}
+	if ownerSub == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+		return
+	}
+
+	ctx := c.Request.Context()
+
+	// Resolve user_id (prefer session, fallback to user_identities lookup).
+	var uid uuid.UUID
+	if raw := sess.Get(sessKeyUserID); raw != nil {
+		if s, ok := raw.(string); ok && strings.TrimSpace(s) != "" {
+			if parsed, err := uuid.Parse(strings.TrimSpace(s)); err == nil {
+				uid = parsed
+			}
+		}
+	}
+	if uid == uuid.Nil {
+		provider, subject := parseProviderSubject(ownerSub)
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE provider=$1 AND subject=$2`, provider, subject).Scan(&uid)
+	}
+
+	tx, err := apiRunnerPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		api.logger.Error().Err(err).Msg("delete account: begin tx failed")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_failed"})
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Clean up optional dependency table (no FK).
+	if uid != uuid.Nil {
+		_, _ = tx.Exec(ctx, `DELETE FROM collection_proto_deps WHERE collection_id IN (SELECT id FROM collections WHERE owner_id=$1 OR owner_sub=$2)`, uid, ownerSub)
+	} else {
+		_, _ = tx.Exec(ctx, `DELETE FROM collection_proto_deps WHERE collection_id IN (SELECT id FROM collections WHERE owner_sub=$1)`, ownerSub)
+	}
+
+	// Delete main user-owned data
+	if uid != uuid.Nil {
+		if _, e := tx.Exec(ctx, `DELETE FROM collections WHERE owner_id=$1 OR owner_sub=$2`, uid, ownerSub); e != nil {
+			api.logger.Error().Err(e).Msg("delete account: delete collections failed")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_failed"})
+			return
+		}
+		_, _ = tx.Exec(ctx, `DELETE FROM environments WHERE owner_id=$1 OR owner_sub=$2`, uid, ownerSub)
+		_, _ = tx.Exec(ctx, `DELETE FROM preferences WHERE owner_id=$1`, uid)
+		_, _ = tx.Exec(ctx, `DELETE FROM protobufs WHERE owner_id=$1`, uid)
+
+		// Delete user records last.
+		_, _ = tx.Exec(ctx, `DELETE FROM user_identities WHERE user_id=$1`, uid)
+		_, _ = tx.Exec(ctx, `DELETE FROM users WHERE id=$1`, uid)
+	} else {
+		// Best-effort for legacy rows that only have owner_sub.
+		if _, e := tx.Exec(ctx, `DELETE FROM collections WHERE owner_sub=$1`, ownerSub); e != nil {
+			api.logger.Error().Err(e).Msg("delete account: delete collections (owner_sub) failed")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_failed"})
+			return
+		}
+		_, _ = tx.Exec(ctx, `DELETE FROM environments WHERE owner_sub=$1`, ownerSub)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		api.logger.Error().Err(err).Msg("delete account: commit failed")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_failed"})
+		return
+	}
+
+	// Clear session cookie immediately.
+	sess.Clear()
+	sess.Options(sessions.Options{
+		Path:     "/",
+		MaxAge:   -1,
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	_ = sess.Save()
+
+	api.logger.Info().
+		Str("ownerSub", ownerSub).
+		Str("userID", uid.String()).
+		Msg("account deleted (local data only)")
+
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// authChangePassword triggers a password reset email via Auth0's /dbconnections/change_password endpoint.
+// This only works for users authenticated via Auth0's database connection (Username-Password-Authentication).
+// Social/enterprise connection users cannot change passwords through this endpoint.
+func (api *API) authChangePassword(c *gin.Context) {
+	domain := strings.TrimSpace(os.Getenv("AUTH0_DOMAIN"))
+	clientID := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_ID"))
+
+	if domain == "" || clientID == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "auth0 not configured"})
+		return
+	}
+
+	sess := sessions.Default(c)
+
+	// Extract user email from session
+	var email, sub string
+	if v := sess.Get(sessKeyUserJSON); v != nil {
+		var raw []byte
+		switch t := v.(type) {
+		case string:
+			raw = []byte(t)
+		case []byte:
+			raw = t
+		}
+		if len(raw) > 0 {
+			var u map[string]any
+			if err := json.Unmarshal(raw, &u); err == nil {
+				if e, ok := u["email"].(string); ok {
+					email = strings.TrimSpace(e)
+				}
+				if s, ok := u["sub"].(string); ok {
+					sub = s
+				}
+			}
+		}
+	}
+
+	if email == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "not authenticated or email not available"})
+		return
+	}
+
+	// Check if user can change password (database connection only)
+	provider, _ := parseProviderSubject(sub)
+	canChangePassword := provider == "auth0" || !strings.Contains(sub, "|")
+	if !canChangePassword {
+		providerName := provider
+		switch provider {
+		case "google-oauth2":
+			providerName = "Google"
+		case "github":
+			providerName = "GitHub"
+		case "windowslive":
+			providerName = "Microsoft"
+		case "waad":
+			providerName = "Azure AD"
+		}
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":    "password_managed_externally",
+			"message":  fmt.Sprintf("Your password is managed by %s. Please change it there.", providerName),
+			"provider": provider,
+		})
+		return
+	}
+
+	// Call Auth0 /dbconnections/change_password endpoint
+	// This triggers Auth0 to send a password reset email to the user
+	form := url.Values{}
+	form.Set("client_id", clientID)
+	form.Set("email", email)
+	form.Set("connection", "Username-Password-Authentication")
+
+	ctx := c.Request.Context()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+domain+"/dbconnections/change_password", strings.NewReader(form.Encode()))
+	if err != nil {
+		api.logger.Error().Err(err).Msg("failed to create change password request")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to initiate password reset"})
+		return
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := httpClient().Do(req)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("failed to call Auth0 change password endpoint")
+		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to contact identity provider"})
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		api.logger.Error().Int("status", resp.StatusCode).Msg("Auth0 change password returned non-2xx")
+		c.JSON(http.StatusBadGateway, gin.H{"error": "password reset request failed"})
+		return
+	}
+
+	api.logger.Info().Str("email", email).Msg("password reset email triggered successfully")
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "Password reset email sent. Please check your inbox.",
+	})
 }
