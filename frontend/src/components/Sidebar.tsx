@@ -216,7 +216,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 setShowCreateCollection(true);
                 setIsFirstRunCollection(false);
               }}
-              className="inline-flex items-center p-2 text-sm rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
+              className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
             >
               <Plus className="h-4 w-4" />
             </button>

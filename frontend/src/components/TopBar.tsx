@@ -184,7 +184,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           <span className="text-sm font-medium text-fg">Environments</span>
                           <button
                             type="button"
-                            className="px-2 py-1 text-xs rounded bg-accent text-accent-contrast hover:bg-accent/90"
+                            className="px-2 py-1 text-sm rounded bg-accent text-accent-contrast hover:bg-accent/90"
                             onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowEnvModal(true); setShowEnvDropdown(false); }}
                           >
                             New

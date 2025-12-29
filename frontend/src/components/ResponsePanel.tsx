@@ -30,6 +30,7 @@ interface ResponsePanelProps {
   isFlexibleHeight?: boolean; // Whether to use flexible height mode
   collapsed?: boolean;
   onCollapseChange?: (collapsed: boolean) => void;
+  isSavedRequest?: boolean;
 }
 
 export const ResponsePanel: React.FC<ResponsePanelProps> = ({
@@ -41,6 +42,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
   isFlexibleHeight = false,
   collapsed,
   onCollapseChange,
+  isSavedRequest = false,
 }) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'decoded' | 'rawProto' | 'headers'>('decoded');
@@ -54,6 +56,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
       setInternalCollapsed(v);
     }
   };
+
+  const useCompactSavedHeader = isSavedRequest && !isCollapsed;
 
   const copyToClipboard = async (text: string, field: string) => {
     try {
@@ -141,7 +145,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
             aria-expanded={!isCollapsed}
           >
             <h3 className="text-sm font-medium text-fg">Response</h3>
-            <span className="inline-flex items-center text-xs text-muted">
+            <span className="inline-flex items-center text-sm text-muted">
               {isCollapsed ? (
                 <>
                   <ChevronRight className="h-4 w-4 mr-1" /> Expand
@@ -181,7 +185,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
             aria-expanded={!isCollapsed}
           >
             <h3 className="text-sm font-medium text-fg">Response</h3>
-            <span className="inline-flex items-center text-xs text-muted">
+            <span className="inline-flex items-center text-sm text-muted">
               {isCollapsed ? (
                 <>
                   <ChevronRight className="h-4 w-4 mr-1" /> Expand
@@ -210,28 +214,30 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
     <div
       className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}
     >
-      {/* Header always visible */}
-      <div className="px-4 py-3 bg-bg z-10">
-        <button
-          type="button"
-          onClick={() => setCollapsed(!isCollapsed)}
-          className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5"
-          aria-expanded={!isCollapsed}
-        >
-          <h3 className="text-sm font-medium text-fg">Response</h3>
-          <span className="inline-flex items-center text-xs text-muted">
-            {isCollapsed ? (
-              <>
-                <ChevronRight className="h-4 w-4 mr-1" /> Expand
-              </>
-            ) : (
-              <>
-                <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-              </>
-            )}
-          </span>
-        </button>
-      </div>
+      {/* Header always visible (except compact saved-response mode) */}
+      {!useCompactSavedHeader && (
+        <div className="px-4 py-3 bg-bg z-10">
+          <button
+            type="button"
+            onClick={() => setCollapsed(!isCollapsed)}
+            className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5"
+            aria-expanded={!isCollapsed}
+          >
+            <h3 className="text-sm font-medium text-fg">Response</h3>
+            <span className="inline-flex items-center text-sm text-muted">
+              {isCollapsed ? (
+                <>
+                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                </>
+              )}
+            </span>
+          </button>
+        </div>
+      )}
 
       {!isCollapsed && (
         <div className={isFlexibleHeight ? 'flex-1 min-h-0 flex flex-col' : 'flex flex-col'}>
@@ -246,7 +252,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
           )}
 
           {/* Response Content with Tabs */}
-          <div className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`} style={{ minHeight: '300px' }}>
+          <div
+            className={`flex flex-col ${isFlexibleHeight ? 'flex-1 min-h-0' : 'flex-1'}`}
+            style={isFlexibleHeight ? undefined : { minHeight: '300px' }}
+          >
             {/* Tabs */}
             <div className="px-4 py-3 border-b border-border">
               <div className="flex items-center justify-between">
@@ -288,7 +297,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                     <List className="h-4 w-4 mr-1" /> Response Headers
                   </button>
                 </nav>
-                <div className="flex items-center space-x-3 flex-wrap gap-y-2">
+                <div className="flex items-center space-x-3 flex-wrap gap-y-2 justify-end">
                   <div className={`px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(resp.status)}`}>
                     {resp.status} {getStatusText(resp.status)}
                   </div>
@@ -297,6 +306,17 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                   )}
                   {typeof sizeBytes === 'number' && (
                     <div className="text-sm text-muted">{formatBytes(sizeBytes)}</div>
+                  )}
+                  {useCompactSavedHeader && (
+                    <button
+                      type="button"
+                      onClick={() => setCollapsed(!isCollapsed)}
+                      className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
+                      aria-expanded={!isCollapsed}
+                      aria-label={isCollapsed ? 'Expand response' : 'Collapse response'}
+                    >
+                      <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                    </button>
                   )}
                 </div>
               </div>
@@ -312,7 +332,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                         <h3 className="text-sm font-medium text-fg">Decoded Response (Protobuf → JSON)</h3>
                         <button
                           onClick={() => copyToClipboard(resp.decoded!, 'decoded')}
-                          className="inline-flex items-center text-xs text-muted hover:text-fg transition-colors"
+                          className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
                         >
                           {copiedField === 'decoded' ? (
                             <Check className="h-4 w-4 mr-1" />
@@ -347,7 +367,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                         <h3 className="text-sm font-medium text-fg">Raw Proto Output</h3>
                         <button
                           onClick={() => copyToClipboard(resp.raw!, 'raw')}
-                          className="inline-flex items-center text-xs text-muted hover:text-fg transition-colors"
+                          className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
                         >
                           {copiedField === 'raw' ? (
                             <Check className="h-4 w-4 mr-1" />
