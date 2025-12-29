@@ -159,6 +159,10 @@ const NodeRenderer: React.FC<{
   level?: number;
   schema?: MessageSchemaMeta;
 }> = ({ node, valueMap, body, onBodyChange, level = 0, schema }) => {
+  // Hooks must be called unconditionally before any early returns
+  const [open, setOpen] = useState(true);
+  const entries = Object.entries(node.children || {});
+  
   // Leaf node
   if (node.field && (!node.children || Object.keys(node.children!).length === 0)) {
     const v = valueMap[node.fullPath] ?? '';
@@ -177,8 +181,6 @@ const NodeRenderer: React.FC<{
   }
 
   // Group node
-  const [open, setOpen] = useState(true);
-  const entries = Object.entries(node.children || {});
   
   // Oneof detection from backend schema with optional enum controller sibling
   const detectOneofGroup = () => {

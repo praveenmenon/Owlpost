@@ -1,29 +1,160 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
 import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount } from './lib/useData';
+import { useQueryClient } from 'react-query';
 import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
 import { FirstRunChecklist } from './components/FirstRunChecklist';
+import { UpdateNotification } from './components/UpdateNotification';
+import { ReleaseNotesModal } from './components/ReleaseNotesModal';
+import { loginViaBackend } from './lib/auth';
+import { crossFetch } from './platform/transport';
+import { trackCollectionSelection, trackEnvironmentSelection } from './analytics';
+import { ProfileModal } from './components/ProfileModal';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
 
+  // Handle desktop logout redirect
   useEffect(() => {
-    const load = async () => {
-      try {
-        const resp = await fetch('/me', { credentials: 'include' });
-        const data = await resp.json();
-        setSession(data);
-      } catch {
-        setSession({ authenticated: false });
+    if (window.dh?.platform === 'desktop') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('desktop_logout') === '1') {
+        // Auth0 logout completed, redirect back to app://
+        window.location.href = 'app://index.html/';
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    // Listen for logs from main process
+    if (window.dh?.platform === 'desktop') {
+      const handleLog = (logData: { level: string; message: string; data?: any }) => {
+        const level = logData?.level || 'info';
+        const message = logData?.message || '';
+        const data = logData?.data;
+        
+        if (level === 'error') {
+          console.error('[Main]', message, data);
+        } else if (level === 'warn') {
+          console.warn('[Main]', message, data);
+        } else {
+          console.log('[Main]', message, data);
+        }
+      };
+      
+      // @ts-ignore - electron IPC exposed via preload
+      if (window.electron?.ipcRenderer) {
+        // @ts-ignore
+        window.electron.ipcRenderer.on('log', handleLog);
+        // Notify main process that renderer is ready to receive logs
+        // @ts-ignore
+        window.electron.ipcRenderer.send('dh:renderer-ready');
+      }
+      
+      return () => {
+        // @ts-ignore
+        if (window.electron?.ipcRenderer) {
+          // @ts-ignore
+          window.electron.ipcRenderer.removeAllListeners('log');
+        }
+      };
+    }
+  }, []);
+  
+  const refreshSession = useCallback(async () => {
+    console.log('[App] 🔄 Refreshing authentication state...');
+    try {
+      const { getApiBase } = await import('./lib/config');
+      const base = getApiBase();
+      console.log('[App] 🔍 Checking authentication status at:', `${base}/me`);
+      console.log('[App] Making request with credentials: include');
+      
+      const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
+      const data = await resp.json() as { authenticated: boolean; user?: any };
+      
+      console.log('[App] ✅ Authentication check result:', data);
+      if (data.authenticated) {
+        console.log('[App] ✅ User is authenticated:', data.user?.email || data.user?.name || 'Unknown');
+      } else {
+        console.log('[App] ❌ User is NOT authenticated');
+      }
+      
+      setSession(data);
+    } catch (err) {
+      console.error('[App] ❌ Authentication check failed:', err);
+      setSession({ authenticated: false });
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession]);
+
+  useEffect(() => {
+    if (window.dh?.platform !== 'desktop') {
+      return;
+    }
+    const handleSessionChanged = (payload?: { authenticated?: boolean }) => {
+      console.log('[App] 🔁 Received session change from main process:', payload);
+      refreshSession();
+    };
+    // @ts-ignore - electron IPC exposed via preload
+    const ipc = window.electron?.ipcRenderer;
+    if (!ipc) {
+      return;
+    }
+    // @ts-ignore
+    ipc.on('dh:session-changed', handleSessionChanged);
+    return () => {
+      // @ts-ignore
+      ipc.removeAllListeners?.('dh:session-changed');
+    };
+  }, [refreshSession]);
+
+  useEffect(() => {
+    if (window.dh?.platform !== 'desktop') {
+      return;
+    }
+    const handleFocus = () => {
+      if (!session?.authenticated) {
+        console.log('[App] 🔁 Window focused; session not authenticated, re-checking…');
+        refreshSession();
       }
     };
-    load();
-  }, []);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && !session?.authenticated) {
+        console.log('[App] 🔁 Document visible; session not authenticated, re-checking…');
+        refreshSession();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [refreshSession, session?.authenticated]);
+
+  useEffect(() => {
+    if (window.dh?.platform !== 'desktop') {
+      return;
+    }
+    if (session?.authenticated) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      console.log('[App] 🔁 Polling /me while awaiting authentication…');
+      refreshSession();
+    }, 4000);
+    return () => window.clearInterval(interval);
+  }, [refreshSession, session?.authenticated]);
 
   // Auth gate for homepage (App itself must not call data hooks)
   if (!session) {
@@ -37,6 +168,12 @@ function App() {
     );
   }
   if (!session.authenticated) {
+    const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
+    // Desktop UX: always show the DesktopHome login screen ("/home") when signed out.
+    // This prevents a brief flash of the /app "Log in with Auth0" screen before the app redirects.
+    if (isDesktop) {
+      return <Navigate to="/home" replace />;
+    }
     return (
       <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
         <div className="text-center space-y-4">
@@ -45,22 +182,7 @@ function App() {
           <button
             type="button"
             className="px-4 py-2 rounded bg-accent text-accent-contrast focus-visible:ring-2 focus-visible:ring-accent/50"
-            onClick={async () => {
-              try {
-                const resp = await fetch('/login?returnTo=' + encodeURIComponent(window.location.origin + '/#/app'), {
-                  redirect: 'manual',
-                  credentials: 'include',
-                });
-                const loc = resp.headers.get('Location');
-                if (resp.status === 302 && loc) {
-                  window.location.href = loc;
-                } else {
-                  window.location.href = '/login?returnTo=' + encodeURIComponent(window.location.origin);
-                }
-              } catch {
-                window.location.href = '/login?returnTo=' + encodeURIComponent(window.location.origin + '/#/app');
-              }
-            }}
+            onClick={() => loginViaBackend('/app')} // <-- changed
           >
             Log in with Auth0
           </button>
@@ -74,6 +196,9 @@ function App() {
 }
 
 function MainArea({ userKey }: { userKey: string }) {
+  const queryClient = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
   const [activeEnvironment, setActiveEnvironment] = useState<string>('');
@@ -86,6 +211,9 @@ function MainArea({ userKey }: { userKey: string }) {
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
   const [showSetupToast, setShowSetupToast] = useState<boolean>(false);
+  const [hasShownSetupToast, setHasShownSetupToast] = useState<boolean>(() => {
+    try { return localStorage.getItem(`dh:setupToastShown:${userKey}`) === 'true'; } catch { return false; }
+  });
 
   // Data fetching (always enabled here; we are past auth gate)
   const { data: collections = [], isLoading: collectionsLoading } = useCollections(true);
@@ -99,10 +227,13 @@ function MainArea({ userKey }: { userKey: string }) {
   // First-run completion rules
   const collectionsDone = useMemo(() => (collections?.length || 0) > 0, [collections]);
   const protosDone = useMemo(() => {
+    // Only check for protos if collections are already done (sequential flow)
+    if (!collectionsDone) return false;
+    
     // Consider user-scoped protos only: global protos for this user or any collection-scoped protos
     const colCount = selectedCollection ? (((collectionProtoLists?.collection?.length) || 0) + ((collectionProtoLists?.global?.length) || 0)) : 0;
     const hasUserProtos = (globalProtoCount > 0) || (colCount > 0);
-    return collectionsDone && hasUserProtos;
+    return hasUserProtos;
   }, [collectionsDone, selectedCollection, collectionProtoLists, globalProtoCount]);
   const environmentDone = useMemo(() => !!currentEnvironment || (environments?.length || 0) > 0, [currentEnvironment, environments]);
   const requiredComplete = protosDone && collectionsDone;
@@ -113,8 +244,19 @@ function MainArea({ userKey }: { userKey: string }) {
   const [envSkipped, setEnvSkipped] = useState<boolean>(() => {
     try { return localStorage.getItem(`dh:firstRun:envSkipped:${userKey}`) === 'true'; } catch { return false; }
   });
-  const setupDismissed = requiredComplete && (envSkipped || environmentDone);
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
+    try { return localStorage.getItem(`onboarding_dismissed:${userKey}`) === 'true'; } catch { return false; }
+  });
+  const [onboardingHydrated, setOnboardingHydrated] = useState<boolean>(() => {
+    try { return localStorage.getItem(`onboarding_dismissed:${userKey}`) != null; } catch { return false; }
+  });
+  const setupDismissed = onboardingDismissed;
   const prevSetupDismissedRef = useRef<boolean>(setupDismissed);
+
+  const bootstrapReady = !collectionsLoading && !environmentsLoading && !messageTypesLoading;
+  const shouldShowFirstRunChecklist = onboardingHydrated && !setupDismissed;
+  const isProfileOpen = location.pathname === '/profile';
+
 
   // Visual statuses for checklist steps
   const [protosStatus, setProtosStatus] = useState<'ready' | 'inprogress' | 'done' | 'error' | 'skipped'>('ready');
@@ -129,11 +271,60 @@ function MainArea({ userKey }: { userKey: string }) {
     }
   }, [setupDismissed, userKey]);
 
+  // When onboarding is dismissed (Close), proactively refresh proto-related queries
+  useEffect(() => {
+    if (!setupDismissed) return;
+    queryClient.refetchQueries('messageTypes');
+    queryClient.refetchQueries('globalProtosCount');
+    if (selectedCollection?.id) {
+      queryClient.invalidateQueries(['collectionMessageTypes', selectedCollection.id]);
+      queryClient.invalidateQueries(['collectionProtobufs', selectedCollection.id]);
+      queryClient.refetchQueries(['collectionMessageTypes', selectedCollection.id]);
+    }
+  }, [setupDismissed, selectedCollection?.id, queryClient]);
+
+  // Auto-dismiss when onboarding becomes eligible (rising-edge only)
+  const autoCompletePrevRef = useRef<boolean>(false);
+  const autoCompleteReady = requiredComplete && (environmentDone || envSkipped);
+  useEffect(() => {
+    const prev = autoCompletePrevRef.current;
+    if (autoCompleteReady && !prev && !setupDismissed) {
+      const autoTimeout = setTimeout(async () => {
+        try {
+          await preferencesApi.update({ onboardingDismissed: true });
+        } catch {}
+        try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
+        setOnboardingDismissed(true);
+
+        // Brief toast and open a new request to get users started (only once)
+        if (!hasShownSetupToast) {
+          setShowSetupToast(true);
+          setHasShownSetupToast(true);
+          try { localStorage.setItem(`dh:setupToastShown:${userKey}`, 'true'); } catch {}
+          setTimeout(() => setShowSetupToast(false), 2000);
+        }
+
+        if (!selectedCollection && collections.length > 0) {
+          setSelectedCollection(collections[0]);
+        }
+        setTimeout(() => {
+          try { window.dispatchEvent(new CustomEvent('dh:open:create-request')); } catch {}
+        }, 1500);
+      }, 800);
+      return () => clearTimeout(autoTimeout);
+    }
+    autoCompletePrevRef.current = autoCompleteReady;
+  }, [autoCompleteReady, setupDismissed, userKey, selectedCollection, collections.length, hasShownSetupToast]);
+
   // When setup just completed, show a brief toast and open a new request
   useEffect(() => {
     // rising edge detection: previously not dismissed, now dismissed
     if (setupDismissed && !prevSetupDismissedRef.current) {
-      setShowSetupToast(true);
+      if (!hasShownSetupToast) {
+        setShowSetupToast(true);
+        setHasShownSetupToast(true);
+        try { localStorage.setItem(`dh:setupToastShown:${userKey}`, 'true'); } catch {}
+      }
       // Ensure a collection is selected
       if (!selectedCollection && collections.length > 0) {
         setSelectedCollection(collections[0]);
@@ -148,15 +339,17 @@ function MainArea({ userKey }: { userKey: string }) {
       return () => window.clearTimeout(t);
     }
     prevSetupDismissedRef.current = setupDismissed;
-  }, [setupDismissed, selectedCollection, selectedRequest, collections.length]);
+  }, [setupDismissed, selectedCollection, selectedRequest, collections.length, hasShownSetupToast, userKey]);
 
   // Ensure banner is open for truly new users (no protos and no collections)
   useEffect(() => {
+    // Avoid "flash" during bootstrap: only auto-expand after we know onboarding state + data.
+    if (!bootstrapReady || !onboardingHydrated || setupDismissed) return;
     if (!protosDone && !collectionsDone && firstRunCollapsed) {
       setFirstRunCollapsed(false);
       try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, 'false'); } catch {}
     }
-  }, [protosDone, collectionsDone, userKey]);
+  }, [bootstrapReady, onboardingHydrated, setupDismissed, protosDone, collectionsDone, firstRunCollapsed, userKey]);
 
   // Demote TopBar "Register protos" button when checklist expanded
   useEffect(() => {
@@ -196,13 +389,31 @@ function MainArea({ userKey }: { userKey: string }) {
       let candidate = '';
       try {
         const pref = await preferencesApi.get();
+        // Load onboarding dismissed state from backend (fallback to local)
+        if (typeof pref?.onboardingDismissed === 'boolean') {
+          const dismissed = !!pref.onboardingDismissed;
+          setOnboardingDismissed(dismissed);
+          setOnboardingHydrated(true);
+          try { localStorage.setItem(`onboarding_dismissed:${userKey}`, dismissed ? 'true' : 'false'); } catch {}
+        } else {
+          const localDismissed = localStorage.getItem(`onboarding_dismissed:${userKey}`);
+          const dismissed = localDismissed === 'true';
+          setOnboardingDismissed(dismissed);
+          setOnboardingHydrated(true);
+        }
         const fromBackend = pref?.activeEnvironment as string | undefined;
         candidate = fromBackend || localStorage.getItem(`activeEnvironment:${userKey}`) || '';
       } catch {
         candidate = localStorage.getItem(`activeEnvironment:${userKey}`) || '';
+        const localDismissed = localStorage.getItem(`onboarding_dismissed:${userKey}`);
+        const dismissed = localDismissed === 'true';
+        setOnboardingDismissed(dismissed);
+        setOnboardingHydrated(true);
       }
-              if (candidate && environments.length > 0 && environments.find(env => env.name === candidate)) {
+      if (candidate && environments.length > 0 && environments.find(env => env.name === candidate)) {
         setActiveEnvironment(candidate);
+        // Track environment restoration
+        trackEnvironmentSelection(candidate, 'restore');
       }
       // Mark restore complete only after we have considered preferences/local and envs are available
       setHasRestoredEnv(true);
@@ -226,7 +437,7 @@ function MainArea({ userKey }: { userKey: string }) {
   // After restore finishes, if nothing is set, default to first environment.
   useEffect(() => {
     if (environmentsLoading) return;
-            if (activeEnvironment && !environments.find(env => env.name === activeEnvironment)) {
+    if (activeEnvironment && !environments.find(env => env.name === activeEnvironment)) {
       setActiveEnvironment('');
     }
     // If nothing restored and nothing in localStorage, default to first env
@@ -234,6 +445,8 @@ function MainArea({ userKey }: { userKey: string }) {
       const first = environments[0].name;
       setActiveEnvironment(first);
       try { preferencesApi.update({ activeEnvironment: first }); } catch {}
+      // Track auto-selection of first environment
+      trackEnvironmentSelection(first, 'auto_select');
     }
   }, [environmentsLoading, environments, activeEnvironment, hasRestoredEnv, userKey]);
 
@@ -268,10 +481,24 @@ function MainArea({ userKey }: { userKey: string }) {
       const fromLast = lastId ? collections.find(c => c.id === lastId) : null;
       if (fromLast) {
         setSelectedCollection(fromLast);
+        // Track collection restoration
+        trackCollectionSelection(
+          fromLast.id,
+          fromLast.name,
+          fromLast.requests?.length || 0,
+          'restore'
+        );
         return;
       }
       if (collections.length === 1) {
         setSelectedCollection(collections[0]);
+        // Track auto-selection when only one collection exists
+        trackCollectionSelection(
+          collections[0].id,
+          collections[0].name,
+          collections[0].requests?.length || 0,
+          'auto_select'
+        );
       }
     }
   }, [collectionsLoading, collections, selectedCollection, userKey]);
@@ -281,6 +508,13 @@ function MainArea({ userKey }: { userKey: string }) {
     if (collection) {
       setSelectedCollection(collection);
       setSelectedRequest(requestId);
+      // Track collection selection via request selection
+      trackCollectionSelection(
+        collection.id,
+        collection.name,
+        collection.requests?.length || 0,
+        'request_select'
+      );
     }
   };
 
@@ -291,13 +525,21 @@ function MainArea({ userKey }: { userKey: string }) {
   // Listen to checklist events to update visual statuses
   useEffect(() => {
     const onProtosUpdated = () => setProtosStatus('done');
+    // If the user opens register protos and then cancels/ closes without uploading,
+    // Only reset to ready if it was in progress (user canceled without uploading)
+    const onProtosClosed = () => {
+      // If it's 'done', keep it as 'done'
+      setProtosStatus(current => current === 'inprogress' ? 'ready' : current);
+    };
     const onCollectionCreated = () => setCollectionStatus('done');
     const onEnvironmentSaved = () => setEnvironmentStatus('done');
     window.addEventListener('dh:firstRun:protos:updated', onProtosUpdated as any);
+    window.addEventListener('dh:firstRun:protos:closed', onProtosClosed as any);
     window.addEventListener('dh:firstRun:collection:created', onCollectionCreated as any);
     window.addEventListener('dh:firstRun:environment:saved', onEnvironmentSaved as any);
     return () => {
       window.removeEventListener('dh:firstRun:protos:updated', onProtosUpdated as any);
+      window.removeEventListener('dh:firstRun:protos:closed', onProtosClosed as any);
       window.removeEventListener('dh:firstRun:collection:created', onCollectionCreated as any);
       window.removeEventListener('dh:firstRun:environment:saved', onEnvironmentSaved as any);
     };
@@ -305,7 +547,7 @@ function MainArea({ userKey }: { userKey: string }) {
 
   if (collectionsLoading || environmentsLoading || messageTypesLoading) {
     return (
-      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+      <div className="h-screen bg-bg text-fg flex items-center justify-center overflow-hidden">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
           <p className="mt-4 text-muted">Loading DataHopper...</p>
@@ -316,6 +558,10 @@ function MainArea({ userKey }: { userKey: string }) {
 
   return (
     <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
+      <ProfileModal
+        isOpen={isProfileOpen}
+        onClose={() => navigate('/app')}
+      />
       <TopBar 
         environments={environments}
         activeEnvironment={activeEnvironment}
@@ -326,9 +572,11 @@ function MainArea({ userKey }: { userKey: string }) {
         }}
         showEnvironmentSelector={hasRestoredEnv}
         hasProtos={protosDone}
+        currentCollectionId={selectedCollection?.id}
       />
       
-      <div className={`flex flex-1 pt-16 pb-8 overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
+      {/* Main row; reserve space for fixed footer to prevent overlap */}
+      <div className={`flex flex-1 min-h-0 pt-16 pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
         <div
           className={`relative transition-[width] duration-150 h-full bg-bg border-r border-border`}
           id="sidebar-width-wrapper"
@@ -381,9 +629,9 @@ function MainArea({ userKey }: { userKey: string }) {
           <div className="absolute inset-y-0 right-[-3px] w-2 cursor-col-resize" />
         </div>
         
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col min-w-0 overflow-hidden">
           {/* First-run Checklist banner */}
-          {!setupDismissed && (
+          {shouldShowFirstRunChecklist && (
             <FirstRunChecklist
               protosDone={protosDone}
               collectionsDone={collectionsDone}
@@ -394,6 +642,13 @@ function MainArea({ userKey }: { userKey: string }) {
               protosStatus={protosStatus}
               collectionStatus={collectionStatus}
               environmentStatus={environmentStatus}
+              onDismiss={async () => {
+                try {
+                  await preferencesApi.update({ onboardingDismissed: true });
+                } catch {}
+                try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
+                setOnboardingDismissed(true);
+              }}
               onOpenRegisterProtos={() => {
                 // Emit a custom event listened by Sidebar to open proto manager for collection if selected, else global
                 setProtosStatus('inprogress');
@@ -404,15 +659,23 @@ function MainArea({ userKey }: { userKey: string }) {
                 window.dispatchEvent(new CustomEvent('dh:open:create-collection'));
               }}
               onOpenCreateEnvironment={() => {
-                setEnvironmentStatus('inprogress');
-                window.dispatchEvent(new CustomEvent('dh:open:create-environment'));
+                if (environmentDone) {
+                  // If already has environments, open the TopBar dropdown to manage them
+                  window.dispatchEvent(new CustomEvent('dh:open:manage-environments'));
+                } else {
+                  setEnvironmentStatus('inprogress');
+                  window.dispatchEvent(new CustomEvent('dh:open:create-environment'));
+                }
               }}
               onSkipEnvironment={() => {
                 setEnvSkipped(true);
                 try { localStorage.setItem(`dh:firstRun:envSkipped:${userKey}`, 'true'); } catch {}
-                // Auto-collapse banner and persist intent
-                setFirstRunCollapsed(true);
-                try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, 'true'); } catch {}
+                // Immediately dismiss onboarding instead of just collapsing
+                (async () => {
+                  try { await preferencesApi.update({ onboardingDismissed: true }); } catch {}
+                  try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
+                  setOnboardingDismissed(true);
+                })();
                 // If no collection selected, select the first available collection
                 if (!selectedCollection && collections.length > 0) {
                   setSelectedCollection(collections[0]);
@@ -425,8 +688,8 @@ function MainArea({ userKey }: { userKey: string }) {
             />
           )}
 
-          {/* Center canvas: keep editor mounted to avoid reset; hide visually if setup banner is expanded and required steps incomplete */}
-          <div className={firstRunCollapsed === false && (!requiredComplete) ? 'hidden' : ''}>
+          {/* Center canvas must fill height so collapsed Response can push to footer */}
+          <div className={(shouldShowFirstRunChecklist && firstRunCollapsed === false && (!requiredComplete) ? 'hidden ' : '') + 'flex-1 min-h-0 flex flex-col'}>
             <RequestEditor 
               collection={selectedCollection}
               requestId={selectedRequest}
@@ -529,7 +792,14 @@ function MainArea({ userKey }: { userKey: string }) {
         </div>
       </div>
 
-      <footer className="fixed bottom-0 left-0 right-0 px-4 py-2 text-xs text-muted border-t border-border bg-bg z-30">
+      {/* Update Notification - positioned above everything */}
+      <UpdateNotification />
+      
+      {/* Release Notes Modal - shown after auto-update */}
+      <ReleaseNotesModal />
+
+      {/* Fixed footer at the viewport bottom; content reserves space via pb-[--footer-h] */}
+      <footer className="fixed bottom-0 left-0 right-0 h-[var(--footer-h)] flex items-center px-4 text-xs text-muted border-t border-border bg-bg z-30">
         DataHopper — Ready
       </footer>
     </div>

@@ -1,24 +1,61 @@
-// Auth0 integration stubs used by the landing page CTAs
-// For now we just redirect to the backend /login endpoint which handles Universal Login
+// frontend/src/lib/auth.ts
 
+// Always redirect the browser to the API's /login so the session cookie
+// is set on the very same host the /callback will use.
 export function onLogin(): void {
-  try {
-    const returnTo = typeof window !== 'undefined' ? `${window.location.origin}/#/app` : '';
-    window.location.href = '/login?returnTo=' + encodeURIComponent(returnTo);
-  } catch {
-    // no-op stub
-  }
+  loginViaBackend("/app");
 }
 
 export function onSignUp(): void {
-  // In Auth0, sign up is typically the same authorize call with screen_hint=signup
-  try {
-    const returnTo = typeof window !== 'undefined' ? `${window.location.origin}/#/app` : '';
-    const url = '/login?returnTo=' + encodeURIComponent(returnTo) + '&screen_hint=signup';
+  signupViaBackend("/app");
+}
+
+export function loginViaBackend(returnTo = "/app") {
+  loginInternal(returnTo, undefined);
+}
+
+export function signupViaBackend(returnTo = "/app") {
+  loginInternal(returnTo, 'signup');
+}
+
+function loginInternal(returnTo: string, screenHint?: 'signup') {
+  const isDesktop = !!(window as any).dh && (window as any).dh.platform === 'desktop';
+  
+  if (isDesktop) {
+    const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
+    // Use deep-link protocol for callback
+    const deepLinkReturn = 'datahopper://callback';
+    const url = `${base}/login?returnTo=${encodeURIComponent(deepLinkReturn)}&source=desktop${screenHint ? `&screen_hint=${encodeURIComponent(screenHint)}` : ''}`;
+    
+    if ((window as any).dh?.openAuthWindow) {
+      (window as any).dh.openAuthWindow(url).catch((err: any) => {
+        console.error('[AUTH] Failed to open auth window:', err);
+        // Fallback to direct navigation
+        window.location.href = url;
+      });
+      return;
+    }
     window.location.href = url;
-  } catch {
-    // no-op stub
+  } else {
+    // Normal web flow
+    const rt = new URL(returnTo, window.location.origin).toString();
+    window.location.assign(`/login?returnTo=${encodeURIComponent(rt)}${screenHint ? `&screen_hint=${encodeURIComponent(screenHint)}` : ''}`);
   }
 }
 
+export function logoutViaBackend(returnTo = "/app") {
+  const isDesktop = !!(window as any).dh && (window as any).dh.platform === 'desktop';
 
+  if (isDesktop) {
+    // Desktop: call API directly and use an app:// returnTo so backend treats
+    // this as a desktop flow and clears Auth0 SSO before bouncing back.
+    const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
+    const rt = `app://index.html${returnTo}`;
+    const url = `${base}/logout?returnTo=${encodeURIComponent(rt)}&source=desktop`;
+    window.location.href = url;
+  } else {
+    // Web: hit same-origin /logout which proxies to the API.
+    const rt = new URL(returnTo, window.location.origin).toString();
+    window.location.assign(`/logout?returnTo=${encodeURIComponent(rt)}`);
+  }
+}

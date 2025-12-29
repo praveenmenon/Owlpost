@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { Link } from 'react-router-dom';
 
 export const RoadmapPage: React.FC = () => {
   useEffect(() => {
@@ -8,15 +9,15 @@ export const RoadmapPage: React.FC = () => {
     <div className="min-h-screen bg-bg text-fg">
       <header className="border-b border-border bg-bg">
         <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
-          <a href="#/home" className="flex items-center gap-2">
+          <Link to="/home" className="flex items-center gap-2">
             <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-7 w-7" />
             <span className="text-lg font-semibold">DataHopper</span>
-          </a>
+          </Link>
         </div>
       </header>
       <main className="mx-auto max-w-7xl px-6 py-12">
         <h1 className="text-3xl md:text-5xl font-bold mb-3">Roadmap</h1>
-        <p className="text-base md:text-lg text-muted mb-8">What’s coming next.</p>
+        <p className="text-base md:text-lg text-muted mb-8">What's coming next.</p>
         <ul className="space-y-3 text-base">
           <li>• Collaboration and shared collections</li>
           <li>• Export projects and environments</li>
@@ -27,5 +28,3 @@ export const RoadmapPage: React.FC = () => {
     </div>
   );
 };
-
-

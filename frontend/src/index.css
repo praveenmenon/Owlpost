@@ -69,7 +69,23 @@
     --modal-warning-bg: #fffbeb;
     --modal-warning-text: #d97706;
 
+    --footer-h: 36px;
+  }
 
+  @layer base {
+    html, body, #root { height: 100%; }
+  }
+  
+  /* Geometry tokens */
+  :root {
+    /* Offset used to compute spacer height that pushes Response header down when body is hidden */
+    --request-spacer-offset: 400px;
+    
+    /* Request editor layout tokens */
+    --request-body-max-height-offset: 120px;
+    --request-min-height: 200px;
+    --response-min-height: 200px;
+    --snap-threshold: 4px;
   }
   .dark {
     --dh-fg:            #ffffff;
@@ -214,5 +230,20 @@
     background: rgb(var(--muted));
   }
   
+  /* Spacer that grows to push Response header to bottom when body is hidden */
+  .request-spacer {
+    flex: 1 1 auto;
+    min-height: calc(100vh - var(--request-spacer-offset));
+  }
+  
+  /* Request body max height utility */
+  .request-body-max-height {
+    max-height: calc(100vh - var(--request-body-max-height-offset));
+  }
+  
+  /* Response min height utility */
+  .response-min-height {
+    min-height: var(--response-min-height);
+  }
 
 }

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
+import { useScrollLock } from '../lib/useScrollLock';
 
 interface RequestEditModalProps {
   isOpen: boolean;
@@ -16,6 +17,7 @@ export const RequestEditModal: React.FC<RequestEditModalProps> = ({
   onClose,
   onSave,
 }) => {
+  useScrollLock(isOpen, 'RequestEditModal');
   const [name, setName] = useState('');
 
   useEffect(() => {

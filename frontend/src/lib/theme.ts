@@ -24,6 +24,14 @@ export function applyTheme(mode: ThemeMode) {
 export function setTheme(mode: ThemeMode) {
   try { localStorage.setItem(STORAGE_KEY, mode); } catch {}
   applyTheme(mode);
+  
+  // On desktop, also persist to the main process for smooth window startup
+  // This ensures the next launch uses the correct background color
+  if (typeof window !== 'undefined' && (window as any).dh?.saveThemePreference) {
+    (window as any).dh.saveThemePreference(mode).catch(() => {
+      // Silently ignore errors - localStorage is the primary source
+    });
+  }
 }
 
 export function initThemeEarly() {

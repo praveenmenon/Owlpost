@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -504,6 +506,22 @@ func lastIndexWithPrefix(paths []string, prefix string) int {
 	return last
 }
 
+// isLoopbackHost returns true if the given host resolves to a local loopback
+// address (e.g., "localhost", "127.0.0.1", "::1").
+func isLoopbackHost(host string) bool {
+    // In case a host:port string is passed, strip the port
+    if h, _, err := net.SplitHostPort(host); err == nil {
+        host = h
+    }
+    if host == "localhost" {
+        return true
+    }
+    if ip := net.ParseIP(host); ip != nil {
+        return ip.IsLoopback()
+    }
+    return false
+}
+
 // executeRequest executes the HTTP request
 func (s *Service) executeRequest(ctx *RequestContext) (*ResponseContext, error) {
 	// Create HTTP request
@@ -539,8 +557,24 @@ func (s *Service) executeRequest(ctx *RequestContext) (*ResponseContext, error) 
 	httpReq = httpReq.WithContext(timeoutCtx)
 
 	// Execute request
-	s.logger.Debug().Msg("Sending HTTP request")
-	resp, err := s.client.Do(httpReq)
+	// Bypass system HTTP proxy for localhost/loopback or when explicitly disabled.
+	// This avoids failures when HTTP(S)_PROXY points to a non-running local proxy.
+	bypassProxy := isLoopbackHost(httpReq.URL.Hostname()) || os.Getenv("DH_DISABLE_PROXY") == "1"
+	client := s.client
+	if bypassProxy {
+		if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport := defaultTransport.Clone()
+			transport.Proxy = nil
+			client = &http.Client{Transport: transport}
+		}
+	}
+
+	s.logger.Debug().
+		Str("host", httpReq.URL.Hostname()).
+		Bool("bypassProxy", bypassProxy).
+		Msg("Sending HTTP request")
+
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("HTTP request failed: %w", err)
 	}
@@ -645,4 +679,25 @@ func (s *Service) decodeProtobufResponse(messageType string, bodyBytes []byte) (
 // SetLogger sets the logger for the service
 func (s *Service) SetLogger(logger zerolog.Logger) {
 	s.logger = logger
+}
+
+// EncodeBody encodes dot-path body fields into protobuf bytes for the given message type.
+// It reuses the same cleaning, WKT transformation and coercion logic as normal request execution.
+func (s *Service) EncodeBody(messageType string, fields []types.BodyField) ([]byte, error) {
+    // Build body map from dot-path fields
+    items := make([]interface{}, len(fields))
+    for i, f := range fields {
+        items[i] = map[string]interface{}{ "path": f.Path, "value": f.Value }
+    }
+    bodyMap, err := dotpath.BuildFromFields(items)
+    if err != nil {
+        return nil, fmt.Errorf("failed to build body from fields: %w", err)
+    }
+    // Encode using existing pipeline
+    return s.encodeProtobufBody(messageType, bodyMap, fields)
+}
+
+// DecodeBody decodes protobuf bytes for the given message type into indented JSON string.
+func (s *Service) DecodeBody(messageType string, body []byte) (string, error) {
+    return s.decodeProtobufResponse(messageType, body)
 }

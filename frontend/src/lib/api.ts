@@ -13,8 +13,10 @@ import {
   MessageSchemaMeta,
   ValidationResponse 
 } from './types';
+import { getApiBase } from './config';
+import { crossFetch } from '../platform/transport';
+import { trackAPIRequestExecution, trackRequestError, trackProtobufError } from '../analytics';
 
-const API_BASE = (import.meta as any).env?.VITE_API_BASE || '';
 
 class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -27,7 +29,8 @@ async function apiRequest<T = any>(
   endpoint: string, 
   options: RequestInit = {}
 ): Promise<T> {
-  const url = `${API_BASE}${endpoint}`;
+  const base = getApiBase();
+  const url = `${base}${endpoint}`;
   const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers: Record<string, any> = {
     ...(isForm ? {} : { 'Content-Type': 'application/json' }),
@@ -38,8 +41,10 @@ async function apiRequest<T = any>(
   const controller = new AbortController();
   const timeoutMs = 15000;
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const startTime = performance.now();
+  
   try {
-    const response = await fetch(url, {
+    const response = await crossFetch(url, {
       ...options,
       headers,
       // Send cookies for session-based auth
@@ -47,16 +52,84 @@ async function apiRequest<T = any>(
       signal: controller.signal,
     });
 
+    const duration = Math.round(performance.now() - startTime);
+
     if (!response.ok) {
       const errorText = await response.text();
+      
+      // Track failed API request
+      trackAPIRequestExecution(
+        options.method || 'GET',
+        endpoint,
+        false, // success = false
+        duration,
+        response.status,
+        'HTTP_ERROR'
+      );
+      
+      // Track detailed error information
+      trackRequestError(
+        options.method || 'GET',
+        url,
+        'HTTP_ERROR',
+        `HTTP ${response.status}: ${errorText}`,
+        duration,
+        response.status
+      );
+      
       throw new ApiError(response.status, errorText || `HTTP ${response.status}`);
     }
+
+    // Track successful API request
+    trackAPIRequestExecution(
+      options.method || 'GET',
+      endpoint,
+      true, // success = true
+      duration,
+      response.status
+    );
 
     if (response.status === 204) {
       return {} as T;
     }
 
     return response.json();
+  } catch (error) {
+    const duration = Math.round(performance.now() - startTime);
+    
+    // Track failed API request (for network errors, timeouts, etc.)
+    if (error instanceof ApiError) {
+      // Already tracked above for HTTP errors
+    } else {
+      // Network errors, timeouts, etc.
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      let errorType = 'NETWORK_ERROR';
+      
+      if (errorMessage.includes('timeout') || errorMessage.includes('aborted')) {
+        errorType = 'TIMEOUT';
+      } else if (errorMessage.includes('network') || errorMessage.includes('fetch')) {
+        errorType = 'NETWORK_ERROR';
+      }
+      
+      trackAPIRequestExecution(
+        options.method || 'GET',
+        endpoint,
+        false, // success = false
+        duration,
+        undefined, // no status code for network errors
+        errorType
+      );
+      
+      trackRequestError(
+        options.method || 'GET',
+        url,
+        errorType,
+        errorMessage,
+        duration
+      );
+    }
+    
+    throw error;
   } finally {
     clearTimeout(timeout);
   }
@@ -64,13 +137,19 @@ async function apiRequest<T = any>(
 
 // Protobuf Registry API
 export const protoApi = {
-  register: (data: ProtoRegisterRequest): Promise<void> =>
-    apiRequest('/api/protos/register', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+  register: async (data: ProtoRegisterRequest): Promise<void> => {
+    try {
+      return await apiRequest('/api/protobufs/register', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    } catch (error: any) {
+      trackProtobufError('registration', error?.message || 'Registration failed', 'global');
+      throw error;
+    }
+  },
 
-  registerFromFiles: (files: File[]): Promise<void> => {
+  registerFromFiles: async (files: File[]): Promise<void> => {
     const formData = new FormData();
     
     // Add files with just their filenames - backend will handle import resolution
@@ -88,12 +167,17 @@ export const protoApi = {
     // Also include an explicit ordered list of relative paths for servers that strip directory from filename
     formData.append('relativePaths', JSON.stringify(rels));
     
-    return apiRequest('/api/protos/register/upload', {
-      method: 'POST',
-      body: formData,
-      // Don't set Content-Type header for FormData, let the browser set it
-      headers: {},
-    });
+    try {
+      return await apiRequest('/api/protobufs/register/upload', {
+        method: 'POST',
+        body: formData,
+        // Don't set Content-Type header for FormData, let the browser set it
+        headers: {},
+      });
+    } catch (error: any) {
+      trackProtobufError('registration', error?.message || 'File registration failed', 'global');
+      throw error;
+    }
   },
 
   listMessages: async (): Promise<MessageType[]> => {
@@ -133,7 +217,7 @@ export const protoApi = {
       });
     }
     
-    return apiRequest('/api/protos/validate', {
+    return apiRequest('/api/protobufs/validate', {
       method: 'POST',
       body: formData,
       headers: {}, // Let browser set Content-Type for FormData
@@ -214,19 +298,158 @@ export const environmentsApi = {
 };
 
 // Request Runner API
+function isDesktop(): boolean {
+  return typeof window !== 'undefined' && !!window.dh && window.dh.platform === 'desktop';
+}
+
+function isLocalOrPrivateHost(urlStr: string): boolean {
+  try {
+    const u = new URL(urlStr);
+    const h = u.hostname.toLowerCase();
+    if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
+    if (h.endsWith('.local')) return true;
+    // IPv4 private ranges
+    if (/^10\./.test(h)) return true;
+    if (/^192\.168\./.test(h)) return true;
+    if (/^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(h)) return true;
+    // IPv6 link-local or ULA
+    if (/^fe80:/i.test(h) || /^fc[0-9a-f]{2}:/i.test(h) || /^fd[0-9a-f]{2}:/i.test(h)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function localExecEnabled(): boolean {
+  try {
+    if (!isDesktop()) return false;
+    const v = localStorage.getItem('dh.localExecPrivateHosts');
+    return v == null ? true : v === '1' || v === 'true';
+  } catch {
+    return true;
+  }
+}
+
+function buildObjectFromDotPaths(fields: { path: string; value: any }[]): any {
+  const root: any = {};
+  for (const { path, value } of fields || []) {
+    if (!path) continue;
+    const parts = path.split('.');
+    let cursor = root;
+    for (let i = 0; i < parts.length; i++) {
+      const key = parts[i];
+      const isLast = i === parts.length - 1;
+      if (isLast) {
+        cursor[key] = value;
+      } else {
+        if (typeof cursor[key] !== 'object' || cursor[key] === null) cursor[key] = {};
+        cursor = cursor[key];
+      }
+    }
+  }
+  return root;
+}
+
 export const runnerApi = {
-  run: (data: RunRequest): Promise<RunResponse> =>
-    apiRequest('/api/run', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+  run: async (data: RunRequest): Promise<RunResponse> => {
+    // Resolve {{variable}} placeholders in URL, headers and body using provided variables
+    const variables: Record<string, string> = { ...(data.variables || {}) };
+    const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const resolveText = (input: any): any => {
+      if (typeof input !== 'string') return input;
+      let out = input;
+      try {
+        for (const [k, v] of Object.entries(variables)) {
+          out = out.replace(new RegExp(`\\{\\{\\s*${escapeRegExp(k)}\\s*\\}}`, 'g'), String(v ?? ''));
+        }
+      } catch {
+        // noop – fall back to original
+      }
+      return out;
+    };
+    const resolvedUrl = resolveText(data.url || '');
+    const resolvedHeaders: Record<string, string> = {};
+    Object.entries(data.headers || {}).forEach(([k, v]) => {
+      resolvedHeaders[k] = resolveText(v);
+    });
+    const resolvedFields = (data.body || []).map(({ path, value }) => ({
+      path,
+      value: resolveText(value),
+    }));
+
+    const shouldLocal = isDesktop() && localExecEnabled() && isLocalOrPrivateHost(resolvedUrl);
+    if (!shouldLocal) {
+      // Send the resolved request to the backend for consistency
+      const resolvedPayload: RunRequest = {
+        ...data,
+        url: resolvedUrl,
+        headers: resolvedHeaders,
+        body: resolvedFields,
+      };
+      return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(resolvedPayload) });
+    }
+
+    // Hybrid local execution for private hosts
+    const headers: Record<string, string> = { ...resolvedHeaders };
+    let bodyBase64: string | undefined;
+    let textBody: string | undefined;
+
+    if (data.protoMessage && (resolvedFields?.length || 0) > 0) {
+      // Ask backend to encode protobuf
+      const enc = await apiRequest<{ contentType: string; bodyBase64: string }>('/api/encode', {
+        method: 'POST',
+        body: JSON.stringify({ messageType: data.protoMessage, fields: resolvedFields || [] }),
+      });
+      headers['Content-Type'] = enc.contentType || 'application/x-protobuf';
+      bodyBase64 = enc.bodyBase64;
+    } else if ((resolvedFields?.length || 0) > 0) {
+      headers['Content-Type'] = headers['Content-Type'] || 'application/json';
+      textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
+    }
+
+    const res = await window.dh!.request({
+      url: resolvedUrl,
+      method: data.method,
+      headers,
+      body: textBody,
+      bodyBase64,
+    });
+
+    const status = res.status ?? 0;
+    const respHeaders = (res.headers as any) || {};
+    const contentType = respHeaders['content-type'] || respHeaders['Content-Type'] || '';
+    const bodyText = res.body ?? '';
+    const respBase64 = (res as any).bodyBase64 as string | undefined;
+
+    let decoded = '';
+    let decodeError = '';
+    if ((data.responseType || data.errorResponseType) && /application\/(x-protobuf|octet-stream)/i.test(String(contentType))) {
+      const b64 = respBase64 || (typeof bodyText === 'string' ? btoa(unescape(encodeURIComponent(bodyText))) : '');
+      const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
+        method: 'POST',
+        body: JSON.stringify({
+          responseType: data.responseType || '',
+          errorResponseType: data.errorResponseType || '',
+          status,
+          bodyBase64: b64,
+        }),
+      });
+      decoded = dec.decoded || '';
+      decodeError = dec.decodeError || '';
+    }
+
+    const raw = bodyText || (respBase64 ? `#binary(base64) ${respBase64.length}B` : '');
+    const flatHeaders: Record<string, string> = {};
+    Object.entries(respHeaders).forEach(([k, v]) => { flatHeaders[k] = Array.isArray(v) ? String(v[0]) : String(v as any); });
+    return { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw };
+  },
 };
 
 // Preferences API
 export const preferencesApi = {
-  get: (): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string }> =>
+  get: (): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean }> =>
     apiRequest('/api/preferences'),
-  update: (data: { confirmDeleteRequest?: boolean; activeEnvironment?: string }): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string }> =>
+  update: (data: { confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean }): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean }> =>
     apiRequest('/api/preferences', {
       method: 'PUT',
       body: JSON.stringify(data),
@@ -256,7 +479,7 @@ export type SaveRequestResponse = {
 };
 
 export const saveRequest = (payload: SaveRequestPayload): Promise<SaveRequestResponse> =>
-  apiRequest('/api/v1/save-request', {
+  apiRequest('/api/save-request', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -270,10 +493,15 @@ export const collectionProtobufApi = {
     scope: 'global' | 'collection';
     collectionId?: string;
   }) => {
-    return apiRequest('/api/protos/register/collection', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    try {
+      return await apiRequest('/api/protobufs/register/collection', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (error: any) {
+      trackProtobufError('registration', error?.message || 'Collection protobuf registration failed', payload.scope, payload.collectionId);
+      throw error;
+    }
   },
 
   // List global protobuf descriptors (supports cursor pagination)
@@ -289,7 +517,12 @@ export const collectionProtobufApi = {
   // Delete a global protobuf (soft delete). If version provided, deletes only that version.
   deleteGlobal: async (name: string, version?: string) => {
     const vq = version ? `?version=${encodeURIComponent(version)}` : '';
-    return apiRequest(`/api/protobufs/${encodeURIComponent(name)}${vq}`, { method: 'DELETE' });
+    try {
+      return await apiRequest(`/api/protobufs/${encodeURIComponent(name)}${vq}`, { method: 'DELETE' });
+    } catch (error: any) {
+      trackProtobufError('deletion', error?.message || 'Global protobuf deletion failed', 'global');
+      throw error;
+    }
   },
 
   // List all protobuf descriptors for a collection (including global ones)
@@ -302,7 +535,7 @@ export const collectionProtobufApi = {
     return apiRequest(`/api/collections/${collectionId}/protobufs${qs ? `?${qs}` : ''}`);
   },
 
-  // Dependency check for a collection's protos against globals
+  // Dependency check for a collection's protobufs against globals
   checkForCollection: async (collectionId: string) =>
     apiRequest(`/api/collections/${collectionId}/protobufs/check`),
 

@@ -1,16 +1,24 @@
-import React, { useEffect, useState } from 'react'
+ import React, { useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from 'react-query'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import App from './App.tsx'
 import './index.css'
-import { initThemeEarly, setTheme } from './lib/theme'
-import { ProfilePage } from './components/ProfilePage'
+import { initThemeEarly, applyTheme } from './lib/theme'
 import { Home } from './components/Home/Home'
+import { DesktopHome } from './components/DesktopHome'
 import { DemoPage } from './components/Home/DemoPage'
 import { DocsPage } from './components/Home/DocsPage'
 import { PrivacyPage } from './components/Home/PrivacyPage'
 import { TermsPage } from './components/Home/TermsPage'
 import { RoadmapPage } from './components/Home/RoadmapPage'
+import { DownloadPage } from './components/Home/DownloadPage'
+import { SupportPage } from './components/Home/SupportPage'
+import LoginRedirect from './components/LoginRedirect'
+import { createRoot as createRootBadge } from "react-dom/client";
+import TransportBadge from "./components/TransportBadge";
+import { RouteChangeTracker } from './RouteChangeTracker';
+import { initializeGA4 } from './analytics';
 
 // Apply theme on startup (system-aware)
 initThemeEarly()
@@ -24,41 +32,44 @@ const queryClient = new QueryClient({
   },
 })
 
-// (reserved) hash hook removed for now
-
+// eslint-disable-next-line react-refresh/only-export-components
 const RootRouter: React.FC = () => {
-  const [hash, setHash] = useState<string>(() => (typeof window !== 'undefined' ? window.location.hash : ''))
+  // Detect if running in Electron desktop app.
+  // We cannot rely on userAgent containing "Electron" because the desktop app
+  // intentionally sets a Chrome UA for OAuth compatibility.
+  const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
+
   useEffect(() => {
-    // Default to landing page when visiting localhost:3000 with no hash
-    if (typeof window !== 'undefined' && (!window.location.hash || window.location.hash === '#')) {
-      window.location.replace('#/home')
-      return
+    // Marketing pages (web) are always dark-themed, but we should NOT overwrite
+    // the user's stored desktop theme preference on app relaunch.
+    if (!isDesktop) {
+      // Apply only (do not persist)
+      applyTheme('dark');
+      initializeGA4();
     }
-    const onHash = () => setHash(typeof window !== 'undefined' ? window.location.hash : '')
-    window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
-  const isHome = hash === '#/home' || hash === '#/' || hash === '' || hash === '#'
-  const isApp = hash === '#/app'
-  const isDemo = hash === '#/demo'
-  const isDocs = hash === '#/docs'
-  const isPrivacy = hash === '#/privacy'
-  const isTerms = hash === '#/terms'
-  const isRoadmap = hash === '#/roadmap'
-  const isProfile = hash === '#/profile'
-
-  useEffect(() => {
-    if (isHome || isDemo) {
-      setTheme('dark')
-    }
-  }, [isHome, isDemo])
-
   return (
-    <>
-      {isHome ? <Home /> : isPrivacy ? <PrivacyPage /> : isTerms ? <TermsPage /> : isRoadmap ? <RoadmapPage /> : isDocs ? <DocsPage /> : isDemo ? <DemoPage /> : isApp ? <App /> : <App />}
-      {isProfile && <ProfilePage />}
-    </>
+    <BrowserRouter>
+      <RouteChangeTracker />
+      <Routes>
+        <Route path="/" element={<Navigate to="/home" replace />} />
+        <Route path="/home" element={isDesktop ? <DesktopHome /> : <Home />} />
+        <Route path="/demo" element={<DemoPage />} />
+        <Route path="/docs" element={<DocsPage />} />
+        <Route path="/support" element={<SupportPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
+        <Route path="/roadmap" element={<RoadmapPage />} />
+        <Route path="/download" element={<DownloadPage />} />
+        <Route path="/download/:platform" element={<DownloadPage />} />
+        <Route path="/app" element={<App />} />
+        <Route path="/profile" element={<App />} />
+        <Route path="/login" element={<LoginRedirect />} />
+        {/* Fallback to app for any unmatched routes */}
+        <Route path="*" element={<App />} />
+      </Routes>
+    </BrowserRouter>
   )
 }
 
@@ -69,3 +80,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     </QueryClientProvider>
   </React.StrictMode>,
 )
+
+// Mount transport badge in its own root (non-invasive)
+const dhBadgeEl = document.createElement("div");
+document.body.appendChild(dhBadgeEl);
+createRootBadge(dhBadgeEl).render(<TransportBadge />);

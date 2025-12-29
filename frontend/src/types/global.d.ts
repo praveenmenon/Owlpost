@@ -1,0 +1,78 @@
+// Global type for Electron's safe preload bridge (only present in desktop builds)
+
+export {};
+
+// Auto-update related interfaces
+interface UpdateInfo {
+  version: string;
+  releaseNotes?: string;
+}
+
+interface DownloadProgress {
+  percent: number;
+  bytesPerSecond: number;
+  total: number;
+  transferred: number;
+}
+
+declare global {
+  interface Window {
+    dh?: {
+      platform: "desktop";
+      apiBase?: string;
+      request: (opts: {
+        url: string;
+        method: string;
+        headers?: Record<string, string>;
+        body?: string | ArrayBuffer | Uint8Array;
+        bodyBase64?: string;
+      }) => Promise<{
+        status?: number;
+        headers?: Record<string, string | string[]>;
+        body?: string;
+        bodyBase64?: string;
+      }>;
+
+      // Open external links in system browser (desktop only)
+      openExternal?: (url: string) => Promise<boolean>;
+      
+      // Theme persistence (for smooth window startup without white flash)
+      saveThemePreference?: (theme: string) => Promise<boolean>;
+      getThemePreference?: () => Promise<string>;
+      
+      // App info
+      getAppVersion?: () => Promise<string>;
+      
+      // Auto-update methods
+      checkForUpdates: () => Promise<any>;
+      restartAndInstall: (updateInfo?: { version: string; releaseNotes?: string }) => void;
+      
+      // Release notes modal (shown after auto-update)
+      getPendingReleaseNotes: () => Promise<{
+        schemaVersion: 2;
+        previousVersion: string;
+        targetVersion: string;
+        releaseNotes: string;
+        createdAt: number;
+        source: "auto-update";
+      } | null>;
+      clearPendingReleaseNotes: () => Promise<boolean>;
+      
+      // Update event listeners
+      onUpdateChecking: (callback: () => void) => void;
+      onUpdateAvailable: (callback: (info: UpdateInfo) => void) => void;
+      onUpdateNotAvailable: (callback: () => void) => void;
+      onDownloadProgress: (callback: (progress: DownloadProgress) => void) => void;
+      onUpdateDownloaded: (callback: (info: UpdateInfo) => void) => void;
+      onUpdateError: (callback: (error: string) => void) => void;
+      
+      // Cleanup listeners
+      removeAllUpdateListeners: () => void;
+      
+      // Menu command listeners (from native menu bar)
+      onMenuCommand: (callback: (command: string) => void) => void;
+      removeMenuCommandListener: () => void;
+    };
+  }
+}
+

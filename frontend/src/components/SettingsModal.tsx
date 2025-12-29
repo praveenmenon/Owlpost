@@ -1,65 +1,627 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeSanitize from 'rehype-sanitize';
+import { useScrollLock } from '../lib/useScrollLock';
+
+type ThemeMode = 'light' | 'dark' | 'system';
+type SettingsTab = 'theme' | 'update' | 'about';
+
+interface UpdateInfo {
+  version: string;
+  releaseNotes?: string;
+  releaseDate?: string;
+}
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  theme: 'light' | 'dark' | 'system';
-  onThemeChange: (t: 'light' | 'dark' | 'system') => void;
+  theme: ThemeMode;
+  onThemeChange: (t: ThemeMode) => void;
 }
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, theme, onThemeChange }) => {
+export const SettingsModal: React.FC<SettingsModalProps> = ({ 
+  isOpen, 
+  onClose, 
+  theme, 
+  onThemeChange 
+}) => {
+  useScrollLock(isOpen, 'SettingsModal');
+  const navigate = useNavigate();
+  const [activeTab, setActiveTab] = useState<SettingsTab>('theme');
+  const [currentVersion, setCurrentVersion] = useState<string>('');
+  const [currentReleaseNotes, setCurrentReleaseNotes] = useState<string>('');
+  const [pendingUpdate, setPendingUpdate] = useState<UpdateInfo | null>(null);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | null>(null);
+  const [autoDownloadEnabled, setAutoDownloadEnabled] = useState(true);
+  const [appUrlBase, setAppUrlBase] = useState<string>('');
+
+  // Fetch current version and release notes on mount
+  useEffect(() => {
+    if (!isOpen) return;
+    
+    const fetchVersionInfo = async () => {
+      try {
+        // Resolve environment-specific website base URL (APP_URL)
+        const { getAppUrlBase } = await import('../lib/config');
+        setAppUrlBase(getAppUrlBase());
+
+        // Get current app version
+        if (window.dh?.getAppVersion) {
+          const version = await window.dh.getAppVersion();
+          setCurrentVersion(version);
+          
+          // Fetch release notes for current version from backend
+          const { getApiBase } = await import('../lib/config');
+          const base = getApiBase();
+          const channel = version.includes('-dev') ? 'dev' : version.includes('-test') ? 'test' : 'prod';
+          const tag = version.startsWith('v') ? version : `v${version}`;
+          
+          try {
+            const resp = await fetch(
+              `${base}/api/desktop-updates/${channel}/release-notes?tag=${encodeURIComponent(tag)}`,
+              { credentials: 'include' }
+            );
+            if (resp.ok) {
+              const data = await resp.json() as { releaseNotes?: string };
+              setCurrentReleaseNotes(data.releaseNotes || '');
+            }
+          } catch (e) {
+            console.error('Failed to fetch current release notes:', e);
+          }
+        }
+      } catch (e) {
+        console.error('Failed to fetch version info:', e);
+      }
+    };
+    
+    fetchVersionInfo();
+  }, [isOpen]);
+
+  // Listen for update events
+  useEffect(() => {
+    if (!isOpen || !window.dh) return;
+    
+    const handleUpdateDownloaded = (info: UpdateInfo) => {
+      setPendingUpdate(info);
+      setUpdateCheckResult('available');
+    };
+    
+    const handleUpdateNotAvailable = () => {
+      setUpdateCheckResult('none');
+      setIsCheckingUpdate(false);
+    };
+    
+    const handleUpdateError = (error: string) => {
+      console.error('Update error:', error);
+      setUpdateCheckResult('error');
+      setIsCheckingUpdate(false);
+    };
+    
+    window.dh.onUpdateDownloaded?.(handleUpdateDownloaded);
+    window.dh.onUpdateNotAvailable?.(handleUpdateNotAvailable);
+    window.dh.onUpdateError?.(handleUpdateError);
+    
+    return () => {
+      window.dh?.removeAllUpdateListeners?.();
+    };
+  }, [isOpen]);
+
+  const handleCheckForUpdates = async () => {
+    if (!window.dh?.checkForUpdates) return;
+    
+    setIsCheckingUpdate(true);
+    setUpdateCheckResult(null);
+    
+    try {
+      await window.dh.checkForUpdates();
+      // Result will come via event listeners
+      // Set a timeout to show "no updates" if no response
+      setTimeout(() => {
+        setIsCheckingUpdate(false);
+      }, 10000);
+    } catch (e) {
+      console.error('Failed to check for updates:', e);
+      setUpdateCheckResult('error');
+      setIsCheckingUpdate(false);
+    }
+  };
+
+  const handleRestartAndInstall = () => {
+    if (!window.dh?.restartAndInstall || !pendingUpdate) return;
+    window.dh.restartAndInstall({ 
+      version: pendingUpdate.version, 
+      releaseNotes: pendingUpdate.releaseNotes 
+    });
+  };
+
+  const openExternal = async (url: string) => {
+    try {
+      if (window.dh?.openExternal) {
+        await window.dh.openExternal(url);
+        return;
+      }
+    } catch {
+      // fall back to window.open
+    }
+    window.open(url, '_blank', 'noreferrer');
+  };
+
   if (!isOpen) return null;
+
+  const isDesktop = !!window.dh?.platform;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="absolute inset-0 bg-backdrop" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-md bg-card text-fg rounded-lg shadow-lg border border-border">
-        <div className="px-4 py-3 border-b border-border flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-fg">Settings</h2>
-          <button onClick={onClose} className="text-muted hover:text-fg">✕</button>
+    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
+      <div className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between p-6 border-b border-border flex-shrink-0">
+          <h2 className="text-lg font-semibold text-fg">Settings</h2>
+          <button onClick={onClose} className="text-muted hover:text-fg transition-colors">
+            <X className="h-5 w-5" />
+          </button>
         </div>
-        <div className="p-4 space-y-4">
-          <div>
-            <h3 className="text-xs font-medium text-muted mb-2">Theme</h3>
-            <div className="flex items-center gap-3">
-              <label className="inline-flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="theme"
-                  value="system"
-                  checked={theme === 'system'}
-                  onChange={() => onThemeChange('system')}
-                />
-                <span className="text-sm text-fg">Auto (System)</span>
-              </label>
-              <label className="inline-flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="theme"
-                  value="light"
-                  checked={theme === 'light'}
-                  onChange={() => onThemeChange('light')}
-                />
-                <span className="text-sm text-fg">Day (Light)</span>
-              </label>
-              <label className="inline-flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="theme"
-                  value="dark"
-                  checked={theme === 'dark'}
-                  onChange={() => onThemeChange('dark')}
-                />
-                <span className="text-sm text-fg">Night (Dark)</span>
-              </label>
-            </div>
-          </div>
+
+        {/* Content */}
+        <div className="flex-1 min-h-0 grid grid-cols-12">
+          {/* Sidebar */}
+          <aside className="col-span-3 border-r border-border">
+            <nav className="p-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab('theme')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
+                  activeTab === 'theme' 
+                    ? 'bg-accent/10 text-accent border-l-2 border-accent' 
+                    : 'text-fg hover:bg-accent/5'
+                }`}
+              >
+                <Palette className="h-4 w-4" />
+                <span>Theme</span>
+              </button>
+              {isDesktop && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('update')}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
+                    activeTab === 'update' 
+                      ? 'bg-accent/10 text-accent border-l-2 border-accent' 
+                      : 'text-fg hover:bg-accent/5'
+                  }`}
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Update</span>
+                  {pendingUpdate && (
+                    <span className="ml-auto flex h-2 w-2 rounded-full bg-accent" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveTab('about')}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
+                  activeTab === 'about' 
+                    ? 'bg-accent/10 text-accent border-l-2 border-accent' 
+                    : 'text-fg hover:bg-accent/5'
+                }`}
+              >
+                <Info className="h-4 w-4" />
+                <span>About</span>
+              </button>
+            </nav>
+          </aside>
+
+          {/* Main Content */}
+          <main className="col-span-9 overflow-y-auto">
+            {activeTab === 'theme' && (
+              <div className="p-6 space-y-6">
+                <div>
+                  <h3 className="text-base font-medium text-fg mb-1">Appearance</h3>
+                  <p className="text-sm text-muted mb-4">
+                    Choose how DataHopper looks to you. Select a theme or use your system settings.
+                  </p>
+                </div>
+                
+                <div className="grid grid-cols-3 gap-4">
+                  {/* System Theme */}
+                  <button
+                    type="button"
+                    onClick={() => onThemeChange('system')}
+                    className={`relative p-4 rounded-lg border-2 transition-all ${
+                      theme === 'system'
+                        ? 'border-accent bg-accent/5'
+                        : 'border-border hover:border-accent/50'
+                    }`}
+                  >
+                    <div className="mb-3 h-20 rounded-md overflow-hidden flex">
+                      <div className="w-1/2 bg-white border-r border-border" />
+                      <div className="w-1/2 bg-[#1e1e1e]" />
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium text-fg">Auto</span>
+                      {theme === 'system' && (
+                        <Check className="h-4 w-4 text-accent" />
+                      )}
+                    </div>
+                    <p className="text-xs text-muted mt-1">Follows system preference</p>
+                  </button>
+
+                  {/* Light Theme */}
+                  <button
+                    type="button"
+                    onClick={() => onThemeChange('light')}
+                    className={`relative p-4 rounded-lg border-2 transition-all ${
+                      theme === 'light'
+                        ? 'border-accent bg-accent/5'
+                        : 'border-border hover:border-accent/50'
+                    }`}
+                  >
+                    <div className="mb-3 h-20 rounded-md overflow-hidden bg-white border border-border">
+                      <div className="h-4 bg-gray-100 border-b border-gray-200" />
+                      <div className="p-2">
+                        <div className="h-2 w-3/4 bg-gray-300 rounded mb-1" />
+                        <div className="h-2 w-1/2 bg-gray-200 rounded" />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium text-fg">Light</span>
+                      {theme === 'light' && (
+                        <Check className="h-4 w-4 text-accent" />
+                      )}
+                    </div>
+                    <p className="text-xs text-muted mt-1">Bright and clean</p>
+                  </button>
+
+                  {/* Dark Theme */}
+                  <button
+                    type="button"
+                    onClick={() => onThemeChange('dark')}
+                    className={`relative p-4 rounded-lg border-2 transition-all ${
+                      theme === 'dark'
+                        ? 'border-accent bg-accent/5'
+                        : 'border-border hover:border-accent/50'
+                    }`}
+                  >
+                    <div className="mb-3 h-20 rounded-md overflow-hidden bg-[#1e1e1e] border border-[#333]">
+                      <div className="h-4 bg-[#252525] border-b border-[#333]" />
+                      <div className="p-2">
+                        <div className="h-2 w-3/4 bg-[#444] rounded mb-1" />
+                        <div className="h-2 w-1/2 bg-[#333] rounded" />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium text-fg">Dark</span>
+                      {theme === 'dark' && (
+                        <Check className="h-4 w-4 text-accent" />
+                      )}
+                    </div>
+                    <p className="text-xs text-muted mt-1">Easy on the eyes</p>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'update' && isDesktop && (
+              <div className="p-6 space-y-6">
+                {/* Auto-download toggle */}
+                <div className="flex items-center justify-between pb-4 border-b border-border">
+                  <div>
+                    <h3 className="text-sm font-medium text-fg">Automatically download updates</h3>
+                    <p className="text-xs text-muted mt-0.5">
+                      DataHopper automatically downloads minor updates and bug fixes.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAutoDownloadEnabled(!autoDownloadEnabled)}
+                    className={`relative w-11 h-6 rounded-full transition-colors ${
+                      autoDownloadEnabled ? 'bg-accent' : 'bg-border'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${
+                        autoDownloadEnabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Pending Update */}
+                {pendingUpdate && (
+                  <div className="p-4 rounded-lg border border-accent/30 bg-accent/5">
+                    <div className="flex items-start justify-between mb-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-fg">Update Downloaded</span>
+                          <span className="px-2 py-0.5 text-xs rounded-full bg-accent/20 text-accent">
+                            Ready to install
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted mt-1">
+                          Version {pendingUpdate.version} is ready to install
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRestartAndInstall}
+                        className="px-4 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+                      >
+                        Restart to Install Update
+                      </button>
+                    </div>
+                    
+                    {pendingUpdate.releaseNotes && (
+                      <div className="mt-4 pt-4 border-t border-border">
+                        <h4 className="text-sm font-medium text-fg mb-2">What's New</h4>
+                        <div className="prose prose-sm prose-invert max-w-none text-muted">
+                          <ReactMarkdown
+                            remarkPlugins={[remarkGfm]}
+                            rehypePlugins={[rehypeSanitize]}
+                            skipHtml
+                            components={{
+                              h1: ({ children }) => <h1 className="text-base font-semibold text-fg mt-3 first:mt-0">{children}</h1>,
+                              h2: ({ children }) => <h2 className="text-sm font-semibold text-fg mt-3 first:mt-0">{children}</h2>,
+                              h3: ({ children }) => <h3 className="text-sm font-medium text-fg mt-2 first:mt-0">{children}</h3>,
+                              p: ({ children }) => <p className="text-sm text-muted leading-relaxed mt-1 first:mt-0">{children}</p>,
+                              ul: ({ children }) => <ul className="mt-1 pl-4 list-disc text-muted space-y-0.5">{children}</ul>,
+                              li: ({ children }) => <li className="text-sm leading-relaxed">{children}</li>,
+                              a: ({ href, children }) => (
+                                <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2 hover:text-accent/80">
+                                  {children}
+                                </a>
+                              ),
+                              code: ({ children }) => (
+                                <code className="px-1 py-0.5 rounded bg-accent/10 text-xs font-mono text-fg">{children}</code>
+                              ),
+                            }}
+                          >
+                            {pendingUpdate.releaseNotes}
+                          </ReactMarkdown>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Current Version */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-medium text-fg">Current Version</h3>
+                    <button
+                      type="button"
+                      onClick={handleCheckForUpdates}
+                      disabled={isCheckingUpdate}
+                      className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md border border-border hover:bg-accent/5 disabled:opacity-50 transition-colors"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+                      {isCheckingUpdate ? 'Checking…' : 'Check for Updates'}
+                    </button>
+                  </div>
+
+                  {updateCheckResult === 'none' && (
+                    <div className="flex items-center gap-2 text-sm text-success-fg">
+                      <Check className="h-4 w-4" />
+                      <span>You're on the latest version</span>
+                    </div>
+                  )}
+
+                  {updateCheckResult === 'error' && (
+                    <div className="flex items-center gap-2 text-sm text-danger-fg">
+                      <AlertCircle className="h-4 w-4" />
+                      <span>Failed to check for updates</span>
+                    </div>
+                  )}
+
+                  <div className="p-4 rounded-lg border border-border bg-card">
+                    <div className="flex items-baseline gap-3 mb-2">
+                      <span className="text-lg font-semibold text-fg">
+                        DataHopper {currentVersion}
+                      </span>
+                      <span className="text-xs text-muted">Installed</span>
+                    </div>
+                    
+                    {currentReleaseNotes ? (
+                      <div className="mt-3 pt-3 border-t border-border">
+                        <h4 className="text-xs font-medium text-muted uppercase tracking-wide mb-2">
+                          Release Notes
+                        </h4>
+                        <div className="prose prose-sm prose-invert max-w-none">
+                          <ReactMarkdown
+                            remarkPlugins={[remarkGfm]}
+                            rehypePlugins={[rehypeSanitize]}
+                            skipHtml
+                            components={{
+                              h1: ({ children }) => <h1 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h1>,
+                              h2: ({ children }) => <h2 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h2>,
+                              h3: ({ children }) => <h3 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h3>,
+                              p: ({ children }) => <p className="text-sm text-muted leading-relaxed mt-1 first:mt-0">{children}</p>,
+                              ul: ({ children }) => <ul className="mt-1 pl-4 list-disc text-muted space-y-0.5">{children}</ul>,
+                              li: ({ children }) => <li className="text-sm leading-relaxed">{children}</li>,
+                              a: ({ href, children }) => (
+                                <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2 hover:text-accent/80">
+                                  {children}
+                                </a>
+                              ),
+                              code: ({ children }) => (
+                                <code className="px-1 py-0.5 rounded bg-accent/10 text-[11px] font-mono text-fg">{children}</code>
+                              ),
+                            }}
+                          >
+                            {currentReleaseNotes}
+                          </ReactMarkdown>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted">
+                        No release notes available for this version.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Version History Link */}
+                <div className="pt-4 border-t border-border">
+                  <a
+                    href="https://github.com/praveenmenon/Datahopper/releases"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-sm text-accent hover:underline"
+                  >
+                    View all releases on GitHub →
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'about' && (
+              <div className="p-6 space-y-6">
+                <div>
+                  <h3 className="text-base font-medium text-fg mb-1">About DataHopper</h3>
+                  <p className="text-sm text-muted mb-6">
+                    DataHopper is a powerful Protobuf API client that makes it easy to test and interact with your APIs.
+                  </p>
+                </div>
+
+                {/* App Information */}
+                <div className="space-y-4">
+                  {currentVersion && (
+                    <div className="p-4 rounded-lg border border-border bg-card">
+                      <div className="flex items-baseline gap-3">
+                        <span className="text-lg font-semibold text-fg">
+                          DataHopper {currentVersion}
+                        </span>
+                        <span className="text-xs text-muted">Desktop App</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {appUrlBase && (
+                    <div className="text-xs text-muted">
+                      Website environment: <span className="text-fg">{appUrlBase}</span>
+                    </div>
+                  )}
+
+                  {/* Links Section */}
+                  <div className="space-y-3">
+                    <h4 className="text-sm font-medium text-fg">Resources</h4>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/home`)}
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm text-fg">Website</span>
+                        </div>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/docs`)}
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm text-fg">Documentation</span>
+                        </div>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          navigate('/support');
+                        }}
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm text-fg">Help Center</span>
+                        </div>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openExternal('https://github.com/praveenmenon/Datahopper')}
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm text-fg">GitHub</span>
+                        </div>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Legal Links */}
+                  <div className="pt-4 border-t border-border space-y-3">
+                    <h4 className="text-sm font-medium text-fg">Legal</h4>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/privacy`)}
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <span className="text-sm text-fg">Privacy Policy</span>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/terms`)}
+                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                      >
+                        <span className="text-sm text-fg">Terms & Conditions</span>
+                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Support Contact */}
+                  <div className="pt-4 border-t border-border">
+                    <h4 className="text-sm font-medium text-fg mb-2">Support</h4>
+                    <p className="text-xs text-muted mb-3">
+                      Need help? Have questions or feedback?
+                    </p>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => openExternal('mailto:support@datahopper.app')}
+                        className="flex items-center gap-2 text-sm text-accent hover:underline"
+                      >
+                        <span>support@datahopper.app</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openExternal('https://github.com/praveenmenon/Datahopper/issues')}
+                        className="flex items-center gap-2 text-sm text-accent hover:underline"
+                      >
+                        <span>Report an issue on GitHub</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
         </div>
-        <div className="px-4 py-3 border-t border-border text-right">
-          <button className="btn-secondary" onClick={onClose}>Close</button>
+
+        {/* Footer */}
+        <div className="px-6 py-4 border-t border-border flex-shrink-0 flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+          >
+            Close
+          </button>
         </div>
       </div>
     </div>
   );
 };
-
-

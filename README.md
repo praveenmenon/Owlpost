@@ -1,21 +1,23 @@
 ## Auth0 Integration (Dev Setup)
 
 Frontend: `http://localhost:5173`
-Backend API: `http://localhost:4000`
+Backend API: `http://localhost:8080`
 
 ### Environment Variables (dev)
 
 Create a `.env` for backend and a `.env.local` for frontend.
 
+**⚠️ Important:** Replace all placeholder values with your actual Auth0 credentials.
+
 Backend (.env):
 
 ```
 APP_URL=http://localhost:5173
-SESSION_SECRET=REDACTED
-AUTH0_DOMAIN=dev-cc8vqxxq8lg52105.us.auth0.com
-AUTH0_CLIENT_ID=YWEzmbpcwvBiO4yFNQKQg0xwgMnlrj13
-AUTH0_CLIENT_SECRET=REDACTED
-AUTH0_CALLBACK_URL=http://localhost:4000/callback
+SESSION_SECRET=your-32-character-random-session-secret
+AUTH0_DOMAIN=your-tenant.auth0.com
+AUTH0_CLIENT_ID=your-auth0-client-id
+AUTH0_CLIENT_SECRET=your-auth0-client-secret
+AUTH0_CALLBACK_URL=http://localhost:8080/callback
 # Optional when protecting APIs with RS256 tokens
 # AUTH0_AUDIENCE=https://datahopper.local/api
 ```
@@ -23,24 +25,35 @@ AUTH0_CALLBACK_URL=http://localhost:4000/callback
 Frontend (.env.local):
 
 ```
-VITE_API_BASE=http://localhost:4000
-VITE_AUTH0_DOMAIN=dev-cc8vqxxq8lg52105.us.auth0.com
-VITE_AUTH0_CLIENT_ID=YWEzmbpcwvBiO4yFNQKQg0xwgMnlrj13
+VITE_API_BASE=http://localhost:8080
+VITE_AUTH0_DOMAIN=your-tenant.auth0.com
+VITE_AUTH0_CLIENT_ID=your-auth0-client-id
 VITE_AUTH0_AUDIENCE=
-VITE_AUTH0_CALLBACK_URL=http://localhost:4000/callback
+VITE_AUTH0_CALLBACK_URL=http://localhost:8080/callback
 ```
+
+### Setting up Auth0
+
+1. **Create an Auth0 Application:**
+   - Go to [Auth0 Dashboard](https://manage.auth0.com/)
+   - Create a new "Single Page Application"
+   - Note down your Domain, Client ID, and Client Secret
+
+2. **Configure Auth0 Application:**
+   - Set Application Type to "Single Page Application"
+   - Add the following URLs to your Auth0 application settings:
 
 ### Auth0 Dashboard Configuration
 
 - Application Type: Single Page Application
 - Allowed Callback URLs:
-  - `http://localhost:4000/callback`
+  - `http://localhost:8080/callback`
 - Allowed Logout URLs (ReturnTo):
   - `http://localhost:5173`
-  - `http://localhost:4000/logout`
+  - `http://localhost:8080/logout`
 - Allowed Web Origins:
   - `http://localhost:5173`
-  - `http://localhost:4000`
+  - `http://localhost:8080`
 - Allowed CORS Origins:
   - `http://localhost:5173`
 
@@ -188,7 +201,7 @@ The backend supports these environment variables:
 - `PORT`: Server port (default: 8088)
 - `LOG_LEVEL`: Logging level (default: info)
 - `PROTO_CACHE_DIR`: Protobuf cache directory
-- `DB_DSN`: Postgres DSN (e.g., `postgres://datahopper:datahopper@localhost:5432/datahopper?sslmode=disable`)
+- `DB_DSN`: Postgres DSN (e.g., `postgres://username:password@localhost:5432/database?sslmode=disable`)
 
 ### Frontend Configuration
 
@@ -274,6 +287,33 @@ make fmt          # Format Go code
 make lint         # Lint Go code
 make install-deps # Install all dependencies
 ```
+
+## 🔒 Security & Secrets Management
+
+### Environment Variables
+- **Never commit real credentials** to version control
+- Use `.env` files for local development (already in `.gitignore`)
+- Replace all placeholder values with your actual credentials
+- Use strong, unique passwords and secrets
+
+### Required Secrets for Development
+1. **Auth0 Credentials**: Get these from your Auth0 dashboard
+2. **Session Secret**: Generate a secure 32+ character random string
+3. **Database Credentials**: Use your local PostgreSQL setup
+
+### Generating Secure Secrets
+```bash
+# Generate a secure session secret
+openssl rand -base64 32
+
+# Or use Node.js
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
+
+### Production Deployment
+- Use your cloud provider's secret management (e.g., Google Secret Manager, AWS Secrets Manager)
+- Never hardcode secrets in production code
+- Use environment variables or secret injection at runtime
 
 ## 🗄️ Database (PostgreSQL)
 

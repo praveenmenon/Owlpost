@@ -1,0 +1,90 @@
+{
+  "name": "datahopper-desktop",
+  "private": true,
+  "version": "0.1.0-dev",
+  "_comment_version": "Baseline version - GitHub Actions auto-increments from latest release tag during build. See .github/workflows/deploy-dev.yml",
+  "main": "dist/main.js",
+  "type": "commonjs",
+  "description": "DataHopper desktop client (Electron)",
+  "author": "DataHopper",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/praveenmenon/Datahopper.git"
+  },
+  "scripts": {
+    "dev": "cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .",
+    "dev:with-web": "concurrently -k \"npm --prefix ../frontend run dev\" \"wait-on tcp:3000 && cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .\"",
+    "build": "tsc -p tsconfig.json && node scripts/inject-env.js",
+    "package": "node scripts/run-electron-builder.js",
+    "package:unsigned": "cross-env SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false node scripts/run-electron-builder.js",
+    "release:publish": "node scripts/run-electron-builder.js --publish always",
+    "verify:macos": "node scripts/verify-macos-artifact.js"
+  },
+  "devDependencies": {
+    "@electron/notarize": "^2.5.0",
+    "@types/node": "^20.0.0",
+    "concurrently": "^9.0.1",
+    "cross-env": "^7.0.3",
+    "electron": "^32.2.0",
+    "electron-builder": "^24.13.3",
+    "typescript": "^5.6.2",
+    "wait-on": "^8.0.0"
+  },
+  "dependencies": {
+    "electron-log": "^5.4.3",
+    "electron-updater": "^6.6.2"
+  },
+  "build": {
+    "appId": "com.datahopper.desktop",
+    "productName": "DataHopper",
+    "publish": {
+      "provider": "github",
+      "owner": "praveenmenon",
+      "repo": "Datahopper"
+    },
+    "files": [
+      "dist/**",
+      "!node_modules/.cache/**",
+      "!dist/**/*.zip",
+      "!dist/**/*.dmg",
+      "!dist/**/*.blockmap"
+    ],
+    "extraResources": [
+      {
+        "from": "../frontend/dist",
+        "to": "frontend/dist",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "afterPack": "scripts/clean-xattrs.js",
+    "afterSign": "scripts/notarize.js",
+    "afterAllArtifactBuild": "scripts/notarize-artifacts.js",
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png",
+      "gatekeeperAssess": true,
+      "hardenedRuntime": true,
+      "type": "distribution",
+      "entitlements": "entitlements.mac.plist",
+      "entitlementsInherit": "entitlements.mac.plist"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "../frontend/public/assets/datahopper_logo/win/datahopper_logo_256x256.png"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "../frontend/public/assets/datahopper_logo/linux/datahopper_logo_512x512.png"
+    }
+  }
+}

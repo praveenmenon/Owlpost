@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Plus, Trash2, Save } from 'lucide-react';
 import { Environment } from '../lib/types';
+import { useScrollLock } from '../lib/useScrollLock';
 
 interface EnvironmentModalProps {
   isOpen: boolean;
@@ -17,6 +18,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
   onClose,
   onSave,
 }) => {
+  useScrollLock(isOpen, 'EnvironmentModal');
   const [name, setName] = useState('');
   const [rows, setRows] = useState<Array<{ key: string; value: string }>>([]);
   const [saving, setSaving] = useState(false);

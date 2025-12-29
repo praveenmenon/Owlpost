@@ -3,10 +3,19 @@ import { X, FileText, FolderOpen, Upload } from 'lucide-react';
 import { useQueryClient } from 'react-query';
 import { collectionProtobufApi, protoApi } from '../lib/api';
 import { useCollections } from '../lib/useData';
+import { useScrollLock } from '../lib/useScrollLock';
+import { 
+  trackProtobufRegistration, 
+  trackProtobufValidation, 
+  trackProtobufDependencyCheck,
+  trackProtobufError,
+  trackProtobufManagement 
+} from '../analytics';
 
 interface RegisterProtoWorkspaceProps {
   isOpen: boolean;
   onClose: () => void;
+  currentCollectionId?: string; // Auto-select this collection when opening
   fixedScope?: { type: 'collection'; id: string };
   showScopeSidebar?: boolean; // default true
   readOnlyGlobalRows?: boolean; // reserved for future; referenced globals already read-only
@@ -16,17 +25,19 @@ interface RegisterProtoWorkspaceProps {
 export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
   isOpen,
   onClose,
+  currentCollectionId,
   fixedScope,
   showScopeSidebar = true,
   allowUploads = true
 }) => {
+  useScrollLock(isOpen, 'RegisterProtoWorkspace');
   const queryClient = useQueryClient();
   const { data: collections = [] } = useCollections();
 
   const [scope, setScope] = React.useState<'global' | 'collection'>('global');
   const [selectedCollectionId, setSelectedCollectionId] = React.useState<string>('');
-  const [showCollectionDropdown, setShowCollectionDropdown] = React.useState(false);
   const collectionDropdownRef = React.useRef<HTMLDivElement>(null);
+  const didAutoSelectOnOpenRef = React.useRef(false);
 
   const [registeredProtos, setRegisteredProtos] = React.useState<
     Array<{ id: number; name: string; version?: string; updated_at?: string; updatedAt?: string }>
@@ -44,6 +55,13 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
     referencedGlobals?: Array<{ name: string; importPath?: string; version?: string }>;
   } | null>(null);
   const [expandedIssueRows, setExpandedIssueRows] = React.useState<Record<string, boolean>>({});
+
+  // Track workspace opening
+  React.useEffect(() => {
+    if (isOpen) {
+      trackProtobufManagement('open_workspace', scope, selectedCollectionId);
+    }
+  }, [isOpen, scope, selectedCollectionId]);
 
   const [isActivityOpen, setIsActivityOpen] = React.useState(false);
   const [runningMessage, setRunningMessage] = React.useState<string | null>(null);
@@ -68,6 +86,33 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
     setScope('collection');
     setSelectedCollectionId(fixedScope.id || '');
   }, [fixedScope?.id]);
+
+  // Auto-select current collection when opening modal (unless fixedScope is set)
+  React.useEffect(() => {
+    if (!isOpen || fixedScope) return;
+    if (didAutoSelectOnOpenRef.current) return;
+    // If the modal opens before collections load, wait — otherwise we mark this as "done"
+    // and auto-selection will never run again for this open.
+    if (collections.length === 0) return;
+    didAutoSelectOnOpenRef.current = true;
+
+    if (currentCollectionId && collections.some(c => c.id === currentCollectionId)) {
+      setScope('collection');
+      setSelectedCollectionId(currentCollectionId);
+    } else if (selectedCollectionId && collections.some(c => c.id === selectedCollectionId)) {
+      // Preserve the user's last selection when re-opening (if it's still present).
+      setScope('collection');
+    } else if (collections.length > 0) {
+      setScope('collection');
+      setSelectedCollectionId(collections[0].id);
+    }
+  }, [isOpen, currentCollectionId, collections, fixedScope, selectedCollectionId]);
+
+  React.useEffect(() => {
+    if (!isOpen) {
+      didAutoSelectOnOpenRef.current = false;
+    }
+  }, [isOpen]);
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const directoryInputRef = React.useRef<HTMLInputElement>(null);
@@ -107,7 +152,8 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         if (scope === 'global') {
           const res = await collectionProtobufApi.listGlobal({ limit: 50 });
           if (seq === fetchSeqRef.current) {
-            setRegisteredProtos((res.global || []).map((p: any) => ({ id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt || p.updated_at })));
+            const protos = (res.global || []).map((p: any) => ({ id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt || p.updated_at }));
+            setRegisteredProtos(protos);
             setCursor(res.nextCursor || null);
             setHasMore(!!res.nextCursor);
           }
@@ -213,15 +259,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
     };
   }, [isOpen, scope, selectedCollectionId]);
 
-  React.useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (collectionDropdownRef.current && !collectionDropdownRef.current.contains(event.target as Node)) {
-        setShowCollectionDropdown(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  // No dropdown now; collection list is always visible
 
   const openFilePicker = async () => {
     // Use hidden input to keep UX consistent and avoid browser permission popups
@@ -246,9 +284,73 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
       const extra: Record<string, string> | undefined = scope === 'collection' && selectedCollectionId ? { collectionId: selectedCollectionId } : undefined;
       const validation = await protoApi.validateFiles(files, extra);
       const anyErrors = (validation.fileValidations || []).some((fv: any) => (fv.issues || []).some((i: any) => i.type === 'error'));
+      
+      // Track protobuf validation
+      const validCount = (validation.fileValidations || []).filter((fv: any) => !fv.issues || !fv.issues.some((i: any) => i.type === 'error')).length;
+      const errorCount = (validation.fileValidations || []).filter((fv: any) => (fv.issues || []).some((i: any) => i.type === 'error')).length;
+      const warningCount = (validation.fileValidations || []).filter((fv: any) => (fv.issues || []).some((i: any) => i.type === 'warning')).length;
+      
+      trackProtobufValidation(
+        files.length,
+        validCount,
+        errorCount,
+        warningCount,
+        scope
+      );
+      
       if (anyErrors) {
-        pushActivity('error', 'Some files have blocking errors; registering valid files only');
-        showBanner('warning', 'Some files have blocking errors; registering valid files only');
+        // Separate blocking errors (syntax/parse/etc.) from dependency errors (missing imports)
+        const blockingErrors: string[] = [];
+        const dependencyErrors: string[] = [];
+        (validation.fileValidations || []).forEach((fv: any) => {
+          if (fv.issues && fv.issues.some((i: any) => i.type === 'error')) {
+            const fileName = fv.fileName || 'Unknown file';
+            fv.issues.forEach((issue: any) => {
+              if (issue.type !== 'error') return;
+              const msg = String(issue.message || '').toLowerCase();
+              const location = issue.location ? ` (${issue.location})` : '';
+              const entry = `${fileName}: ${issue.message || 'Error'}${location}`;
+              const isDependency =
+                msg.includes('not found') ||
+                msg.includes('no such file') ||
+                msg.includes('import') ||
+                msg.includes('undefined') ||
+                msg.includes('not defined') ||
+                msg.includes('unknown type') ||
+                msg.includes('type not found') ||
+                msg.includes('symbol not found') ||
+                msg.includes('cannot resolve') ||
+                msg.includes('could not resolve') ||
+                issue.action === 'Add missing import file';
+              if (isDependency) {
+                dependencyErrors.push(entry);
+              } else {
+                blockingErrors.push(entry);
+              }
+            });
+          }
+        });
+
+        // Log all errors to activity for user visibility
+        [...blockingErrors, ...dependencyErrors].forEach(err => pushActivity('error', err));
+
+        if (blockingErrors.length > 0) {
+          const preview = blockingErrors.slice(0, 2).join('; ');
+          const more = blockingErrors.length - Math.min(blockingErrors.length, 2);
+          const bannerMsg = more > 0 ? `${preview} (+${more} more - see Activity)` : preview;
+          showBanner('error', `Syntax errors must be fixed: ${bannerMsg}`, 10000);
+          setRunningMessage(null);
+          // Abort registration when there are blocking/syntax errors
+          return;
+        }
+
+        if (dependencyErrors.length > 0) {
+          const preview = dependencyErrors.slice(0, 2).join('; ');
+          const more = dependencyErrors.length - Math.min(dependencyErrors.length, 2);
+          const bannerMsg = more > 0 ? `${preview} (+${more} more - see Activity)` : preview;
+          // Allow registration to proceed, but inform the user
+          showBanner('warning', `Missing dependencies detected. Upload them next: ${bannerMsg}`, 8000);
+        }
       }
 
       let registeredCount = 0;
@@ -256,8 +358,29 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         await protoApi.registerFromFiles(files);
         registeredCount = files.length;
       } else if (scope === 'collection' && selectedCollectionId) {
+        // Allow files that only have dependency errors to register; block files with other errors (syntax, duplicates, etc.)
         const okList: string[] = (validation.fileValidations || [])
-          .filter((fv: any) => !fv.issues || !fv.issues.some((i: any) => i.type === 'error'))
+          .filter((fv: any) => {
+            if (!fv.issues) return true;
+            const blocking = (fv.issues || []).some((i: any) => {
+              if (i.type !== 'error') return false;
+              const msg = String(i.message || '').toLowerCase();
+              const isDependency =
+                msg.includes('not found') ||
+                msg.includes('no such file') ||
+                msg.includes('import') ||
+                msg.includes('undefined') ||
+                msg.includes('not defined') ||
+                msg.includes('unknown type') ||
+                msg.includes('type not found') ||
+                msg.includes('symbol not found') ||
+                msg.includes('cannot resolve') ||
+                msg.includes('could not resolve') ||
+                i.action === 'Add missing import file';
+              return !isDependency; // treat as blocking if it's an error but not dependency-related
+            });
+            return !blocking;
+          })
           .map((fv: any) => fv.fileName || '');
         const okNames = new Set(okList);
         const okBases = new Set(okList.map((n: string) => (n.split('/')?.pop() || n).split('\\')?.pop() || n));
@@ -280,12 +403,32 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         }
       }
 
+      // Track protobuf registration
+      trackProtobufRegistration(
+        scope,
+        files.length,
+        registeredCount,
+        'upload',
+        selectedCollectionId
+      );
+
       pushActivity('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
       showBanner('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
       setRunningMessage(null);
+      // Refresh lists and invalidate caches so other UIs see the new types
       await refreshRegisteredProtos();
+      // Ensure all dependent queries refresh so UI updates without a full reload
       queryClient.invalidateQueries('messageTypes');
       queryClient.refetchQueries('messageTypes');
+      if (scope === 'collection' && selectedCollectionId) {
+        queryClient.invalidateQueries(['collectionMessageTypes', selectedCollectionId]);
+        queryClient.refetchQueries(['collectionMessageTypes', selectedCollectionId]);
+        queryClient.invalidateQueries(['collectionProtobufs', selectedCollectionId]);
+        // no need to refetch explicitly; components will pick up via invalidation
+      } else if (scope === 'global') {
+        queryClient.invalidateQueries('globalProtosCount');
+        queryClient.refetchQueries('globalProtosCount');
+      }
       try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated')); } catch {}
 
       if (scope === 'collection' && selectedCollectionId) {
@@ -293,19 +436,33 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         try {
           const res: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);
           setDepStatus(res && typeof res.ok === 'boolean' ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals } : null);
+          
+          // Track dependency check
+          trackProtobufDependencyCheck(
+            selectedCollectionId,
+            res?.ok || false,
+            res?.missing || [],
+            res?.referencedGlobals || [],
+            res?.issues || []
+          );
+          
           if (res?.ok) {
             pushActivity('success', 'All dependencies resolved');
           } else if (res?.missing?.length) {
             pushActivity('error', `Still missing: ${res.missing.join(', ')}`);
           }
-        } catch {
+        } catch (error) {
           pushActivity('error', 'Dependency check failed');
+          trackProtobufError('dependency', 'Dependency check failed', 'collection', selectedCollectionId);
         }
       }
     } catch (e: any) {
       pushActivity('error', e?.message || 'Registration failed');
       showBanner('error', e?.message || 'Registration failed');
       setRunningMessage(null);
+      
+      // Track registration error
+      trackProtobufError('registration', e?.message || 'Registration failed', scope, selectedCollectionId);
     }
   };
 
@@ -362,73 +519,55 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
               ) : (
                 <div className="space-y-2" ref={collectionDropdownRef}>
                   <label className="block text-sm font-medium text-fg">Collection</label>
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setShowCollectionDropdown(!showCollectionDropdown)}
-                      className="w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
-                    >
-                      <span className={!selectedCollectionId ? 'text-muted' : 'text-fg'}>
-                        {selectedCollectionId ? collections.find(c => c.id === selectedCollectionId)?.name : 'Choose a collection…'}
-                      </span>
-                    </button>
-                    {showCollectionDropdown && (
-                      <div className="absolute top-full left-0 right-0 mt-1 bg-bg border border-border rounded-md shadow-lg z-50">
-                        <div className="p-2 border-b border-border">
-                          <input
-                            type="text"
-                            autoFocus
-                            placeholder="Search collections…"
-                            value={collectionSearch}
-                            onChange={e => setCollectionSearch(e.target.value)}
-                            className="w-full px-2 py-1 text-sm border border-border rounded bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
-                          />
-                        </div>
-                        <div className="max-h-48 overflow-y-auto custom-scrollbar">
-                          {collections
-                            .filter(c => c.name.toLowerCase().includes(collectionSearch.toLowerCase()))
-                            .map(collection => (
-                              <div key={collection.id} className="flex items-center justify-between px-3 py-2 hover:bg-accent/10">
-                                <button
-                                  type="button"
-                                  className="text-left flex-1 text-sm text-fg"
-                                  onClick={async () => {
-                                    setSelectedCollectionId(collection.id);
-                                    setShowCollectionDropdown(false);
-                                    await refreshRegisteredProtos(collection.id);
-                                    try {
-                                      pushActivity('info', 'Checking dependencies…');
-                                      const res: any = await collectionProtobufApi.checkForCollection(collection.id);
-                                      setDepStatus(
-                                        res && typeof res.ok === 'boolean'
-                                          ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals }
-                                          : null
-                                      );
-                                      if (res && res.ok === false && res.missing && res.missing.length) {
-                                        pushActivity('error', `Missing: ${res.missing.join(', ')}`);
-                                      }
-                                    } catch {
-                                      setDepStatus(null);
-                                    }
-                                  }}
-                                >
-                                  {collection.name}
-                                </button>
-                              </div>
-                            ))}
-                          {collections.filter(c => c.name.toLowerCase().includes(collectionSearch.toLowerCase())).length === 0 && (
-                            <div className="px-3 py-2 text-sm text-muted">No matches</div>
-                          )}
-                        </div>
-                        {collections.length === 0 && <div className="px-3 py-2 text-sm text-muted">No collections available. Create a collection first.</div>}
-                      </div>
+                  <input
+                    type="text"
+                    placeholder="Choose a collection…"
+                    value={collectionSearch}
+                    onChange={e => setCollectionSearch(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-border rounded bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                  />
+                  <div className="max-h-48 overflow-y-auto custom-scrollbar border border-border rounded">
+                    {collections
+                      .filter(c => c.name.toLowerCase().includes(collectionSearch.toLowerCase()))
+                      .map(collection => (
+                        <button
+                          key={collection.id}
+                          type="button"
+                          className={`w-full text-left px-3 py-2 text-sm flex items-center justify-between hover:bg-accent/10 ${selectedCollectionId === collection.id ? 'bg-accent/10' : ''}`}
+                          onClick={async () => {
+                            if (selectedCollectionId === collection.id) return;
+                            setSelectedCollectionId(collection.id);
+                            await refreshRegisteredProtos(collection.id);
+                            try {
+                              pushActivity('info', 'Checking dependencies…');
+                              const res: any = await collectionProtobufApi.checkForCollection(collection.id);
+                              setDepStatus(
+                                res && typeof res.ok === 'boolean'
+                                  ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals }
+                                  : null
+                              );
+                              if (res && res.ok === false && res.missing && res.missing.length) {
+                                pushActivity('error', `Missing: ${res.missing.join(', ')}`);
+                              }
+                            } catch {
+                              setDepStatus(null);
+                            }
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-fg truncate">{collection.name}</div>
+                            {selectedCollectionId === collection.id && (
+                              <div className="text-xs text-muted">{registeredProtos.length} files</div>
+                            )}
+                          </div>
+                          {selectedCollectionId === collection.id && <span className="text-xs text-muted">Selected</span>}
+                        </button>
+                      ))}
+                    {collections.filter(c => c.name.toLowerCase().includes(collectionSearch.toLowerCase())).length === 0 && (
+                      <div className="px-3 py-2 text-sm text-muted">No matches</div>
                     )}
                   </div>
-                  {selectedCollectionId && (
-                    <div className="bg-card border border-border rounded-lg p-3">
-                      <div className="text-xs text-muted">{`${registeredProtos.length} files`}</div>
-                    </div>
-                  )}
+                  {collections.length === 0 && <div className="text-sm text-muted">No collections available. Create a collection first.</div>}
                 </div>
               )}
             </aside>
@@ -526,7 +665,15 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                     type="file"
                     multiple
                     onChange={async e => {
-                      const rawFiles = Array.from(e.target.files || []).filter(f => f.name.endsWith('.proto'));
+                      const rawFiles = Array.from(e.target.files || [])
+                        .filter(f => f.name.endsWith('.proto'))
+                        .map(f => {
+                          // Map webkitRelativePath to _relativePath for consistency with handleRegisterFiles
+                          if ((f as any).webkitRelativePath) {
+                            (f as any)._relativePath = (f as any).webkitRelativePath;
+                          }
+                          return f;
+                        });
                       await handleRegisterFiles(rawFiles);
                     }}
                     style={{ position: 'absolute', left: '-9999px', opacity: 0 }}
@@ -597,7 +744,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                         };
                         const shortFile = (s?: string) => {
                           if (!s) return '';
-                          const parts = s.split(/[\\\/]/);
+                          const parts = s.split(/[\\/]/);
                           return parts[parts.length - 1] || s;
                         };
                         const shortVersion = (s?: string) => {
@@ -647,9 +794,15 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                                   })()}
                               </td>
                               <td className="py-2 pr-4">
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-success/20 text-success-fg border border-success/30 text-xs font-medium">
-                                  Active
-                                </span>
+                                {hasIssue(p.name) || anyMissing ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-warning/20 text-warning-fg border border-warning/30 text-xs font-medium" title="Missing or unresolved dependencies">
+                                    Needs deps
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-success/20 text-success-fg border border-success/30 text-xs font-medium">
+                                    Active
+                                  </span>
+                                )}
                               </td>
                               <td className="py-2 pr-4">
                                 <span className="px-2 py-0.5 rounded bg-card text-fg text-xs">{p.version || '—'}</span>

@@ -74,11 +74,32 @@ jspm_packages/
 .env.local
 
 # Backend envs
-backend/etc/config/*.env
 backend/.env
+backend/etc/config/config.dev.env
+
+# Backend compiled binary
+backend/api
+backend/main
 
 # Frontend envs
 frontend/.env*
+
+# Frontend build
+frontend/dist/
+
+# Electron (desktop) builds
+desktop/dist/
+desktop/release/
+desktop/*.dmg
+desktop/*.exe
+desktop/*.AppImage
+desktop/*.blockmap
+desktop/*-mac.yml
+desktop/*-linux.yml
+desktop/latest*.yml
+desktop/rebuild-for-dev.sh
+desktop/certificate.p12
+desktop/certificate.p12.base64
 
 # parcel-bundler cache (https://parceljs.org/)
 .cache

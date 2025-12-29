@@ -39,14 +39,19 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
     onChange(newBody);
   };
 
-  const getPathExamples = () => [
-    'user.id',
-    'user.email',
-    'user.tags[0]',
-    'user.profile.name',
-    'items[0].id',
-    'metadata.version'
-  ];
+  const getGuidanceText = () => {
+    if (protoMessage && messageFields && messageFields.length > 0) {
+      return "Fields are auto-generated from your selected message type";
+    }
+    return "Select a Request Message Type above to see available fields";
+  };
+
+  const getSubText = () => {
+    if (protoMessage && messageFields && messageFields.length > 0) {
+      return "Once you choose a message type, fields will be auto-generated based on your .proto definition";
+    }
+    return "Once you choose a message type, fields will be auto-generated based on your .proto definition";
+  };
 
   return (
     <div className="space-y-3">
@@ -117,24 +122,17 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
         </div>
       )}
 
-      {/* Path Examples */}
+      {/* Guidance */}
       <div className="bg-card/50 border border-border rounded-md p-3">
         <div className="flex items-center space-x-2 mb-2">
           <Info className="h-4 w-4 text-muted" />
-          <span className="text-sm font-medium text-fg">Path Examples</span>
+          <span className="text-sm font-medium text-fg">Request Body</span>
         </div>
-        <div className="grid grid-cols-2 gap-2 text-xs">
-          {getPathExamples().map((example, index) => (
-            <code
-              key={index}
-              className="bg-card px-2 py-1 rounded border border-border text-muted font-mono"
-            >
-              {example}
-            </code>
-          ))}
-        </div>
-        <p className="text-xs text-muted mt-2">
-          Use dot notation for nested fields and [index] for repeated fields. Values support {'{variable}'} interpolation.
+        <p className="text-sm text-fg mb-1">
+          {getGuidanceText()}
+        </p>
+        <p className="text-xs text-muted">
+          {getSubText()}
         </p>
       </div>
     </div>

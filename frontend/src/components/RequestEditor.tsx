@@ -1,8 +1,7 @@
-// NOTE: This is the full component with just the Protobuf Configuration section
-// changed to a side-by-side label/field layout.
+// NOTE: This is the full component with the resize/jump fixes applied.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Save, Code2, List, Check } from 'lucide-react';
+import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight } from 'lucide-react';
 import clsx from 'clsx';
 import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest } from '../lib/types';
 import { BodyEditor } from './BodyEditor';
@@ -16,6 +15,9 @@ import { protoApi, saveRequest as saveRequestApi } from '../lib/api';
 import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
 import { Dropdown } from './Dropdown';
+import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage } from '../analytics';
+import { TransportPlatform } from '../platform/transport';
+import { useScrollLock } from '../lib/useScrollLock';
 
 interface RequestEditorProps {
   collection: Collection | null;
@@ -52,6 +54,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [messageFields, setMessageFields] = useState<MessageField[]>([]);
   const [schema, setSchema] = useState<MessageSchemaMeta | null>(null);
+  const [isLoadingMessageFields, setIsLoadingMessageFields] = useState<boolean>(false);
   const [activeLeftTab, setActiveLeftTab] = useState<'proto' | 'headers'>('proto');
 
   // Request area sizing
@@ -60,19 +63,26 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [hasUserResized, setHasUserResized] = useState<boolean>(false);
   const [showOverwriteModal, setShowOverwriteModal] = useState<boolean>(false);
   const [responseCollapsed, setResponseCollapsed] = useState<boolean>(false);
+  const [isSaved, setIsSaved] = useState<boolean>(false);
+  const [requestBodyCollapsed, setRequestBodyCollapsed] = useState<boolean>(false);
+
+  useScrollLock(showOverwriteModal, 'RequestEditorOverwriteModal');
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
   const lastRequestIdRef = useRef<string | null>(null);
   const resizableAreaRef = useRef<HTMLDivElement | null>(null);
+  const responseContainerRef = useRef<HTMLDivElement | null>(null);
   const initializedResizeRef = useRef<boolean>(false);
   const requestBodyContentRef = useRef<HTMLDivElement | null>(null);
+  const requestBodyHeaderRef = useRef<HTMLDivElement | null>(null);
   const initialRequestHeightRef = useRef<number | null>(null);
   const lastExpandedHeightRef = useRef<number | null>(null);
   const collapsedByDragRef = useRef<boolean>(false);
+  const lastExpandedHeightBeforeBodyCollapseRef = useRef<number | null>(null);
 
   const { data: collectionMessageTypes } = useCollectionMessageTypes(collection?.id || null);
-  
+
   // Track the original loaded values to detect real user edits
   const originalRef = useRef<{
     name: string;
@@ -84,17 +94,22 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     headers: HeaderKV[];
     body: BodyField[];
   }>({ name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] });
-  
+
   const availableMessageTypes = React.useMemo(() => {
-    if (!collectionMessageTypes) return messageTypes;
-    const collectionTypes = collectionMessageTypes || [];
-    const globalTypes = messageTypes || [];
-    const mergedTypes = [...collectionTypes];
-    globalTypes.forEach(globalType => {
-      const exists = collectionTypes.some((t: MessageType) => t.fqName === globalType.fqName);
-      if (!exists) mergedTypes.push(globalType);
-    });
-    mergedTypes.sort((a, b) => {
+    if (collection && Array.isArray(collectionMessageTypes)) {
+      const list = collectionMessageTypes.slice();
+      list.sort((a, b) => {
+        const packageA = a.package || '';
+        const packageB = b.package || '';
+        if (packageA !== packageB) return packageA.localeCompare(packageB);
+        const nameA = a.name || '';
+        const nameB = b.name || '';
+        return nameA.localeCompare(nameB);
+      });
+      return list;
+    }
+    const list = (messageTypes || []).slice();
+    list.sort((a, b) => {
       const packageA = a.package || '';
       const packageB = b.package || '';
       if (packageA !== packageB) return packageA.localeCompare(packageB);
@@ -102,8 +117,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       const nameB = b.name || '';
       return nameA.localeCompare(nameB);
     });
-    return mergedTypes;
-  }, [collectionMessageTypes, messageTypes]);
+    return list;
+  }, [collection, collectionMessageTypes, messageTypes]);
+
+  const noMessageTypes = (availableMessageTypes?.length || 0) === 0;
 
   useEffect(() => {
     const lastId = lastRequestIdRef.current;
@@ -121,6 +138,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setTimeoutSeconds(request.timeoutSeconds || 30);
         setHeaders(request.headers || []);
         setBody(request.body || []);
+        setIsSaved(true); // Existing request is saved
+        setRequestBodyCollapsed(false);
+        // Only set loading state to true if the protoMessage is DIFFERENT from what's currently loaded.
+        // This handles two cases:
+        // 1. Reloading the same request after save (same protoMessage) - don't reload fields
+        // 2. Saving a new request that gets a new ID (same protoMessage) - don't reload fields
+        // The protoMessage useEffect only runs when protoMessage changes, so if we set loading=true
+        // but protoMessage doesn't change, we'd be stuck in loading state forever.
+        const currentProtoMessage = originalRef.current?.protoMessage || '';
+        const newProtoMessage = request.protoMessage || '';
+        const protoMessageChanged = currentProtoMessage !== newProtoMessage;
+        setIsLoadingMessageFields(protoMessageChanged && !!newProtoMessage);
         originalRef.current = {
           name: request.name || 'Untitled Request',
           method: request.method,
@@ -146,8 +175,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
     }
     if (collection && !requestId) {
-      // If we're entering new-request mode for the first time in this session,
-      // record a sentinel to avoid subsequent resets when selection toggles.
       if (lastId == null) {
         lastRequestIdRef.current = '';
         return;
@@ -166,9 +193,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setMessageFields([]);
         setSchema(null);
         setResponse(null);
+        setIsSaved(false); // New request is not saved yet
+        setRequestBodyCollapsed(false);
+        setIsLoadingMessageFields(false);
         originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
-        // Mark that we've initialized a new unsaved request for this collection
-        // so future collection refreshes don't re-run this block unnecessarily.
         lastRequestIdRef.current = '';
       }
     }
@@ -186,15 +214,51 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setMessageFields([]);
       setSchema(null);
       setResponse(null);
+      setIsSaved(false); // No collection means no saved request
+      setRequestBodyCollapsed(false);
+      setIsLoadingMessageFields(false);
       originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
     }
   }, [collection, requestId]);
+
+  const handleToggleRequestBodyCollapse = () => {
+    if (!isSaved) return;
+    const area = resizableAreaRef.current;
+    if (!area) return;
+
+    const areaTop = area.getBoundingClientRect().top;
+    const currentH = Math.round(area.getBoundingClientRect().height);
+
+    if (!requestBodyCollapsed) {
+      // Collapse: shrink request pane so response expands
+      lastExpandedHeightBeforeBodyCollapseRef.current = currentH;
+
+      const headerEl = requestBodyHeaderRef.current;
+      const headerRect = headerEl ? headerEl.getBoundingClientRect() : null;
+      // Collapse should keep just the header visible (no extra preview row).
+      const minTarget = headerRect ? Math.floor(headerRect.bottom - areaTop + 12) : 180;
+      const clamped = Math.max(160, Math.min(900, minTarget));
+
+      setHasUserResized(true);
+      setRequestHeight(clamped);
+      setRequestBodyCollapsed(true);
+      return;
+    }
+
+    // Expand: restore prior split
+    const restore = lastExpandedHeightBeforeBodyCollapseRef.current ?? currentH;
+    const restoreClamped = Math.max(160, Math.min(900, restore));
+    setHasUserResized(true);
+    setRequestHeight(restoreClamped);
+    setRequestBodyCollapsed(false);
+  };
 
   const isTimestamp = (f: MessageField) =>
     !!(f.message && f.messageType && f.messageType.includes('google.protobuf.Timestamp'));
 
   useEffect(() => {
     if (protoMessage) {
+      setIsLoadingMessageFields(true);
       (async () => {
         try { setSchema(await protoApi.getMessageSchema(protoMessage)); } catch { setSchema(null); }
         try {
@@ -202,11 +266,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           setMessageFields(r.fields);
         } catch {
           setMessageFields([]);
+        } finally {
+          setIsLoadingMessageFields(false);
         }
       })();
     } else {
       setMessageFields([]);
       setSchema(null);
+      setIsLoadingMessageFields(false);
     }
   }, [protoMessage]);
 
@@ -236,7 +303,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   useEffect(() => {
     if (!nameIsAuto) return;
     const u = (url || '').trim();
-    // Derive path from URL if present; otherwise fall back to collection name slug
     let pathPart = '';
     if (u) {
       try {
@@ -279,6 +345,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     }
   }, [url, headers, body, onRequestDataChange]);
 
+  // Initial auto sizing — do NOT mark as user resize
   useEffect(() => {
     if (initializedResizeRef.current) return;
     const area = resizableAreaRef.current;
@@ -290,18 +357,16 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setRequestHeight(half);
         initialRequestHeightRef.current = half;
         lastExpandedHeightRef.current = half;
-        setHasUserResized(true);
-        initializedResizeRef.current = true;
+        initializedResizeRef.current = true; // NOTE: no setHasUserResized(true)
       }
     });
   }, [collection?.id]);
 
-  // Adjust request height automatically when the container resizes (e.g., checklist show/hide)
+  // Adjust request height automatically when the container resizes (before any user drag)
   useEffect(() => {
     const area = resizableAreaRef.current;
     if (!area || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      // Respect user manual resize; only auto-balance when user hasn't dragged yet
       if (!hasUserResized) {
         const availableHeight = area.clientHeight;
         if (availableHeight > 0) {
@@ -314,8 +379,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     return () => observer.disconnect();
   }, [hasUserResized]);
 
+  // Pre-drag auto-balance measurement (run ONLY while auto mode is active)
   useEffect(() => {
-    if (!hasUserResized) return;
+    if (hasUserResized) return;
     const area = resizableAreaRef.current;
     if (!area) return;
     const measure = () => {
@@ -334,12 +400,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const showRequestBody = (method !== 'GET' || !!protoMessage);
   const prevShowRef = useRef<boolean>(showRequestBody);
-  useEffect(() => {
-    if (showRequestBody && !prevShowRef.current) {
-      setResponseCollapsed(true);
-    }
-    prevShowRef.current = showRequestBody;
-  }, [showRequestBody]);
+  // Keep a memory of body availability, but do not auto-collapse; default is expanded
+  useEffect(() => { prevShowRef.current = showRequestBody; }, [showRequestBody]);
 
   const handleGenerateFromProtoClick = (fields: MessageField[]) => {
     if (!fields?.length) return;
@@ -385,7 +447,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       case 'SINT32': case 'SINT64': case 'FIXED32': case 'FIXED64':
       case 'SFIXED32': case 'SFIXED64': case 'TYPE_INT32': case 'TYPE_INT64':
       case 'TYPE_UINT32': case 'TYPE_UINT64': case 'TYPE_SINT32': case 'TYPE_SINT64':
-      case 'TYPE_FIXED32': case 'TYPE_FIXED64': case 'TYPE_SFIXED32': case 'TYPE_SFIXED64': return '0';
+      case 'TYPE_FIXED32': case 'TYPE_FIXED64': case 'TYPE_SFIXED32': return '0';
       case 'FLOAT': case 'DOUBLE': case 'TYPE_FLOAT': case 'TYPE_DOUBLE': return '0.0';
       case 'BOOL': case 'TYPE_BOOL': return 'false';
       case 'BYTES': case 'TYPE_BYTES': return '';
@@ -394,7 +456,87 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   };
 
   const requiresRequestType = !(method === 'GET' || method === 'HEAD');
-  const canSend = !!url.trim() && (!requiresRequestType || !!protoMessage);
+  type RestrictionCategory = 'localhost' | 'private-ip' | 'mixed-content' | 'insecure' | 'none';
+  type UrlRestriction = { willFail: boolean; category: RestrictionCategory; reason?: string; suggestion?: string } | null;
+
+  const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const mergedVariables = React.useMemo(() => ({ ...(collection?.variables || {}), ...(environment?.variables || {}) }), [collection?.variables, environment?.variables]);
+
+  const resolvedUrl = React.useMemo(() => {
+    let r = (url || '').trim();
+    if (!r) return r;
+    try {
+      for (const [k, v] of Object.entries(mergedVariables)) {
+        r = r.replace(new RegExp(`\\{\\{\\s*${escapeRegExp(k)}\\s*\\}}`, 'g'), String(v ?? ''));
+      }
+    } catch {}
+    return r;
+  }, [url, mergedVariables]);
+
+  const isPrivateIPv4 = (host: string): boolean => {
+    const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!m) return false;
+    const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+    return (
+      a === 10 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254)
+    );
+  };
+
+  const isBlockedPort = (portStr: string): boolean => {
+    if (!portStr) return false;
+    const port = parseInt(portStr, 10);
+    const blocked = [
+      1,7,9,11,13,15,17,19,20,21,22,23,25,37,42,43,53,77,79,87,95,101,102,103,104,109,110,111,113,115,117,119,123,135,139,143,179,389,465,512,513,514,515,526,530,531,532,540,556,563,587,601,636,993,995,2049,3659,4045,6000,6665,6666,6667,6668,6669
+    ];
+    return blocked.includes(port);
+  };
+
+  const urlRestriction: UrlRestriction = React.useMemo(() => {
+    if (TransportPlatform === 'desktop') return null;
+
+    const isLocalDev =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' ||
+       window.location.hostname === '127.0.0.1' ||
+       window.location.hostname.endsWith('.local'));
+    if (isLocalDev) return null;
+
+    const u = (resolvedUrl || '').trim();
+    if (!u) return null;
+    try {
+      const parsed = new URL(u);
+      const host = parsed.hostname.toLowerCase();
+      const protocol = parsed.protocol;
+      const port = parsed.port;
+
+      if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local')) {
+        return { willFail: true, category: 'localhost', reason: 'Localhost URLs cannot be reached from the web app.', suggestion: 'Use the Desktop app or expose via a tunnel (e.g., ngrok).' };
+      }
+      if (isPrivateIPv4(host)) {
+        return { willFail: true, category: 'private-ip', reason: 'Private network addresses cannot be reached from the web app.', suggestion: 'Use the Desktop app or a public URL/tunnel.' };
+      }
+      if (typeof window !== 'undefined' && window.location.protocol === 'https:' && protocol === 'http:') {
+        return { willFail: true, category: 'mixed-content', reason: 'HTTPS pages cannot call HTTP endpoints (mixed content).', suggestion: 'Switch the target to HTTPS or use the Desktop app.' };
+      }
+      if (isBlockedPort(port)) {
+        return { willFail: true, category: 'insecure', reason: `Port ${port} is blocked by browsers.`, suggestion: 'Use a different port or the Desktop app.' };
+      }
+      if (protocol === 'file:') {
+        return { willFail: true, category: 'insecure', reason: 'file:// URLs cannot be requested from the web app.', suggestion: 'Use HTTP(S) or the Desktop app.' };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }, [resolvedUrl]);
+
+  const isUrlRestricted = !!(urlRestriction && urlRestriction.willFail);
+
+  const canSend = !!url.trim() && (!requiresRequestType || !!protoMessage) && !isUrlRestricted;
 
   const headersEqual = (a: HeaderKV[], b: HeaderKV[]) => {
     if (a.length !== b.length) return false;
@@ -419,7 +561,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   };
   const original = originalRef.current;
   const hasManualNameChange = !nameIsAuto && requestName.trim() !== (original.name || '').trim();
-  const hasChanges = (
+  const hasChanges = !isSaved ? (
+    // For new unsaved requests, show as having changes if URL is provided
+    url.trim() !== ''
+  ) : (
+    // For existing saved requests, compare against original values
     (method !== original.method) ||
     (url !== original.url) ||
     (requiresRequestType ? (protoMessage !== original.protoMessage) : false) ||
@@ -433,7 +579,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const handleSend = async () => {
     if (!url.trim()) return;
     if (requiresRequestType && !protoMessage) return;
-    // Ensure response section is visible for the user when sending
     setResponseCollapsed(false);
     setIsLoading(true);
     setError(null);
@@ -444,6 +589,25 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       const variables: Record<string, string> = { ...(collection?.variables || {}), ...(environment?.variables || {}) };
       const headersMap: Record<string, string> = {};
       headers.forEach(h => { if (h.key.trim()) headersMap[h.key.trim()] = h.value; });
+
+      if (environment) {
+        const allText = [url, ...headers.map(h => h.value), ...body.map(b => b.value)].join(' ');
+        const variableMatches = allText.match(/\{\{([^}]+)\}\}/g) || [];
+        const uniqueVariables = [...new Set(variableMatches.map(match => match.slice(2, -2).trim()))];
+        if (uniqueVariables.length > 0) {
+          const resolvedCount = uniqueVariables.filter(varName =>
+            Object.prototype.hasOwnProperty.call(variables, varName)
+          ).length;
+          const unresolvedCount = uniqueVariables.length - resolvedCount;
+          trackEnvironmentVariableResolution(
+            environment.name,
+            uniqueVariables.length,
+            resolvedCount,
+            unresolvedCount,
+            'request'
+          );
+        }
+      }
 
       let effectiveBody = body;
       if (collection?.requests && requestId) {
@@ -457,7 +621,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
 
       const requestData: RunRequest = {
-        method, url, protoMessage: protoMessage || undefined,
+        method,
+        // Use the client-resolved URL so desktop local-exec can correctly detect localhost/private hosts
+        url: resolvedUrl || url,
+        protoMessage: protoMessage || undefined,
         responseType: responseType || undefined,
         errorResponseType: errorResponseType || undefined,
         headers: headersMap, body: effectiveBody, timeoutSeconds, variables
@@ -468,6 +635,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       const resp = await runRequest.mutateAsync(requestData);
       setResponse(resp);
+
+      if (protoMessage && collection?.id) trackProtobufUsage(protoMessage, 'request_message', collection.id, requestId || undefined);
+      if (responseType && collection?.id) trackProtobufUsage(responseType, 'response_message', collection.id, requestId || undefined);
+      if (errorResponseType && collection?.id) trackProtobufUsage(errorResponseType, 'error_response', collection.id, requestId || undefined);
 
       try {
         const durationMs = Math.round(performance.now() - startedAt);
@@ -483,6 +654,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           }
         }
         (resp as any).__meta = { durationMs, sizeBytes };
+        const statusCode = (resp as any)?.status;
+        trackRequestExecution(method, url, true, durationMs, sizeBytes, statusCode);
+        trackRequestPerformance(method, url, durationMs, sizeBytes, statusCode);
       } catch {}
 
       if (requestId) {
@@ -492,6 +666,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     } catch (err) {
       console.error('Failed to run request:', err);
       setError(err instanceof Error ? err.message : 'Request failed');
+      const durationMs = Math.round(performance.now() - startedAt);
+      const errorMessage = err instanceof Error ? err.message : 'Request failed';
+      let errorCategory = 'Unknown';
+      if (errorMessage.includes('timeout')) errorCategory = 'Timeout';
+      else if (errorMessage.includes('network')) errorCategory = 'Network';
+      else if (errorMessage.includes('CORS')) errorCategory = 'CORS';
+      else if (errorMessage.includes('404')) errorCategory = 'NotFound';
+      else if (errorMessage.includes('500')) errorCategory = 'ServerError';
+      else if (errorMessage.includes('401') || errorMessage.includes('403')) errorCategory = 'AuthError';
+
+      trackRequestExecution(method, url, false, durationMs, undefined, undefined, errorCategory);
+      trackRequestError(method, url, errorCategory, errorMessage, durationMs);
     } finally {
       setIsLoading(false);
     }
@@ -499,6 +685,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const handleSave = async () => {
     if (!collection) return;
+    // Require URL before allowing save
+    if (!url.trim()) {
+      return;
+    }
     try {
       const headersMap: Record<string, any> = {};
       headers.forEach(h => { if (h.key.trim()) headersMap[h.key.trim()] = h.value; });
@@ -527,7 +717,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
       queryClient.invalidateQueries('collections');
       if (collection.id) queryClient.invalidateQueries(['collection', collection.id]);
-      // Update original to the just-saved values
+      
+      // Mark as saved after successful save
+      setIsSaved(true);
+      
       originalRef.current = {
         name: requestName || 'Untitled Request',
         method,
@@ -560,7 +753,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   }
 
   return (
-    <div className={`flex-1 flex flex-col min-h-0 bg-bg text-fg ${isResizingVertical ? 'select-none' : ''}`}>
+    <div className={`flex-1 min-h-0 flex flex-col bg-bg text-fg ${isResizingVertical ? 'select-none' : ''}`}>
       {/* Header */}
       <div className="border-b border-border p-4 pb-[9px] relative z-40">
         <div className="space-y-3">
@@ -574,21 +767,23 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             />
             <button
               onClick={handleSave}
-              disabled={!collection}
-              className="inline-flex items-center px-3 py-2 border border-border rounded-md text-sm font-medium text-muted bg-transparent hover:text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50"
+              disabled={!collection || !hasChanges || !url.trim()}
+              className="inline-flex items-center px-3 py-2 border border-border rounded-md text-sm font-medium text-muted bg-transparent hover:enabled:text-fg hover:enabled:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {(() => {
-                return hasChanges ? (
-                  <span className="relative inline-flex items-center">
-                    <span className="mr-2 inline-block h-2 w-2 rounded-full bg-warning" />
-                    <Save className="h-4 w-4 mr-2" /> Save
-                  </span>
-                ) : (
-                  <span className="relative inline-flex items-center text-muted">
-                    <Check className="h-4 w-4 mr-2" /> Saved
-                  </span>
-                );
-              })()}
+              {hasChanges ? (
+                <span className="relative inline-flex items-center">
+                  <span className="mr-2 inline-block h-2 w-2 rounded-full bg-warning" />
+                  <Save className="h-4 w-4 mr-2" /> Save
+                </span>
+              ) : isSaved ? (
+                <span className="relative inline-flex items-center text-success-fg">
+                  <Check className="h-4 w-4 mr-2" /> Saved
+                </span>
+              ) : (
+                <span className="relative inline-flex items-center">
+                  <Save className="h-4 w-4 mr-2" /> Save
+                </span>
+              )}
             </button>
           </div>
 
@@ -640,19 +835,48 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           </div>
           {!canSend && (
             <div className="mt-1 text-xs text-muted">
-              {(!url || !url.trim()) ? 'Add URL to enable Send.' : (requiresRequestType ? 'Add request type to enable Send.' : 'Add URL to enable Send.')}
+              {isUrlRestricted
+                ? (
+                  <div className="text-danger-fg bg-danger/15 border border-danger/30 rounded px-2 py-1">
+                    <div className="flex items-center flex-wrap gap-x-2">
+                      <span>{urlRestriction?.reason}</span>
+                      <button
+                        type="button"
+                        onClick={() => { try { window.open('/download', '_blank'); } catch {} }}
+                        className="underline"
+                        title="Switch to Desktop app"
+                      >
+                        Switch to Desktop app
+                      </button>
+                      <span className="text-muted">or expose your service via a tunnel.</span>
+                    </div>
+                  </div>
+                )
+                : ((!url || !url.trim()) ? 'Add URL to enable Send.' : (requiresRequestType ? 'Add request type to enable Send.' : 'Add URL to enable Send.'))}
             </div>
           )}
         </div>
       </div>
 
       {/* Main - Request Section (expands when response is collapsed) */}
-      <div 
+      <div
         ref={resizableAreaRef}
-        className={responseCollapsed ? "flex-1 flex min-h-0" : "flex flex-shrink-0 overflow-hidden"}
-        style={responseCollapsed ? undefined : { height: `${requestHeight}px` }}
+        className={clsx(
+          // IMPORTANT: in split mode the request section must be allowed to shrink,
+          // otherwise tall request bodies will push the response panel off-screen.
+          responseCollapsed ? 'flex-1 flex min-h-0 overflow-hidden' : 'flex min-h-0 overflow-hidden',
+          // Default split before first drag: make both panes flex-1 for a true 50/50 split.
+          !responseCollapsed && !hasUserResized && 'flex-1'
+        )}
+        style={
+          responseCollapsed
+            ? undefined
+            : hasUserResized
+              ? { height: `${requestHeight}px` } // respect user drag
+              : undefined
+        }
       >
-        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
           <div className="flex flex-col flex-1 min-h-0">
             {/* Tabs */}
             <div className="px-4 pt-2 mt-3 border-b border-border">
@@ -689,20 +913,32 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               {activeLeftTab === 'proto' ? (
                 <div className="space-y-3">
                   {/* Request */}
-                  <div className="grid grid-cols-4 items-center gap-4">
-                    <label className="text-sm font-medium text-fg">
-                      Request Message Type
-                    </label>
-                    <div className="col-span-3">
-                      <Dropdown
-                        options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
-                        value={protoMessage}
-                        onChange={setProtoMessage}
-                        placeholder="Select message type"
-                        className="w-full"
-                        searchable
-                        searchPlaceholder="Search message types..."
-                      />
+                  <div className="space-y-1">
+                    {noMessageTypes && (
+                      <div className="grid grid-cols-4">
+                        <div />
+                        <div className="col-span-3 text-xs text-muted">
+                          {collection ? `No protos registered for "${collection.name}". Use Register protos to add .proto files.` : 'No message types available.'}
+                        </div>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-4 items-center gap-4">
+                      <label className="text-sm font-medium text-fg">
+                        Request Message Type
+                      </label>
+                      <div className="col-span-3">
+                        <Dropdown
+                          options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
+                          value={protoMessage}
+                          onChange={setProtoMessage}
+                          placeholder="Select message type"
+                          className="w-full"
+                          disabled={noMessageTypes}
+                          searchable
+                          searchPlaceholder="Search message types..."
+                          emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -718,8 +954,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         onChange={setResponseType}
                         placeholder="Select message type"
                         className="w-full"
+                        disabled={noMessageTypes}
                         searchable
                         searchPlaceholder="Search message types..."
+                        emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
                       />
                     </div>
                   </div>
@@ -736,8 +974,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         onChange={setErrorResponseType}
                         placeholder="Select message type"
                         className="w-full"
+                        disabled={noMessageTypes}
                         searchable
                         searchPlaceholder="Search message types..."
+                        emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
                       />
                     </div>
                   </div>
@@ -752,34 +992,73 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             </div>
 
             {/* Body */}
-            {showRequestBody && (
-              <div className="border-t border-border p-4 flex flex-col flex-1 min-h-0">
-                <div className="w-full flex items-center justify-between mb-2">
-                  <h3 className="text-sm font-medium text-fg">Request Body</h3>
-                </div>
-                <div
-                  ref={requestBodyContentRef}
-                  className="bg-card p-3 rounded-md custom-scrollbar flex-1 min-h-0 overflow-auto"
-                >
-                  {messageFields?.length ? (
-                    <NestedBodyEditor
-                      fields={messageFields}
-                      values={body}
-                      onChange={setBody}
-                      // @ts-ignore
-                      schema={schema || undefined}
-                    />
-                  ) : (
-                    <BodyEditor
-                      body={body}
-                      onChange={setBody}
-                      protoMessage={protoMessage}
-                      messageFields={messageFields}
-                      onGenerateFromProto={handleGenerateFromProtoClick}
-                      showHeader={false}
-                    />
+            {showRequestBody ? (
+              <div className="border-t border-border p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
+                <div ref={requestBodyHeaderRef} className="w-full flex items-center justify-between mb-2 flex-shrink-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h3 className="text-sm font-medium text-fg">Request Body</h3>
+                    {requestBodyCollapsed && (
+                      <span className="text-sm text-muted truncate">
+                        Request body collapsed
+                      </span>
+                    )}
+                  </div>
+                  {isSaved && !responseCollapsed && (
+                    <button
+                      type="button"
+                      onClick={handleToggleRequestBodyCollapse}
+                      className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
+                      aria-expanded={!requestBodyCollapsed}
+                      aria-label={requestBodyCollapsed ? 'Expand request body' : 'Collapse request body'}
+                    >
+                      {requestBodyCollapsed ? (
+                        <>
+                          <ChevronRight className="h-4 w-4 mr-1" /> Expand
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                        </>
+                      )}
+                    </button>
                   )}
                 </div>
+                {!requestBodyCollapsed ? (
+                  <div
+                    ref={requestBodyContentRef}
+                    className="bg-card p-3 rounded-md custom-scrollbar overflow-y-auto flex-1 min-h-0"
+                  >
+                    {protoMessage && isLoadingMessageFields ? (
+                      <div className="text-center py-4 text-muted text-sm">
+                        Loading message fields...
+                      </div>
+                    ) : messageFields?.length ? (
+                      <NestedBodyEditor
+                        key={`${protoMessage}-${messageFields.length}`}
+                        fields={messageFields}
+                        values={body}
+                        onChange={setBody}
+                        // @ts-ignore
+                        schema={schema || undefined}
+                      />
+                    ) : (
+                      <BodyEditor
+                        body={body}
+                        onChange={setBody}
+                        protoMessage={protoMessage}
+                        messageFields={messageFields}
+                        onGenerateFromProto={handleGenerateFromProtoClick}
+                        showHeader={false}
+                      />
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              // Ensure the response header baseline matches POST by reserving the
+              // same vertical space as the empty Request Body card.
+              <div className="border-t border-border p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
+                <div className="bg-card/50 border border-border rounded-md p-4 flex-1 min-h-0" />
               </div>
             )}
           </div>
@@ -788,109 +1067,108 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       {/* Vertical Resize Handle (hidden when response is collapsed) */}
       {!responseCollapsed && (
-      <div
-        className="relative z-40 w-full h-3 cursor-row-resize group"
-        onMouseDown={(e) => {
-          e.preventDefault();
-          setIsResizingVertical(true);
-          
-          const startY = e.clientY;
-          const requestSection = e.currentTarget.previousElementSibling as HTMLElement;
-          const currentHeight = requestSection ? requestSection.offsetHeight : requestHeight;
-          const containerEl = e.currentTarget.parentElement as HTMLElement | null;
-          const handleEl = e.currentTarget as HTMLElement;
-          
-          if (!hasUserResized) {
-            setRequestHeight(currentHeight);
-            setHasUserResized(true);
-          }
-          
-          const startHeight = hasUserResized ? requestHeight : currentHeight;
-          
-          const onMove = (ev: MouseEvent) => {
-            const deltaY = ev.clientY - startY;
-            const area = resizableAreaRef.current;
-            let minSnap = 160;
-            if (area) {
-              const areaTop = area.getBoundingClientRect().top;
-              const contentEl = requestBodyContentRef.current;
-              if (contentEl) {
-                const contentTop = contentEl.getBoundingClientRect().top;
-                const computed = Math.floor(contentTop - areaTop + 32);
-                if (Number.isFinite(computed) && computed > 120) minSnap = computed;
-              }
+        <div
+          className="relative z-40 w-full h-3 cursor-row-resize group"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            setIsResizingVertical(true);
+
+            const startY = e.clientY;
+            const requestSection = e.currentTarget.previousElementSibling as HTMLElement;
+            const currentHeight = requestSection ? requestSection.offsetHeight : requestHeight;
+            const containerEl = e.currentTarget.parentElement as HTMLElement | null;
+            const handleEl = e.currentTarget as HTMLElement;
+
+            if (!hasUserResized) {
+              setRequestHeight(currentHeight);
+              setHasUserResized(true); // mark ONLY here
             }
-            // Prevent dragging past the response header: keep a minimum response height
-            let maxRequest = 800;
-            if (area && containerEl) {
-              const areaRect = area.getBoundingClientRect();
-              const containerRect = containerEl.getBoundingClientRect();
-              const handleHeight = handleEl?.offsetHeight || 1;
-              const responseHeaderMin = 40; // keep at least header visible
-              const availableFromAreaTop = containerRect.bottom - areaRect.top;
-              const computedMax = Math.floor(availableFromAreaTop - (responseHeaderMin + handleHeight));
-              if (Number.isFinite(computedMax)) {
-                maxRequest = Math.max(minSnap, computedMax);
+
+            const startHeight = hasUserResized ? requestHeight : currentHeight;
+
+            const onMove = (ev: MouseEvent) => {
+              const deltaY = ev.clientY - startY;
+              const area = resizableAreaRef.current;
+              let minSnap = 160;
+              if (area) {
+                const areaTop = area.getBoundingClientRect().top;
+                const contentEl = requestBodyContentRef.current;
+                if (contentEl) {
+                  const contentTop = contentEl.getBoundingClientRect().top;
+                  const computed = Math.floor(contentTop - areaTop + 32);
+                  if (Number.isFinite(computed) && computed > 120) minSnap = computed;
+                }
               }
-            }
-            const targetHeight = startHeight + deltaY;
-            // If user drags to the bottom limit, snap to collapsed
-            const snapThreshold = 4; // px tolerance before snapping
-            if (targetHeight >= maxRequest - snapThreshold) {
-              setRequestHeight(maxRequest);
-              setResponseCollapsed(true);
-              collapsedByDragRef.current = true;
+              let maxRequest = 800;
+              if (area && containerEl) {
+                const areaRect = area.getBoundingClientRect();
+                const containerRect = containerEl.getBoundingClientRect();
+                const handleHeight = handleEl?.offsetHeight || 1;
+                const responseHeaderMin = 40;
+                const availableFromAreaTop = containerRect.bottom - areaRect.top;
+                const computedMax = Math.floor(availableFromAreaTop - (responseHeaderMin + handleHeight));
+                if (Number.isFinite(computedMax)) {
+                  maxRequest = Math.max(minSnap, computedMax);
+                }
+              }
+              const targetHeight = startHeight + deltaY;
+              const snapThreshold = 4;
+              if (targetHeight >= maxRequest - snapThreshold) {
+                setRequestHeight(maxRequest);
+                setResponseCollapsed(true);
+                collapsedByDragRef.current = true;
+                setIsResizingVertical(false);
+                document.removeEventListener('mousemove', onMove);
+                document.removeEventListener('mouseup', onUp);
+                return;
+              }
+              const newHeight = Math.max(minSnap, Math.min(maxRequest, targetHeight));
+              setRequestHeight(newHeight);
+              lastExpandedHeightRef.current = newHeight;
+            };
+
+            const onUp = () => {
               setIsResizingVertical(false);
+              const area = resizableAreaRef.current;
+              if (area && containerEl) {
+                const areaRect = area.getBoundingClientRect();
+                const containerRect = containerEl.getBoundingClientRect();
+                const handleHeight = handleEl?.offsetHeight || 1;
+                const responseHeaderMin = 40;
+                const availableFromAreaTop = containerRect.bottom - areaRect.top;
+                const computedMax = Math.floor(availableFromAreaTop - (responseHeaderMin + handleHeight));
+                if (Number.isFinite(computedMax)) {
+                  setRequestHeight(h => {
+                    const clamped = Math.max(160, Math.min(computedMax, h));
+                    lastExpandedHeightRef.current = clamped;
+                    return clamped;
+                  });
+                }
+              }
               document.removeEventListener('mousemove', onMove);
               document.removeEventListener('mouseup', onUp);
-              return;
-            }
-            const newHeight = Math.max(minSnap, Math.min(maxRequest, targetHeight));
-            setRequestHeight(newHeight);
-            lastExpandedHeightRef.current = newHeight;
-          };
-          
-          const onUp = () => {
-            setIsResizingVertical(false);
-            // Final clamp to avoid overshoot
-            const area = resizableAreaRef.current;
-            if (area && containerEl) {
-              const areaRect = area.getBoundingClientRect();
-              const containerRect = containerEl.getBoundingClientRect();
-              const handleHeight = handleEl?.offsetHeight || 1;
-              const responseHeaderMin = 40;
-              const availableFromAreaTop = containerRect.bottom - areaRect.top;
-              const computedMax = Math.floor(availableFromAreaTop - (responseHeaderMin + handleHeight));
-              if (Number.isFinite(computedMax)) {
-                setRequestHeight(h => {
-                  const clamped = Math.max(160, Math.min(computedMax, h));
-                  lastExpandedHeightRef.current = clamped;
-                  return clamped;
-                });
-              }
-            }
-            document.removeEventListener('mousemove', onMove);
-            document.removeEventListener('mouseup', onUp);
-          };
-          
-          document.addEventListener('mousemove', onMove);
-          document.addEventListener('mouseup', onUp);
-        }}
-        role="separator"
-        aria-orientation="horizontal"
-        title="Drag to resize request/response sections"
-      >
-        <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1px] bg-border group-hover:bg-accent transition-colors" />
-      </div>)}
+            };
+
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+          }}
+          role="separator"
+          aria-orientation="horizontal"
+          title="Drag to resize request/response sections"
+        >
+          <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1px] bg-border group-hover:bg-accent transition-colors" />
+        </div>
+      )}
 
       {/* Response Panel */}
       <div
+        ref={responseContainerRef}
         className={
           responseCollapsed
-            ? 'border-t border-border h-[36px] flex-none overflow-hidden sticky bottom-0 z-20'
-            : 'flex-1 min-h-0 flex flex-col'
+            ? 'mt-auto border-t border-border h-[36px] flex-none bg-bg'
+            : 'flex-1 min-h-0 flex flex-col overflow-hidden'
         }
-        style={responseCollapsed ? { bottom: 0 } : { minHeight: '200px' }}
+        style={responseCollapsed ? { marginTop: 'auto' } : { minHeight: 'var(--response-min-height)' }}
       >
         <ResponsePanel
           response={response}
@@ -900,11 +1178,24 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           sizeBytes={(response as any)?.__meta?.sizeBytes}
           isFlexibleHeight={true}
           collapsed={responseCollapsed}
+          isSavedRequest={isSaved}
           onCollapseChange={(collapsed) => {
             setResponseCollapsed(collapsed);
+            if (collapsed) {
+              // If response is collapsed while request body is collapsed, expand request body
+              // so the full request details are visible in the expanded request area.
+              if (requestBodyCollapsed) {
+                setRequestBodyCollapsed(false);
+                const restore = lastExpandedHeightBeforeBodyCollapseRef.current;
+                if (restore && Number.isFinite(restore)) {
+                  const clamped = Math.max(160, Math.min(900, restore));
+                  setRequestHeight(clamped);
+                  lastExpandedHeightRef.current = clamped;
+                }
+              }
+              return;
+            }
             if (!collapsed) {
-              // If it collapsed due to drag-to-bottom, restore to initial loaded height.
-              // Otherwise restore to last expanded height.
               const restore = collapsedByDragRef.current
                 ? (initialRequestHeightRef.current ?? lastExpandedHeightRef.current)
                 : (lastExpandedHeightRef.current ?? initialRequestHeightRef.current);

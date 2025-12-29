@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive } from 'lucide-react';
 import { Collection, Environment } from '../lib/types';
 import {
@@ -15,6 +16,17 @@ import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
 import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { preferencesApi } from '../lib/api';
+import { useScrollLock } from '../lib/useScrollLock';
+import { 
+  trackCollectionSelection, 
+  trackCollectionCreation, 
+  trackCollectionDeletion, 
+  trackCollectionEdit,
+  trackCollectionProtobufManagement,
+  trackCollectionUsage,
+  trackEnvironmentCreation,
+  trackProtobufManagement
+} from '../analytics';
 
 interface SidebarProps {
   collections: Collection[];
@@ -36,8 +48,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onEnvironmentCreated,
   onCollapse,
 }) => {
+  const navigate = useNavigate();
   const [expandedCollections, setExpandedCollections] = useState<Set<string>>(new Set());
   const [showCreateCollection, setShowCreateCollection] = useState(false);
+  const [isFirstRunCollection, setIsFirstRunCollection] = useState(false);
 
   const createCollection = useCreateCollection();
   const deleteCollection = useDeleteCollection();
@@ -58,12 +72,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [confirmDeletePref, setConfirmDeletePref] = useState<boolean>(true);
   const [confirmDeleteCollection, setConfirmDeleteCollection] = useState<{ open: boolean; collectionId?: string; name?: string }>({ open: false });
 
+  useScrollLock(showDeleteModal || !!confirmDeleteCollection.open, 'SidebarConfirmModal');
+
   const pendingNames = React.useMemo(() => {
     if (!pendingDelete) return { collectionName: '', requestName: '' };
     const col = collections.find(c => c.id === pendingDelete.collectionId);
     const req = col?.requests.find(r => r.id === pendingDelete.requestId);
     return { collectionName: col?.name || '', requestName: req?.name || '' };
   }, [pendingDelete, collections]);
+
+  // Ensure the currently selected collection is expanded so newly saved/selected
+  // requests are immediately visible in the list.
+  useEffect(() => {
+    if (selectedCollection?.id) {
+      setExpandedCollections(prev => {
+        if (prev.has(selectedCollection.id)) return prev;
+        return new Set([...Array.from(prev), selectedCollection.id]);
+      });
+    }
+  }, [selectedCollection?.id]);
 
   useEffect(() => {
     (async () => {
@@ -76,7 +103,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Listen to app-level events to open modals from FirstRunChecklist
   useEffect(() => {
-    const openCreateCollection = () => setShowCreateCollection(true);
+    const openCreateCollection = () => {
+      setShowCreateCollection(true);
+      setIsFirstRunCollection(true);
+    };
     const openCreateEnvironment = () => setShowEnvModal(true);
     const openCreateRequest = () => {
       const col = selectedCollection || collections[0] || null;
@@ -109,9 +139,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const toggleCollection = (collectionId: string) => {
     const newExpanded = new Set(expandedCollections);
-    if (newExpanded.has(collectionId)) newExpanded.delete(collectionId);
-    else newExpanded.add(collectionId);
+    const wasExpanded = newExpanded.has(collectionId);
+    if (wasExpanded) {
+      newExpanded.delete(collectionId);
+    } else {
+      newExpanded.add(collectionId);
+    }
     setExpandedCollections(newExpanded);
+    
+    // Track collection expand/collapse
+    const collection = collections.find(c => c.id === collectionId);
+    if (collection) {
+      trackCollectionUsage(
+        collection.id,
+        collection.name,
+        wasExpanded ? 'collapse' : 'expand'
+      );
+    }
   };
 
   const handleCreateRequest = async (collectionId: string) => {
@@ -119,6 +163,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onCollectionSelect(col);
     setExpandedCollections(prev => new Set([...Array.from(prev), collectionId]));
     onRequestSelect(collectionId, '');
+    
+    // Track collection usage for creating request
+    if (col) {
+      trackCollectionUsage(
+        col.id,
+        col.name,
+        'create_request'
+      );
+    }
   };
 
   const handleCollectionDelete = async (collectionId: string) => {
@@ -159,8 +212,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               Collections
             </div>
             <button
-              onClick={() => setShowCreateCollection(true)}
-              className="inline-flex items-center p-2 text-sm rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
+              onClick={() => {
+                setShowCreateCollection(true);
+                setIsFirstRunCollection(false);
+              }}
+              className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
             >
               <Plus className="h-4 w-4" />
             </button>
@@ -185,7 +241,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   className="text-xs text-muted hover:text-fg underline"
-                  onClick={() => { window.location.hash = '#/docs'; }}
+                  onClick={() => { navigate('/docs'); }}
                 >
                   What is a collection?
                 </button>
@@ -204,7 +260,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       className={`group flex items-center justify-between p-2 rounded-md cursor-pointer transition-colors ${
                         isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10'
                       }`}
-                      onClick={() => onCollectionSelect(collection)}
+                      onClick={() => {
+                        onCollectionSelect(collection);
+                        // Track collection selection from sidebar
+                        trackCollectionSelection(
+                          collection.id,
+                          collection.name,
+                          collection.requests?.length || 0,
+                          'sidebar'
+                        );
+                      }}
                     >
                       <div className="flex items-center space-x-2 flex-1">
                         <button
@@ -240,6 +305,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           onClick={(e) => {
                             e.stopPropagation();
                             setEditingCollectionId(collection.id);
+                            // Track collection edit action
+                            trackCollectionEdit(
+                              collection.id,
+                              collection.name,
+                              ['open_edit_modal']
+                            );
                           }}
                           className="p-1 text-muted hover:text-accent hover:bg-accent/10 focus:bg-accent/10 rounded transition-colors"
                           title="Edit Collection"
@@ -250,6 +321,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           onClick={(e) => {
                             e.stopPropagation();
                             setShowProtobufManager(collection.id);
+                            // Track protobuf management action
+                            trackCollectionProtobufManagement(
+                              collection.id,
+                              collection.name,
+                              'open'
+                            );
                           }}
                           className="p-1 text-muted hover:text-accent hover:bg-accent/10 focus:bg-accent/10 rounded transition-colors"
                           title="Manage Protobufs"
@@ -323,14 +400,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Create Collection Modal */}
       <CreateCollectionModal
         isOpen={showCreateCollection}
-        onClose={() => setShowCreateCollection(false)}
+        onClose={() => {
+          setShowCreateCollection(false);
+          setIsFirstRunCollection(false);
+        }}
         onCreate={async (data) => {
           try {
             const created = await createCollection.mutateAsync(data);
             setShowCreateCollection(false);
+            setIsFirstRunCollection(false);
             if (created?.id) {
               onCollectionSelect(created as any);
               setExpandedCollections(prev => new Set([...Array.from(prev), created.id]));
+              // Track collection creation
+              trackCollectionCreation(
+                created.id,
+                created.name || data.name,
+                isFirstRunCollection ? 'first_run' : 'modal'
+              );
             }
           } catch (e) {
             console.error('Failed to create collection', e);
@@ -359,6 +446,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }
           } else {
             await createEnvironment.mutateAsync(env as any);
+            // Track environment creation from first-run flow
+            trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'first_run');
             onEnvironmentCreated?.(env.name);
           }
           setShowEnvModal(false);
@@ -394,7 +483,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         return (
           <RegisterProtoWorkspace
             isOpen
-            onClose={() => setShowProtobufManager(null)}
+            onClose={() => {
+              setShowProtobufManager(null);
+              if (managingCollection) {
+                trackProtobufManagement('close_workspace', 'collection', managingCollection.id);
+              }
+              // Notify checklist to clear any transient in-progress status
+              try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
+            }}
             {...(managingCollection ? { fixedScope: { type: 'collection', id: managingCollection.id } as any } : {})}
             showScopeSidebar={!managingCollection}
             readOnlyGlobalRows
@@ -468,6 +564,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={async () => {
                   try {
                     if (confirmDeleteCollection.collectionId) {
+                      // Track collection deletion before deletion
+                      const collection = collections.find(c => c.id === confirmDeleteCollection.collectionId);
+                      if (collection) {
+                        trackCollectionDeletion(
+                          collection.id,
+                          collection.name,
+                          collection.requests?.length || 0
+                        );
+                      }
+                      
                       await deleteCollection.mutateAsync(confirmDeleteCollection.collectionId);
                       if (selectedCollection?.id === confirmDeleteCollection.collectionId) {
                         onCollectionSelect(null);

@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Eye, AlertCircle } from 'lucide-react';
 import { Collection, Environment, HeaderKV, BodyField } from '../lib/types';
+import { trackEnvironmentVariableResolution } from '../analytics';
 
 interface VariablesPreviewProps {
   collection: Collection | null;
@@ -23,6 +25,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
   variablesOverride,
   onCreateEnvironment,
 }) => {
+  const navigate = useNavigate();
   const getVariables = () => {
     if (variablesOverride) return variablesOverride;
     const variables: Record<string, string> = {};
@@ -78,6 +81,30 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
     return /\{\{[^}]+\}\}/.test(text);
   };
 
+  // Track variable resolution analytics
+  useEffect(() => {
+    if (!environment) return;
+    
+    const allText = [url, ...headers.map(h => h.value), ...body.map(b => b.value)].join(' ');
+    const variableMatches = allText.match(/\{\{([^}]+)\}\}/g) || [];
+    const uniqueVariables = [...new Set(variableMatches.map(match => match.slice(2, -2).trim()))];
+    
+    if (uniqueVariables.length > 0) {
+      const resolvedCount = uniqueVariables.filter(varName => 
+        Object.prototype.hasOwnProperty.call(variables, varName)
+      ).length;
+      const unresolvedCount = uniqueVariables.length - resolvedCount;
+      
+      trackEnvironmentVariableResolution(
+        environment.name,
+        uniqueVariables.length,
+        resolvedCount,
+        unresolvedCount,
+        'preview'
+      );
+    }
+  }, [environment, url, headers, body, variables]);
+
   return (
     <div className="space-y-4 text-fg">
       {/* Empty state when no active environment */}
@@ -95,7 +122,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => { window.location.hash = '#/docs'; }}
+              onClick={() => { navigate('/docs'); }}
               className="text-xs text-muted hover:text-fg underline"
               aria-label="Learn variable precedence"
             >
@@ -127,7 +154,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       )}
       {/* Available Variables */}
       <div className="pt-1">
-        <h4 className="text-xs font-medium text-muted mb-1">Available Variables</h4>
+        <h4 className="text-sm font-medium text-muted mb-1">Available Variables</h4>
         {Object.keys(variables).length === 0 ? (
           <p className="text-xs text-muted">No variables defined</p>
         ) : (
@@ -146,7 +173,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
       {/* URL Preview */}
       <div className="pt-1">
-        <h4 className="text-xs font-medium text-muted mb-1 flex items-center">
+        <h4 className="text-sm font-medium text-muted mb-1 flex items-center">
           <Eye className="h-3 w-3 mr-1" />
           Resolved URL
         </h4>
@@ -179,7 +206,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       {/* Headers Preview */}
       {headers.length > 0 && (
         <div className="pt-1">
-          <h4 className="text-xs font-medium text-muted mb-1">Resolved Headers</h4>
+          <h4 className="text-sm font-medium text-muted mb-1">Resolved Headers</h4>
           <div className="space-y-1">
             {resolvedHeaders.map((header, index) => (
               <div key={index} className="text-xs">
@@ -205,7 +232,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       {/* Body Preview (optional) */}
       {showResolvedBody && body.length > 0 && (
         <div className="pt-1">
-          <h4 className="text-xs font-medium text-muted mb-1">Resolved Body</h4>
+          <h4 className="text-sm font-medium text-muted mb-1">Resolved Body</h4>
           <div className="space-y-1">
             {resolvedBody.map((field, index) => (
               <div key={index} className="text-xs">
@@ -230,7 +257,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
       {/* Variable Precedence Info */}
       <div className="bg-accent/10 border border-accent/30 rounded-md p-2">
-        <h4 className="text-xs font-medium text-accent-fg mb-1">Variable Precedence</h4>
+        <h4 className="text-sm font-medium text-accent-fg mb-1">Variable Precedence</h4>
         <div className="text-xs text-accent-fg space-y-0.5">
           <p>1. Environment variables (highest priority)</p>
           <p>2. Collection variables (base values)</p>

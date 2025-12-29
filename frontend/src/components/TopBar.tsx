@@ -1,11 +1,25 @@
-import React, { useState } from 'react';
-import { Settings, Pencil, Trash2, User, Lock, Bell, Book, HelpCircle, LogOut } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Settings, Pencil, Trash2, User, Book, HelpCircle, LogOut } from 'lucide-react';
 import { Environment } from '../lib/types';
 import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { SettingsModal } from './SettingsModal';
 import { type ThemeMode, setTheme as persistTheme, getStoredTheme } from '../lib/theme';
 import { EnvironmentModal } from './EnvironmentModal';
 import { useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment } from '../lib/useData';
+import { logoutViaBackend } from '../lib/auth';
+import { 
+  trackEnvironmentSelection, 
+  trackEnvironmentCreation, 
+  trackEnvironmentEdit, 
+  trackEnvironmentDeletion,
+  trackEnvironmentSwitching 
+} from '../analytics';
+
+interface UserProfile {
+  name?: string;
+  picture?: string;
+}
 
 interface TopBarProps {
   environments: Environment[];
@@ -13,6 +27,7 @@ interface TopBarProps {
   onEnvironmentChange: (env: string) => void;
   showEnvironmentSelector?: boolean;
   hasProtos?: boolean;
+  currentCollectionId?: string; // Pass current collection context
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -21,21 +36,73 @@ export const TopBar: React.FC<TopBarProps> = ({
   onEnvironmentChange,
   showEnvironmentSelector = true,
   hasProtos = false,
+  currentCollectionId,
 }) => {
+  const navigate = useNavigate();
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showEnvModal, setShowEnvModal] = useState(false);
   const [editingEnvironment, setEditingEnvironment] = useState<Environment | null>(null);
   const [showEnvDropdown, setShowEnvDropdown] = useState(false);
+  const envButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const [theme, setThemeState] = useState<ThemeMode>(() => getStoredTheme() ?? 'system');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
-  const [limitedAccess, setLimitedAccess] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+
+  // Fetch user profile for avatar display
+  useEffect(() => {
+    (async () => {
+      try {
+        const { crossFetch } = await import('../platform/transport');
+        const { getApiBase } = await import('../lib/config');
+        const base = getApiBase();
+        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
+        if (resp.ok) {
+          const data = await resp.json() as { authenticated?: boolean; user?: UserProfile };
+          if (data.authenticated && data.user) {
+            setUserProfile({
+              name: data.user.name,
+              picture: data.user.picture,
+            });
+          }
+        }
+      } catch {
+        // Silently fail - will show default icon
+      }
+    })();
+  }, []);
 
   // Environment mutations (wire TopBar modal to backend)
   const createEnvironment = useCreateEnvironment();
   const updateEnvironment = useUpdateEnvironment();
   const deleteEnvironment = useDeleteEnvironment();
 
+  // Listen for menu commands from desktop app (macOS native menu)
+  React.useEffect(() => {
+    if (!window.dh?.onMenuCommand) return;
+    
+    const handleMenuCommand = (command: string) => {
+      console.log('[TopBar] Menu command received:', command);
+      switch (command) {
+        case 'open-settings':
+          setShowSettings(true);
+          break;
+        case 'open-help-guide':
+          // Could trigger help guide modal or navigate
+          console.log('[TopBar] Help guide requested from menu');
+          break;
+        default:
+          console.log('[TopBar] Unknown menu command:', command);
+      }
+    };
+    
+    window.dh.onMenuCommand(handleMenuCommand);
+    
+    return () => {
+      window.dh?.removeMenuCommandListener?.();
+    };
+  }, []);
+  
   // Close dropdown when clicking outside
   React.useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -50,6 +117,16 @@ export const TopBar: React.FC<TopBarProps> = ({
 
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Open environment dropdown on global manage event from FirstRunChecklist
+  React.useEffect(() => {
+    const openManageEnvs = () => {
+      setShowEnvDropdown(true);
+      try { envButtonRef.current?.focus(); } catch {}
+    };
+    window.addEventListener('dh:open:manage-environments', openManageEnvs as any);
+    return () => window.removeEventListener('dh:open:manage-environments', openManageEnvs as any);
   }, []);
 
   const applyTheme = (t: ThemeMode) => {
@@ -84,6 +161,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowEnvDropdown(!showEnvDropdown)}
+                    ref={envButtonRef}
                     className="w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
                   >
                     <span className={!activeEnvironment ? 'text-muted' : ''}>
@@ -106,7 +184,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           <span className="text-sm font-medium text-fg">Environments</span>
                           <button
                             type="button"
-                            className="px-2 py-1 text-xs rounded bg-accent text-accent-contrast hover:bg-accent/90"
+                            className="px-2 py-1 text-sm rounded bg-accent text-accent-contrast hover:bg-accent/90"
                             onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowEnvModal(true); setShowEnvDropdown(false); }}
                           >
                             New
@@ -119,7 +197,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                             <button
                               type="button"
                               className="text-left flex-1 text-sm text-fg"
-                              onClick={() => { onEnvironmentChange(env.name); setShowEnvDropdown(false); }}
+                              onClick={() => { 
+                                // Track environment switching
+                                trackEnvironmentSwitching(activeEnvironment, env.name);
+                                trackEnvironmentSelection(env.name, 'dropdown');
+                                onEnvironmentChange(env.name); 
+                                setShowEnvDropdown(false); 
+                              }}
                             >
                               {env.name}
                             </button>
@@ -166,20 +250,28 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
 
             {/* Profile Menu */}
-            <div className="relative profile-menu">
+            <div className="relative profile-menu flex items-center">
               <button
-                className="p-2 text-muted hover:text-fg transition-colors"
+                className="flex items-center justify-center h-9 w-9 text-muted hover:text-fg transition-colors rounded-full hover:ring-2 hover:ring-accent/50 hover:bg-accent/10"
                 onClick={() => setShowProfileMenu(v => !v)}
-                title="Profile"
+                title={userProfile?.name || 'Profile'}
               >
-                <User className="h-5 w-5" />
+                {userProfile?.picture ? (
+                  <img
+                    src={userProfile.picture}
+                    alt={userProfile.name || 'Profile'}
+                    className="h-8 w-8 rounded-full object-cover"
+                  />
+                ) : (
+                  <User className="h-5 w-5" />
+                )}
               </button>
               {showProfileMenu && (
-                <div className="absolute right-0 mt-2 w-72 bg-card border border-border rounded-md shadow-lg z-50 overflow-hidden">
+                <div className="absolute top-full right-0 mt-2 w-72 bg-card border border-border rounded-md shadow-lg z-50 overflow-hidden">
                   <div className="py-2">
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { window.location.hash = '#/profile'; setShowProfileMenu(false); }}
+                      onClick={() => { navigate('/profile'); setShowProfileMenu(false); }}
                     >
                       <User className="h-4 w-4" />
                       <span>Account</span>
@@ -191,55 +283,40 @@ export const TopBar: React.FC<TopBarProps> = ({
                       <Settings className="h-4 w-4" />
                       <span>Settings</span>
                     </button>
-                    <button
-                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { setShowProfileMenu(false); alert('Privacy coming soon'); }}
-                    >
-                      <Lock className="h-4 w-4" />
-                      <span>Privacy</span>
-                    </button>
-                    <button
-                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { setShowProfileMenu(false); alert('Notifications coming soon'); }}
-                    >
-                      <Bell className="h-4 w-4" />
-                      <span>Notifications</span>
-                    </button>
                     <div className="my-2 border-t border-border" />
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { setShowProfileMenu(false); window.open('https://docs.datahopper.app', '_blank'); }}
+                      onClick={async () => {
+                        const url = 'https://docs.datahopper.app';
+                        setShowProfileMenu(false);
+                        try {
+                          if (window.dh?.openExternal) {
+                            await window.dh.openExternal(url);
+                            return;
+                          }
+                          window.open(url, '_blank', 'noreferrer');
+                        } catch {
+                          // ignore
+                        }
+                      }}
                     >
                       <Book className="h-4 w-4" />
                       <span>Help Guide</span>
                     </button>
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { setShowProfileMenu(false); window.open('https://support.datahopper.app', '_blank'); }}
+                      onClick={() => {
+                        setShowProfileMenu(false);
+                        navigate('/support');
+                      }}
                     >
                       <HelpCircle className="h-4 w-4" />
                       <span>Help Center</span>
                     </button>
                     <div className="my-2 border-t border-border" />
-                    <div className="flex items-center justify-between px-3 py-2 text-sm">
-                      <div className="flex items-center gap-3">
-                        <span>Limited Access</span>
-                      </div>
-                      <button
-                        type="button"
-                        aria-pressed={limitedAccess}
-                        onClick={() => setLimitedAccess(v => !v)}
-                        className="relative inline-flex h-5 w-9 items-center rounded-full border border-border"
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-fg transition-transform ${limitedAccess ? 'translate-x-4' : 'translate-x-0'}`}
-                        />
-                      </button>
-                    </div>
-                    <div className="my-2 border-t border-border" />
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm text-danger-fg hover:bg-danger/15"
-                      onClick={() => { window.location.href = '/logout?returnTo=' + encodeURIComponent(window.location.origin); }}
+                      onClick={async () => await logoutViaBackend('/')}
                     >
                       <LogOut className="h-4 w-4" />
                       <span>Sign Out</span>
@@ -256,6 +333,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <RegisterProtoWorkspace
         isOpen={showRegisterModal}
         onClose={() => setShowRegisterModal(false)}
+        currentCollectionId={currentCollectionId}
       />
       <SettingsModal
         isOpen={showSettings}
@@ -275,13 +353,24 @@ export const TopBar: React.FC<TopBarProps> = ({
           try {
             if (editingEnvironment) {
               if (env.name !== editingEnvironment.name) {
+                // Track environment deletion and creation (rename)
+                trackEnvironmentDeletion(editingEnvironment.name, Object.keys(editingEnvironment.variables || {}).length);
                 await deleteEnvironment.mutateAsync(editingEnvironment.name);
                 await createEnvironment.mutateAsync(env as any);
+                trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'modal');
                 onEnvironmentChange(env.name);
               } else {
+                // Track environment edit
+                const changes = [];
+                if (JSON.stringify(editingEnvironment.variables) !== JSON.stringify(env.variables)) {
+                  changes.push('variables');
+                }
+                trackEnvironmentEdit(env.name, changes, Object.keys(env.variables || {}).length);
                 await updateEnvironment.mutateAsync({ name: editingEnvironment.name, data: { variables: env.variables } });
               }
             } else {
+              // Track environment creation
+              trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'modal');
               await createEnvironment.mutateAsync(env as any);
               onEnvironmentChange(env.name);
             }

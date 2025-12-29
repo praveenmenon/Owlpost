@@ -1,4 +1,4 @@
-.PHONY: help build clean test dev backend frontend install-deps install-frontend-deps
+.PHONY: help build clean test dev backend frontend desktop install-deps install-frontend-deps check
 
 # Default target
 help:
@@ -8,16 +8,26 @@ help:
 	@echo "  dev          - Start both backend and frontend in development mode"
 	@echo "  backend      - Start only the backend server"
 	@echo "  frontend     - Start only the frontend dev server"
+	@echo "  desktop      - Start backend, frontend, and desktop app locally"
 	@echo ""
 	@echo "Building:"
 	@echo "  build        - Build both backend binary and frontend assets"
 	@echo "  build-backend - Build only the backend binary"
 	@echo "  build-frontend - Build only the frontend assets"
+	@echo "  build-frontend-dev - Build frontend for development with GA4"
+	@echo "  build-frontend-test - Build frontend for test with GA4"
+	@echo "  build-frontend-prod - Build frontend for production with GA4"
 	@echo ""
 	@echo "Testing:"
 	@echo "  test         - Run all tests (backend + frontend)"
 	@echo "  test-backend - Run backend tests"
 	@echo "  test-frontend - Run frontend tests"
+	@echo ""
+	@echo "Quality:"
+	@echo "  check        - Run all pre-commit checks (typecheck, lint, build) - RECOMMENDED before push"
+	@echo "  check-frontend - TypeScript and ESLint checks for frontend"
+	@echo "  check-desktop - TypeScript check for desktop"
+	@echo "  check-backend - Go vet and build check for backend"
 	@echo ""
 	@echo "Dependencies:"
 	@echo "  install-deps - Install Go dependencies"
@@ -42,6 +52,22 @@ frontend:
 	@echo "Starting DataHopper frontend..."
 	@cd frontend && npm run dev
 
+desktop:
+	@echo "Starting DataHopper backend, frontend, and desktop app..."
+	@echo "Backend will run on port 8080"
+	@echo "Frontend dev server will run on port 3000"
+	@echo ""
+	@echo "Building desktop TypeScript..."
+	@cd desktop && npm run build
+	@echo ""
+	@cd backend && go run ./cmd/api & \
+	cd desktop && npm run dev:with-web
+
+# Google Analytics 4 Measurement IDs
+GA4_DEV_ID ?= # leaving empty for dev
+GA4_TEST_ID ?= G-39JSZXKSBJ
+GA4_PROD_ID ?= G-DRZ476XS3N
+
 # Building
 build: build-backend build-frontend
 
@@ -54,6 +80,48 @@ build-backend:
 build-frontend:
 	@echo "Building DataHopper frontend..."
 	@cd frontend && npm run build
+	@echo "Frontend built: frontend/dist/"
+
+build-frontend-dev:
+	@echo "Building DataHopper frontend for development..."
+	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_DEV_ID) npm run build
+	@if [ -n "$(GA4_DEV_ID)" ] && [ "$(GA4_DEV_ID)" != "G-XXXXXXXXXX" ]; then \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%/$(GA4_DEV_ID)/g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 enabled for dev with ID: $(GA4_DEV_ID)"; \
+	else \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%//g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 disabled for dev (no measurement ID)"; \
+	fi
+	@echo "Frontend built: frontend/dist/"
+
+build-frontend-test:
+	@echo "Building DataHopper frontend for test..."
+	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_TEST_ID) npm run build
+	@if [ -n "$(GA4_TEST_ID)" ] && [ "$(GA4_TEST_ID)" != "G-XXXXXXXXXX" ]; then \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%/$(GA4_TEST_ID)/g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 enabled for test with ID: $(GA4_TEST_ID)"; \
+	else \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%//g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 disabled for test (no measurement ID)"; \
+	fi
+	@echo "Frontend built: frontend/dist/"
+
+build-frontend-prod:
+	@echo "Building DataHopper frontend for production..."
+	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_PROD_ID) npm run build
+	@if [ -n "$(GA4_PROD_ID)" ] && [ "$(GA4_PROD_ID)" != "G-XXXXXXXXXX" ]; then \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%/$(GA4_PROD_ID)/g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 enabled for prod with ID: $(GA4_PROD_ID)"; \
+	else \
+		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%//g' frontend/dist/index.html && \
+		rm -f frontend/dist/index.html.bak; \
+		echo "GA4 disabled for prod (no measurement ID)"; \
+	fi
 	@echo "Frontend built: frontend/dist/"
 
 # Testing
@@ -119,3 +187,62 @@ dev-backend:
 		echo "Falling back to regular go run..."; \
 		cd backend && go run ./cmd/api; \
 	fi
+
+# ============================================================================
+# Pre-commit / CI Checks - Run these before pushing to catch errors early
+# ============================================================================
+
+# Run all checks (mimics CI pipeline)
+check: check-backend check-frontend check-desktop
+	@echo ""
+	@echo "✅ All checks passed! Safe to push."
+
+# Frontend checks (TypeScript + ESLint)
+check-frontend:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔍 Checking frontend (TypeScript + ESLint)..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd frontend && npm run typecheck
+	@echo "✓ Frontend TypeScript check passed"
+	@cd frontend && npm run lint 2>/dev/null || echo "⚠️  ESLint not configured or has warnings (non-blocking)"
+	@echo "✓ Frontend checks complete"
+	@echo ""
+
+# Desktop checks (TypeScript)
+check-desktop:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔍 Checking desktop (TypeScript)..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd desktop && npx tsc --noEmit
+	@echo "✓ Desktop TypeScript check passed"
+	@echo ""
+
+# Backend checks (Go vet + build)
+check-backend:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔍 Checking backend (Go vet + build)..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd backend && go vet ./...
+	@echo "✓ Go vet passed"
+	@cd backend && go build -o /dev/null ./cmd/api
+	@echo "✓ Backend build check passed"
+	@echo ""
+
+# Quick check (frontend + desktop only, faster)
+check-quick: check-frontend check-desktop
+	@echo ""
+	@echo "✅ Quick checks passed!"
+
+# Full build check (actually builds everything)
+check-build: check
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🏗️  Running full build..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd frontend && npm run build
+	@echo "✓ Frontend build passed"
+	@cd desktop && npm run build
+	@echo "✓ Desktop build passed"
+	@cd backend && go build -o /dev/null ./cmd/api
+	@echo "✓ Backend build passed"
+	@echo ""
+	@echo "✅ Full build check passed!"

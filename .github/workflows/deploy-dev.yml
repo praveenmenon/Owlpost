@@ -1,0 +1,943 @@
+name: Deploy DEV
+
+on:
+  push:
+    branches: [dev]
+    tags:
+      - "desktop-v*"
+  workflow_dispatch:
+    inputs:
+      env:
+        description: "Environment to deploy"
+        type: choice
+        required: true
+        options: [dev]
+      build_desktop:
+        description: "Build desktop application"
+        type: boolean
+        default: false
+      version:
+        description: "Desktop version (leave blank to auto-increment)"
+        type: string
+        required: false
+        default: ""
+
+env:
+  PROJECT_ID: data-hopper
+  REGION: us-central1
+  ARTIFACT_REPO: dh-artifacts
+  API_DIR: ./api
+  APP_PATH: "./cmd/api"
+  FRONTEND_DIR: ./frontend
+  IMAGE_NAME: dh-api
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: true
+
+jobs:
+  build-image:
+    if: ${{ !startsWith(github.ref, 'refs/tags/desktop-v') }}
+    name: Build & Push API image
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate WIF secrets (dev)
+        env:
+          WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SA:  ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          [[ -n "${WIP// }" && -n "${SA// }" ]] || { echo "::error::Missing GCP WIF secrets"; exit 1; }
+          if [[ "$WIP" =~ ^https:// ]]; then
+            echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER must be a resource name (no https://)"; exit 1;
+          fi
+          if [[ ! "$WIP" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[^/]+/providers/[^/]+$ ]]; then
+            echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER format invalid"; exit 1;
+          fi
+          if [[ ! "$SA" =~ @data-hopper\.iam\.gserviceaccount\.com$ ]]; then
+            echo "::error::GCP_SERVICE_ACCOUNT must be a service account in data-hopper"; exit 1;
+          fi
+          echo "WIF secrets look OK."
+
+      - name: Show repo/ref for WIF
+        run: |
+          echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY"
+          echo "GITHUB_REF=$GITHUB_REF"
+
+      - id: auth
+        name: Auth with WIF (access token for Docker login)
+        uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+
+      - name: Who am I?
+        run: gcloud config list account
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Artifact Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGION }}-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
+
+      - name: Build & push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./api/Dockerfile
+          build-args: |
+            APP_PATH=${{ env.APP_PATH }}
+          push: true
+          cache-from: type=registry,ref=${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:buildcache
+          cache-to: type=registry,ref=${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:buildcache,mode=max
+          tags: |
+            ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+            ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:latest
+    outputs:
+      image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+
+  deploy:
+    if: ${{ !startsWith(github.ref, 'refs/tags/desktop-v') }}
+    name: Deploy API + Frontend
+    environment: dev
+    needs: build-image
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate WIF secrets (dev)
+        env:
+          WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SA:  ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          [[ -n "${WIP// }" && -n "${SA// }" ]] || { echo "::error::Missing GCP WIF secrets"; exit 1; }
+          if [[ "$WIP" =~ ^https:// ]]; then
+            echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER must be a resource name (no https://)"; exit 1;
+          fi
+          if [[ ! "$WIP" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[^/]+/providers/[^/]+$ ]]; then
+            echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER format invalid"; exit 1;
+          fi
+          if [[ ! "$SA" =~ @data-hopper\.iam\.gserviceaccount\.com$ ]]; then
+            echo "::error::GCP_SERVICE_ACCOUNT must be a service account in data-hopper"; exit 1;
+          fi
+          echo "WIF secrets look OK."
+
+      - name: Show repo/ref for WIF
+        run: |
+          echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY"
+          echo "GITHUB_REF=$GITHUB_REF"
+
+      - name: Auth to GCP (WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+
+      - name: Who am I?
+        run: gcloud config list account
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: "Preflight: ensure required env vars exist"
+        env:
+          CLOUD_RUN_SERVICE:         ${{ vars.CLOUD_RUN_SERVICE }}
+          RUNTIME_SA:                ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
+          CLOUDSQL_CONNECTION_NAME:  ${{ vars.CLOUDSQL_CONNECTION_NAME }}
+          AUTH0_DOMAIN:              ${{ vars.AUTH0_DOMAIN }}
+          AUTH0_CLIENT_ID:           ${{ vars.AUTH0_CLIENT_ID }}
+          AUTH0_CLIENT_SECRET_NAME:  ${{ vars.AUTH0_CLIENT_SECRET_NAME }}
+          APP_URL:                   ${{ vars.APP_URL }}   # e.g., https://dh-web-dev.web.app
+          DATABASE_SECRET_NAME:      ${{ vars.DATABASE_SECRET_NAME }}
+          CORS_SECRET_NAME:          ${{ vars.CORS_SECRET_NAME }}
+          FIREBASE_SITE:             ${{ vars.FIREBASE_SITE }}
+          SESSION_COOKIE_DOMAIN:     ${{ vars.SESSION_COOKIE_DOMAIN }}
+        run: |
+          for v in CLOUD_RUN_SERVICE RUNTIME_SA CLOUDSQL_CONNECTION_NAME AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET_NAME APP_URL DATABASE_SECRET_NAME CORS_SECRET_NAME; do
+            if [ -z "${!v}" ]; then
+              echo "$v is not set (Settings → Environments → dev → Variables)."
+              exit 1
+            fi
+          done
+          echo "Deploying: $CLOUD_RUN_SERVICE"
+          echo "Runtime SA: $RUNTIME_SA"
+          echo "Cloud SQL:  $CLOUDSQL_CONNECTION_NAME"
+          echo "Firebase site: ${FIREBASE_SITE:-<not set>}"
+
+      - name: Cache migration tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/migration-tools/cloud-sql-proxy
+            ~/migration-tools/migrate
+          key: migration-tools-v2.11.3-v4.17.0
+
+      - name: Install migration tools
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          mkdir -p ~/migration-tools
+          
+          # Install Cloud SQL Proxy if not cached
+          if [ ! -f ~/migration-tools/cloud-sql-proxy ]; then
+            echo "Downloading Cloud SQL Proxy..."
+            PROXY_VER=2.11.3
+            curl -sSL -o ~/migration-tools/cloud-sql-proxy "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VER}/cloud-sql-proxy.linux.amd64"
+            chmod +x ~/migration-tools/cloud-sql-proxy
+          else
+            echo "Using cached Cloud SQL Proxy"
+          fi
+          
+          # Install migrate if not cached
+          if [ ! -f ~/migration-tools/migrate ]; then
+            echo "Downloading golang-migrate..."
+            MIGRATE_VER=4.17.0
+            curl -L "https://github.com/golang-migrate/migrate/releases/download/v${MIGRATE_VER}/migrate.linux-amd64.tar.gz" | tar xvz
+            mv migrate ~/migration-tools/migrate
+            chmod +x ~/migration-tools/migrate
+          else
+            echo "Using cached migrate"
+          fi
+
+      - name: Run Database Migrations (RESET + migrate)
+        working-directory: backend
+        env:
+          DB_SECRET: ${{ vars.DATABASE_SECRET_NAME }}
+          CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
+          GCP_PROJECT: ${{ env.PROJECT_ID }}
+          RESET_SCHEMA: ${{ vars.RESET_SCHEMA }}
+        run: |
+          set -euo pipefail
+          DB_DSN="$(gcloud secrets versions access latest --secret="$DB_SECRET" --project="$GCP_PROJECT" | tr -d '\n')"
+          
+          sudo mkdir -p /cloudsql && sudo chown "$USER":"$USER" /cloudsql
+          ~/migration-tools/cloud-sql-proxy --unix-socket /cloudsql "$CLOUDSQL_CONNECTION_NAME" >/dev/null 2>&1 &
+          PROXY_PID=$!
+          trap 'kill $PROXY_PID || true' EXIT
+          for i in {1..30}; do
+            [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] && break
+            sleep 1
+          done
+          [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] || { echo "Cloud SQL Proxy socket not ready"; exit 1; }
+          if [ "${RESET_SCHEMA:-false}" = "true" ]; then
+            echo "Resetting schema (dev – RESET_SCHEMA=true)…"
+            psql "$DB_DSN" -v ON_ERROR_STOP=1 -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+          else
+            echo "Skipping schema reset (RESET_SCHEMA=${RESET_SCHEMA:-false})"
+          fi
+          echo "Running database migrations…"
+          ~/migration-tools/migrate -path migrations -database "$DB_DSN" -verbose up
+          echo "Migrations completed."
+
+      - name: Deploy API (Cloud Run)
+        env:
+          CLOUD_RUN_SERVICE:        ${{ vars.CLOUD_RUN_SERVICE }}
+          IMAGE:                    ${{ needs.build-image.outputs.image }}
+          GCP_PROJECT:              ${{ env.PROJECT_ID }}
+          GCP_REGION:               ${{ env.REGION }}
+          RUNTIME_SA:               ${{ vars.RUNTIME_SERVICE_ACCOUNT }}
+          CLOUDSQL_CONNECTION_NAME: ${{ vars.CLOUDSQL_CONNECTION_NAME }}
+          AUTH0_DOMAIN:             ${{ vars.AUTH0_DOMAIN }}
+          AUTH0_CLIENT_ID:          ${{ vars.AUTH0_CLIENT_ID }}
+          AUTH0_CLIENT_SECRET_NAME: ${{ vars.AUTH0_CLIENT_SECRET_NAME }}
+          APP_URL:                  ${{ vars.APP_URL }}
+          DB_SECRET:                ${{ vars.DATABASE_SECRET_NAME }}
+          CORS_SECRET:              ${{ vars.CORS_SECRET_NAME }}
+          SESSION_SECRET:           ${{ vars.SESSION_SECRET_NAME }}
+        run: |
+          CALLBACK="${APP_URL%/}/callback"
+          ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=$CALLBACK,SESSION_COOKIE_DOMAIN=$SESSION_COOKIE_DOMAIN,DEPLOY_ENV=dev,GITHUB_OWNER=praveenmenon,GITHUB_REPO=Datahopper"
+          gcloud run deploy "$CLOUD_RUN_SERVICE" \
+            --image "$IMAGE" \
+            --region "$GCP_REGION" --project "$GCP_PROJECT" \
+            --platform managed --allow-unauthenticated --quiet \
+            --service-account "$RUNTIME_SA" \
+            --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
+            --concurrency=80 --cpu=1 --memory=512Mi --min-instances=0 --max-instances=4 \
+            --set-env-vars="$ENV_VARS" \
+            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest,GH_TOKEN=GH_TOKEN:latest"
+
+      - name: Shift traffic to latest
+        env:
+          CLOUD_RUN_SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
+          GCP_PROJECT:       ${{ env.PROJECT_ID }}
+          GCP_REGION:        ${{ env.REGION }}
+        run: |
+          gcloud run services update-traffic "$CLOUD_RUN_SERVICE" \
+            --region "$GCP_REGION" --project "$GCP_PROJECT" --to-latest
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: ${{ env.FRONTEND_DIR }}/package-lock.json
+
+      - name: Build Frontend (no API base injection)
+        working-directory: ./
+        env:
+          GA4_DEV_ID: ""
+        run: |
+          set -euo pipefail
+          rm -rf frontend/dist
+          npm ci -C frontend
+          ./build-frontend.sh dev
+
+      - name: Deploy Frontend (Firebase Hosting)
+        if: ${{ vars.FIREBASE_SITE != '' }}
+        env:
+          FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          PROJECT_ID: ${{ env.PROJECT_ID }}
+        run: |
+          npm i -g firebase-tools
+          EXTRA=""
+          if [ -n "$FIREBASE_TOKEN" ]; then EXTRA="--token $FIREBASE_TOKEN"; fi
+          firebase deploy --only hosting:"$FIREBASE_SITE" --project "$PROJECT_ID" $EXTRA
+
+  # Build frontend once for all desktop builds (performance optimization)
+  frontend-build-desktop:
+    name: Build Frontend for Desktop
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      
+      - name: Determine version for frontend
+        id: version
+        shell: bash
+        run: |
+          INPUT_VER="${{ github.event.inputs.version }}"
+          if [ -n "$INPUT_VER" ]; then
+            VERSION="$INPUT_VER"
+          else
+            LATEST_TAG=$(gh release list --limit 100 --json tagName \
+              --jq '.[] | select(.tagName | contains("-dev")) | .tagName' | head -1 || echo "")
+            if [ -n "$LATEST_TAG" ]; then
+              CURR=${LATEST_TAG#v}
+              CURR=${CURR%-dev}
+            else
+              CURR=$(node -p "require('./desktop/package.json').version")
+            fi
+            if [[ "$CURR" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(.*)$ ]]; then
+              MAJOR=${BASH_REMATCH[1]}
+              MINOR=${BASH_REMATCH[2]}
+              PATCH=${BASH_REMATCH[3]}
+              PATCH=$((PATCH + 1))
+              VERSION="$MAJOR.$MINOR.$PATCH"
+            else
+              VERSION="$CURR"
+            fi
+          fi
+          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      
+      - name: Set frontend version
+        working-directory: ./frontend
+        run: npm version "${{ steps.version.outputs.VERSION }}-dev" --no-git-tag-version
+      
+      # Ensure desktop/package.json is set BEFORE building frontend so
+      # vite.config.ts can safely read it if APP_VERSION is not provided.
+      - name: Set desktop version (for VITE_APP_VERSION if needed)
+        working-directory: ./desktop
+        run: npm version "${{ steps.version.outputs.VERSION }}-dev" --no-git-tag-version
+      
+      - name: Install and build frontend for desktop
+        working-directory: ./frontend
+        env:
+          GA4_DEV_ID: ""
+          BUILD_TARGET: desktop
+          # Prefer explicit version to decouple from package.json read order
+          APP_VERSION: ${{ steps.version.outputs.VERSION }}-dev
+        run: |
+          npm ci
+          npm run build:desktop
+      
+      - name: Upload frontend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist-desktop
+          path: frontend/dist
+          retention-days: 1
+
+  # Manual desktop release - create release first, then build on all platforms
+  desktop-release-setup:
+    name: Setup Desktop Release
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
+    needs: [deploy, frontend-build-desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      DH_CHANNEL: dev
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Determine version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          INPUT_VER="${{ github.event.inputs.version }}"
+          if [ -n "$INPUT_VER" ]; then
+            VERSION="$INPUT_VER"
+            echo "Using manual version: $VERSION"
+          else
+            # Find latest -dev release only
+            if command -v gh >/dev/null 2>&1; then
+              LATEST_TAG=$(gh release list --limit 100 --json tagName \
+                --jq '.[] | select(.tagName | contains("-dev")) | .tagName' | head -1 || echo "")
+            else
+              LATEST_TAG=""
+            fi
+            if [ -n "$LATEST_TAG" ]; then
+              CURR=${LATEST_TAG#v}
+              CURR=${CURR%-dev}
+            else
+              CURR=$(node -p "require('./desktop/package.json').version")
+            fi
+            echo "Current version: $CURR"
+            if [[ "$CURR" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(.*)$ ]]; then
+              MAJOR=${BASH_REMATCH[1]}
+              MINOR=${BASH_REMATCH[2]}
+              PATCH=${BASH_REMATCH[3]}
+              SUFFIX=${BASH_REMATCH[4]}
+              PATCH=$((PATCH + 1))
+              VERSION="$MAJOR.$MINOR.$PATCH$SUFFIX"
+            else
+              VERSION="$CURR"
+            fi
+            echo "Auto-incremented version: $VERSION"
+          fi
+          TAG="v$VERSION-dev"
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "TAG=$TAG" >> $GITHUB_ENV
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+
+      - name: Show chosen version
+        run: echo "Will create desktop release ${{ env.TAG }} on channel ${{ env.DH_CHANNEL }}"
+
+      - name: Create GitHub Release
+        run: |
+          TAG="${{ env.TAG }}"
+          VERSION="${{ env.VERSION }}"
+          
+          # Check if release already exists
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, will reuse it"
+          else
+            echo "Creating new release $TAG..."
+            
+            gh release create "$TAG" \
+              --title "DataHopper $VERSION [dev]" \
+              --prerelease \
+              --notes "Desktop release $VERSION for dev channel" \
+              --draft
+            echo "Created draft release $TAG"
+          fi
+
+  desktop-release:
+    name: Build Desktop (${{ matrix.os }})
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
+    needs: desktop-release-setup
+    environment: dev
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+
+    env:
+      DH_CHANNEL: dev
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ needs.desktop-release-setup.outputs.version }}
+      TAG: ${{ needs.desktop-release-setup.outputs.tag }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Show build info
+        run: echo "Building desktop version ${{ env.VERSION }} (${{ env.TAG }}) on ${{ matrix.os }} for channel ${{ env.DH_CHANNEL }}"
+
+      # Download pre-built frontend assets (shared across all OS builds)
+      - name: Download frontend artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist-desktop
+          path: frontend/dist
+
+      - name: Assert frontend artifacts exist
+        working-directory: ./frontend
+        shell: bash
+        run: test -s dist/index.html && ls -lah dist
+
+      # Build & publish desktop
+      - name: Install desktop deps
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+        run: npm ci
+
+      - name: Build desktop (main/preload)
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+        run: npm run build
+
+      - name: Verify DESKTOP_API_URL injection
+        working-directory: ./desktop
+        shell: bash
+        run: |
+          echo "=== Checking compiled files for API URL ==="
+          echo "Looking for: ${{ vars.DESKTOP_API_URL }}"
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/preload.js; then
+            echo "✓ preload.js contains the API URL"
+            grep -n "dh-api-dev" dist/preload.js | head -3
+          else
+            echo "✗ ERROR: preload.js does NOT contain the API URL"
+            echo "Contents of preload.js (first 50 lines):"
+            head -50 dist/preload.js
+            exit 1
+          fi
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/main.js; then
+            echo "✓ main.js contains the API URL"
+          else
+            echo "✗ ERROR: main.js does NOT contain the API URL"
+          fi
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/backendBase.js; then
+            echo "✓ backendBase.js contains the API URL"
+          else
+            echo "✗ ERROR: backendBase.js does NOT contain the API URL"
+          fi
+
+      - name: Set desktop/package.json version (-dev suffix)
+        working-directory: ./desktop
+        run: npm version "${{ env.VERSION }}-dev" --no-git-tag-version
+
+      - name: Verify package size (before publish)
+        working-directory: ./desktop
+        shell: bash
+        run: |
+          echo "Checking for built packages..."
+          if ls dist/*.dmg >/dev/null 2>&1; then
+            echo "Package sizes:"
+            ls -lh dist/*.dmg
+            echo "Package size should be ~800MB, not ~400MB"
+          else
+            echo "No .dmg files found yet (will be created during publish step)"
+          fi
+
+      - name: Prepare Apple signing assets
+        if: ${{ matrix.os == 'macos-latest' }}
+        working-directory: ./desktop
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE_BASE64:-}" ]; then
+            echo "::error::APPLE_CERTIFICATE_BASE64 secret is not set"
+            exit 1
+          fi
+          if [ -z "${APPLE_CERT_PASSWORD:-}" ]; then
+            echo "::error::APPLE_CERT_PASSWORD secret is not set"
+            exit 1
+          fi
+          if [ -z "${APPLE_ID:-}" ]; then
+            echo "::error::APPLE_ID secret is not set"
+            exit 1
+          fi
+          if [ -z "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]; then
+            echo "::error::APPLE_APP_SPECIFIC_PASSWORD secret is not set"
+            exit 1
+          fi
+          if [ -z "${APPLE_TEAM_ID:-}" ]; then
+            echo "::error::APPLE_TEAM_ID secret is not set"
+            exit 1
+          fi
+          echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > certificate.p12
+          chmod 600 certificate.p12
+          
+          # Export signing + notarization env for subsequent steps
+          echo "CSC_LINK=$PWD/certificate.p12" >> "$GITHUB_ENV"
+          echo "CSC_KEY_PASSWORD=$APPLE_CERT_PASSWORD" >> "$GITHUB_ENV"
+          # Use DH_* variables so electron-builder's built-in notarization doesn't crash on 24.13.3;
+          # our afterSign hook reads DH_* (with fallback to APPLE_* for local builds).
+          echo "DH_APPLE_ID=$APPLE_ID" >> "$GITHUB_ENV"
+          echo "DH_APPLE_APP_SPECIFIC_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD" >> "$GITHUB_ENV"
+          echo "DH_APPLE_TEAM_ID=$APPLE_TEAM_ID" >> "$GITHUB_ENV"
+
+      - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
+        if: ${{ matrix.os == 'macos-latest' }}
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+        run: npm run release:publish -- --mac dmg zip --x64 --arm64
+
+      - name: Verify macOS signing + notarization
+        if: ${{ matrix.os == 'macos-latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          
+          # Verify .app bundles
+          for app in desktop/dist/mac*/DataHopper.app; do
+            if [ -d "$app" ]; then
+              echo "Verifying $app..."
+              codesign --verify --deep --strict "$app"
+              spctl -a -vv "$app"
+              xcrun stapler validate "$app"
+            fi
+          done
+          
+          # Verify DMGs
+          for dmg in desktop/dist/*.dmg; do
+            if [ -f "$dmg" ]; then
+              echo "Verifying $dmg..."
+              spctl -a -vv --type install "$dmg"
+              xcrun stapler validate "$dmg"
+            fi
+          done
+      
+      - name: Cleanup signing assets (mac)
+        if: ${{ always() && matrix.os == 'macos-latest' }}
+        working-directory: ./desktop
+        run: rm -f certificate.p12
+      
+      # Ensure packaged app carries the same frontend bundle we built
+      - name: Verify packaged frontend matches built artifact (mac)
+        if: ${{ matrix.os == 'macos-latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC_HTML="frontend/dist/index.html"
+          PKG_HTML="desktop/dist/mac-arm64/DataHopper.app/Contents/Resources/frontend/dist/index.html"
+          if [ ! -f "$SRC_HTML" ] || [ ! -f "$PKG_HTML" ]; then
+            echo "Could not find $SRC_HTML or $PKG_HTML"
+            ls -lah desktop/dist || true
+            exit 1
+          fi
+          
+          # Capture the hashed JS file each HTML references for debugging
+          SRC_JS=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$SRC_HTML" | head -1 || true)
+          PKG_JS=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$PKG_HTML" | head -1 || true)
+          echo "Built frontend JS:  ${SRC_JS:-<none found>}"
+          echo "Packaged app JS:    ${PKG_JS:-<none found>}"
+          
+          SRC_HASH=$(shasum -a 256 "$SRC_HTML" | awk '{print $1}')
+          PKG_HASH=$(shasum -a 256 "$PKG_HTML" | awk '{print $1}')
+          
+          if [ "$SRC_HASH" != "$PKG_HASH" ]; then
+            echo "::error::Packaged app contains stale or different frontend bundle"
+            echo "Source HTML hash:   $SRC_HASH"
+            echo "Packaged HTML hash: $PKG_HASH"
+            exit 1
+          fi
+          
+          echo "✓ Packaged frontend matches built artifact"
+
+      - name: Publish installers to GitHub Releases (windows)
+        if: ${{ matrix.os == 'windows-latest' }}
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+        run: npm run release:publish -- --win nsis
+
+      - name: Publish installers to GitHub Releases (linux)
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+        run: npm run release:publish -- --linux AppImage
+
+      - name: Verify final package sizes
+        working-directory: ./desktop
+        shell: bash
+        run: |
+          echo "Final package sizes:"
+          if ls dist/*.dmg >/dev/null 2>&1; then
+            ls -lh dist/*.dmg
+          fi
+          if ls dist/*.exe >/dev/null 2>&1; then
+            ls -lh dist/*.exe
+          fi
+          if ls dist/*.AppImage >/dev/null 2>&1; then
+            ls -lh dist/*.AppImage
+          fi
+          echo "macOS packages should be ~800MB, Windows/Linux ~400MB"
+
+      # Publishing moved to a separate job after all OS uploads complete
+
+  # Tag-driven desktop release
+  desktop-release-tag:
+    name: Desktop Release (tag – ${{ matrix.os }})
+    if: ${{ startsWith(github.ref, 'refs/tags/desktop-v') || startsWith(github.ref, 'refs/tags/v') }}
+    environment: dev
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Derive version & channel from tag
+        id: tagmeta
+        shell: bash
+        run: |
+          # Strip either desktop-v or v prefix if present
+          VER="$GITHUB_REF_NAME"
+          VER="${VER#desktop-v}"
+          VER="${VER#v}"
+          echo "VER=$VER" >> $GITHUB_ENV
+          if [[ "$VER" == *-alpha.* ]]; then CH=alpha
+          elif [[ "$VER" == *-beta.* ]]; then CH=beta
+          elif [[ "$VER" == *-rc.* || "$VER" == *-gamma.* ]]; then CH=gamma
+          else CH=latest
+          fi
+          echo "DH_CHANNEL=$CH" >> $GITHUB_ENV
+
+      - name: Set desktop/package.json version from tag
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+        run: npm version "${{ env.VER }}" --no-git-tag-version
+
+      - name: Set frontend/package.json version from tag
+        working-directory: ./frontend
+        run: npm version "${{ env.VER }}" --no-git-tag-version
+
+      # Build the web assets Electron will package
+      - name: Install frontend deps
+        working-directory: ./
+        env:
+          GA4_DEV_ID: ""
+        run: npm ci -C frontend
+
+      - name: Build frontend for desktop
+        working-directory: ./frontend
+        env:
+          GA4_DEV_ID: ""
+          BUILD_TARGET: desktop
+          VITE_CHANNEL: ${{ env.DH_CHANNEL }}
+        run: npm run build:desktop
+
+      - name: Assert frontend artifacts exist
+        working-directory: ./frontend
+        shell: bash
+        run: test -s dist/index.html && ls -lah dist
+
+      # Build & publish desktop
+      - name: Install desktop deps
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+        run: npm ci
+
+      - name: Build desktop (main/preload)
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+        run: npm run build
+
+      - name: Verify DESKTOP_API_URL injection
+        working-directory: ./desktop
+        shell: bash
+        run: |
+          echo "=== Checking compiled files for API URL ==="
+          echo "Looking for: ${{ vars.DESKTOP_API_URL }}"
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/preload.js; then
+            echo "✓ preload.js contains the API URL"
+            grep -n "dh-api-dev" dist/preload.js | head -3
+          else
+            echo "✗ ERROR: preload.js does NOT contain the API URL"
+            echo "Contents of preload.js (first 50 lines):"
+            head -50 dist/preload.js
+            exit 1
+          fi
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/main.js; then
+            echo "✓ main.js contains the API URL"
+          else
+            echo "✗ ERROR: main.js does NOT contain the API URL"
+          fi
+          
+          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/backendBase.js; then
+            echo "✓ backendBase.js contains the API URL"
+          else
+            echo "✗ ERROR: backendBase.js does NOT contain the API URL"
+          fi
+
+      - name: Prepare Apple signing assets
+        if: ${{ matrix.os == 'macos-latest' }}
+        working-directory: ./desktop
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE_BASE64:-}" ]; then
+            echo "::error::APPLE_CERTIFICATE_BASE64 secret is not set"
+            exit 1
+          fi
+          echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > certificate.p12
+          chmod 600 certificate.p12
+
+      # Publish: mac builds BOTH archs; others unchanged
+      # Note: CI builds run on GitHub Actions runners which don't have FileProvider/iCloud sync,
+      # so the clean-xattrs.js script (afterPack hook) should successfully remove FinderInfo xattrs
+      # without them being re-materialized. This avoids the "detritus not allowed" codesign error.
+      - name: "Publish installers to GitHub Releases (mac: arm64 + x64)"
+        if: ${{ matrix.os == 'macos-latest' }}
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_LINK: ./certificate.p12
+          CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+        run: npm run release:publish -- --mac dmg zip --x64 --arm64
+
+      - name: Verify macOS signing + notarization
+        if: ${{ matrix.os == 'macos-latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          
+          # Verify .app bundles
+          for app in desktop/dist/mac*/DataHopper.app; do
+            if [ -d "$app" ]; then
+              echo "Verifying $app..."
+              codesign --verify --deep --strict "$app"
+              spctl -a -vv "$app"
+              xcrun stapler validate "$app"
+            fi
+          done
+          
+          # Verify DMGs
+          for dmg in desktop/dist/*.dmg; do
+            if [ -f "$dmg" ]; then
+              echo "Verifying $dmg..."
+              spctl -a -vv --type install "$dmg"
+              xcrun stapler validate "$dmg"
+            fi
+          done
+      
+      - name: Cleanup signing assets (mac)
+        if: ${{ always() && matrix.os == 'macos-latest' }}
+        working-directory: ./desktop
+        run: rm -f certificate.p12
+
+      - name: Publish installers to GitHub Releases (windows)
+        if: ${{ matrix.os == 'windows-latest' }}
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+        run: npm run release:publish -- --win nsis
+
+      - name: Publish installers to GitHub Releases (linux)
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        working-directory: ./desktop
+        env:
+          GA4_DEV_ID: ""
+          DH_CHANNEL: ${{ env.DH_CHANNEL }}
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+        run: npm run release:publish -- --linux AppImage
+
+      # Publishing moved to a separate job after all OS uploads complete
+
+  desktop-release-publish:
+    name: Publish GitHub Release (after all OS uploads)
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
+    needs: [desktop-release, desktop-release-setup]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      DH_CHANNEL: dev
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ needs.desktop-release-setup.outputs.version }}
+      TAG: ${{ needs.desktop-release-setup.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish GitHub Release
+        run: |
+          TAG="${{ env.TAG }}"
+          VERSION="${{ env.VERSION }}"
+          echo "Publishing release $TAG..."
+          gh release edit "$TAG" --draft=false --prerelease --title "DataHopper $VERSION [dev]"
+      - name: Show Release URL
+        run: gh release view "${{ env.TAG }}" --json url --jq .url
