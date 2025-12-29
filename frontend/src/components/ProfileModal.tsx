@@ -175,15 +175,16 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
       await window.dh.checkForUpdates();
       setTimeout(() => {
         setIsCheckingUpdate(false);
-        if (updateCheckResult === null) {
-          setUpdateCheckResult('none');
-        }
+        setUpdateCheckResult((prev) => {
+          // Only set to 'none' if no result has been set yet (still null)
+          return prev === null ? 'none' : prev;
+        });
       }, 10000);
     } catch {
       setUpdateCheckResult('error');
       setIsCheckingUpdate(false);
     }
-  }, [isCheckingUpdate, updateCheckResult]);
+  }, [isCheckingUpdate]);
 
   const handleCopySystemInfo = useCallback(async () => {
     const info = [
