@@ -154,7 +154,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       )}
       {/* Available Variables */}
       <div className="pt-1">
-        <h4 className="text-xs font-medium text-muted mb-1">Available Variables</h4>
+        <h4 className="text-sm font-medium text-muted mb-1">Available Variables</h4>
         {Object.keys(variables).length === 0 ? (
           <p className="text-xs text-muted">No variables defined</p>
         ) : (
@@ -173,7 +173,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
       {/* URL Preview */}
       <div className="pt-1">
-        <h4 className="text-xs font-medium text-muted mb-1 flex items-center">
+        <h4 className="text-sm font-medium text-muted mb-1 flex items-center">
           <Eye className="h-3 w-3 mr-1" />
           Resolved URL
         </h4>
@@ -206,7 +206,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       {/* Headers Preview */}
       {headers.length > 0 && (
         <div className="pt-1">
-          <h4 className="text-xs font-medium text-muted mb-1">Resolved Headers</h4>
+          <h4 className="text-sm font-medium text-muted mb-1">Resolved Headers</h4>
           <div className="space-y-1">
             {resolvedHeaders.map((header, index) => (
               <div key={index} className="text-xs">
@@ -232,7 +232,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       {/* Body Preview (optional) */}
       {showResolvedBody && body.length > 0 && (
         <div className="pt-1">
-          <h4 className="text-xs font-medium text-muted mb-1">Resolved Body</h4>
+          <h4 className="text-sm font-medium text-muted mb-1">Resolved Body</h4>
           <div className="space-y-1">
             {resolvedBody.map((field, index) => (
               <div key={index} className="text-xs">
@@ -257,7 +257,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
       {/* Variable Precedence Info */}
       <div className="bg-accent/10 border border-accent/30 rounded-md p-2">
-        <h4 className="text-xs font-medium text-accent-fg mb-1">Variable Precedence</h4>
+        <h4 className="text-sm font-medium text-accent-fg mb-1">Variable Precedence</h4>
         <div className="text-xs text-accent-fg space-y-0.5">
           <p>1. Environment variables (highest priority)</p>
           <p>2. Collection variables (base values)</p>

@@ -434,10 +434,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             components={{
                               h1: ({ children }) => <h1 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h1>,
                               h2: ({ children }) => <h2 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h2>,
-                              h3: ({ children }) => <h3 className="text-xs font-semibold text-fg mt-2 first:mt-0">{children}</h3>,
-                              p: ({ children }) => <p className="text-xs text-muted leading-relaxed mt-1 first:mt-0">{children}</p>,
+                              h3: ({ children }) => <h3 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h3>,
+                              p: ({ children }) => <p className="text-sm text-muted leading-relaxed mt-1 first:mt-0">{children}</p>,
                               ul: ({ children }) => <ul className="mt-1 pl-4 list-disc text-muted space-y-0.5">{children}</ul>,
-                              li: ({ children }) => <li className="text-xs leading-relaxed">{children}</li>,
+                              li: ({ children }) => <li className="text-sm leading-relaxed">{children}</li>,
                               a: ({ href, children }) => (
                                 <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2 hover:text-accent/80">
                                   {children}

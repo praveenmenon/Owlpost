@@ -547,7 +547,7 @@ function MainArea({ userKey }: { userKey: string }) {
 
   if (collectionsLoading || environmentsLoading || messageTypesLoading) {
     return (
-      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+      <div className="h-screen bg-bg text-fg flex items-center justify-center overflow-hidden">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
           <p className="mt-4 text-muted">Loading DataHopper...</p>
@@ -557,7 +557,7 @@ function MainArea({ userKey }: { userKey: string }) {
   }
 
   return (
-    <div className="min-h-screen bg-bg text-fg flex flex-col overflow-hidden">
+    <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
       <ProfileModal
         isOpen={isProfileOpen}
         onClose={() => navigate('/app')}

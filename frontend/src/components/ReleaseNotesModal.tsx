@@ -106,10 +106,10 @@ export const ReleaseNotesModal: React.FC = () => {
               <Sparkles className="h-5 w-5 text-accent" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-fg">
+              <h2 className="text-lg font-semibold text-fg">
                 Updated to v{releaseInfo.targetVersion}
               </h2>
-              <p className="text-xs text-muted mt-0.5">
+              <p className="text-sm text-muted mt-0.5">
                 DataHopper has been updated successfully
               </p>
             </div>
@@ -125,7 +125,7 @@ export const ReleaseNotesModal: React.FC = () => {
 
         {/* Content */}
         <div className="px-6 py-5 flex-1 min-h-0">
-          <h3 className="text-sm font-medium text-fg mb-3">What's New</h3>
+          <h3 className="text-base font-medium text-fg mb-3">What's New</h3>
           <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar text-sm">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
