@@ -36,13 +36,22 @@ contextBridge.exposeInMainWorld("dh", {
     bodyBase64?: string;
   }) => ipcRenderer.invoke("dh:request", opts),
   openAuthWindow: (url: string) => ipcRenderer.invoke("dh:open-auth-window", url),
+  openExternal: (url: string) => ipcRenderer.invoke("dh:open-external", url),
+  
+  // Theme persistence (for smooth window startup without white flash)
+  saveThemePreference: (theme: string) => ipcRenderer.invoke("dh:save-theme-preference", theme),
+  getThemePreference: () => ipcRenderer.invoke("dh:get-theme-preference"),
   
   // Auto-update methods
   checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
-  restartAndInstall: () => ipcRenderer.invoke("restart-and-install"),
+  restartAndInstall: (updateInfo?: { version: string; releaseNotes?: string }) => 
+    ipcRenderer.invoke("restart-and-install", updateInfo),
   // Version helpers
   getAppVersion: () => ipcRenderer.invoke("get-app-version"),
   isUpdateNewer: (version: string) => ipcRenderer.invoke("is-update-newer", version),
+  // Release notes modal (shown after auto-update)
+  getPendingReleaseNotes: () => ipcRenderer.invoke("get-pending-release-notes"),
+  clearPendingReleaseNotes: () => ipcRenderer.invoke("clear-pending-release-notes"),
   
   // Update event listeners
   onUpdateChecking: (callback: () => void) => 
@@ -66,6 +75,13 @@ contextBridge.exposeInMainWorld("dh", {
     ipcRenderer.removeAllListeners("download-progress");
     ipcRenderer.removeAllListeners("update-downloaded");
     ipcRenderer.removeAllListeners("update-error");
+  },
+  
+  // Menu command listeners (from native menu bar)
+  onMenuCommand: (callback: (command: string) => void) => 
+    ipcRenderer.on("dh:menu-command", (_, command) => callback(command)),
+  removeMenuCommandListener: () => {
+    ipcRenderer.removeAllListeners("dh:menu-command");
   }
 });
 
@@ -85,13 +101,28 @@ declare global {
         bodyBase64?: string;
       }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
       openAuthWindow: (url: string) => Promise<void>;
+      openExternal: (url: string) => Promise<boolean>;
+      
+      // Theme persistence (for smooth window startup without white flash)
+      saveThemePreference: (theme: string) => Promise<boolean>;
+      getThemePreference: () => Promise<string>;
       
       // Auto-update methods
       checkForUpdates: () => Promise<any>;
-      restartAndInstall: () => void;
+      restartAndInstall: (updateInfo?: { version: string; releaseNotes?: string }) => void;
       // Version helpers
       getAppVersion: () => Promise<string>;
       isUpdateNewer: (version: string) => Promise<boolean>;
+      // Release notes modal (shown after auto-update)
+      getPendingReleaseNotes: () => Promise<{
+        schemaVersion: 2;
+        previousVersion: string;
+        targetVersion: string;
+        releaseNotes: string;
+        createdAt: number;
+        source: "auto-update";
+      } | null>;
+      clearPendingReleaseNotes: () => Promise<boolean>;
       
       // Update event listeners
       onUpdateChecking: (callback: () => void) => void;
@@ -103,6 +134,10 @@ declare global {
       
       // Cleanup listeners
       removeAllUpdateListeners: () => void;
+      
+      // Menu command listeners (from native menu bar)
+      onMenuCommand: (callback: (command: string) => void) => void;
+      removeMenuCommandListener: () => void;
     };
   }
 }

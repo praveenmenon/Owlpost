@@ -108,8 +108,32 @@ const ensureSigningAssets = () => {
   });
 };
 
+const ensureFrontendBuildPresent = () => {
+  // electron-builder copies ../frontend/dist into app resources via extraResources.
+  // If it's missing, the packaged app will boot to a blank/black window.
+  const distIndex = path.join(__dirname, "..", "..", "frontend", "dist", "index.html");
+  if (!fs.existsSync(distIndex)) {
+    console.error(
+      [
+        "[package] ERROR: frontend build output is missing.",
+        `Expected: ${distIndex}`,
+        "",
+        "Build it first:",
+        "  npm --prefix frontend ci",
+        "  npm --prefix frontend run build",
+        "",
+        "Then package desktop again:",
+        "  npm --prefix desktop run build",
+        "  npm --prefix desktop run package",
+      ].join("\n")
+    );
+    process.exit(1);
+  }
+};
+
 const run = () => {
   ensureSigningAssets();
+  ensureFrontendBuildPresent();
 
   const args = process.argv.slice(2);
   const binName = process.platform === "win32" ? "electron-builder.cmd" : "electron-builder";

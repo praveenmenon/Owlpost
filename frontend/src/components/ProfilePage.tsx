@@ -2,11 +2,15 @@ import { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { User, Mail, Calendar, LogOut } from 'lucide-react';
 import { logoutViaBackend } from '../lib/auth'; // ⬅️ add this
+import { useScrollLock } from '../lib/useScrollLock';
 
 export const ProfilePage: React.FC = () => {
   const navigate = useNavigate();
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+
+  // Profile page is rendered as a fullscreen overlay route; lock background scroll.
+  useScrollLock(true, 'ProfilePage');
 
   useEffect(() => {
     const loadUser = async () => {

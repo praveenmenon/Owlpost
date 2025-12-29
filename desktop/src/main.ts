@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents } from "electron";
+import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents, Menu, nativeTheme } from "electron";
 import { autoUpdater } from "electron-updater";
 import log from "electron-log";
 import path from "node:path";
@@ -14,6 +14,96 @@ let win: BrowserWindow | null = null;
 let authWindow: BrowserWindow | null = null;
 let initialAppPath: string = '/';
 let ipcHandlersRegistered = false;
+
+// Debounce update checks to avoid duplicates when multiple close/quit events fire
+let lastUpdateCheckTimestamp = 0;
+const UPDATE_CHECK_DEBOUNCE_MS = 30_000; // 30 seconds
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Theme Settings Persistence (for smooth window startup without white flash)
+// ─────────────────────────────────────────────────────────────────────────────
+
+type ThemeMode = 'light' | 'dark' | 'system';
+
+interface DesktopSettings {
+  theme: ThemeMode;
+}
+
+const DEFAULT_SETTINGS: DesktopSettings = { theme: 'dark' };
+
+// Background colors matching CSS tokens in frontend/src/index.css
+// Light: --bg: 255 255 255 → #ffffff
+// Dark:  --bg: 17 20 24    → #111418
+const THEME_BACKGROUNDS: Record<ThemeMode | 'resolved-dark' | 'resolved-light', string> = {
+  dark: '#111418',
+  light: '#ffffff',
+  system: '#111418', // Fallback, will be resolved dynamically
+  'resolved-dark': '#111418',
+  'resolved-light': '#ffffff',
+};
+
+function getSettingsPath(): string {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+
+function readDesktopSettings(): DesktopSettings {
+  try {
+    const settingsPath = getSettingsPath();
+    if (fs.existsSync(settingsPath)) {
+      const raw = fs.readFileSync(settingsPath, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.theme === 'string' && ['light', 'dark', 'system'].includes(parsed.theme)) {
+        return { theme: parsed.theme as ThemeMode };
+      }
+    }
+  } catch (err) {
+    log.warn('[SETTINGS] Failed to read settings.json:', err);
+  }
+  return DEFAULT_SETTINGS;
+}
+
+function writeDesktopSettings(settings: DesktopSettings): boolean {
+  try {
+    const settingsPath = getSettingsPath();
+    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf-8');
+    log.info('[SETTINGS] Saved settings:', settings);
+    return true;
+  } catch (err) {
+    log.error('[SETTINGS] Failed to write settings.json:', err);
+    return false;
+  }
+}
+
+function getBackgroundColorForTheme(): string {
+  const settings = readDesktopSettings();
+  const theme = settings.theme;
+
+  if (theme === 'system') {
+    // Use Electron's nativeTheme to check system preference
+    const isDark = nativeTheme.shouldUseDarkColors;
+    log.info('[SETTINGS] System theme detected:', isDark ? 'dark' : 'light');
+    return isDark ? THEME_BACKGROUNDS['resolved-dark'] : THEME_BACKGROUNDS['resolved-light'];
+  }
+
+  return THEME_BACKGROUNDS[theme] || THEME_BACKGROUNDS.dark;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Dev/Prod URL Helper (ensures OAuth callbacks use dev server in dev mode)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Returns the correct frontend URL for a given path, using the Vite dev server
+ * when in development mode or the app:// protocol in production.
+ */
+function getFrontendUrl(pathSuffix: string = '/'): string {
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    const normalizedDevUrl = devUrl.endsWith('/') ? devUrl.slice(0, -1) : devUrl;
+    return pathSuffix === '/' ? devUrl : `${normalizedDevUrl}${pathSuffix}`;
+  }
+  return pathSuffix === '/' ? 'app://index.html' : `app://index.html${pathSuffix}`;
+}
 
 type RendererLogLevel = "info" | "warn" | "error";
 
@@ -198,6 +288,118 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+function normalizeReleaseNotes(releaseNotes: unknown): string {
+  if (!releaseNotes) {
+    return "";
+  }
+  if (typeof releaseNotes === "string") {
+    return releaseNotes;
+  }
+  if (Array.isArray(releaseNotes)) {
+    // electron-updater (GitHub provider) can send ReleaseNoteInfo[] (or strings)
+    return releaseNotes
+      .map((entry) => {
+        if (!entry) return "";
+        if (typeof entry === "string") return entry;
+        if (typeof entry === "object") {
+          const note = (entry as any).note;
+          if (typeof note === "string") return note;
+          const text = (entry as any).text;
+          if (typeof text === "string") return text;
+        }
+        try {
+          return JSON.stringify(entry);
+        } catch {
+          return String(entry);
+        }
+      })
+      .filter((s) => String(s).trim())
+      .join("\n");
+  }
+  try {
+    return JSON.stringify(releaseNotes);
+  } catch {
+    return String(releaseNotes);
+  }
+}
+
+type PendingUpdateMarkerV2 = {
+  schemaVersion: 2;
+  /** Version running when user clicked "Install Now" */
+  previousVersion: string;
+  /** Version expected after relaunch */
+  targetVersion: string;
+  /** Normalized markdown */
+  releaseNotes: string;
+  /** When user clicked install */
+  createdAt: number;
+  /** Proof this came from in-app updater flow */
+  source: "auto-update";
+};
+
+function isPendingUpdateMarkerV2(x: unknown): x is PendingUpdateMarkerV2 {
+  if (!x || typeof x !== "object") return false;
+  const o = x as any;
+  return (
+    o.schemaVersion === 2 &&
+    typeof o.previousVersion === "string" &&
+    typeof o.targetVersion === "string" &&
+    typeof o.releaseNotes === "string" &&
+    typeof o.createdAt === "number" &&
+    o.source === "auto-update"
+  );
+}
+
+type PendingUpdateMarkerV1 = {
+  version?: unknown;
+  releaseNotes?: unknown;
+  installedAt?: unknown;
+};
+
+function isPendingUpdateMarkerV1(x: unknown): x is Required<Pick<PendingUpdateMarkerV1, "version">> & PendingUpdateMarkerV1 {
+  if (!x || typeof x !== "object") return false;
+  const o = x as any;
+  return typeof o.version === "string" && String(o.version).trim().length > 0;
+}
+
+function readPendingUpdateMarker(pendingUpdatePath: string): PendingUpdateMarkerV2 | null {
+  if (!fs.existsSync(pendingUpdatePath)) {
+    return null;
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(pendingUpdatePath, "utf-8")) as unknown;
+    if (isPendingUpdateMarkerV2(raw)) {
+      return raw;
+    }
+    // Legacy schema (written by older builds): { version, releaseNotes?, installedAt? }
+    // We can safely migrate it to v2 format so upgrades from older versions still show the modal once.
+    if (isPendingUpdateMarkerV1(raw)) {
+      const o = raw as any;
+      const legacyInstalledAt =
+        typeof o.installedAt === "number" && Number.isFinite(o.installedAt) ? o.installedAt : Date.now();
+      return {
+        schemaVersion: 2,
+        previousVersion: "legacy",
+        targetVersion: String(o.version).trim(),
+        releaseNotes: normalizeReleaseNotes(o.releaseNotes),
+        createdAt: legacyInstalledAt,
+        source: "auto-update",
+      };
+    }
+
+    // Unknown/corrupt -> clear to avoid stale modals on future launches
+    log.warn("[AUTO-UPDATE] Found corrupt pending update marker; clearing.", {});
+    fs.unlinkSync(pendingUpdatePath);
+    return null;
+  } catch (err: any) {
+    log.warn("[AUTO-UPDATE] Failed to parse pending update marker; clearing.", { error: err?.message });
+    try {
+      fs.unlinkSync(pendingUpdatePath);
+    } catch {}
+    return null;
+  }
+}
+
 // ---- Enhanced auto-update wiring (user-controlled) ----
 log.initialize();
 autoUpdater.logger = log;
@@ -375,7 +577,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     log.info("update-downloaded: prompting user for newer version");
     win?.webContents.send("update-downloaded", {
       version: info.version,
-      releaseNotes: info.releaseNotes
+      releaseNotes: normalizeReleaseNotes(info.releaseNotes)
     });
     // NO automatic quitAndInstall() here - user controls when to install
   });
@@ -386,8 +588,111 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   });
 
   // User-triggered restart and install
-  ipcMain.handle("restart-and-install", () => {
+  // Store update info before restart so we can show release notes after update
+  ipcMain.handle("restart-and-install", async (_event, updateInfoArg?: { version: string; releaseNotes?: unknown }) => {
+    try {
+      // Get update info from argument or from autoUpdater cache
+      const updateInfo = updateInfoArg || (autoUpdater as any).updateInfo;
+      if (updateInfo) {
+        const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+        const pendingData: PendingUpdateMarkerV2 = {
+          schemaVersion: 2,
+          previousVersion: app.getVersion(),
+          targetVersion: String(updateInfo.version || "").trim(),
+          releaseNotes: normalizeReleaseNotes(updateInfo.releaseNotes),
+          createdAt: Date.now(),
+          source: "auto-update",
+        };
+        fs.writeFileSync(pendingUpdatePath, JSON.stringify(pendingData, null, 2));
+        log.info('[AUTO-UPDATE] Saved pending update info for post-restart modal', {
+          previousVersion: pendingData.previousVersion,
+          targetVersion: pendingData.targetVersion,
+        });
+      }
+    } catch (err: any) {
+      log.error('[AUTO-UPDATE] Failed to save pending update info:', err?.message);
+    }
     autoUpdater.quitAndInstall();
+  });
+
+  // Check for pending release notes (shown after auto-update restart)
+  ipcMain.handle("get-pending-release-notes", () => {
+    try {
+      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      const marker = readPendingUpdateMarker(pendingUpdatePath);
+      if (!marker) {
+        return null;
+      }
+
+      const currentVersion = app.getVersion();
+      const targetVersion = String(marker.targetVersion || "").trim();
+
+      // Version mismatch: never show stale modal; clear marker.
+      if (!targetVersion || currentVersion !== targetVersion) {
+        log.warn("[AUTO-UPDATE] Pending update marker targetVersion does not match running version; clearing.", {
+          currentVersion,
+          targetVersion,
+        });
+        try {
+          fs.unlinkSync(pendingUpdatePath);
+        } catch {}
+        return null;
+      }
+
+      // Fresh install / no-op safety: if previous == target, do not show.
+      if (marker.previousVersion === marker.targetVersion) {
+        log.warn("[AUTO-UPDATE] Pending update marker has no version transition; clearing.", {
+          currentVersion,
+        });
+        try {
+          fs.unlinkSync(pendingUpdatePath);
+        } catch {}
+        return null;
+      }
+
+      // Fresh install / stale file safety:
+      // Only show shortly after the updater-triggered relaunch, not days/weeks later.
+      // This prevents old markers from showing up after downloading a "fresh installer".
+      const maxAgeMs = 30 * 60 * 1000; // 30 minutes
+      const ageMs = Date.now() - marker.createdAt;
+      if (!(ageMs >= 0 && ageMs <= maxAgeMs)) {
+        log.warn("[AUTO-UPDATE] Pending update marker is too old; clearing.", {
+          targetVersion,
+          ageMs,
+        });
+        try {
+          fs.unlinkSync(pendingUpdatePath);
+        } catch {}
+        return null;
+      }
+
+      // One-shot consumption: return once, then delete so it won't show on future launches
+      // (prevents leftover modals after reinstalling the same version).
+      const payload = marker;
+      try {
+        fs.unlinkSync(pendingUpdatePath);
+        log.info("[AUTO-UPDATE] Consumed pending release notes marker", { targetVersion });
+      } catch {}
+      return payload;
+    } catch (err: any) {
+      log.error('[AUTO-UPDATE] Failed to read pending update info:', err?.message);
+    }
+    return null;
+  });
+
+  // Clear pending release notes after modal is shown
+  ipcMain.handle("clear-pending-release-notes", () => {
+    try {
+      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      if (fs.existsSync(pendingUpdatePath)) {
+        fs.unlinkSync(pendingUpdatePath);
+        log.info('[AUTO-UPDATE] Cleared pending release notes');
+        return true;
+      }
+    } catch (err: any) {
+      log.error('[AUTO-UPDATE] Failed to clear pending update info:', err?.message);
+    }
+    return false;
   });
 
   // Runtime version helpers for renderer (avoid relying on build-time constants)
@@ -400,6 +705,44 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     } catch {
       return false;
     }
+  });
+
+  // Open external links in the system browser (avoid Electron blank popup windows)
+  ipcMain.handle("dh:open-external", async (_evt, url: string) => {
+    try {
+      const raw = String(url || "").trim();
+      if (!raw) return false;
+      // Allow only safe schemes
+      const u = new URL(raw);
+      const allowed = u.protocol === "https:" || u.protocol === "http:" || u.protocol === "mailto:";
+      if (!allowed) {
+        log.warn("[MENU] Blocked openExternal for disallowed protocol", { url: raw, protocol: u.protocol });
+        return false;
+      }
+      await shell.openExternal(raw);
+      return true;
+    } catch (err: any) {
+      log.error("[MENU] Failed to openExternal", { url, error: err?.message });
+      return false;
+    }
+  });
+
+  // Save theme preference to settings file (used for smooth window startup)
+  ipcMain.handle("dh:save-theme-preference", (_evt, theme: string) => {
+    const validThemes: ThemeMode[] = ['light', 'dark', 'system'];
+    if (!validThemes.includes(theme as ThemeMode)) {
+      log.warn('[SETTINGS] Invalid theme received:', theme);
+      return false;
+    }
+    const settings = readDesktopSettings();
+    settings.theme = theme as ThemeMode;
+    return writeDesktopSettings(settings);
+  });
+
+  // Get current stored theme preference
+  ipcMain.handle("dh:get-theme-preference", () => {
+    const settings = readDesktopSettings();
+    return settings.theme;
   });
 
   // Clear any stale update notifications on startup
@@ -424,18 +767,239 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   if (!isDevelopment || allowAutoUpdateEnv) {
     setTimeout(() => {
       log.info("Starting auto-update check...");
-      autoUpdater.checkForUpdates().catch(err => log.error("checkForUpdates failed", err));
+      triggerUpdateCheckDebounced("startup");
     }, 5000);
   } else {
     log.info("Auto-update check skipped (development mode)");
   }
 }
+
+/**
+ * Trigger an update check with debouncing to avoid duplicate checks
+ * when multiple events fire (e.g., close + quit in quick succession).
+ * 
+ * @param source - Identifier for logging (e.g., "startup", "macos-window-close")
+ * @param bypassDebounce - If true, skip the debounce check (useful for window-close events)
+ */
+function triggerUpdateCheckDebounced(source: string, bypassDebounce = false): void {
+  const isDevelopment = process.env.NODE_ENV === 'development';
+  const allowAutoUpdateEnv = (process.env.DH_ALLOW_AUTO_UPDATE || "").trim() === "1";
+  
+  if (isDevelopment && !allowAutoUpdateEnv) {
+    log.info(`[UPDATE] Skipping update check (${source}) — development mode. Set DH_ALLOW_AUTO_UPDATE=1 to enable.`);
+    return;
+  }
+  
+  const now = Date.now();
+  const elapsed = now - lastUpdateCheckTimestamp;
+  
+  if (!bypassDebounce && elapsed < UPDATE_CHECK_DEBOUNCE_MS) {
+    log.info(`[UPDATE] Skipping update check (${source}) — last check was ${Math.round(elapsed / 1000)}s ago`);
+    return;
+  }
+  
+  lastUpdateCheckTimestamp = now;
+  log.info(`[UPDATE] Triggering update check (${source})`);
+  autoUpdater.checkForUpdates().catch(err => log.error(`[UPDATE] checkForUpdates failed (${source}):`, err));
+}
+
+// --------------------------------------------------------
+// Application Menu Setup
+// --------------------------------------------------------
+
+/**
+ * Send a command to the renderer to navigate/open a specific view
+ */
+function sendMenuCommand(command: string): void {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send("dh:menu-command", command);
+  }
+}
+
+/**
+ * Set up the custom application menu with proper branding and menu items
+ */
+function setupApplicationMenu(): void {
+  const isMac = process.platform === "darwin";
+  
+  const template: Electron.MenuItemConstructorOptions[] = [
+    // App menu (macOS only)
+    ...(isMac ? [{
+      label: "DataHopper",
+      submenu: [
+        { 
+          label: "About DataHopper",
+          role: "about" as const
+        },
+        {
+          label: "Check for Updates…",
+          click: () => {
+            log.info("[MENU] Check for Updates clicked");
+            triggerUpdateCheckDebounced("menu-check-for-updates", true);
+          }
+        },
+        { type: "separator" as const },
+        {
+          label: "Settings…",
+          accelerator: "Cmd+,",
+          click: () => {
+            log.info("[MENU] Settings clicked");
+            sendMenuCommand("open-settings");
+          }
+        },
+        { type: "separator" as const },
+        { role: "services" as const },
+        { type: "separator" as const },
+        { role: "hide" as const },
+        { role: "hideOthers" as const },
+        { role: "unhide" as const },
+        { type: "separator" as const },
+        { role: "quit" as const }
+      ]
+    }] : []),
+    
+    // File menu
+    {
+      label: "File",
+      submenu: [
+        isMac ? { role: "close" as const } : { role: "quit" as const }
+      ]
+    },
+    
+    // Edit menu
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo" as const },
+        { role: "redo" as const },
+        { type: "separator" as const },
+        { role: "cut" as const },
+        { role: "copy" as const },
+        { role: "paste" as const },
+        ...(isMac ? [
+          { role: "pasteAndMatchStyle" as const },
+          { role: "delete" as const },
+          { role: "selectAll" as const }
+        ] : [
+          { role: "delete" as const },
+          { type: "separator" as const },
+          { role: "selectAll" as const }
+        ])
+      ]
+    },
+    
+    // View menu
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" as const },
+        { role: "forceReload" as const },
+        { role: "toggleDevTools" as const },
+        { type: "separator" as const },
+        { role: "resetZoom" as const },
+        { role: "zoomIn" as const },
+        { role: "zoomOut" as const },
+        { type: "separator" as const },
+        { role: "togglefullscreen" as const }
+      ]
+    },
+    
+    // Window menu
+    {
+      label: "Window",
+      submenu: [
+        { role: "minimize" as const },
+        { role: "zoom" as const },
+        ...(isMac ? [
+          { type: "separator" as const },
+          { role: "front" as const },
+          { type: "separator" as const },
+          { role: "window" as const }
+        ] : [
+          { role: "close" as const }
+        ])
+      ]
+    },
+    
+    // Help menu
+    {
+      label: "Help",
+      submenu: [
+        {
+          label: "Help Guide",
+          click: () => {
+            sendMenuCommand("open-help-guide");
+          }
+        },
+        {
+          label: "Help Center",
+          click: async () => {
+            await shell.openExternal("https://datahopper.dev/help");
+          }
+        },
+        { type: "separator" as const },
+        {
+          label: "Report an Issue",
+          click: async () => {
+            await shell.openExternal("https://github.com/praveenmenon/Datahopper/issues");
+          }
+        }
+      ]
+    }
+  ];
+  
+  const menu = Menu.buildFromTemplate(template);
+  Menu.setApplicationMenu(menu);
+  log.info("[MENU] Application menu set up");
+}
+
 // --------------------------------------------------------
 
 // Register custom protocol so we can serve packaged assets without file:// restrictions
 protocol.registerSchemesAsPrivileged([
   { scheme: "app", privileges: { secure: true, standard: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
+
+function renderFatalHtml(title: string, details: Record<string, unknown>) {
+  const safe = (v: unknown) => {
+    try {
+      return String(v ?? "");
+    } catch {
+      return "";
+    }
+  };
+  const rows = Object.entries(details)
+    .map(([k, v]) => `<tr><td style="padding:6px 10px;color:#aab4bf;">${k}</td><td style="padding:6px 10px;color:#e6edf3;word-break:break-all;">${safe(v)}</td></tr>`)
+    .join("");
+  return `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>${title}</title>
+  </head>
+  <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111418;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:24px;">
+    <div style="max-width:820px;width:100%;background:#161b22;border:1px solid #2a3139;border-radius:12px;padding:18px 18px 14px;">
+      <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;">
+        <div>
+          <div style="font-size:16px;font-weight:700;line-height:1.25;">${title}</div>
+          <div style="margin-top:6px;color:#aab4bf;font-size:13px;line-height:1.4;">
+            The desktop app couldn't load its UI bundle. This usually means the packaged build is missing <code style="color:#e6edf3;">frontend/dist</code>.
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:14px;overflow:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;">
+          ${rows}
+        </table>
+      </div>
+      <div style="margin-top:14px;color:#aab4bf;font-size:12px;line-height:1.4;">
+        If this happened right after an auto-update, please reinstall the previous version and re-run the release build ensuring the frontend is built before packaging.
+      </div>
+    </div>
+  </body>
+</html>`;
+}
 
 /**
  * Parse a Set-Cookie header string into an Electron CookiesSetDetails object
@@ -614,11 +1178,20 @@ async function createWindow(pathSuffix: string = '/') {
   });
   const backendBaseForWindow = getBackendBase();
 
+  // Get the background color matching the user's stored theme preference
+  // This prevents the white flash on startup
+  const backgroundColor = getBackgroundColorForTheme();
+  log.info('[WINDOW] Creating window with background color:', backgroundColor);
+
   win = new BrowserWindow({
     width: 1280,
     height: 800,
     title: "DataHopper",
     icon: path.join(__dirname, "../../frontend/public/assets/datahopper_logo/datahopper_logo_256x256.png"),
+    // Prevent white flash: don't show until content is ready
+    show: false,
+    // Match user's theme preference as fallback color
+    backgroundColor,
     webPreferences: {
       // Preload runs in isolated context — safest bridge to renderer
       preload: path.join(__dirname, "preload.js"),
@@ -632,6 +1205,12 @@ async function createWindow(pathSuffix: string = '/') {
       // Use default session (persists cookies automatically)
       // Don't specify partition - use default session for cookie persistence
     }
+  });
+
+  // Show window only when content is fully rendered (prevents white flash)
+  win.once('ready-to-show', () => {
+    log.info('[WINDOW] ready-to-show fired, showing window');
+    win?.show();
   });
   
   win.webContents.setUserAgent(DESKTOP_USER_AGENT);
@@ -671,6 +1250,16 @@ async function createWindow(pathSuffix: string = '/') {
       emitRendererLog('info', '[NAVIGATION] will-navigate', { navigationUrl });
     }
   });
+  
+  // macOS: Trigger update check when user closes the window (red button / Cmd+W)
+  // This fires BEFORE the window is destroyed, while app stays resident.
+  // We bypass debounce here since closing the window is a deliberate user action.
+  if (process.platform === "darwin") {
+    win.on('close', () => {
+      log.info("[UPDATE] Main window closing on macOS — triggering update check");
+      triggerUpdateCheckDebounced("macos-window-close", true); // bypass debounce
+    });
+  }
   
   // Clean up when window is closed
   win.on('closed', () => {
@@ -808,16 +1397,27 @@ async function registerProtocolHandler() {
     const filePath = path.join(distDir, decodeURIComponent(targetPathname.replace(/^\//, "")));
     
     if (!fs.existsSync(distDir)) {
-      log.error("distDir does not exist!", { distDir });
-      return new Response("dist directory not found", { 
-        status: 500, 
-        headers: { "Content-Type": "text/plain" } 
+      log.error("distDir does not exist!", { distDir, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath });
+      const html = renderFatalHtml("DataHopper failed to load", {
+        distDir,
+        isPackaged: app.isPackaged,
+        resourcesPath: process.resourcesPath,
+        appPath: app.getAppPath(),
+        cwd: process.cwd(),
+      });
+      return new Response(html, {
+        status: 500,
+        headers: { "Content-Type": "text/html; charset=UTF-8" },
       });
     }
     
     if (!fs.existsSync(filePath)) {
       log.error("File does not exist", { filePath });
-      return new Response("File not found", { status: 404, headers: { "Content-Type": "text/plain" } });
+      const html = renderFatalHtml("DataHopper UI file missing", {
+        filePath,
+        distDir,
+      });
+      return new Response(html, { status: 404, headers: { "Content-Type": "text/html; charset=UTF-8" } });
     }
     
     try {
@@ -899,7 +1499,9 @@ app.on('open-url', async (event, url) => {
         log.info('[PROTOCOL] Deep-link callback without code param - user already authenticated');
         emitRendererLog('info', '[PROTOCOL] Deep-link without code param; assuming authenticated');
         if (win && !win.isDestroyed()) {
-          await win.loadURL('app://index.html/app');
+          const targetUrl = getFrontendUrl('/app');
+          log.info('[PROTOCOL] Navigating to app (no code)', { targetUrl });
+          await win.loadURL(targetUrl);
           win.show();
           win.focus();
         }
@@ -908,12 +1510,11 @@ app.on('open-url', async (event, url) => {
         const callbackUrl = url.replace('datahopper://callback', getBackendBase() + '/callback');
         try {
           const { nextLocation } = await completeAuthCallback(callbackUrl);
-          const target = nextLocation && nextLocation.startsWith('app://')
-            ? nextLocation
-            : 'app://index.html/app';
+          // Use getFrontendUrl to ensure dev server is used in dev mode
+          const target = getFrontendUrl('/app');
           if (win && !win.isDestroyed()) {
             await win.loadURL(target);
-            log.info('[PROTOCOL] Navigating to post-auth target', { target });
+            log.info('[PROTOCOL] Navigating to post-auth target', { target, originalNextLocation: nextLocation });
             win.show();
             win.focus();
           }
@@ -990,6 +1591,9 @@ app.whenReady().then(async () => {
     });
     ipcHandlersRegistered = true;
   }
+  
+  // Set up custom application menu (macOS)
+  setupApplicationMenu();
   
   createWindow(initialAppPath);
 });

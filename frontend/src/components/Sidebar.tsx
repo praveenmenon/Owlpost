@@ -16,6 +16,7 @@ import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
 import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { preferencesApi } from '../lib/api';
+import { useScrollLock } from '../lib/useScrollLock';
 import { 
   trackCollectionSelection, 
   trackCollectionCreation, 
@@ -70,6 +71,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [pendingDelete, setPendingDelete] = useState<{ collectionId: string; requestId: string } | null>(null);
   const [confirmDeletePref, setConfirmDeletePref] = useState<boolean>(true);
   const [confirmDeleteCollection, setConfirmDeleteCollection] = useState<{ open: boolean; collectionId?: string; name?: string }>({ open: false });
+
+  useScrollLock(showDeleteModal || !!confirmDeleteCollection.open, 'SidebarConfirmModal');
 
   const pendingNames = React.useMemo(() => {
     if (!pendingDelete) return { collectionName: '', requestName: '' };
@@ -213,7 +216,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 setShowCreateCollection(true);
                 setIsFirstRunCollection(false);
               }}
-              className="inline-flex items-center p-2 text-sm rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
+              className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
             >
               <Plus className="h-4 w-4" />
             </button>

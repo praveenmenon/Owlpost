@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { CreateRequestRequest } from '../lib/types';
 import { Dropdown } from './Dropdown';
+import { useScrollLock } from '../lib/useScrollLock';
 
 interface CreateRequestModalProps {
   isOpen: boolean;
@@ -20,6 +21,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
   collectionId,
   onSuccess
 }) => {
+  useScrollLock(isOpen, 'CreateRequestModal');
   const [name, setName] = useState('');
   const [method, setMethod] = useState('GET');
   const [url, setUrl] = useState('');

@@ -4,8 +4,7 @@ import { QueryClient, QueryClientProvider } from 'react-query'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import App from './App.tsx'
 import './index.css'
-import { initThemeEarly, setTheme } from './lib/theme'
-import { ProfilePage } from './components/ProfilePage'
+import { initThemeEarly, applyTheme } from './lib/theme'
 import { Home } from './components/Home/Home'
 import { DesktopHome } from './components/DesktopHome'
 import { DemoPage } from './components/Home/DemoPage'
@@ -14,6 +13,7 @@ import { PrivacyPage } from './components/Home/PrivacyPage'
 import { TermsPage } from './components/Home/TermsPage'
 import { RoadmapPage } from './components/Home/RoadmapPage'
 import { DownloadPage } from './components/Home/DownloadPage'
+import { SupportPage } from './components/Home/SupportPage'
 import LoginRedirect from './components/LoginRedirect'
 import { createRoot as createRootBadge } from "react-dom/client";
 import TransportBadge from "./components/TransportBadge";
@@ -32,16 +32,21 @@ const queryClient = new QueryClient({
   },
 })
 
+// eslint-disable-next-line react-refresh/only-export-components
 const RootRouter: React.FC = () => {
-  // Detect if running in Electron desktop app
-  const isDesktop = window.navigator.userAgent.includes('Electron');
+  // Detect if running in Electron desktop app.
+  // We cannot rely on userAgent containing "Electron" because the desktop app
+  // intentionally sets a Chrome UA for OAuth compatibility.
+  const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
 
   useEffect(() => {
-    // Force dark theme for landing pages
-    setTheme('dark')
-    
-    // Initialize Google Analytics 4
-    initializeGA4()
+    // Marketing pages (web) are always dark-themed, but we should NOT overwrite
+    // the user's stored desktop theme preference on app relaunch.
+    if (!isDesktop) {
+      // Apply only (do not persist)
+      applyTheme('dark');
+      initializeGA4();
+    }
   }, [])
 
   return (
@@ -52,13 +57,14 @@ const RootRouter: React.FC = () => {
         <Route path="/home" element={isDesktop ? <DesktopHome /> : <Home />} />
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/docs" element={<DocsPage />} />
+        <Route path="/support" element={<SupportPage />} />
         <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/terms" element={<TermsPage />} />
         <Route path="/roadmap" element={<RoadmapPage />} />
         <Route path="/download" element={<DownloadPage />} />
         <Route path="/download/:platform" element={<DownloadPage />} />
         <Route path="/app" element={<App />} />
-        <Route path="/profile" element={<ProfilePage />} />
+        <Route path="/profile" element={<App />} />
         <Route path="/login" element={<LoginRedirect />} />
         {/* Fallback to app for any unmatched routes */}
         <Route path="*" element={<App />} />

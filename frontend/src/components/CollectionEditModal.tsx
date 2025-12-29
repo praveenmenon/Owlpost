@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { X, Save } from 'lucide-react';
+import { useScrollLock } from '../lib/useScrollLock';
 
 interface Props {
   isOpen: boolean;
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export const CollectionEditModal: React.FC<Props> = ({ isOpen, onClose, isLoading, initial, onSave }) => {
+  useScrollLock(isOpen, 'CollectionEditModal');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
 

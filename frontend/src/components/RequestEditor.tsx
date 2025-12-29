@@ -1,7 +1,7 @@
 // NOTE: This is the full component with the resize/jump fixes applied.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Save, Code2, List, Check } from 'lucide-react';
+import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight } from 'lucide-react';
 import clsx from 'clsx';
 import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest } from '../lib/types';
 import { BodyEditor } from './BodyEditor';
@@ -17,6 +17,7 @@ import { useQueryClient } from 'react-query';
 import { Dropdown } from './Dropdown';
 import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage } from '../analytics';
 import { TransportPlatform } from '../platform/transport';
+import { useScrollLock } from '../lib/useScrollLock';
 
 interface RequestEditorProps {
   collection: Collection | null;
@@ -63,16 +64,22 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [showOverwriteModal, setShowOverwriteModal] = useState<boolean>(false);
   const [responseCollapsed, setResponseCollapsed] = useState<boolean>(false);
   const [isSaved, setIsSaved] = useState<boolean>(false);
+  const [requestBodyCollapsed, setRequestBodyCollapsed] = useState<boolean>(false);
+
+  useScrollLock(showOverwriteModal, 'RequestEditorOverwriteModal');
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
   const lastRequestIdRef = useRef<string | null>(null);
   const resizableAreaRef = useRef<HTMLDivElement | null>(null);
+  const responseContainerRef = useRef<HTMLDivElement | null>(null);
   const initializedResizeRef = useRef<boolean>(false);
   const requestBodyContentRef = useRef<HTMLDivElement | null>(null);
+  const requestBodyHeaderRef = useRef<HTMLDivElement | null>(null);
   const initialRequestHeightRef = useRef<number | null>(null);
   const lastExpandedHeightRef = useRef<number | null>(null);
   const collapsedByDragRef = useRef<boolean>(false);
+  const lastExpandedHeightBeforeBodyCollapseRef = useRef<number | null>(null);
 
   const { data: collectionMessageTypes } = useCollectionMessageTypes(collection?.id || null);
 
@@ -132,8 +139,17 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setHeaders(request.headers || []);
         setBody(request.body || []);
         setIsSaved(true); // Existing request is saved
-        // Reset loading state when loading a new request
-        setIsLoadingMessageFields(!!request.protoMessage);
+        setRequestBodyCollapsed(false);
+        // Only set loading state to true if the protoMessage is DIFFERENT from what's currently loaded.
+        // This handles two cases:
+        // 1. Reloading the same request after save (same protoMessage) - don't reload fields
+        // 2. Saving a new request that gets a new ID (same protoMessage) - don't reload fields
+        // The protoMessage useEffect only runs when protoMessage changes, so if we set loading=true
+        // but protoMessage doesn't change, we'd be stuck in loading state forever.
+        const currentProtoMessage = originalRef.current?.protoMessage || '';
+        const newProtoMessage = request.protoMessage || '';
+        const protoMessageChanged = currentProtoMessage !== newProtoMessage;
+        setIsLoadingMessageFields(protoMessageChanged && !!newProtoMessage);
         originalRef.current = {
           name: request.name || 'Untitled Request',
           method: request.method,
@@ -178,6 +194,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setSchema(null);
         setResponse(null);
         setIsSaved(false); // New request is not saved yet
+        setRequestBodyCollapsed(false);
         setIsLoadingMessageFields(false);
         originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
         lastRequestIdRef.current = '';
@@ -198,10 +215,43 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setSchema(null);
       setResponse(null);
       setIsSaved(false); // No collection means no saved request
+      setRequestBodyCollapsed(false);
       setIsLoadingMessageFields(false);
       originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
     }
   }, [collection, requestId]);
+
+  const handleToggleRequestBodyCollapse = () => {
+    if (!isSaved) return;
+    const area = resizableAreaRef.current;
+    if (!area) return;
+
+    const areaTop = area.getBoundingClientRect().top;
+    const currentH = Math.round(area.getBoundingClientRect().height);
+
+    if (!requestBodyCollapsed) {
+      // Collapse: shrink request pane so response expands
+      lastExpandedHeightBeforeBodyCollapseRef.current = currentH;
+
+      const headerEl = requestBodyHeaderRef.current;
+      const headerRect = headerEl ? headerEl.getBoundingClientRect() : null;
+      // Collapse should keep just the header visible (no extra preview row).
+      const minTarget = headerRect ? Math.floor(headerRect.bottom - areaTop + 12) : 180;
+      const clamped = Math.max(160, Math.min(900, minTarget));
+
+      setHasUserResized(true);
+      setRequestHeight(clamped);
+      setRequestBodyCollapsed(true);
+      return;
+    }
+
+    // Expand: restore prior split
+    const restore = lastExpandedHeightBeforeBodyCollapseRef.current ?? currentH;
+    const restoreClamped = Math.max(160, Math.min(900, restore));
+    setHasUserResized(true);
+    setRequestHeight(restoreClamped);
+    setRequestBodyCollapsed(false);
+  };
 
   const isTimestamp = (f: MessageField) =>
     !!(f.message && f.messageType && f.messageType.includes('google.protobuf.Timestamp'));
@@ -812,8 +862,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       <div
         ref={resizableAreaRef}
         className={clsx(
-          responseCollapsed ? 'flex-1 flex min-h-0' : 'flex flex-shrink-0',
-          !responseCollapsed && !hasUserResized && 'basis-1/2' // default split before first drag
+          // IMPORTANT: in split mode the request section must be allowed to shrink,
+          // otherwise tall request bodies will push the response panel off-screen.
+          responseCollapsed ? 'flex-1 flex min-h-0 overflow-hidden' : 'flex min-h-0 overflow-hidden',
+          // Default split before first drag: make both panes flex-1 for a true 50/50 split.
+          !responseCollapsed && !hasUserResized && 'flex-1'
         )}
         style={
           responseCollapsed
@@ -883,7 +936,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                           disabled={noMessageTypes}
                           searchable
                           searchPlaceholder="Search message types..."
-                          emptyMessage={collection ? `No protos registered for \"${collection.name}\"` : 'No message types available'}
+                          emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
                         />
                       </div>
                     </div>
@@ -904,7 +957,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         disabled={noMessageTypes}
                         searchable
                         searchPlaceholder="Search message types..."
-                        emptyMessage={collection ? `No protos registered for \"${collection.name}\"` : 'No message types available'}
+                        emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
                       />
                     </div>
                   </div>
@@ -924,7 +977,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         disabled={noMessageTypes}
                         searchable
                         searchPlaceholder="Search message types..."
-                        emptyMessage={collection ? `No protos registered for \"${collection.name}\"` : 'No message types available'}
+                        emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
                       />
                     </div>
                   </div>
@@ -940,45 +993,72 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
             {/* Body */}
             {showRequestBody ? (
-              <div className="border-t border-border p-4 flex flex-col overflow-hidden">
-                <div className="w-full flex items-center justify-between mb-2 flex-shrink-0">
-                  <h3 className="text-sm font-medium text-fg">Request Body</h3>
-                </div>
-                <div
-                  ref={requestBodyContentRef}
-                  className="bg-card p-3 rounded-md custom-scrollbar overflow-y-auto"
-                  style={{ maxHeight: 'calc(100vh - 450px)', minHeight: '200px' }}
-                >
-                  {protoMessage && isLoadingMessageFields ? (
-                    <div className="text-center py-4 text-muted text-sm">
-                      Loading message fields...
-                    </div>
-                  ) : messageFields?.length ? (
-                    <NestedBodyEditor
-                      key={`${protoMessage}-${messageFields.length}`}
-                      fields={messageFields}
-                      values={body}
-                      onChange={setBody}
-                      // @ts-ignore
-                      schema={schema || undefined}
-                    />
-                  ) : (
-                    <BodyEditor
-                      body={body}
-                      onChange={setBody}
-                      protoMessage={protoMessage}
-                      messageFields={messageFields}
-                      onGenerateFromProto={handleGenerateFromProtoClick}
-                      showHeader={false}
-                    />
+              <div className="border-t border-border p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
+                <div ref={requestBodyHeaderRef} className="w-full flex items-center justify-between mb-2 flex-shrink-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h3 className="text-sm font-medium text-fg">Request Body</h3>
+                    {requestBodyCollapsed && (
+                      <span className="text-sm text-muted truncate">
+                        Request body collapsed
+                      </span>
+                    )}
+                  </div>
+                  {isSaved && !responseCollapsed && (
+                    <button
+                      type="button"
+                      onClick={handleToggleRequestBodyCollapse}
+                      className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
+                      aria-expanded={!requestBodyCollapsed}
+                      aria-label={requestBodyCollapsed ? 'Expand request body' : 'Collapse request body'}
+                    >
+                      {requestBodyCollapsed ? (
+                        <>
+                          <ChevronRight className="h-4 w-4 mr-1" /> Expand
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                        </>
+                      )}
+                    </button>
                   )}
                 </div>
+                {!requestBodyCollapsed ? (
+                  <div
+                    ref={requestBodyContentRef}
+                    className="bg-card p-3 rounded-md custom-scrollbar overflow-y-auto flex-1 min-h-0"
+                  >
+                    {protoMessage && isLoadingMessageFields ? (
+                      <div className="text-center py-4 text-muted text-sm">
+                        Loading message fields...
+                      </div>
+                    ) : messageFields?.length ? (
+                      <NestedBodyEditor
+                        key={`${protoMessage}-${messageFields.length}`}
+                        fields={messageFields}
+                        values={body}
+                        onChange={setBody}
+                        // @ts-ignore
+                        schema={schema || undefined}
+                      />
+                    ) : (
+                      <BodyEditor
+                        body={body}
+                        onChange={setBody}
+                        protoMessage={protoMessage}
+                        messageFields={messageFields}
+                        onGenerateFromProto={handleGenerateFromProtoClick}
+                        showHeader={false}
+                      />
+                    )}
+                  </div>
+                ) : null}
               </div>
             ) : (
               // Ensure the response header baseline matches POST by reserving the
               // same vertical space as the empty Request Body card.
-              <div className="border-t border-border p-4 flex-shrink-0">
-                <div className="bg-card/50 border border-border rounded-md p-4 h-[220px]" />
+              <div className="border-t border-border p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
+                <div className="bg-card/50 border border-border rounded-md p-4 flex-1 min-h-0" />
               </div>
             )}
           </div>
@@ -1082,6 +1162,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       {/* Response Panel */}
       <div
+        ref={responseContainerRef}
         className={
           responseCollapsed
             ? 'mt-auto border-t border-border h-[36px] flex-none bg-bg'
@@ -1097,8 +1178,23 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           sizeBytes={(response as any)?.__meta?.sizeBytes}
           isFlexibleHeight={true}
           collapsed={responseCollapsed}
+          isSavedRequest={isSaved}
           onCollapseChange={(collapsed) => {
             setResponseCollapsed(collapsed);
+            if (collapsed) {
+              // If response is collapsed while request body is collapsed, expand request body
+              // so the full request details are visible in the expanded request area.
+              if (requestBodyCollapsed) {
+                setRequestBodyCollapsed(false);
+                const restore = lastExpandedHeightBeforeBodyCollapseRef.current;
+                if (restore && Number.isFinite(restore)) {
+                  const clamped = Math.max(160, Math.min(900, restore));
+                  setRequestHeight(clamped);
+                  lastExpandedHeightRef.current = clamped;
+                }
+              }
+              return;
+            }
             if (!collapsed) {
               const restore = collapsedByDragRef.current
                 ? (initialRequestHeightRef.current ?? lastExpandedHeightRef.current)

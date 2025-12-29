@@ -16,14 +16,27 @@ declare global {
 
       // OAuth deep-link support
       openAuthWindow: (url: string) => Promise<void>;
+      // Open external links in system browser (desktop only)
+      openExternal?: (url: string) => Promise<boolean>;
 
       // Auto-update methods
       checkForUpdates: () => Promise<any>;
-      restartAndInstall: () => void;
+      restartAndInstall: (updateInfo?: { version: string; releaseNotes?: string }) => void;
 
       // Version helpers (runtime truth from main)
       getAppVersion: () => Promise<string>;
       isUpdateNewer: (version: string) => Promise<boolean>;
+
+      // Release notes modal (shown after auto-update)
+      getPendingReleaseNotes: () => Promise<{
+        schemaVersion: 2;
+        previousVersion: string;
+        targetVersion: string;
+        releaseNotes: string;
+        createdAt: number;
+        source: "auto-update";
+      } | null>;
+      clearPendingReleaseNotes: () => Promise<boolean>;
 
       // Update event listeners
       onUpdateChecking: (callback: () => void) => void;
@@ -35,6 +48,10 @@ declare global {
 
       // Cleanup listeners
       removeAllUpdateListeners: () => void;
+      
+      // Menu command listeners (from native menu bar)
+      onMenuCommand: (callback: (command: string) => void) => void;
+      removeMenuCommandListener: () => void;
     };
     electron?: {
       ipcRenderer: {

@@ -7,18 +7,25 @@ export function onLogin(): void {
 }
 
 export function onSignUp(): void {
-  // (If you want signup UI later, add &screen_hint=signup on the backend.)
-  loginViaBackend("/app");
+  signupViaBackend("/app");
 }
 
 export function loginViaBackend(returnTo = "/app") {
+  loginInternal(returnTo, undefined);
+}
+
+export function signupViaBackend(returnTo = "/app") {
+  loginInternal(returnTo, 'signup');
+}
+
+function loginInternal(returnTo: string, screenHint?: 'signup') {
   const isDesktop = !!(window as any).dh && (window as any).dh.platform === 'desktop';
   
   if (isDesktop) {
     const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
     // Use deep-link protocol for callback
     const deepLinkReturn = 'datahopper://callback';
-    const url = `${base}/login?returnTo=${encodeURIComponent(deepLinkReturn)}&source=desktop`;
+    const url = `${base}/login?returnTo=${encodeURIComponent(deepLinkReturn)}&source=desktop${screenHint ? `&screen_hint=${encodeURIComponent(screenHint)}` : ''}`;
     
     if ((window as any).dh?.openAuthWindow) {
       (window as any).dh.openAuthWindow(url).catch((err: any) => {
@@ -32,7 +39,7 @@ export function loginViaBackend(returnTo = "/app") {
   } else {
     // Normal web flow
     const rt = new URL(returnTo, window.location.origin).toString();
-    window.location.assign(`/login?returnTo=${encodeURIComponent(rt)}`);
+    window.location.assign(`/login?returnTo=${encodeURIComponent(rt)}${screenHint ? `&screen_hint=${encodeURIComponent(screenHint)}` : ''}`);
   }
 }
 

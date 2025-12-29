@@ -120,6 +120,8 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		apiGroup.GET("/desktop-updates/:channel/latest.yml", api.getDesktopUpdateManifest)
 		apiGroup.GET("/desktop-updates/:channel/latest-mac.yml", api.getDesktopUpdateManifest)
 		apiGroup.GET("/desktop-updates/:channel/latest-linux.yml", api.getDesktopUpdateManifest)
+		// Release notes (GitHub release body) for the desktop modal
+		apiGroup.GET("/desktop-updates/:channel/release-notes", api.getDesktopReleaseNotes)
 
 		api.logger.Info().Msg("Desktop update routes registered")
 	}

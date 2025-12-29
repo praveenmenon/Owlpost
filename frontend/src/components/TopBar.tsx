@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Settings, Pencil, Trash2, User, Book, HelpCircle, LogOut } from 'lucide-react';
 import { Environment } from '../lib/types';
@@ -15,6 +15,11 @@ import {
   trackEnvironmentDeletion,
   trackEnvironmentSwitching 
 } from '../analytics';
+
+interface UserProfile {
+  name?: string;
+  picture?: string;
+}
 
 interface TopBarProps {
   environments: Environment[];
@@ -42,12 +47,62 @@ export const TopBar: React.FC<TopBarProps> = ({
   const envButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const [theme, setThemeState] = useState<ThemeMode>(() => getStoredTheme() ?? 'system');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+
+  // Fetch user profile for avatar display
+  useEffect(() => {
+    (async () => {
+      try {
+        const { crossFetch } = await import('../platform/transport');
+        const { getApiBase } = await import('../lib/config');
+        const base = getApiBase();
+        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
+        if (resp.ok) {
+          const data = await resp.json() as { authenticated?: boolean; user?: UserProfile };
+          if (data.authenticated && data.user) {
+            setUserProfile({
+              name: data.user.name,
+              picture: data.user.picture,
+            });
+          }
+        }
+      } catch {
+        // Silently fail - will show default icon
+      }
+    })();
+  }, []);
 
   // Environment mutations (wire TopBar modal to backend)
   const createEnvironment = useCreateEnvironment();
   const updateEnvironment = useUpdateEnvironment();
   const deleteEnvironment = useDeleteEnvironment();
 
+  // Listen for menu commands from desktop app (macOS native menu)
+  React.useEffect(() => {
+    if (!window.dh?.onMenuCommand) return;
+    
+    const handleMenuCommand = (command: string) => {
+      console.log('[TopBar] Menu command received:', command);
+      switch (command) {
+        case 'open-settings':
+          setShowSettings(true);
+          break;
+        case 'open-help-guide':
+          // Could trigger help guide modal or navigate
+          console.log('[TopBar] Help guide requested from menu');
+          break;
+        default:
+          console.log('[TopBar] Unknown menu command:', command);
+      }
+    };
+    
+    window.dh.onMenuCommand(handleMenuCommand);
+    
+    return () => {
+      window.dh?.removeMenuCommandListener?.();
+    };
+  }, []);
+  
   // Close dropdown when clicking outside
   React.useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -129,7 +184,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           <span className="text-sm font-medium text-fg">Environments</span>
                           <button
                             type="button"
-                            className="px-2 py-1 text-xs rounded bg-accent text-accent-contrast hover:bg-accent/90"
+                            className="px-2 py-1 text-sm rounded bg-accent text-accent-contrast hover:bg-accent/90"
                             onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowEnvModal(true); setShowEnvDropdown(false); }}
                           >
                             New
@@ -195,16 +250,24 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
 
             {/* Profile Menu */}
-            <div className="relative profile-menu">
+            <div className="relative profile-menu flex items-center">
               <button
-                className="p-2 text-muted hover:text-fg transition-colors"
+                className="flex items-center justify-center h-9 w-9 text-muted hover:text-fg transition-colors rounded-full hover:ring-2 hover:ring-accent/50 hover:bg-accent/10"
                 onClick={() => setShowProfileMenu(v => !v)}
-                title="Profile"
+                title={userProfile?.name || 'Profile'}
               >
-                <User className="h-5 w-5" />
+                {userProfile?.picture ? (
+                  <img
+                    src={userProfile.picture}
+                    alt={userProfile.name || 'Profile'}
+                    className="h-8 w-8 rounded-full object-cover"
+                  />
+                ) : (
+                  <User className="h-5 w-5" />
+                )}
               </button>
               {showProfileMenu && (
-                <div className="absolute right-0 mt-2 w-72 bg-card border border-border rounded-md shadow-lg z-50 overflow-hidden">
+                <div className="absolute top-full right-0 mt-2 w-72 bg-card border border-border rounded-md shadow-lg z-50 overflow-hidden">
                   <div className="py-2">
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
@@ -223,14 +286,29 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <div className="my-2 border-t border-border" />
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { setShowProfileMenu(false); window.open('https://docs.datahopper.app', '_blank'); }}
+                      onClick={async () => {
+                        const url = 'https://docs.datahopper.app';
+                        setShowProfileMenu(false);
+                        try {
+                          if (window.dh?.openExternal) {
+                            await window.dh.openExternal(url);
+                            return;
+                          }
+                          window.open(url, '_blank', 'noreferrer');
+                        } catch {
+                          // ignore
+                        }
+                      }}
                     >
                       <Book className="h-4 w-4" />
                       <span>Help Guide</span>
                     </button>
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { setShowProfileMenu(false); window.open('https://support.datahopper.app', '_blank'); }}
+                      onClick={() => {
+                        setShowProfileMenu(false);
+                        navigate('/support');
+                      }}
                     >
                       <HelpCircle className="h-4 w-4" />
                       <span>Help Center</span>
