@@ -305,18 +305,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                     </button>
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={async () => {
-                        const url = 'https://support.datahopper.app';
+                      onClick={() => {
                         setShowProfileMenu(false);
-                        try {
-                          if (window.dh?.openExternal) {
-                            await window.dh.openExternal(url);
-                            return;
-                          }
-                          window.open(url, '_blank', 'noreferrer');
-                        } catch {
-                          // ignore
-                        }
+                        navigate('/support');
                       }}
                     >
                       <HelpCircle className="h-4 w-4" />
