@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -28,6 +29,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onThemeChange 
 }) => {
   useScrollLock(isOpen, 'SettingsModal');
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<SettingsTab>('theme');
   const [currentVersion, setCurrentVersion] = useState<string>('');
   const [currentReleaseNotes, setCurrentReleaseNotes] = useState<string>('');
@@ -530,7 +532,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => openExternal('https://support.datahopper.app')}
+                        onClick={() => {
+                          onClose();
+                          navigate('/support');
+                        }}
                         className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <div className="flex items-center gap-3">

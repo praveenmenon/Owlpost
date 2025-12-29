@@ -37,6 +37,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
   const [scope, setScope] = React.useState<'global' | 'collection'>('global');
   const [selectedCollectionId, setSelectedCollectionId] = React.useState<string>('');
   const collectionDropdownRef = React.useRef<HTMLDivElement>(null);
+  const didAutoSelectOnOpenRef = React.useRef(false);
 
   const [registeredProtos, setRegisteredProtos] = React.useState<
     Array<{ id: number; name: string; version?: string; updated_at?: string; updatedAt?: string }>
@@ -89,14 +90,26 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
   // Auto-select current collection when opening modal (unless fixedScope is set)
   React.useEffect(() => {
     if (!isOpen || fixedScope) return;
+    if (didAutoSelectOnOpenRef.current) return;
+    didAutoSelectOnOpenRef.current = true;
+
     if (currentCollectionId && collections.some(c => c.id === currentCollectionId)) {
       setScope('collection');
       setSelectedCollectionId(currentCollectionId);
-    } else if (!selectedCollectionId && collections.length > 0) {
+    } else if (selectedCollectionId && collections.some(c => c.id === selectedCollectionId)) {
+      // Preserve the user's last selection when re-opening (if it's still present).
+      setScope('collection');
+    } else if (collections.length > 0) {
       setScope('collection');
       setSelectedCollectionId(collections[0].id);
     }
   }, [isOpen, currentCollectionId, collections, fixedScope, selectedCollectionId]);
+
+  React.useEffect(() => {
+    if (!isOpen) {
+      didAutoSelectOnOpenRef.current = false;
+    }
+  }, [isOpen]);
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const directoryInputRef = React.useRef<HTMLInputElement>(null);
@@ -135,10 +148,8 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         const seq = ++fetchSeqRef.current;
         if (scope === 'global') {
           const res = await collectionProtobufApi.listGlobal({ limit: 50 });
-          console.log('Global registry response:', res);
           if (seq === fetchSeqRef.current) {
             const protos = (res.global || []).map((p: any) => ({ id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt || p.updated_at }));
-            console.log('Setting registered protos:', protos);
             setRegisteredProtos(protos);
             setCursor(res.nextCursor || null);
             setHasMore(!!res.nextCursor);
@@ -540,7 +551,12 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                             }
                           }}
                         >
-                          <span className="text-fg">{collection.name}</span>
+                          <div className="min-w-0">
+                            <div className="text-fg truncate">{collection.name}</div>
+                            {selectedCollectionId === collection.id && (
+                              <div className="text-xs text-muted">{registeredProtos.length} files</div>
+                            )}
+                          </div>
                           {selectedCollectionId === collection.id && <span className="text-xs text-muted">Selected</span>}
                         </button>
                       ))}
@@ -549,11 +565,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                     )}
                   </div>
                   {collections.length === 0 && <div className="text-sm text-muted">No collections available. Create a collection first.</div>}
-                  {selectedCollectionId && (
-                    <div className="bg-card border border-border rounded-lg p-3">
-                      <div className="text-xs text-muted">{`${registeredProtos.length} files`}</div>
-                    </div>
-                  )}
                 </div>
               )}
             </aside>
