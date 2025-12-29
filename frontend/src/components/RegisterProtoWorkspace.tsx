@@ -91,6 +91,9 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
   React.useEffect(() => {
     if (!isOpen || fixedScope) return;
     if (didAutoSelectOnOpenRef.current) return;
+    // If the modal opens before collections load, wait — otherwise we mark this as "done"
+    // and auto-selection will never run again for this open.
+    if (collections.length === 0) return;
     didAutoSelectOnOpenRef.current = true;
 
     if (currentCollectionId && collections.some(c => c.id === currentCollectionId)) {
