@@ -65,6 +65,11 @@ jobs:
           fi
           echo "WIF secrets look OK."
 
+      - name: Show repo/ref for WIF
+        run: |
+          echo "GITHUB_REPOSITORY=$GITHUB_REPOSITORY"
+          echo "GITHUB_REF=$GITHUB_REF"
+
       - id: auth
         name: Auth with WIF (access token for Docker login)
         uses: google-github-actions/auth@v2
@@ -89,6 +94,8 @@ jobs:
           build-args: |
             APP_PATH=${{ env.APP_PATH }}
           push: true
+          cache-from: type=registry,ref=${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:buildcache
+          cache-to: type=registry,ref=${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:buildcache,mode=max
           tags: |
             ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
             ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:latest
@@ -348,11 +355,19 @@ jobs:
         working-directory: ./frontend
         run: npm version "${{ steps.version.outputs.VERSION }}-test" --no-git-tag-version
       
+      # Ensure desktop/package.json is set BEFORE building frontend so
+      # vite.config.ts can safely read it if APP_VERSION is not provided.
+      - name: Set desktop version (for VITE_APP_VERSION if needed)
+        working-directory: ./desktop
+        run: npm version "${{ steps.version.outputs.VERSION }}-test" --no-git-tag-version
+
       - name: Install and build frontend for desktop
         working-directory: ./frontend
         env:
           GA4_TEST_ID: G-39JSZXKSBJ
           BUILD_TARGET: desktop
+          # Prefer explicit version to decouple from package.json read order
+          APP_VERSION: ${{ steps.version.outputs.VERSION }}-test
         run: |
           npm ci
           npm run build:desktop
