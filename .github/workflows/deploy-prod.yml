@@ -369,12 +369,20 @@ jobs:
       - name: Set frontend version (prod - no suffix)
         working-directory: ./frontend
         run: npm version "${{ steps.version.outputs.VERSION }}" --no-git-tag-version
+
+      # Ensure desktop/package.json is set BEFORE building frontend so
+      # vite.config.ts can safely read it if APP_VERSION is not provided.
+      - name: Set desktop version (for VITE_APP_VERSION if needed)
+        working-directory: ./desktop
+        run: npm version "${{ steps.version.outputs.VERSION }}" --no-git-tag-version
       
       - name: Install and build frontend for desktop
         working-directory: ./frontend
         env:
           GA4_PROD_ID: G-DRZ476XS3N
           BUILD_TARGET: desktop
+          # Prefer explicit version to decouple from package.json read order
+          APP_VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
           npm ci
           npm run build:desktop
