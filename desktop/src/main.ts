@@ -405,6 +405,22 @@ log.initialize();
 autoUpdater.logger = log;
 autoUpdater.autoDownload = true; // enables differential (blockmap) updates when available
 
+function inferChannelFromVersion(versionRaw: string): "dev" | "test" | "prod" {
+  const v = String(versionRaw || "").trim().toLowerCase();
+  if (v.includes("-dev")) return "dev";
+  if (v.includes("-test")) return "test";
+  // Default stable builds (no suffix) to prod
+  return "prod";
+}
+
+function resolveUpdateChannel(): "dev" | "test" | "prod" {
+  const raw = String(process.env.DH_CHANNEL || "").trim().toLowerCase();
+  if (raw === "dev" || raw === "test" || raw === "prod") return raw;
+  // If env is missing/invalid, infer from app version.
+  // This prevents packaged prod builds from accidentally defaulting to dev.
+  return inferChannelFromVersion(app.getVersion());
+}
+
 // Self-test version comparison on startup (dev only)
 if (process.env.NODE_ENV !== 'production') {
   log.info("=== Version Comparison Self-Test ===");
@@ -1309,8 +1325,8 @@ async function createWindow(pathSuffix: string = '/') {
     await win.loadURL(targetProdUrl);
   }
 
-  // Start auto-updates. Channel via env: DH_CHANNEL=dev|test|prod (default dev)
-  const channel = (process.env.DH_CHANNEL as any) || "dev";
+  // Start auto-updates. Channel via env: DH_CHANNEL=dev|test|prod; if missing/invalid, infer from app version.
+  const channel = resolveUpdateChannel();
   log.info("🚀 [AUTO-UPDATE] Initializing auto-updater", { 
     channel,
     DH_CHANNEL_env: process.env.DH_CHANNEL,
