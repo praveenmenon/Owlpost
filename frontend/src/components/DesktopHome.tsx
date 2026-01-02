@@ -1,6 +1,31 @@
+import { useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { loginViaBackend, signupViaBackend } from '../lib/auth';
+import { crossFetch } from '../platform/transport';
+import { getApiBase } from '../lib/config';
 
 export function DesktopHome() {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const base = getApiBase();
+        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
+        const data = await resp.json() as { authenticated: boolean };
+        if (cancelled) return;
+
+        if (data?.authenticated) {
+          navigate('/app', { replace: true });
+        }
+      } catch (err) {
+        if (cancelled) return;
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [navigate]);
+
   return (
     <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
       <div className="max-w-md w-full p-8 space-y-6 text-center">

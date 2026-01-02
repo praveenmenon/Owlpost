@@ -78,7 +78,7 @@ function App() {
       
       const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
       const data = await resp.json() as { authenticated: boolean; user?: any };
-      
+
       console.log('[App] ✅ Authentication check result:', data);
       if (data.authenticated) {
         console.log('[App] ✅ User is authenticated:', data.user?.email || data.user?.name || 'Unknown');
