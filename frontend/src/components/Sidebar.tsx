@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive } from 'lucide-react';
 import { Collection, Environment } from '../lib/types';
+import { Tooltip } from './Tooltip';
 import {
   useCreateCollection,
   useDeleteCollection,
@@ -107,7 +108,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setShowCreateCollection(true);
       setIsFirstRunCollection(true);
     };
-    const openCreateEnvironment = () => setShowEnvModal(true);
     const openCreateRequest = () => {
       const col = selectedCollection || collections[0] || null;
       if (!col) return;
@@ -115,25 +115,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setExpandedCollections(prev => new Set([...Array.from(prev), col.id]));
       onRequestSelect(col.id, '');
     };
-    const openRegisterProtos = () => {
-      if (selectedCollection) {
-        setShowProtobufManager(selectedCollection.id);
-      } else if (collections.length > 0) {
-        setShowProtobufManager(collections[0].id);
-      } else {
-        // no collections; guide to create collection first
-        setShowCreateCollection(true);
-      }
-    };
     window.addEventListener('dh:open:create-collection', openCreateCollection as any);
-    window.addEventListener('dh:open:create-environment', openCreateEnvironment as any);
     window.addEventListener('dh:open:create-request', openCreateRequest as any);
-    window.addEventListener('dh:open:register-protos', openRegisterProtos as any);
     return () => {
       window.removeEventListener('dh:open:create-collection', openCreateCollection as any);
-      window.removeEventListener('dh:open:create-environment', openCreateEnvironment as any);
       window.removeEventListener('dh:open:create-request', openCreateRequest as any);
-      window.removeEventListener('dh:open:register-protos', openRegisterProtos as any);
     };
   }, [selectedCollection]);
 
@@ -211,15 +197,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
               Collections
             </div>
-            <button
-              onClick={() => {
-                setShowCreateCollection(true);
-                setIsFirstRunCollection(false);
-              }}
-              className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
+            <Tooltip content="Create a new collection" position="bottom">
+              <button
+                onClick={() => {
+                  try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
+                  setShowCreateCollection(true);
+                  setIsFirstRunCollection(false);
+                }}
+                className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </Tooltip>
           </div>
         </div>
 
@@ -233,8 +222,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="flex items-center justify-center gap-3">
                 <button
                   type="button"
+                  data-tour="new-collection-btn"
                   className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
-                  onClick={() => setShowCreateCollection(true)}
+                  onClick={() => {
+                    try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
+                    setShowCreateCollection(true);
+                  }}
                 >
                   New collection
                 </button>

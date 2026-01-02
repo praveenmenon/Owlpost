@@ -202,6 +202,7 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 						content_sha256=EXCLUDED.content_sha256,
 						version=EXCLUDED.version,
 						import_path=EXCLUDED.import_path,
+						owner_id=EXCLUDED.owner_id,
 						active=TRUE,
 						deleted_at=NULL,
 						updated_at=NOW()`, name, string(canon), version, hash, importPath, uid); err != nil {
@@ -339,7 +340,7 @@ func (api *API) listGlobalProtobufs(c *gin.Context) {
 			rows, err = apiRunnerPool.Query(c,
 				`SELECT id, name, content, version, import_path, created_at, updated_at
 				 FROM protobufs
-				 WHERE deleted_at IS NULL AND owner_id=$1 AND (updated_at, name) < ($2, $3)
+				 WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1 AND (updated_at, name) < ($2, $3)
 				 ORDER BY updated_at DESC, name ASC
 				 LIMIT $4`, uid, lastUpdated, lastName, limit+1)
 		} else {
@@ -347,7 +348,7 @@ func (api *API) listGlobalProtobufs(c *gin.Context) {
 			rows, err = apiRunnerPool.Query(c,
 				`SELECT id, name, content, version, import_path, created_at, updated_at
 				 FROM protobufs
-				 WHERE deleted_at IS NULL AND owner_id=$1
+				 WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1
 				 ORDER BY updated_at DESC, name ASC
 				 LIMIT $2`, uid, limit+1)
 		}
@@ -357,14 +358,14 @@ func (api *API) listGlobalProtobufs(c *gin.Context) {
 			rows, err = apiRunnerPool.Query(c,
 				`SELECT id, name, content, version, import_path, created_at, updated_at
 				 FROM protobufs
-				 WHERE deleted_at IS NULL AND owner_id IS NULL AND (updated_at, name) < ($1, $2)
+				 WHERE deleted_at IS NULL AND active=TRUE AND owner_id IS NULL AND (updated_at, name) < ($1, $2)
 				 ORDER BY updated_at DESC, name ASC
 				 LIMIT $3`, lastUpdated, lastName, limit+1)
 		} else {
 			rows, err = apiRunnerPool.Query(c,
 				`SELECT id, name, content, version, import_path, created_at, updated_at
 				 FROM protobufs
-				 WHERE deleted_at IS NULL AND owner_id IS NULL
+				 WHERE deleted_at IS NULL AND active=TRUE AND owner_id IS NULL
 				 ORDER BY updated_at DESC, name ASC
 				 LIMIT $1`, limit+1)
 		}
@@ -387,7 +388,8 @@ func (api *API) listGlobalProtobufs(c *gin.Context) {
 
 	defer rows.Close()
 
-	var globalProtos []types.ProtobufDescriptor
+	// Initialize as empty slice to avoid JSON null (nil slice serializes as null)
+	globalProtos := []types.ProtobufDescriptor{}
 	count := 0
 	var nextCursor *string
 	api.logger.Info().Msg("listGlobalProtobufs: starting to process database rows")

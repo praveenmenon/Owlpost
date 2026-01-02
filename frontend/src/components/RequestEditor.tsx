@@ -635,6 +635,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       const resp = await runRequest.mutateAsync(requestData);
       setResponse(resp);
+      try { window.dispatchEvent(new CustomEvent('dh:firstRun:request:sent')); } catch {}
 
       if (protoMessage && collection?.id) trackProtobufUsage(protoMessage, 'request_message', collection.id, requestId || undefined);
       if (responseType && collection?.id) trackProtobufUsage(responseType, 'response_message', collection.id, requestId || undefined);
@@ -826,6 +827,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             </div>
             <button
               onClick={handleSend}
+              data-tour="send-btn"
               disabled={runRequest.isLoading || !canSend}
               className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >

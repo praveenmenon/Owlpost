@@ -108,6 +108,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Element;
       if (!target.closest('.environment-dropdown')) {
+        // Just close the dropdown; don't dispatch resume event here
+        // Resume is handled by: selecting an env, or modal close buttons
         setShowEnvDropdown(false);
       }
       if (!target.closest('.profile-menu')) {
@@ -160,7 +162,26 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <div className="w-56 relative environment-dropdown">
                   <button
                     type="button"
-                    onClick={() => setShowEnvDropdown(!showEnvDropdown)}
+                    data-tour="environment-selector"
+                    onClick={() => {
+                      // If no environments exist, open Create Environment modal directly
+                      if (environments.length === 0) {
+                        setShowEnvDropdown(false); // Ensure dropdown is closed
+                        try { window.dispatchEvent(new CustomEvent('dh:open:create-environment')); } catch {}
+                        setShowEnvModal(true);
+                        return;
+                      }
+                      
+                      // Otherwise, toggle dropdown as normal
+                      if (!showEnvDropdown) {
+                        // Pause tour overlay when dropdown opens (different event from modal open)
+                        try { window.dispatchEvent(new CustomEvent('dh:env-dropdown:opened')); } catch {}
+                      } else {
+                        // Resume tour overlay when dropdown closes via toggle
+                        try { window.dispatchEvent(new CustomEvent('dh:env-dropdown:closed')); } catch {}
+                      }
+                      setShowEnvDropdown(!showEnvDropdown);
+                    }}
                     ref={envButtonRef}
                     className="w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
                   >
@@ -185,7 +206,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           <button
                             type="button"
                             className="px-2 py-1 text-sm rounded bg-accent text-accent-contrast hover:bg-accent/90"
-                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowEnvModal(true); setShowEnvDropdown(false); }}
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowEnvDropdown(false); try { window.dispatchEvent(new CustomEvent('dh:open:create-environment')); } catch {} setShowEnvModal(true); }}
                           >
                             New
                           </button>
@@ -202,6 +223,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                                 trackEnvironmentSwitching(activeEnvironment, env.name);
                                 trackEnvironmentSelection(env.name, 'dropdown');
                                 onEnvironmentChange(env.name); 
+                                // Resume tour when dropdown closes
+                                try { window.dispatchEvent(new CustomEvent('dh:env-dropdown:closed')); } catch {}
                                 setShowEnvDropdown(false); 
                               }}
                             >
@@ -214,9 +237,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                                 onClick={(e) => {
                                   e.preventDefault();
                                   e.stopPropagation();
+                                  setShowEnvDropdown(false);
+                                  try { window.dispatchEvent(new CustomEvent('dh:open:create-environment')); } catch {}
                                   setEditingEnvironment(env);
                                   setShowEnvModal(true);
-                                  setShowEnvDropdown(false);
                                 }}
                                 title="Edit environment"
                               >
@@ -242,7 +266,12 @@ export const TopBar: React.FC<TopBarProps> = ({
 
             {/* Register/Manage protos Button (style can be downgraded by app when checklist is expanded) */}
             <button
-              onClick={() => setShowRegisterModal(true)}
+              onClick={() => {
+                // Notify tour overlay to pause when modal opens
+                try { window.dispatchEvent(new CustomEvent('dh:open:register-protos')); } catch {}
+                setShowRegisterModal(true);
+              }}
+              data-tour="register-protos-btn"
               data-dh-register-protos
               className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ring transition-colors shadow-sm"
             >

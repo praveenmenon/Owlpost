@@ -474,7 +474,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-border flex-shrink-0">
           <h2 className="text-lg font-semibold text-fg">Protobuf Registry</h2>
-          <button onClick={onClose} className="text-muted hover:text-fg transition-colors">
+          <button onClick={() => { try { window.dispatchEvent(new CustomEvent('dh:modal:register-protos:closed')); } catch {} onClose(); }} className="text-muted hover:text-fg transition-colors">
             <X className="h-5 w-5" />
           </button>
         </div>
