@@ -16,6 +16,7 @@ import { crossFetch } from './platform/transport';
 import { trackCollectionSelection, trackEnvironmentSelection } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
 import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
+import { X } from 'lucide-react';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
@@ -395,7 +396,7 @@ function MainArea({ userKey }: { userKey: string }) {
         />
       
       {/* Main row; reserve space for fixed footer to prevent overlap */}
-      <div className={`flex flex-1 min-h-0 pt-16 pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
+      <div className={`flex flex-1 min-h-0 pt-[var(--header-h)] pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
         <div
           className={`relative transition-[width] duration-150 h-full bg-bg border-r border-border`}
           id="sidebar-width-wrapper"
@@ -515,10 +516,11 @@ function MainArea({ userKey }: { userKey: string }) {
                 <button
                   type="button"
                   onClick={() => setVariablesPanelCollapsed(true)}
-                  className="p-1 rounded hover:bg-accent/10"
+                  className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
                   title="Collapse variables panel"
+                  aria-label="Collapse variables panel"
                 >
-                  <span className="text-sm text-muted">×</span>
+                  <X className="h-4 w-4" />
                 </button>
               </div>
               

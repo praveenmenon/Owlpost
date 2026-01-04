@@ -42,6 +42,48 @@ const THEME_BACKGROUNDS: Record<ThemeMode | 'resolved-dark' | 'resolved-light', 
   'resolved-light': '#ffffff',
 };
 
+// Titlebar overlay icon colors (Windows/Linux) tuned to match our theme tokens.
+// Light symbols on dark background; dark symbols on light background.
+const TITLEBAR_SYMBOL_COLORS = {
+  dark: '#e6edf3',
+  light: '#111827',
+} as const;
+
+const TITLEBAR_OVERLAY_HEIGHT_PX = 56;
+// macOS traffic lights are positioned relative to the window content area.
+// With a custom titlebar/header, we align them vertically to the header height.
+const MAC_TRAFFIC_LIGHT_Y_PX = 18;
+
+function getTitlebarSymbolColorForBackground(backgroundColor: string): string {
+  const normalized = String(backgroundColor || '').toLowerCase();
+  if (normalized === THEME_BACKGROUNDS['resolved-light']) {
+    return TITLEBAR_SYMBOL_COLORS.light;
+  }
+  return TITLEBAR_SYMBOL_COLORS.dark;
+}
+
+function applyThemeToWindow(targetWin: BrowserWindow | null): void {
+  if (!targetWin) return;
+  const bg = getBackgroundColorForTheme();
+  try {
+    targetWin.setBackgroundColor(bg);
+  } catch (err) {
+    log.warn('[WINDOW] Failed to setBackgroundColor', { error: (err as any)?.message });
+  }
+  if (process.platform !== 'darwin') {
+    try {
+      targetWin.setTitleBarOverlay({
+        color: bg,
+        symbolColor: getTitlebarSymbolColorForBackground(bg),
+        height: TITLEBAR_OVERLAY_HEIGHT_PX,
+      });
+    } catch (err) {
+      // Older Electron or unsupported platform; ignore.
+      log.debug('[WINDOW] setTitleBarOverlay not supported', { error: (err as any)?.message });
+    }
+  }
+}
+
 function getSettingsPath(): string {
   return path.join(app.getPath('userData'), 'settings.json');
 }
@@ -752,7 +794,12 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     }
     const settings = readDesktopSettings();
     settings.theme = theme as ThemeMode;
-    return writeDesktopSettings(settings);
+    const ok = writeDesktopSettings(settings);
+    // Apply immediately so the titlebar/overlay matches the current theme without restart.
+    if (ok) {
+      applyThemeToWindow(win);
+    }
+    return ok;
   });
 
   // Get current stored theme preference
@@ -1199,6 +1246,9 @@ async function createWindow(pathSuffix: string = '/') {
   const backgroundColor = getBackgroundColorForTheme();
   log.info('[WINDOW] Creating window with background color:', backgroundColor);
 
+  const isMac = process.platform === 'darwin';
+  const isWinOrLinux = process.platform === 'win32' || process.platform === 'linux';
+
   win = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -1208,6 +1258,18 @@ async function createWindow(pathSuffix: string = '/') {
     show: false,
     // Match user's theme preference as fallback color
     backgroundColor,
+    // Postman-style: let the renderer draw into the titlebar area (native controls remain).
+    ...(isMac ? {
+      titleBarStyle: 'hiddenInset' as const,
+      trafficLightPosition: { x: 14, y: MAC_TRAFFIC_LIGHT_Y_PX },
+    } : {}),
+    ...(isWinOrLinux ? {
+      titleBarOverlay: {
+        color: backgroundColor,
+        symbolColor: getTitlebarSymbolColorForBackground(backgroundColor),
+        height: TITLEBAR_OVERLAY_HEIGHT_PX,
+      }
+    } : {}),
     webPreferences: {
       // Preload runs in isolated context — safest bridge to renderer
       preload: path.join(__dirname, "preload.js"),
@@ -1283,6 +1345,18 @@ async function createWindow(pathSuffix: string = '/') {
     pendingRendererLogs.length = 0;
     pendingSessionEvents.length = 0;
     win = null;
+  });
+
+  // If user selected "system" theme, keep window chrome in sync when OS theme changes.
+  nativeTheme.on('updated', () => {
+    try {
+      const settings = readDesktopSettings();
+      if (settings.theme === 'system') {
+        applyThemeToWindow(win);
+      }
+    } catch {
+      // ignore
+    }
   });
   
   // Monitor navigation and response headers to catch cookies set during redirects

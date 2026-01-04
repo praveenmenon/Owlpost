@@ -1,7 +1,7 @@
 // NOTE: This is the full component with the resize/jump fixes applied.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight, AlertTriangle, X } from 'lucide-react';
 import clsx from 'clsx';
 import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest } from '../lib/types';
 import { BodyEditor } from './BodyEditor';
@@ -65,8 +65,19 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [responseCollapsed, setResponseCollapsed] = useState<boolean>(false);
   const [isSaved, setIsSaved] = useState<boolean>(false);
   const [requestBodyCollapsed, setRequestBodyCollapsed] = useState<boolean>(false);
+  const [showBodyClearedNotice, setShowBodyClearedNotice] = useState<boolean>(false);
 
   useScrollLock(showOverwriteModal, 'RequestEditorOverwriteModal');
+
+  const prevMethodRef = useRef<string>('GET');
+  const pendingBodylessSwitchRef = useRef<{ from: string; to: string } | null>(null);
+  const bodyBackupRef = useRef<{
+    methodBeforeClear: string;
+    protoMessage: string;
+    body: BodyField[];
+    messageFields: MessageField[];
+    schema: MessageSchemaMeta | null;
+  } | null>(null);
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
@@ -221,6 +232,52 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     }
   }, [collection, requestId]);
 
+  const handleMethodChange = (nextMethod: string) => {
+    const prev = method;
+    prevMethodRef.current = prev;
+    const nextIsBodyless = nextMethod === 'GET' || nextMethod === 'HEAD';
+    const currentIsBodyless = prev === 'GET' || prev === 'HEAD';
+
+    // Switching away from GET/HEAD hides the "cleared" notice.
+    if (!nextIsBodyless) {
+      setShowBodyClearedNotice(false);
+    }
+
+    // If we're leaving a body-less method and returning to the method that was cleared,
+    // restore the previous body/proto to avoid accidental data loss.
+    if (
+      currentIsBodyless &&
+      !nextIsBodyless &&
+      bodyBackupRef.current &&
+      bodyBackupRef.current.methodBeforeClear === nextMethod &&
+      (!protoMessage && (!body || body.length === 0))
+    ) {
+      const snap = bodyBackupRef.current;
+      setProtoMessage(snap.protoMessage);
+      setBody(snap.body);
+      setMessageFields(snap.messageFields);
+      setSchema(snap.schema);
+      bodyBackupRef.current = null;
+      setMethod(nextMethod);
+      return;
+    }
+
+    // Body-less switch: backup current body/proto so we can restore if user switches back.
+    // We still clear the body (required for GET/HEAD), but we avoid *silent* data loss by offering restore.
+    if (nextIsBodyless && !currentIsBodyless && (protoMessage || (body && body.length > 0))) {
+      bodyBackupRef.current = {
+        methodBeforeClear: prev,
+        protoMessage,
+        body,
+        messageFields,
+        schema,
+      };
+      pendingBodylessSwitchRef.current = { from: prev, to: nextMethod };
+      setShowBodyClearedNotice(false);
+    }
+    setMethod(nextMethod);
+  };
+
   const handleToggleRequestBodyCollapse = () => {
     if (!isSaved) return;
     const area = resizableAreaRef.current;
@@ -335,6 +392,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setBody([]);
         setMessageFields([]);
         setSchema(null);
+        // Show inline notice only when this clear was the result of a user-initiated switch.
+        if (pendingBodylessSwitchRef.current && pendingBodylessSwitchRef.current.to === method) {
+          setShowBodyClearedNotice(true);
+          pendingBodylessSwitchRef.current = null;
+        }
       }
     }
   }, [method]);
@@ -793,7 +855,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               <Dropdown
                 options={['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'].map(m => ({ label: m, value: m }))}
                 value={method}
-                onChange={setMethod}
+                onChange={handleMethodChange}
                 labelClassName={
                   method === 'GET' ? 'text-success' :
                   method === 'POST' ? 'text-info' :
@@ -835,6 +897,43 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               {runRequest.isLoading ? 'Sending...' : 'Send (⌘⏎)'}
             </button>
           </div>
+          {showBodyClearedNotice && bodyBackupRef.current && (method === 'GET' || method === 'HEAD') && (
+            <div className="mt-2 flex items-center justify-between gap-3 rounded-md border border-warning/15 bg-warning/15 px-3 py-2 text-xs text-warning-fg">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span className="truncate">
+                  Body cleared for {method}. You can restore by switching back to {bodyBackupRef.current.methodBeforeClear}.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  className="px-2 py-1 rounded border border-border bg-card text-fg hover:bg-accent/10"
+                  onClick={() => {
+                    const snap = bodyBackupRef.current;
+                    if (!snap) return;
+                    setMethod(snap.methodBeforeClear);
+                    setProtoMessage(snap.protoMessage);
+                    setBody(snap.body);
+                    setMessageFields(snap.messageFields);
+                    setSchema(snap.schema);
+                    bodyBackupRef.current = null;
+                    setShowBodyClearedNotice(false);
+                  }}
+                >
+                  Restore
+                </button>
+                <button
+                  type="button"
+                  className="p-1 rounded hover:bg-warning/15"
+                  onClick={() => setShowBodyClearedNotice(false)}
+                  aria-label="Dismiss"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
           {!canSend && (
             <div className="mt-1 text-xs text-muted">
               {isUrlRestricted

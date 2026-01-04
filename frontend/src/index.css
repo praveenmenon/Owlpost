@@ -70,6 +70,7 @@
     --modal-warning-text: #d97706;
 
     --footer-h: 36px;
+    --header-h: 56px;
   }
 
   @layer base {
@@ -201,6 +202,10 @@
   /* Root backgrounds */
   html, body, #root { @apply bg-bg; }
   body { @apply bg-transparent; }
+
+  /* Desktop titlebar integration (Electron): allow dragging window from header areas */
+  .dh-titlebar-drag { -webkit-app-region: drag; }
+  .dh-titlebar-no-drag { -webkit-app-region: no-drag; }
   
   /* Prevent body scroll on main app */
   body.no-scroll {
