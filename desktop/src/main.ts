@@ -38,8 +38,8 @@ const THEME_BACKGROUNDS: Record<ThemeMode | 'resolved-dark' | 'resolved-light', 
   dark: '#111418',
   light: '#ffffff',
   system: '#111418', // Fallback, will be resolved dynamically
-  'sky-sand': '#faf8f5',
-  'sky-ember': '#1a1816',
+  'sky-sand': '#ffffff',
+  'sky-ember': '#13110f',
   'resolved-dark': '#111418',
   'resolved-light': '#ffffff',
 };

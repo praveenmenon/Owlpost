@@ -222,7 +222,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <div className="w-full h-full bg-bg flex flex-col text-fg transition-all duration-300">
+      <div className="w-full h-full bg-card flex flex-col text-fg transition-all duration-300">
         {/* Header */}
         <div className="p-4 pb-4">
           <div className="flex items-center justify-between mb-0">

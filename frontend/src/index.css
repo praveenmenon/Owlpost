@@ -170,8 +170,8 @@
     --dh-icon-warn:     #b45309;
 
     /* Semantic color tokens - Sky Sand (light) */
-    --bg:               250 248 245;
-    --card:             255 255 255;
+    --bg:               255 255 255;
+    --card:             245 242 237;
     --popover:          255 255 255;
     --border:           232 228 221;
     --ring:             34 167 242;
@@ -195,7 +195,7 @@
     --modal-text-muted: #6b6560;
     --modal-card-bg:    #ffffff;
     --modal-card-border: #e8e4dd;
-    --modal-card-selected: #faf8f5;
+    --modal-card-selected: #f5f2ed;
     --modal-accent:     #22A7F2;
     --modal-accent-hover: #0284c7;
     --modal-accent-subtle: color-mix(in oklab, var(--modal-accent) 15%, transparent);
@@ -230,8 +230,8 @@
     --dh-icon-warn:     #fb923c;
 
     /* Semantic color tokens - Sky Ember (dark) */
-    --bg:               26 24 22;
-    --card:             19 17 15;
+    --bg:               19 17 15;
+    --card:             26 24 22;
     --popover:          31 28 25;
     --border:           46 42 38;
     --ring:             34 167 242;

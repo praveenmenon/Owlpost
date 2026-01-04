@@ -139,7 +139,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   const headerClassName = useMemo(() => cn(
-    "dh-titlebar-drag bg-bg border-b border-border fixed top-0 left-0 right-0 z-50 text-fg h-[var(--header-h)]",
+    "dh-titlebar-drag bg-card border-b border-border fixed top-0 left-0 right-0 z-50 text-fg h-[var(--header-h)]",
     "pr-6",
     // macOS traffic lights sit in the top-left; pad content to avoid overlap.
     // Important: do not include both pl-* classes at once; Tailwind CSS order can override unexpectedly.
