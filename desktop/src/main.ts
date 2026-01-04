@@ -23,7 +23,7 @@ const UPDATE_CHECK_DEBOUNCE_MS = 30_000; // 30 seconds
 // Theme Settings Persistence (for smooth window startup without white flash)
 // ─────────────────────────────────────────────────────────────────────────────
 
-type ThemeMode = 'light' | 'dark' | 'system';
+type ThemeMode = 'light' | 'dark' | 'system' | 'sky-sand' | 'sky-ember';
 
 interface DesktopSettings {
   theme: ThemeMode;
@@ -38,6 +38,8 @@ const THEME_BACKGROUNDS: Record<ThemeMode | 'resolved-dark' | 'resolved-light', 
   dark: '#111418',
   light: '#ffffff',
   system: '#111418', // Fallback, will be resolved dynamically
+  'sky-sand': '#faf8f5',
+  'sky-ember': '#1a1816',
   'resolved-dark': '#111418',
   'resolved-light': '#ffffff',
 };
@@ -56,7 +58,7 @@ const MAC_TRAFFIC_LIGHT_Y_PX = 18;
 
 function getTitlebarSymbolColorForBackground(backgroundColor: string): string {
   const normalized = String(backgroundColor || '').toLowerCase();
-  if (normalized === THEME_BACKGROUNDS['resolved-light']) {
+  if (normalized === THEME_BACKGROUNDS['resolved-light'] || normalized === THEME_BACKGROUNDS['sky-sand']) {
     return TITLEBAR_SYMBOL_COLORS.light;
   }
   return TITLEBAR_SYMBOL_COLORS.dark;
@@ -94,7 +96,7 @@ function readDesktopSettings(): DesktopSettings {
     if (fs.existsSync(settingsPath)) {
       const raw = fs.readFileSync(settingsPath, 'utf-8');
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.theme === 'string' && ['light', 'dark', 'system'].includes(parsed.theme)) {
+      if (parsed && typeof parsed.theme === 'string' && ['light', 'dark', 'system', 'sky-sand', 'sky-ember'].includes(parsed.theme)) {
         return { theme: parsed.theme as ThemeMode };
       }
     }
@@ -787,7 +789,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
 
   // Save theme preference to settings file (used for smooth window startup)
   ipcMain.handle("dh:save-theme-preference", (_evt, theme: string) => {
-    const validThemes: ThemeMode[] = ['light', 'dark', 'system'];
+    const validThemes: ThemeMode[] = ['light', 'dark', 'system', 'sky-sand', 'sky-ember'];
     if (!validThemes.includes(theme as ThemeMode)) {
       log.warn('[SETTINGS] Invalid theme received:', theme);
       return false;
