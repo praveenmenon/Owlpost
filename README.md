@@ -71,8 +71,6 @@ VITE_AUTH0_CALLBACK_URL=http://localhost:8080/callback
 
 # DataHopper 🚀
 
-> **Hop between APIs with protobuf speed**
-
 DataHopper is a modern, browser-based HTTP client specifically designed for working with Protocol Buffers. Think Postman, but optimized for protobuf workflows with a clean, developer-friendly interface.
 
 ## ✨ Features

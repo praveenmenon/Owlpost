@@ -159,9 +159,6 @@ export const TopBar: React.FC<TopBarProps> = ({
               <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-7 w-7" />
               <h1 className="text-lg font-semibold leading-none text-fg">DataHopper</h1>
             </div>
-            <span className="hidden lg:inline text-xs text-muted font-medium">
-              Hop between APIs with protobuf speed
-            </span>
           </div>
 
           {/* Environment Selector */}
@@ -195,7 +192,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                       setShowEnvDropdown(!showEnvDropdown);
                     }}
                     ref={envButtonRef}
-                    className="relative w-full h-8 border border-border rounded-md px-3 text-left text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                    className="relative w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
                   >
                     <span className={!activeEnvironment ? 'text-muted' : ''}>
                       {activeEnvironment || 'Select environment'}
