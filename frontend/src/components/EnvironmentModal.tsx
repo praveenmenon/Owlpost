@@ -80,7 +80,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
           <h2 className="text-lg font-semibold text-fg">
             {mode === 'create' ? 'Create Environment' : `Edit Environment`}
           </h2>
-          <button onClick={onClose} className="text-muted hover:text-fg">
+          <button onClick={() => { try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {} onClose(); }} className="text-muted hover:text-fg">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -143,7 +143,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
         {/* Footer */}
         <div className="p-5 border-t border-border flex items-center justify-end gap-2">
           <button
-            onClick={onClose}
+            onClick={() => { try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {} onClose(); }}
             className="px-4 py-2 border border-border rounded-md text-sm text-fg hover:bg-accent/10"
           >
             Cancel

@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { useScrollLock } from '../lib/useScrollLock';
 
-type ThemeMode = 'light' | 'dark' | 'system';
+import { type ThemeMode } from '../lib/theme';
 type SettingsTab = 'theme' | 'update' | 'about';
 
 interface UpdateInfo {
@@ -236,9 +236,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         : 'border-border hover:border-accent/50'
                     }`}
                   >
-                    <div className="mb-3 h-20 rounded-md overflow-hidden flex">
-                      <div className="w-1/2 bg-white border-r border-border" />
-                      <div className="w-1/2 bg-[#1e1e1e]" />
+                    <div className="mb-3 h-20 rounded-md overflow-hidden flex border border-border">
+                      <div className="w-1/2 bg-bg border-r border-border" data-theme="light" />
+                      <div className="w-1/2 bg-bg" data-theme="dark" />
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-medium text-fg">Auto</span>
@@ -259,11 +259,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         : 'border-border hover:border-accent/50'
                     }`}
                   >
-                    <div className="mb-3 h-20 rounded-md overflow-hidden bg-white border border-border">
-                      <div className="h-4 bg-gray-100 border-b border-gray-200" />
+                    <div className="mb-3 h-20 rounded-md overflow-hidden border border-border bg-bg" data-theme="light">
+                      <div className="h-4 bg-card border-b border-border" />
                       <div className="p-2">
-                        <div className="h-2 w-3/4 bg-gray-300 rounded mb-1" />
-                        <div className="h-2 w-1/2 bg-gray-200 rounded" />
+                        <div className="h-2 w-3/4 bg-border rounded mb-1" />
+                        <div className="h-2 w-1/2 bg-border/70 rounded" />
                       </div>
                     </div>
                     <div className="flex items-center justify-between">
@@ -285,11 +285,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         : 'border-border hover:border-accent/50'
                     }`}
                   >
-                    <div className="mb-3 h-20 rounded-md overflow-hidden bg-[#1e1e1e] border border-[#333]">
-                      <div className="h-4 bg-[#252525] border-b border-[#333]" />
+                    <div className="mb-3 h-20 rounded-md overflow-hidden border border-border bg-bg" data-theme="dark">
+                      <div className="h-4 bg-card border-b border-border" />
                       <div className="p-2">
-                        <div className="h-2 w-3/4 bg-[#444] rounded mb-1" />
-                        <div className="h-2 w-1/2 bg-[#333] rounded" />
+                        <div className="h-2 w-3/4 bg-border rounded mb-1" />
+                        <div className="h-2 w-1/2 bg-border/70 rounded" />
                       </div>
                     </div>
                     <div className="flex items-center justify-between">
@@ -300,6 +300,67 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                     <p className="text-xs text-muted mt-1">Easy on the eyes</p>
                   </button>
+                </div>
+
+                <div className="pt-4 border-t border-border">
+                  <h4 className="text-sm font-medium text-fg mb-3">Sky themes</h4>
+                  <div className="grid grid-cols-3 gap-4">
+                    {/* Sky Sand */}
+                    <button
+                      type="button"
+                      onClick={() => onThemeChange('sky-sand')}
+                      className={`relative p-4 rounded-lg border-2 transition-all ${
+                        theme === 'sky-sand'
+                          ? 'border-accent bg-accent/5'
+                          : 'border-border hover:border-accent/50'
+                      }`}
+                    >
+                      <div className="mb-3 h-20 rounded-md overflow-hidden border border-border bg-bg" data-theme="sky-sand">
+                        <div className="h-4 bg-card border-b border-border flex items-center px-2">
+                          <div className="h-2 w-10 rounded bg-accent/80" />
+                        </div>
+                        <div className="p-2">
+                          <div className="h-2 w-3/4 bg-border rounded mb-1" />
+                          <div className="h-2 w-1/2 bg-border/70 rounded" />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-medium text-fg">Sky Sand</span>
+                        {theme === 'sky-sand' && (
+                          <Check className="h-4 w-4 text-accent" />
+                        )}
+                      </div>
+                      <p className="text-xs text-muted mt-1">Warm, paper-like light</p>
+                    </button>
+
+                    {/* Sky Ember */}
+                    <button
+                      type="button"
+                      onClick={() => onThemeChange('sky-ember')}
+                      className={`relative p-4 rounded-lg border-2 transition-all ${
+                        theme === 'sky-ember'
+                          ? 'border-accent bg-accent/5'
+                          : 'border-border hover:border-accent/50'
+                      }`}
+                    >
+                      <div className="mb-3 h-20 rounded-md overflow-hidden border border-border bg-bg" data-theme="sky-ember">
+                        <div className="h-4 bg-card border-b border-border flex items-center px-2">
+                          <div className="h-2 w-10 rounded bg-accent/80" />
+                        </div>
+                        <div className="p-2">
+                          <div className="h-2 w-3/4 bg-border rounded mb-1" />
+                          <div className="h-2 w-1/2 bg-border/70 rounded" />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-medium text-fg">Sky Ember</span>
+                        {theme === 'sky-ember' && (
+                          <Check className="h-4 w-4 text-accent" />
+                        )}
+                      </div>
+                      <p className="text-xs text-muted mt-1">Cozy warm dark</p>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
