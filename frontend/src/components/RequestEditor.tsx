@@ -697,7 +697,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       const resp = await runRequest.mutateAsync(requestData);
       setResponse(resp);
-      try { window.dispatchEvent(new CustomEvent('dh:firstRun:request:sent')); } catch {}
+      try {
+        window.dispatchEvent(new CustomEvent('dh:firstRun:request:sent'));
+      } catch {}
 
       if (protoMessage && collection?.id) trackProtobufUsage(protoMessage, 'request_message', collection.id, requestId || undefined);
       if (responseType && collection?.id) trackProtobufUsage(responseType, 'response_message', collection.id, requestId || undefined);
@@ -816,7 +818,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   }
 
   return (
-    <div className={`flex-1 min-h-0 flex flex-col bg-bg text-fg ${isResizingVertical ? 'select-none' : ''}`}>
+    <div
+      data-tour="request-section"
+      className={`flex-1 min-h-0 flex flex-col bg-bg text-fg ${isResizingVertical ? 'select-none' : ''}`}
+    >
       {/* Header */}
       <div className="border-b border-border p-4 pb-[9px] relative z-40">
         <div className="space-y-3">

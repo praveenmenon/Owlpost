@@ -282,7 +282,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               }}
               data-tour="register-protos-btn"
               data-dh-register-protos
-              className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors focus:outline-none focus:ring-2 focus:ring-ring"
+              className="inline-flex items-center gap-2 h-9 px-3 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors focus:outline-none focus:ring-2 focus:ring-ring"
             >
               {hasProtos ? 'Manage protos' : 'Register protos'}
             </button>
@@ -290,7 +290,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             {/* Profile Menu */}
             <div className="relative profile-menu flex items-center">
               <button
-                className="flex items-center justify-center h-8 w-8 text-muted hover:text-fg transition-colors rounded-full hover:ring-2 hover:ring-accent/50 hover:bg-accent/10"
+                className="flex items-center justify-center h-9 w-9 shrink-0 self-center text-muted hover:text-fg transition-colors rounded-full hover:ring-2 hover:ring-accent/50 hover:bg-accent/10"
                 onClick={() => setShowProfileMenu(v => !v)}
                 title={userProfile?.name || 'Profile'}
               >
@@ -298,10 +298,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <img
                     src={userProfile.picture}
                     alt={userProfile.name || 'Profile'}
-                    className="h-7 w-7 rounded-full object-cover"
+                    className="block h-9 w-9 rounded-full object-cover"
                   />
                 ) : (
-                  <User className="h-5 w-5" />
+                  <User className="h-6 w-6" />
                 )}
               </button>
               {showProfileMenu && (

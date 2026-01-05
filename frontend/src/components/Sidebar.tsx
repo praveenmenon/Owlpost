@@ -239,6 +239,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <Tooltip content="Create a new collection" position="bottom">
               <button
+                data-tour="new-collection-btn"
                 onClick={() => {
                   try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
                   setShowCreateCollection(true);
@@ -502,6 +503,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         onCreate={async (data) => {
           try {
             const created = await createCollection.mutateAsync(data);
+            // IMPORTANT: when create succeeds we close the modal via state, but the tour overlay
+            // only resumes on an explicit "modal closed" event. Emit it here.
+            try { window.dispatchEvent(new CustomEvent('dh:modal:create-collection:closed')); } catch {}
             setShowCreateCollection(false);
             setIsFirstRunCollection(false);
             if (created?.id) {
