@@ -322,6 +322,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </button>
                         <Folder className="h-4 w-4 text-muted" />
                         <span className="text-sm font-medium truncate">{collection.name}</span>
+                        {collection.isSample && (
+                          <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-accent/10 text-accent border border-border">
+                            Sample
+                          </span>
+                        )}
                         {collection.requests.length > 0 && (
                           <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full">
                             {collection.requests.length}

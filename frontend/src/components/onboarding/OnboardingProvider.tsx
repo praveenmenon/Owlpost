@@ -27,7 +27,7 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
   userKey,
   collectionsCount,
   hasProtos,
-  environmentsCount,
+  environmentsCount: _environmentsCount,
   children,
 }) => {
   const storageCompletedKey = `dh:hasCompletedOnboarding:${userKey}`;
@@ -46,7 +46,7 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
   const [isActive, setIsActive] = React.useState(false);
   const [stepIndex, setStepIndex] = React.useState(0);
 
-  const [requestSent, setRequestSent] = React.useState(false);
+  const [, setRequestSent] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
   const [protoModalOpen, setProtoModalOpen] = React.useState(false);
   const protoModalCloseHandledRef = React.useRef(false);
@@ -173,26 +173,12 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
 
   const canGoBack = stepIndex > 0;
 
-  const stepComplete = React.useMemo(() => {
-    const id = ONBOARDING_STEPS[stepIndex]?.id;
-    if (id === 'create-collection') return collectionsCount > 0;
-    if (id === 'register-protos') return hasProtos;
-    if (id === 'add-environment') return environmentsCount > 0;
-    if (id === 'make-request') return requestSent;
-    return false;
-  }, [stepIndex, collectionsCount, hasProtos, environmentsCount, requestSent]);
-
   const nextDisabled = React.useMemo(() => {
     const step = ONBOARDING_STEPS[stepIndex];
     // Always allow finishing the tour on the final step (user can explore on their own)
     if (step?.isFinal) return false;
     return false;
   }, [stepIndex]);
-
-  React.useEffect(() => {
-    if (!isActive) return;
-    const id = ONBOARDING_STEPS[stepIndex]?.id;
-  }, [isActive, stepIndex, stepComplete, nextDisabled, collectionsCount, hasProtos, environmentsCount, requestSent, protoModalOpen]);
 
   // Track proto modal open state
   React.useEffect(() => {

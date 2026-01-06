@@ -141,15 +141,6 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
     if (!isActive) return;
     if (paused) return;
     if (step?.id !== 'make-request') return;
-
-    const viewport = { w: window.innerWidth, h: window.innerHeight };
-    const target = rect ?? { top: viewport.h / 2, left: viewport.w / 2, width: 0, height: 0, right: viewport.w / 2, bottom: viewport.h / 2 };
-    const tipPos = computeTooltipPosition(step, target, viewport);
-    const cutoutPad = 6;
-    const cutTop = clamp(target.top - cutoutPad, 0, viewport.h);
-    const cutLeft = clamp(target.left - cutoutPad, 0, viewport.w);
-    const cutRight = clamp(target.right + cutoutPad, 0, viewport.w);
-    const cutBottom = clamp(target.bottom + cutoutPad, 0, viewport.h);
   }, [isActive, paused, step?.id, stepIndex, hasTarget, nextDisabled, rect]);
 
   if (!isActive || paused) return null;
