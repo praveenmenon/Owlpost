@@ -139,6 +139,23 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 		entry := gin.H{
 			"path":     path,
 			"name":     name,
+			// Preserve protobuf field number so clients can sort in proto order
+			"number": func() any {
+				switch n := raw["number"].(type) {
+				case int:
+					return n
+				case int32:
+					return int(n)
+				case int64:
+					return int(n)
+				case float64:
+					return int(n)
+				case float32:
+					return int(n)
+				default:
+					return nil
+				}
+			}(),
 			"type":     typ,
 			"repeated": repeated,
 			"optional": optional,
@@ -168,9 +185,11 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 				entry["oneofName"] = oneofName
 			}
 		}
+
 		out = append(out, entry)
 
 		// Do not recurse here: GetComprehensiveMessageFields already returned nested entries with full paths
 	}
+
 	return out, nil
 }

@@ -5,8 +5,8 @@ import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight, AlertTriangl
 import clsx from 'clsx';
 import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest } from '../lib/types';
 import { BodyEditor } from './BodyEditor';
+import { JsonSkinBodyEditor } from './JsonSkinBodyEditor';
 import { VariableAwareInput } from './VariableAwareInput';
-import { NestedBodyEditor } from './NestedBodyEditor';
 import { HeadersEditor } from './HeadersEditor';
 import { ResponsePanel } from './ResponsePanel';
 
@@ -87,6 +87,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const initializedResizeRef = useRef<boolean>(false);
   const requestBodyContentRef = useRef<HTMLDivElement | null>(null);
   const requestBodyHeaderRef = useRef<HTMLDivElement | null>(null);
+  const jsonSkinToolbarRef = useRef<HTMLDivElement | null>(null);
   const initialRequestHeightRef = useRef<number | null>(null);
   const lastExpandedHeightRef = useRef<number | null>(null);
   const collapsedByDragRef = useRef<boolean>(false);
@@ -279,7 +280,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   };
 
   const handleToggleRequestBodyCollapse = () => {
-    if (!isSaved) return;
     const area = resizableAreaRef.current;
     if (!area) return;
 
@@ -1099,21 +1099,23 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
             {/* Body */}
             {showRequestBody ? (
-              <div className="border-t border-border p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
-                <div ref={requestBodyHeaderRef} className="w-full flex items-center justify-between mb-2 flex-shrink-0">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <h3 className="text-sm font-medium text-fg">Request Body</h3>
-                    {requestBodyCollapsed && (
-                      <span className="text-sm text-muted truncate">
-                        Request body collapsed
-                      </span>
-                    )}
-                  </div>
-                  {isSaved && !responseCollapsed && (
+              <div className="border-t border-border px-4 py-3 flex-1 min-h-0 flex flex-col overflow-hidden">
+                {/* Header row with Request Body title + toolbar portal */}
+                <div ref={requestBodyHeaderRef} className="w-full flex items-center gap-3 mb-3 flex-shrink-0">
+                  <h3 className="text-sm font-medium text-fg shrink-0">Request Body</h3>
+                  {requestBodyCollapsed ? (
+                    <span className="text-sm text-muted truncate flex-1">
+                      Request body collapsed
+                    </span>
+                  ) : (
+                    /* Toolbar portal target - JsonSkinBodyEditor will render its toolbar here */
+                    <div ref={jsonSkinToolbarRef} className="flex-1 min-w-0 flex items-center" />
+                  )}
+                  {!responseCollapsed && (
                     <button
                       type="button"
                       onClick={handleToggleRequestBodyCollapse}
-                      className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
+                      className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors shrink-0"
                       aria-expanded={!requestBodyCollapsed}
                       aria-label={requestBodyCollapsed ? 'Expand request body' : 'Collapse request body'}
                     >
@@ -1132,30 +1134,33 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 {!requestBodyCollapsed ? (
                   <div
                     ref={requestBodyContentRef}
-                    className="bg-card p-3 rounded-md custom-scrollbar overflow-y-auto flex-1 min-h-0"
+                    className="bg-card rounded-md border border-border overflow-hidden flex-1 min-h-0 flex flex-col"
                   >
                     {protoMessage && isLoadingMessageFields ? (
                       <div className="text-center py-4 text-muted text-sm">
                         Loading message fields...
                       </div>
                     ) : messageFields?.length ? (
-                      <NestedBodyEditor
-                        key={`${protoMessage}-${messageFields.length}`}
+                      <JsonSkinBodyEditor
+                        protoMessage={protoMessage}
                         fields={messageFields}
                         values={body}
                         onChange={setBody}
-                        // @ts-ignore
                         schema={schema || undefined}
+                        onSend={handleSend}
+                        toolbarPortalRef={jsonSkinToolbarRef}
                       />
                     ) : (
-                      <BodyEditor
-                        body={body}
-                        onChange={setBody}
-                        protoMessage={protoMessage}
-                        messageFields={messageFields}
-                        onGenerateFromProto={handleGenerateFromProtoClick}
-                        showHeader={false}
-                      />
+                      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3">
+                        <BodyEditor
+                          body={body}
+                          onChange={setBody}
+                          protoMessage={protoMessage}
+                          messageFields={messageFields}
+                          onGenerateFromProto={handleGenerateFromProtoClick}
+                          showHeader={false}
+                        />
+                      </div>
                     )}
                   </div>
                 ) : null}

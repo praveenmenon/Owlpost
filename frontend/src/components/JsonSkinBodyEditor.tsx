@@ -1,0 +1,1250 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { BodyField, MessageField, MessageSchemaMeta } from '../lib/types';
+import { cn } from '../lib/cn';
+import {
+  bodySemanticallyEqual,
+  buildJsonSkinLines,
+  buildJsonSkinNodes,
+  getArrayIndicesFromBody,
+  getBodyValueMap,
+  migrateLegacyRepeatedJsonArrays,
+  removeArrayIndexAndReindex,
+  withBodyValue,
+} from './jsonSkin/lineModel';
+
+type JsonSkinBodyEditorProps = {
+  protoMessage: string;
+  fields: MessageField[];
+  values: BodyField[];
+  onChange: (next: BodyField[]) => void;
+  schema?: MessageSchemaMeta;
+  onSend?: () => void;
+  /** If provided, the toolbar will be rendered into this DOM element via portal */
+  toolbarPortalRef?: React.RefObject<HTMLElement | null>;
+};
+
+const isEditableElement = (el: Element | null): boolean => {
+  if (!el) return false;
+  const tag = el.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || (el as HTMLElement).isContentEditable;
+};
+
+type FocusMeta =
+  | { kind: 'field'; lineId: string; depth: number; path: string }
+  | { kind: 'arrayItemScalar'; lineId: string; depth: number; basePath: string; index: number; path: string }
+  | { kind: 'oneofSelector'; lineId: string; depth: number; parentPath: string; oneofName: string }
+  | { kind: 'unknown'; lineId: string; depth: number };
+
+const splitDotPath = (path: string): string[] => {
+  // Splits on '.' but not inside brackets: items[0].name => ["items[0]", "name"]
+  const out: string[] = [];
+  let buf = '';
+  let bracket = 0;
+  for (let i = 0; i < path.length; i++) {
+    const ch = path[i];
+    if (ch === '[') bracket++;
+    if (ch === ']') bracket = Math.max(0, bracket - 1);
+    if (ch === '.' && bracket === 0) {
+      if (buf) out.push(buf);
+      buf = '';
+      continue;
+    }
+    buf += ch;
+  }
+  if (buf) out.push(buf);
+  return out;
+};
+
+const joinDotPath = (parts: string[]): string => parts.join('.');
+
+export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
+  protoMessage,
+  fields,
+  values,
+  onChange,
+  onSend,
+  toolbarPortalRef,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filledOnly, setFilledOnly] = useState(false);
+  const [showTypes, setShowTypes] = useState(true);
+  const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(() => new Set());
+  const [oneofSelections, setOneofSelections] = useState<Record<string, string | undefined>>({});
+  const [focusPath, setFocusPath] = useState<string | null>(null);
+  const [focused, setFocused] = useState<FocusMeta | null>(null);
+  const [cursorCol, setCursorCol] = useState<number>(1);
+  const [flashLineId, setFlashLineId] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const editorScrollRef = useRef<HTMLDivElement | null>(null);
+  const lineElByIdRef = useRef<Map<string, HTMLDivElement | null>>(new Map());
+  const minimapContentRef = useRef<HTMLDivElement | null>(null);
+  const [minimapViewport, setMinimapViewport] = useState<{ top: number; height: number }>({ top: 0, height: 24 });
+  const flashTimeoutRef = useRef<number | null>(null);
+
+  // Migrate legacy repeated field base values like tags: '["a","b"]' → tags[0], tags[1]
+  useEffect(() => {
+    const migrated = migrateLegacyRepeatedJsonArrays(fields, values);
+    if (!bodySemanticallyEqual(migrated, values)) onChange(migrated);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fields]);
+
+  const nodes = useMemo(() => buildJsonSkinNodes(fields), [fields]);
+
+  const valueMap = useMemo(() => getBodyValueMap(values), [values]);
+
+  const fullLines = useMemo(
+    () =>
+      buildJsonSkinLines({
+        nodes,
+        body: values,
+        collapsedPaths,
+        searchQuery,
+        filledOnly,
+        showTypes,
+        oneofSelections,
+      }),
+    [nodes, values, collapsedPaths, searchQuery, filledOnly, showTypes, oneofSelections],
+  );
+
+  const displayLines = useMemo(() => {
+    if (!focusPath) return fullLines;
+
+    const startIdx = fullLines.findIndex(
+      (l) => (l.kind === 'objectOpen' || l.kind === 'arrayOpen') && l.path === focusPath,
+    );
+    if (startIdx === -1) return fullLines;
+
+    const start = fullLines[startIdx];
+    const focusDepth = start.depth;
+    const out = [];
+    for (let i = startIdx; i < fullLines.length; i++) {
+      const l = fullLines[i];
+      if (l.kind === 'rootOpen' || l.kind === 'rootClose') continue;
+      if (l.depth < focusDepth) break;
+      out.push({ ...l, depth: l.depth - focusDepth } as any);
+      if ((l.kind === 'objectClose' || l.kind === 'arrayClose') && (l as any).path === focusPath && l.depth === focusDepth) break;
+    }
+    return out as typeof fullLines;
+  }, [fullLines, focusPath]);
+
+  const lineNumbers = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < displayLines.length; i++) map.set(displayLines[i].id, i + 1);
+    return map;
+  }, [displayLines]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const isMac = navigator.platform.toLowerCase().includes('mac');
+      const cmd = isMac ? e.metaKey : e.ctrlKey;
+
+      if (e.key === '/' && !isEditableElement(document.activeElement)) {
+        e.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (document.activeElement === searchRef.current) {
+          (document.activeElement as HTMLInputElement | null)?.blur();
+        }
+        if (searchQuery) setSearchQuery('');
+        if (focusPath) {
+          const parts = splitDotPath(focusPath);
+          if (parts.length <= 1) setFocusPath(null);
+          else setFocusPath(joinDotPath(parts.slice(0, -1)));
+        }
+      }
+
+      // Cmd+Enter = send request
+      if (cmd && e.key === 'Enter') {
+        if (!isEditableElement(document.activeElement) || editorScrollRef.current?.contains(document.activeElement)) {
+          e.preventDefault();
+          onSend?.();
+        }
+      }
+
+      // Tab navigation between fields
+      if (e.key === 'Tab') {
+        const root = editorScrollRef.current;
+        const active = document.activeElement as HTMLElement | null;
+        if (root && active && root.contains(active)) {
+          const focusables = Array.from(root.querySelectorAll<HTMLElement>('[data-jsonskin-focus="true"]'));
+          const idx = focusables.findIndex((el) => el === active);
+          if (idx >= 0) {
+            e.preventDefault();
+            const next = e.shiftKey ? focusables[idx - 1] : focusables[idx + 1];
+            if (next) {
+              next.focus();
+              next.scrollIntoView({ block: 'center' });
+            }
+          }
+        }
+      }
+
+      // Cmd+. toggle nearest collapsible scope above focused line
+      if (cmd && e.key === '.') {
+        const focusedLineId = focused?.lineId;
+        if (!focusedLineId) return;
+        const idx = displayLines.findIndex((l) => l.id === focusedLineId);
+        if (idx < 0) return;
+        e.preventDefault();
+        const currentDepth = displayLines[idx].depth;
+        for (let i = idx; i >= 0; i--) {
+          const l = displayLines[i];
+          if (l.kind === 'objectOpen' || l.kind === 'arrayOpen' || l.kind === 'oneofSelector') {
+            if (l.depth <= currentDepth) {
+              const key = l.kind === 'oneofSelector' ? `${l.parentPath}.__oneof__.${l.oneofName}` : l.path;
+              handleToggleCollapsed(key);
+              return;
+            }
+          }
+        }
+      }
+
+      // Cmd+Shift+. expand all
+      if (cmd && e.shiftKey && e.key === '.') {
+        e.preventDefault();
+        handleExpandAll();
+      }
+      // Cmd+Shift+, collapse all
+      if (cmd && e.shiftKey && e.key === ',') {
+        e.preventDefault();
+        handleCollapseAll();
+      }
+
+      // Cmd+Backspace removes current array item (scalar arrays)
+      if (cmd && (e.key === 'Backspace' || e.key === 'Delete')) {
+        if (focused?.kind === 'arrayItemScalar') {
+          e.preventDefault();
+          handleRemoveArrayItem(focused.basePath, focused.index);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [searchQuery, focusPath, onSend, focused, displayLines]);
+
+  const requiredByPath = useMemo(() => {
+    const m = new Map<string, boolean>();
+    for (const f of fields || []) {
+      const p = (f.path || f.name || '').trim();
+      if (!p) continue;
+      // In Proto3, all fields are implicitly optional — there are no required fields.
+      // Only mark as required if the field has an explicit `required` annotation/option.
+      const req = !!(f as any).required;
+      if (req) m.set(p, true);
+    }
+    return m;
+  }, [fields]);
+
+  const errorCount = useMemo(() => {
+    let count = 0;
+    for (const l of fullLines) {
+      if (l.kind !== 'field') continue;
+      if (!requiredByPath.get(l.path)) continue;
+      const v = valueMap[l.path] ?? '';
+      if (!v || !v.trim()) count++;
+    }
+    return count;
+  }, [fullLines, requiredByPath, valueMap]);
+
+  const fillProgress = useMemo(() => {
+    let total = 0;
+    let filled = 0;
+
+    for (const l of fullLines) {
+      if (l.kind === 'field') {
+        total++;
+        const v = valueMap[l.path] ?? '';
+        if (v.trim()) filled++;
+      } else if (l.kind === 'arrayItemScalar') {
+        total++;
+        const v = valueMap[l.path] ?? '';
+        if (v.trim()) filled++;
+      } else if (l.kind === 'oneofSelector') {
+        total++;
+        if (l.selectedKey) filled++;
+      }
+    }
+    return { filled, total };
+  }, [fullLines, valueMap]);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimeoutRef.current) window.clearTimeout(flashTimeoutRef.current);
+    };
+  }, []);
+
+  const flashLine = (lineId: string) => {
+    setFlashLineId(lineId);
+    if (flashTimeoutRef.current) window.clearTimeout(flashTimeoutRef.current);
+    flashTimeoutRef.current = window.setTimeout(() => setFlashLineId(null), 1000);
+  };
+
+  useEffect(() => {
+    const scrollEl = editorScrollRef.current;
+    const mmEl = minimapContentRef.current;
+    if (!scrollEl || !mmEl) return;
+
+    let raf = 0;
+    const handle = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const maxScroll = Math.max(1, scrollEl.scrollHeight - scrollEl.clientHeight);
+        const scrollPct = scrollEl.scrollTop / maxScroll;
+        const mmH = Math.max(1, mmEl.clientHeight);
+        const viewportH = Math.max(12, (scrollEl.clientHeight / Math.max(1, scrollEl.scrollHeight)) * mmH);
+        const maxTop = Math.max(0, mmH - viewportH);
+        const top = Math.max(0, Math.min(maxTop, scrollPct * maxTop));
+        setMinimapViewport({ top, height: viewportH });
+      });
+    };
+
+    handle();
+    scrollEl.addEventListener('scroll', handle, { passive: true });
+    window.addEventListener('resize', handle);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      scrollEl.removeEventListener('scroll', handle);
+      window.removeEventListener('resize', handle);
+    };
+  }, [displayLines.length, focusPath, searchQuery, filledOnly, showTypes]);
+
+  const minimapLineMeta = useMemo(() => {
+    return displayLines.map((l) => {
+      const ln = lineNumbers.get(l.id) ?? 0;
+      if (l.kind === 'field') {
+        const v = valueMap[l.path] ?? '';
+        const required = requiredByPath.get(l.path) === true;
+        const hasError = required && !v.trim();
+        const hasValue = !!v.trim();
+        return {
+          id: l.id,
+          ln,
+          kind: 'field' as const,
+          state: hasError ? 'error' : hasValue ? 'value' : 'empty',
+          title: hasError ? `${l.key}: Required` : `${l.key}${hasValue ? `: ${v}` : ''}`,
+          collapsed: false,
+        };
+      }
+      if (l.kind === 'arrayItemScalar') {
+        const v = valueMap[l.path] ?? '';
+        const hasValue = !!v.trim();
+        return {
+          id: l.id,
+          ln,
+          kind: 'arrayItemScalar' as const,
+          state: hasValue ? 'value' : 'empty',
+          title: `[${l.index}]${hasValue ? `: ${v}` : ''}`,
+          collapsed: false,
+        };
+      }
+      if (l.kind === 'oneofSelector') {
+        return {
+          id: l.id,
+          ln,
+          kind: 'oneofSelector' as const,
+          state: l.selectedKey ? 'value' : 'empty',
+          title: `${l.oneofName}: ${l.selectedKey}`,
+          collapsed: l.collapsed,
+        };
+      }
+      if (l.kind === 'objectOpen' || l.kind === 'arrayOpen') {
+        const isCollapsed = collapsedPaths.has(l.path);
+        return {
+          id: l.id,
+          ln,
+          kind: l.kind,
+          state: 'empty' as const,
+          title: `${l.key}`,
+          collapsed: isCollapsed,
+        };
+      }
+      return {
+        id: l.id,
+        ln,
+        kind: 'struct' as const,
+        state: 'empty' as const,
+        title: '',
+        collapsed: false,
+      };
+    });
+  }, [displayLines, lineNumbers, valueMap, requiredByPath, collapsedPaths]);
+
+  const handleMinimapJump = (lineId: string) => {
+    const el = lineElByIdRef.current.get(lineId);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    flashLine(lineId);
+    const focusable = el.querySelector<HTMLElement>('[data-jsonskin-focus="true"]');
+    focusable?.focus();
+  };
+
+  const handleToggleCollapsed = (path: string) => {
+    setCollapsedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  const handleCollapseAll = () => {
+    setCollapsedPaths(() => {
+      const next = new Set<string>();
+      for (const l of fullLines) {
+        if (l.kind === 'objectOpen') next.add(l.path);
+        if (l.kind === 'arrayOpen') next.add(l.path);
+        if (l.kind === 'oneofSelector') next.add(`${l.parentPath}.__oneof__.${l.oneofName}`);
+      }
+      return next;
+    });
+  };
+
+  const handleExpandAll = () => {
+    setCollapsedPaths(() => new Set());
+  };
+
+  const handleSetValue = (path: string, v: string) => {
+    onChange(withBodyValue(values, path, v));
+  };
+
+  const handleAddArrayItem = (basePath: string, isMessageArray: boolean) => {
+    const idxs = getArrayIndicesFromBody(values, basePath);
+    const nextIndex = (idxs[idxs.length - 1] ?? -1) + 1;
+
+    // For message arrays, add an explicit object marker so the item exists even before any sub-fields are filled.
+    if (isMessageArray) {
+      onChange(withBodyValue(values, `${basePath}[${nextIndex}]`, '{}'));
+      return;
+    }
+
+    onChange(withBodyValue(values, `${basePath}[${nextIndex}]`, ''));
+  };
+
+  const handleRemoveArrayItem = (basePath: string, index: number) => {
+    onChange(removeArrayIndexAndReindex(values, basePath, index));
+  };
+
+  const removeBodyPrefixDeep = (prefix: string): BodyField[] => {
+    const next: BodyField[] = [];
+    for (const b of values || []) {
+      const p = b?.path || '';
+      if (!p) continue;
+      if (p === prefix) continue;
+      if (p.startsWith(prefix + '.')) continue;
+      if (p.startsWith(prefix + '[')) continue;
+      next.push(b);
+    }
+    return next;
+  };
+
+  const handleOneofChange = (groupId: string, option: { key: string; path: string }, allOptions: Array<{ key: string; path: string }>) => {
+    const prevKey = oneofSelections[groupId];
+    if (!prevKey || prevKey === option.key) {
+      setOneofSelections((m) => ({ ...m, [groupId]: option.key }));
+      return;
+    }
+    const prevPath = allOptions.find((o) => o.key === prevKey)?.path;
+    if (!prevPath) {
+      setOneofSelections((m) => ({ ...m, [groupId]: option.key }));
+      return;
+    }
+    const hadAny = (values || []).some((b) => {
+      const p = b?.path || '';
+      return p === prevPath || p.startsWith(prevPath + '.') || p.startsWith(prevPath + '[');
+    });
+    if (hadAny) {
+      const ok = window.confirm(`Switching oneof will clear "${prevKey}". Continue?`);
+      if (!ok) return;
+      onChange(removeBodyPrefixDeep(prevPath));
+    }
+    setOneofSelections((m) => ({ ...m, [groupId]: option.key }));
+  };
+
+  const renderIndentGuides = (depth: number, oneof?: boolean) => {
+    if (depth <= 0) return null;
+    const guides = Array.from({ length: depth });
+    return (
+      <div className="flex items-stretch self-stretch">
+        {guides.map((_, i) => (
+          <div
+            // eslint-disable-next-line react/no-array-index-key
+            key={i}
+            className={cn(
+              'w-7 border-l',
+              oneof ? 'border-json-oneof/40' : 'border-json-brace/40',
+              'hover:border-accent/60 transition-colors',
+            )}
+          />
+        ))}
+      </div>
+    );
+  };
+
+  const protoLabel = useMemo(() => {
+    const short = protoMessage ? protoMessage.split('.').pop() : '';
+    return short ? `◇ ${protoMessage}` : '◇';
+  }, [protoMessage]);
+
+  const breadcrumbParts = useMemo(() => {
+    if (!focusPath) return ['root'];
+    return ['root', ...splitDotPath(focusPath)];
+  }, [focusPath]);
+
+  const handleBreadcrumbClick = (idx: number) => {
+    if (idx <= 0) {
+      setFocusPath(null);
+      return;
+    }
+    const parts = breadcrumbParts.slice(1, idx + 1);
+    setFocusPath(joinDotPath(parts));
+  };
+
+  const toolbarContent = (
+    <div className="flex items-center justify-between gap-3 flex-1 min-w-0">
+      <div className="min-w-0 flex items-center gap-2">
+        <div className="min-w-0 truncate font-mono text-xs text-muted">{protoLabel}</div>
+        {breadcrumbParts.length > 1 && (
+          <div className="hidden sm:flex items-center gap-1 font-mono text-xs">
+            {breadcrumbParts.map((p, i) => (
+              <React.Fragment key={`${p}:${i}`}>
+                {i > 0 && <span className="text-muted">›</span>}
+                <button
+                  type="button"
+                  onClick={() => handleBreadcrumbClick(i)}
+                  className={cn(
+                    'px-2 py-1 rounded transition-colors',
+                    i === breadcrumbParts.length - 1 ? 'text-fg bg-bg/20' : 'text-muted hover:text-accent hover:bg-bg/20',
+                  )}
+                >
+                  {p}
+                </button>
+              </React.Fragment>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 rounded-md border border-json-input-border/50 bg-json-input-bg px-2.5 py-1">
+          <span className="text-xs text-muted select-none">🔍</span>
+          <input
+            ref={searchRef}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter..."
+            className="w-32 bg-transparent border-none p-0 text-xs text-fg placeholder:text-muted focus:outline-none focus:ring-0"
+            aria-label="Filter fields"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setFilledOnly((v) => !v)}
+          className={cn(
+            'text-xs rounded-md border px-2.5 py-1 transition-colors',
+            filledOnly ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
+          )}
+          aria-pressed={filledOnly}
+        >
+          Filled only
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowTypes((v) => !v)}
+          className={cn(
+            'text-xs rounded-md border px-2.5 py-1 transition-colors',
+            showTypes ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
+          )}
+          aria-pressed={showTypes}
+        >
+          Types
+        </button>
+      </div>
+    </div>
+  );
+
+  const toolbarPortalTarget = toolbarPortalRef?.current;
+
+  const usePortal = !!toolbarPortalTarget;
+
+  return (
+    <div className={cn(
+      'overflow-hidden flex flex-col min-h-0 h-full',
+      !usePortal && 'rounded-md border border-border bg-card',
+    )}>
+      {/* Toolbar: render via portal if target provided, otherwise inline */}
+      {toolbarPortalTarget ? (
+        createPortal(toolbarContent, toolbarPortalTarget)
+      ) : (
+        <div className="flex items-center gap-3 px-3 py-2 border-b border-border bg-card">
+          {toolbarContent}
+        </div>
+      )}
+
+      {/* Editor */}
+      <div className="flex flex-1 min-h-0">
+        <div ref={editorScrollRef} className="flex-1 min-w-0 min-h-0 overflow-y-auto scrollbar-none">
+          <div className="font-mono text-sm leading-8 py-1">
+            {displayLines.map((line) => {
+              const ln = lineNumbers.get(line.id) ?? 0;
+
+              const gutter = (
+                <div className="w-[60px] shrink-0 flex items-center justify-end gap-2 pr-3 text-xs select-none">
+                  <span className="text-json-subtle/70">{ln}</span>
+                </div>
+              );
+
+              if (line.kind === 'rootOpen' || line.kind === 'rootClose') {
+                return (
+                  <div
+                    key={line.id}
+                    className={cn(
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      flashLineId === line.id && 'bg-accent/10',
+                    )}
+                  >
+                    {gutter}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-json-brace">{line.kind === 'rootOpen' ? '{' : '}'}</span>
+                    </div>
+                  </div>
+                );
+              }
+
+              if (line.kind === 'oneofSelector') {
+                return (
+                  <div
+                    key={line.id}
+                    ref={(el) => {
+                      lineElByIdRef.current.set(line.id, el);
+                    }}
+                    className={cn(
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      flashLineId === line.id && 'bg-accent/10',
+                    )}
+                  >
+                    <div className="w-[60px] shrink-0 flex items-center justify-end gap-2 pr-3 text-xs select-none">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCollapsed(`${line.parentPath}.__oneof__.${line.oneofName}`)}
+                        className="w-5 h-5 rounded text-json-oneof/70 hover:text-json-oneof hover:bg-json-row-hover transition-colors"
+                        aria-label={line.collapsed ? 'Expand oneof' : 'Collapse oneof'}
+                      >
+                        {line.collapsed ? '▶' : '▼'}
+                      </button>
+                      <span className="text-json-subtle/70">{ln}</span>
+                    </div>
+                    {renderIndentGuides(line.depth, true)}
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-json-oneof select-none">⚡</span>
+                      <span className="text-json-oneof truncate">"{line.oneofName}"</span>
+                      <span className="text-json-brace">:</span>
+                      <select
+                        value={line.selectedKey}
+                        onChange={(e) => {
+                          const next = line.options.find((o) => o.key === e.target.value);
+                          if (!next) return;
+                          handleOneofChange(line.groupId, next, line.options);
+                        }}
+                        onFocus={() => {
+                          setFocused({ kind: 'oneofSelector', lineId: line.id, depth: line.depth, parentPath: line.parentPath, oneofName: line.oneofName });
+                          setCursorCol(1);
+                        }}
+                        className={cn(
+                          'min-w-[160px] max-w-[320px] rounded-md px-3 py-1.5 font-mono text-sm',
+                          'bg-json-input-bg border border-json-input-border/50 hover:border-json-oneof/60',
+                          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
+                          'text-json-oneof',
+                        )}
+                        aria-label={`${line.oneofName} oneof selector`}
+                        data-jsonskin-focus="true"
+                      >
+                        {line.options.map((o) => (
+                          <option key={o.key} value={o.key}>
+                            {o.key}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {showTypes && <div className="shrink-0 pl-3 pr-3 text-xs text-json-oneof/80">oneof</div>}
+                  </div>
+                );
+              }
+
+              if (line.kind === 'objectOpen') {
+                const isCollapsed = collapsedPaths.has(line.path);
+                return (
+                  <div
+                    key={line.id}
+                    ref={(el) => {
+                      lineElByIdRef.current.set(line.id, el);
+                    }}
+                    className={cn(
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      flashLineId === line.id && 'bg-accent/10',
+                    )}
+                  >
+                    <div className="w-[60px] shrink-0 flex items-center justify-end gap-1 pr-3 text-xs select-none">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCollapsed(line.path)}
+                        className="w-5 h-5 rounded text-json-subtle/70 hover:text-accent hover:bg-json-row-hover transition-colors"
+                        aria-label={isCollapsed ? 'Expand section' : 'Collapse section'}
+                      >
+                        {isCollapsed ? '▶' : '▼'}
+                      </button>
+                      <span className="text-json-subtle/70">{ln}</span>
+                    </div>
+                    {renderIndentGuides(line.depth, line.oneof)}
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onDoubleClick={() => setFocusPath(line.path)}
+                        className={cn(
+                          'text-left truncate',
+                          'text-json-key',
+                          line.oneof && 'text-json-oneof',
+                        )}
+                        aria-label={`Focus ${line.key}`}
+                      >
+                        "{line.key}"
+                      </button>
+                      <span className="text-json-brace">:</span>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCollapsed(line.path)}
+                        className="text-json-brace hover:text-json-subtle transition-colors"
+                        aria-label={isCollapsed ? 'Expand object' : 'Collapse object'}
+                      >
+                        {'{'}
+                      </button>
+                    </div>
+                    {showTypes && (
+                      <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
+                        {line.typeHint || ''}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              if (line.kind === 'objectClose') {
+                return (
+                  <div
+                    key={line.id}
+                    ref={(el) => {
+                      lineElByIdRef.current.set(line.id, el);
+                    }}
+                    className={cn(
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      flashLineId === line.id && 'bg-accent/10',
+                    )}
+                  >
+                    {gutter}
+                    {renderIndentGuides(line.depth)}
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-json-brace">{'}'}</span>
+                    </div>
+                    {showTypes && <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80" />}
+                  </div>
+                );
+              }
+
+              if (line.kind === 'arrayOpen') {
+                const isCollapsed = collapsedPaths.has(line.path);
+                return (
+                  <div
+                    key={line.id}
+                    ref={(el) => {
+                      lineElByIdRef.current.set(line.id, el);
+                    }}
+                    className={cn(
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      flashLineId === line.id && 'bg-accent/10',
+                    )}
+                  >
+                    <div className="w-[60px] shrink-0 flex items-center justify-end gap-1 pr-3 text-xs select-none">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCollapsed(line.path)}
+                        className="w-5 h-5 rounded text-json-subtle/70 hover:text-accent hover:bg-json-row-hover transition-colors"
+                        aria-label={isCollapsed ? 'Expand array' : 'Collapse array'}
+                      >
+                        {isCollapsed ? '▶' : '▼'}
+                      </button>
+                      <span className="text-json-subtle/70">{ln}</span>
+                    </div>
+                    {renderIndentGuides(line.depth, line.oneof)}
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onDoubleClick={() => setFocusPath(line.path)}
+                        className={cn(
+                          'text-left truncate',
+                          'text-json-key',
+                          line.oneof && 'text-json-oneof',
+                        )}
+                        aria-label={`Focus ${line.key}`}
+                      >
+                        "{line.key}"
+                      </button>
+                      <span className="text-json-brace">:</span>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCollapsed(line.path)}
+                        className="text-json-brace hover:text-json-subtle transition-colors"
+                        aria-label={isCollapsed ? 'Expand array bracket' : 'Collapse array bracket'}
+                      >
+                        {'['}
+                      </button>
+                    </div>
+                    {showTypes && (
+                      <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
+                        {line.typeHint || ''}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              if (line.kind === 'arrayClose') {
+                return (
+                  <div
+                    key={line.id}
+                    ref={(el) => {
+                      lineElByIdRef.current.set(line.id, el);
+                    }}
+                    className={cn(
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      flashLineId === line.id && 'bg-accent/10',
+                    )}
+                  >
+                    {gutter}
+                    {renderIndentGuides(line.depth)}
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-json-brace">]</span>
+                    </div>
+                    {showTypes && <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80" />}
+                  </div>
+                );
+              }
+
+              if (line.kind === 'addArrayItem') {
+                // Best-effort: detect message arrays by checking if any field has message=true and repeated at basePath
+                const selfField = fields.find((f) => (f.path || f.name) === line.basePath && f.repeated);
+                const isMessageArray = !!(selfField && (selfField.message || selfField.messageType));
+                return (
+                  <div
+                    key={line.id}
+                    ref={(el) => {
+                      lineElByIdRef.current.set(line.id, el);
+                    }}
+                    className={cn(
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      flashLineId === line.id && 'bg-accent/10',
+                    )}
+                  >
+                    {gutter}
+                    {renderIndentGuides(line.depth)}
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => handleAddArrayItem(line.basePath, isMessageArray)}
+                        className="text-xs rounded-md border border-accent/30 text-accent px-2 py-1 hover:bg-accent/10 transition-colors"
+                      >
+                        + Add item
+                      </button>
+                    </div>
+                    {showTypes && <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80" />}
+                  </div>
+                );
+              }
+
+              if (line.kind === 'arrayItemObjectOpen') {
+                return (
+                  <div
+                    key={line.id}
+                    ref={(el) => {
+                      lineElByIdRef.current.set(line.id, el);
+                    }}
+                    className={cn(
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors group',
+                      flashLineId === line.id && 'bg-accent/10',
+                    )}
+                  >
+                    {gutter}
+                    {renderIndentGuides(line.depth)}
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-json-subtle/80">[{line.index}]</span>
+                      <span className="text-json-brace">{'{'}</span>
+                    </div>
+                    <div className="shrink-0 pr-3">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveArrayItem(line.basePath, line.index)}
+                        className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded px-2 py-1 transition-colors"
+                        aria-label={`Remove item ${line.index}`}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              if (line.kind === 'arrayItemObjectClose') {
+                return (
+                  <div
+                    key={line.id}
+                    ref={(el) => {
+                      lineElByIdRef.current.set(line.id, el);
+                    }}
+                    className={cn(
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      flashLineId === line.id && 'bg-accent/10',
+                    )}
+                  >
+                    {gutter}
+                    {renderIndentGuides(line.depth)}
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-json-brace">{'}'}</span>
+                    </div>
+                    {showTypes && <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80" />}
+                  </div>
+                );
+              }
+
+              if (line.kind === 'arrayItemScalar') {
+                const v = valueMap[line.path] ?? '';
+                const hasValue = v.trim().length > 0;
+                const inputTextColor =
+                  line.primitiveType === 'number'
+                    ? 'text-json-number'
+                    : line.primitiveType === 'bool'
+                      ? 'text-json-number'
+                      : 'text-json-string';
+                return (
+                  <div
+                    key={line.id}
+                    ref={(el) => {
+                      lineElByIdRef.current.set(line.id, el);
+                    }}
+                    className={cn(
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors group',
+                      flashLineId === line.id && 'bg-accent/10',
+                    )}
+                  >
+                    {gutter}
+                    {renderIndentGuides(line.depth)}
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-json-subtle/80">[{line.index}]</span>
+                      <input
+                        value={v}
+                        onChange={(e) => handleSetValue(line.path, e.target.value)}
+                        onFocus={(e) => {
+                          setFocused({ kind: 'arrayItemScalar', lineId: line.id, depth: line.depth, basePath: line.basePath, index: line.index, path: line.path });
+                          const el = e.currentTarget;
+                          const col = typeof el.selectionStart === 'number' ? el.selectionStart + 1 : 1;
+                          setCursorCol(col);
+                        }}
+                        onKeyUp={(e) => {
+                          const el = e.currentTarget;
+                          const col = typeof el.selectionStart === 'number' ? el.selectionStart + 1 : 1;
+                          setCursorCol(col);
+                        }}
+                        placeholder=""
+                        className={cn(
+                          'min-w-[120px] max-w-[320px] w-full rounded-md px-3 py-1.5 font-mono text-sm',
+                          'bg-json-input-bg border border-json-input-border/50 hover:border-json-input-border',
+                          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
+                          inputTextColor,
+                          hasValue && 'bg-json-filled-bg border-json-filled-border',
+                        )}
+                        aria-label={`${line.basePath} index ${line.index}`}
+                        data-jsonskin-focus="true"
+                      />
+                    </div>
+                    <div className="shrink-0 pr-3">
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveArrayItem(line.basePath, line.index)}
+                        className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded px-2 py-1 transition-colors"
+                        aria-label={`Remove item ${line.index}`}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    {showTypes && (
+                      <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">{line.typeHint || ''}</div>
+                    )}
+                  </div>
+                );
+              }
+
+              // field line
+              if (line.kind === 'field') {
+                const v = valueMap[line.path] ?? '';
+                const hasValue = v.trim().length > 0;
+                const prim = line.primitiveType;
+                const oneof = line.oneof;
+                const isRequired = requiredByPath.get(line.path) === true;
+                const hasError = isRequired && !v.trim();
+
+                if (prim === 'bool') {
+                  const activeTrue = v === 'true';
+                  const activeFalse = v === 'false' || v === '';
+                  return (
+                    <div
+                      key={line.id}
+                      ref={(el) => {
+                        lineElByIdRef.current.set(line.id, el);
+                      }}
+                      className={cn(
+                        'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                        hasError && 'bg-danger/10',
+                        flashLineId === line.id && 'bg-accent/10',
+                      )}
+                    >
+                      {gutter}
+                      {renderIndentGuides(line.depth, oneof)}
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <span className={cn('text-json-key truncate', oneof && 'text-json-oneof')}>"{line.key}"</span>
+                        <span className="text-json-brace">:</span>
+                        <div className="inline-flex overflow-hidden rounded-md border border-border bg-bg/20">
+                          <button
+                            type="button"
+                            onClick={() => handleSetValue(line.path, 'false')}
+                            className={cn(
+                              'px-3 py-1 text-xs transition-colors',
+                              activeFalse ? 'bg-accent text-accent-contrast' : 'text-json-subtle hover:text-fg',
+                            )}
+                            aria-pressed={!activeTrue}
+                            onFocus={() => {
+                              setFocused({ kind: 'field', lineId: line.id, depth: line.depth, path: line.path });
+                              setCursorCol(1);
+                            }}
+                            data-jsonskin-focus="true"
+                          >
+                            false
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSetValue(line.path, 'true')}
+                            onMouseDown={(e) => {
+                              // Keep focus on the primary tab stop (false button) to avoid 2-tabstops per bool field.
+                              e.preventDefault();
+                            }}
+                            className={cn(
+                              'px-3 py-1 text-xs transition-colors',
+                              activeTrue ? 'bg-accent text-accent-contrast' : 'text-json-subtle hover:text-fg',
+                            )}
+                            aria-pressed={activeTrue}
+                            tabIndex={-1}
+                          >
+                            true
+                          </button>
+                        </div>
+                      </div>
+                      {showTypes && (
+                        <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
+                          {line.typeHint || ''}
+                          {isRequired && <span className="text-danger-fg font-bold"> •</span>}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                // enum: native select for MVP
+                if (prim === 'enum') {
+                  const mf = fields.find((f) => (f.path || f.name) === line.path);
+                  const opts = (mf as any)?.enumValues as string[] | undefined;
+                  const options = Array.isArray(opts) ? opts : [];
+                  const current = v && options.includes(v) ? v : '';
+                  return (
+                    <div
+                      key={line.id}
+                      ref={(el) => {
+                        lineElByIdRef.current.set(line.id, el);
+                      }}
+                      className={cn(
+                        'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                        hasError && 'bg-danger/10',
+                        flashLineId === line.id && 'bg-accent/10',
+                      )}
+                    >
+                      {gutter}
+                      {renderIndentGuides(line.depth, oneof)}
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <span className={cn('text-json-key truncate', oneof && 'text-json-oneof')}>"{line.key}"</span>
+                        <span className="text-json-brace">:</span>
+                        <select
+                          value={current}
+                          onChange={(e) => handleSetValue(line.path, e.target.value)}
+                          onFocus={() => {
+                            setFocused({ kind: 'field', lineId: line.id, depth: line.depth, path: line.path });
+                            setCursorCol(1);
+                          }}
+                          className={cn(
+                            'min-w-[160px] max-w-[320px] rounded-md px-3 py-1.5 font-mono text-sm',
+                            'bg-json-input-bg border border-json-input-border/50 hover:border-json-input-border',
+                            'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
+                            'text-json-string',
+                            hasValue && 'bg-json-filled-bg border-json-filled-border',
+                            hasError && 'border-danger/60 bg-danger/10',
+                          )}
+                          aria-label={`${line.key} enum`}
+                          data-jsonskin-focus="true"
+                        >
+                          <option value="">Select…</option>
+                          {options.map((o) => (
+                            <option key={o} value={o}>
+                              {o}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {showTypes && (
+                        <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
+                          {line.typeHint || ''}
+                          {isRequired && <span className="text-danger-fg font-bold"> •</span>}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                const inputTextColor = prim === 'number' ? 'text-json-number' : 'text-json-string';
+                return (
+                  <div
+                    key={line.id}
+                    ref={(el) => {
+                      lineElByIdRef.current.set(line.id, el);
+                    }}
+                    className={cn(
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      hasError && 'bg-danger/10',
+                      flashLineId === line.id && 'bg-accent/10',
+                    )}
+                  >
+                    {gutter}
+                    {renderIndentGuides(line.depth, oneof)}
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className={cn('text-json-key truncate', oneof && 'text-json-oneof')}>"{line.key}"</span>
+                      <span className="text-json-brace">:</span>
+                      <input
+                        value={v}
+                        onChange={(e) => handleSetValue(line.path, e.target.value)}
+                        onFocus={(e) => {
+                          setFocused({ kind: 'field', lineId: line.id, depth: line.depth, path: line.path });
+                          const el = e.currentTarget;
+                          const col = typeof el.selectionStart === 'number' ? el.selectionStart + 1 : 1;
+                          setCursorCol(col);
+                        }}
+                        onKeyUp={(e) => {
+                          const el = e.currentTarget;
+                          const col = typeof el.selectionStart === 'number' ? el.selectionStart + 1 : 1;
+                          setCursorCol(col);
+                        }}
+                        placeholder=""
+                        className={cn(
+                          'min-w-[120px] max-w-[320px] w-full rounded-md px-3 py-1.5 font-mono text-sm',
+                          'bg-json-input-bg border border-json-input-border/50 hover:border-json-input-border',
+                          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
+                          inputTextColor,
+                          hasValue && 'bg-json-filled-bg border-json-filled-border',
+                          hasError && 'border-danger/60 bg-danger/10',
+                        )}
+                        aria-label={line.key}
+                        data-jsonskin-focus="true"
+                      />
+                    </div>
+                    {showTypes && (
+                      <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
+                        {line.typeHint || ''}
+                        {isRequired && <span className="text-danger-fg font-bold"> •</span>}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              // Should not happen
+              return null;
+            })}
+          </div>
+        </div>
+
+        {/* Minimap */}
+        <div className="w-16 shrink-0 border-l border-border bg-card flex flex-col min-h-0">
+          <div ref={minimapContentRef} className="relative px-2 py-2 flex-1 min-h-0 overflow-hidden">
+            <div
+              className="absolute left-1 right-1 rounded border border-accent/40 bg-accent/10 pointer-events-none"
+              style={{ top: minimapViewport.top + 8, height: minimapViewport.height }}
+            />
+            <div className="flex flex-col gap-1 h-full overflow-hidden">
+              {minimapLineMeta.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleMinimapJump(m.id)}
+                  title={m.title || undefined}
+                  className={cn(
+                    'w-full rounded-sm transition-transform shrink-0',
+                    m.collapsed ? 'h-[3px]' : 'h-1',
+                    m.state === 'error'
+                      ? 'bg-danger-fg'
+                      : m.state === 'value'
+                        ? 'bg-accent/50'
+                        : 'bg-border/40',
+                    'hover:scale-y-125',
+                  )}
+                  aria-label={`Jump to line ${m.ln || ''}`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Status bar */}
+      <div className="flex items-center justify-between px-3 py-1.5 border-t border-border bg-card text-xs">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="flex items-center gap-2 text-muted">
+            <span className={cn('w-2 h-2 rounded-full', errorCount > 0 ? 'bg-danger-fg' : 'bg-success-fg')} />
+            <span>{errorCount > 0 ? `${errorCount} error${errorCount === 1 ? '' : 's'}` : 'No errors'}</span>
+          </div>
+          <div className="text-muted">
+            <span className="text-fg font-semibold">{fillProgress.filled}</span>/{fillProgress.total} fields filled
+          </div>
+          <div className="text-muted">
+            Ln <span className="text-fg font-semibold">{focused ? (lineNumbers.get(focused.lineId) ?? 0) : 0}</span>, Col{' '}
+            <span className="text-fg font-semibold">{focused ? cursorCol : 0}</span>
+          </div>
+        </div>
+        <div className="flex items-center gap-3 shrink-0 text-muted">
+          <div className="flex items-center gap-1">
+            <span className="px-1.5 py-0.5 rounded border border-json-input-border/50 bg-json-input-bg font-mono text-[11px]">Tab</span>
+            <span>Next</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="px-1.5 py-0.5 rounded border border-json-input-border/50 bg-json-input-bg font-mono text-[11px]">⌘</span>
+            <span className="px-1.5 py-0.5 rounded border border-json-input-border/50 bg-json-input-bg font-mono text-[11px]">↵</span>
+            <span>Send</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="px-1.5 py-0.5 rounded border border-json-input-border/50 bg-json-input-bg font-mono text-[11px]">⌘</span>
+            <span className="px-1.5 py-0.5 rounded border border-json-input-border/50 bg-json-input-bg font-mono text-[11px]">K</span>
+            <span>Commands</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+
