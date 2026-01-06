@@ -35,6 +35,7 @@ export interface Collection {
   id: string;
   name: string;
   description?: string;
+  isSample?: boolean;
   protoRoots: string[];
   variables?: Record<string, string>;
   requests: Request[];

@@ -65,9 +65,19 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
       const k = key.trim();
       if (k) variables[k] = value ?? '';
     });
-    await Promise.resolve(onSave({ name: name.trim(), variables }));
-    setSaving(false);
-    try { window.dispatchEvent(new CustomEvent('dh:firstRun:environment:saved')); } catch {}
+    const payload: Environment = { name: name.trim(), variables };
+    try {
+      await Promise.resolve(onSave(payload));
+      try { window.dispatchEvent(new CustomEvent('dh:firstRun:environment:saved')); } catch {}
+
+      // Close the modal after a successful save so the tour can resume.
+      try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {}
+      onClose();
+    } catch (e: unknown) {
+      throw e;
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (!isOpen) return null;

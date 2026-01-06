@@ -51,10 +51,10 @@ const TITLEBAR_SYMBOL_COLORS = {
   light: '#111827',
 } as const;
 
-const TITLEBAR_OVERLAY_HEIGHT_PX = 56;
+const TITLEBAR_OVERLAY_HEIGHT_PX = 44;
 // macOS traffic lights are positioned relative to the window content area.
 // With a custom titlebar/header, we align them vertically to the header height.
-const MAC_TRAFFIC_LIGHT_Y_PX = 18;
+const MAC_TRAFFIC_LIGHT_Y_PX = 14;
 
 function getTitlebarSymbolColorForBackground(backgroundColor: string): string {
   const normalized = String(backgroundColor || '').toLowerCase();

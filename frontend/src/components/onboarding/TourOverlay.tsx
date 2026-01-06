@@ -22,7 +22,11 @@ const computeTooltipPosition = (
   let top = Math.round(viewport.h / 2 - approxH / 2);
   let left = Math.round(viewport.w / 2 - maxW / 2);
 
-  if (step.tooltipPosition === 'right') {
+  if (step.tooltipPosition === 'center-right') {
+    // Place tooltip on the right edge, vertically centered (ignores target)
+    top = Math.round(viewport.h / 2 - approxH / 2);
+    left = Math.round(viewport.w - maxW - pad - 16);
+  } else if (step.tooltipPosition === 'right') {
     top = Math.round(target.top);
     left = Math.round(target.right + 16);
   } else if (step.tooltipPosition === 'left') {
@@ -68,7 +72,9 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
   const [hasTarget, setHasTarget] = React.useState<boolean>(false);
   const [paused, setPaused] = React.useState<boolean>(false);
 
-  // Pause overlay when target action modal opens; resume on completion or close
+  // Pause overlay when target action UI opens; resume only when that UI closes.
+  // (Important: completion events like "protos updated" can happen while the modal is still open;
+  // resuming on completion would show the tour on top of the modal.)
   React.useEffect(() => {
     if (!isActive) return;
 
@@ -85,11 +91,6 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
     window.addEventListener('dh:open:create-environment', pauseOverlay);
     window.addEventListener('dh:env-dropdown:opened', pauseOverlay);
 
-    // Resume when step completes (will also advance step via OnboardingProvider)
-    window.addEventListener('dh:firstRun:collection:created', resumeOverlay);
-    window.addEventListener('dh:firstRun:protos:updated', resumeOverlay);
-    window.addEventListener('dh:firstRun:environment:saved', resumeOverlay);
-
     // Resume when modal/dropdown closes without completing
     window.addEventListener('dh:modal:create-collection:closed', resumeOverlay);
     window.addEventListener('dh:modal:register-protos:closed', resumeOverlay);
@@ -101,9 +102,6 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
       window.removeEventListener('dh:open:register-protos', pauseOverlay);
       window.removeEventListener('dh:open:create-environment', pauseOverlay);
       window.removeEventListener('dh:env-dropdown:opened', pauseOverlay);
-      window.removeEventListener('dh:firstRun:collection:created', resumeOverlay);
-      window.removeEventListener('dh:firstRun:protos:updated', resumeOverlay);
-      window.removeEventListener('dh:firstRun:environment:saved', resumeOverlay);
       window.removeEventListener('dh:modal:create-collection:closed', resumeOverlay);
       window.removeEventListener('dh:modal:register-protos:closed', resumeOverlay);
       window.removeEventListener('dh:modal:environment:closed', resumeOverlay);
@@ -122,7 +120,8 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
         return;
       }
       setHasTarget(true);
-      setRect(getRect(el));
+      const r = getRect(el);
+      setRect(r);
     };
 
     measure();
@@ -137,6 +136,13 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
     };
   }, [isActive, step.targetSelector, stepIndex]);
 
+  React.useEffect(() => {
+    // IMPORTANT: hook must run on every render to avoid Rules-of-Hooks violations.
+    if (!isActive) return;
+    if (paused) return;
+    if (step?.id !== 'make-request') return;
+  }, [isActive, paused, step?.id, stepIndex, hasTarget, nextDisabled, rect]);
+
   if (!isActive || paused) return null;
 
   const viewport = { w: window.innerWidth, h: window.innerHeight };
@@ -149,13 +155,21 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
   const cutRight = clamp(target.right + cutoutPad, 0, viewport.w);
   const cutBottom = clamp(target.bottom + cutoutPad, 0, viewport.h);
 
+  const effectiveNextDisabled = nextDisabled && !(step.isFinal && !hasTarget);
+
   return (
     <div className="fixed inset-0 z-[70] pointer-events-none">
       {/* Overlay panes (rectangular cutout) */}
-      <div className="fixed left-0 right-0 top-0 pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ height: `${cutTop}px` }} />
-      <div className="fixed left-0 pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ top: `${cutTop}px`, width: `${cutLeft}px`, height: `${Math.max(0, cutBottom - cutTop)}px` }} />
-      <div className="fixed pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ top: `${cutTop}px`, left: `${cutRight}px`, width: `${Math.max(0, viewport.w - cutRight)}px`, height: `${Math.max(0, cutBottom - cutTop)}px` }} />
-      <div className="fixed left-0 right-0 pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ top: `${cutBottom}px`, bottom: 0 }} />
+      {!hasTarget || !rect ? (
+        <div className="fixed inset-0 pointer-events-auto bg-bg/70 backdrop-blur-sm" />
+      ) : (
+        <>
+          <div className="fixed left-0 right-0 top-0 pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ height: `${cutTop}px` }} />
+          <div className="fixed left-0 pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ top: `${cutTop}px`, width: `${cutLeft}px`, height: `${Math.max(0, cutBottom - cutTop)}px` }} />
+          <div className="fixed pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ top: `${cutTop}px`, left: `${cutRight}px`, width: `${Math.max(0, viewport.w - cutRight)}px`, height: `${Math.max(0, cutBottom - cutTop)}px` }} />
+          <div className="fixed left-0 right-0 pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ top: `${cutBottom}px`, bottom: 0 }} />
+        </>
+      )}
 
       {/* Highlight ring */}
       {hasTarget && rect && (
@@ -223,7 +237,7 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
           <button
             type="button"
             onClick={onNext}
-            disabled={nextDisabled}
+            disabled={effectiveNextDisabled}
             className="px-3 py-1.5 rounded-md bg-accent text-accent-contrast text-sm font-medium hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {step.nextLabel}

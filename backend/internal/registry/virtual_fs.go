@@ -136,6 +136,7 @@ func (fi *virtualFileInfo) Sys() interface{}   { return nil }
 var builtinWKT = map[string]string{
 	"google/protobuf/empty.proto":     "syntax=\"proto3\";package google.protobuf;message Empty{}",
 	"google/protobuf/timestamp.proto": "syntax=\"proto3\";package google.protobuf;message Timestamp{int64 seconds=1;int32 nanos=2;}",
+	"google/protobuf/duration.proto":  "syntax=\"proto3\";package google.protobuf;message Duration{int64 seconds=1;int32 nanos=2;}",
 }
 
 // RegisterFromVirtualFS registers proto files using the virtual filesystem approach
@@ -348,6 +349,7 @@ func (s *Service) storeProtoparseDescriptors(fileDescriptors []*desc.FileDescrip
 	}
 	addWellKnown("google/protobuf/descriptor.proto")
 	addWellKnown("google/protobuf/timestamp.proto")
+	addWellKnown("google/protobuf/duration.proto")
 	addWellKnown("google/protobuf/empty.proto")
 	if err := s.registerDescriptorSet(set); err != nil {
 		return fmt.Errorf("failed to register protoparse descriptors into registry: %w", err)

@@ -1,4 +1,4 @@
-export type OnboardingTooltipPosition = 'top' | 'bottom' | 'left' | 'right';
+export type OnboardingTooltipPosition = 'top' | 'bottom' | 'left' | 'right' | 'center-right';
 
 export type OnboardingStepId =
   | 'create-collection'
@@ -49,11 +49,11 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
   },
   {
     id: 'make-request',
-    targetSelector: '[data-tour="send-btn"]',
-    tooltipPosition: 'left',
+    targetSelector: '[data-tour="request-section"]',
+    tooltipPosition: 'center-right',
     title: '🎉 Make Your First Request!',
     description:
-      "You're all set! Select a service method from the sidebar, fill in your message payload, and hit Send. DataHopper handles the protobuf encoding automatically.",
+      "You're all set! Enter a URL, select the HTTP verb, choose your proto message types, and fill in any headers or body fields—then hit Send. You can finish the tour now and explore on your own, or send a request first.",
     nextLabel: 'Finish Tour ✓',
     backLabel: '← Back',
     isFinal: true,

@@ -219,6 +219,12 @@ function MainArea({ userKey }: { userKey: string }) {
 
   const currentEnvironment = environments.find(env => env.name === activeEnvironment);
 
+  // Calculate count of user-created (non-sample) collections for onboarding
+  const userCollectionsCount = useMemo(() => 
+    collections.filter(c => !c.isSample).length, 
+    [collections]
+  );
+
   // First-run completion rules
   const collectionsDone = useMemo(() => (collections?.length || 0) > 0, [collections]);
   const protosDone = useMemo(() => {
@@ -373,7 +379,7 @@ function MainArea({ userKey }: { userKey: string }) {
   return (
     <OnboardingProvider
       userKey={userKey}
-      collectionsCount={collections.length}
+      collectionsCount={userCollectionsCount}
       hasProtos={protosDone}
       environmentsCount={environments.length}
     >

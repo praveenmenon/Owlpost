@@ -22,25 +22,43 @@ import (
 func (api *API) listCollections(c *gin.Context) {
 	if apiRunnerPool != nil {
 		ctx := context.Background()
+		// Check if migration was applied (is_sample column exists)
+		var colExists bool
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='is_sample')`).Scan(&colExists)
 		// Filter by owner_id if present; fall back to owner_sub for legacy
 		uid, ok := api.getUserID(c)
-		var rows pgx.Rows
-		var err error
-		if ok {
-			rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
+		var ownerSub string
+		if sp, ok2 := c.Get("session_profile"); ok2 {
+			if m, ok3 := sp.(map[string]any); ok3 {
+				if s, ok4 := m["sub"].(string); ok4 {
+					ownerSub = strings.TrimSpace(s)
 				}
 			}
-			if ownerSub != "" {
-				rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
+		}
+		var rows pgx.Rows
+		var err error
+		// Use conditional SELECT based on migration status
+		if colExists {
+			if ok {
+				rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
 			} else {
-				rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
+				if ownerSub != "" {
+					rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
+				} else {
+					rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections ORDER BY created_at ASC`)
+				}
+			}
+		} else {
+			// Migration not applied - use old query without is_sample
+			api.logger.Warn().Msg("[DEBUG] Migration not applied - using old query")
+			if ok {
+				rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
+			} else {
+				if ownerSub != "" {
+					rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
+				} else {
+					rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
+				}
 			}
 		}
 		if err != nil {
@@ -54,8 +72,16 @@ func (api *API) listCollections(c *gin.Context) {
 			var id uuid.UUID
 			var name string
 			var desc sql.NullString
+			var isSample bool
 			var createdAt time.Time
-			if err := rows.Scan(&id, &name, &desc, &createdAt); err != nil {
+			var scanErr error
+			if colExists {
+				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt)
+			} else {
+				scanErr = rows.Scan(&id, &name, &desc, &createdAt)
+				isSample = false // Default when migration not applied
+			}
+			if scanErr != nil {
 				continue
 			}
 			// Load requests
@@ -102,6 +128,7 @@ func (api *API) listCollections(c *gin.Context) {
 				ID:          id.String(),
 				Name:        name,
 				Description: desc.String,
+				IsSample:    isSample,
 				ProtoRoots:  []string{},
 				Variables:   map[string]string{},
 				Requests:    requests,
@@ -109,6 +136,117 @@ func (api *API) listCollections(c *gin.Context) {
 				UpdatedAt:   createdAt,
 			})
 		}
+
+		// Ensure sample collection exists (seeds once per user if missing).
+		// This runs regardless of collection count - it checks if sample exists, not total count.
+		if err := api.ensureSampleSeeded(ctx, uid, ownerSub); err != nil {
+			api.logger.Warn().Err(err).Msg("Failed to seed sample collection")
+		} else {
+			// Re-query to include the seeded sample (if it was just created).
+			// Check if sample is already in current list to avoid unnecessary re-query.
+			hasSampleInList := false
+			for _, c := range collections {
+				if c.IsSample || c.Name == "Sample Collection" {
+					hasSampleInList = true
+					break
+				}
+			}
+			// Only re-query if sample wasn't in the list (it was just created).
+			if !hasSampleInList {
+				// Re-query to include the seeded sample.
+				api.logger.Info().Msg("[DEBUG] Re-querying after successful seed")
+				var rows2 pgx.Rows
+				if colExists {
+					if ok {
+						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
+					} else if ownerSub != "" {
+						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
+					} else {
+						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections ORDER BY created_at ASC`)
+					}
+				} else {
+					if ok {
+						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
+					} else if ownerSub != "" {
+						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
+					} else {
+						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
+					}
+				}
+				if err == nil {
+					defer rows2.Close()
+					collections = collections[:0]
+					for rows2.Next() {
+						var id uuid.UUID
+						var name string
+						var desc sql.NullString
+						var isSample bool
+						var createdAt time.Time
+						var scanErr error
+						if colExists {
+							scanErr = rows2.Scan(&id, &name, &desc, &isSample, &createdAt)
+						} else {
+							scanErr = rows2.Scan(&id, &name, &desc, &createdAt)
+							isSample = false
+						}
+						if scanErr != nil {
+							continue
+						}
+						reqRows, _ := apiRunnerPool.Query(ctx, `
+							SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at
+							FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, id)
+						requests := make([]*types.Request, 0)
+						for reqRows.Next() {
+							var rid uuid.UUID
+							var rname, verb, url string
+							var hdrsJSON, bodyJSON []byte
+							var protoFQ, respFQ, errRespFQ sql.NullString
+							var lastRespJSON []byte
+							var lastRespAt sql.NullTime
+							if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt); err == nil {
+								headers := parseHeadersJSON(hdrsJSON)
+								body := parseBodyJSON(bodyJSON)
+								var last map[string]any
+								if len(lastRespJSON) > 0 {
+									_ = json.Unmarshal(lastRespJSON, &last)
+								}
+								var lastAtPtr *time.Time
+								if lastRespAt.Valid {
+									la := lastRespAt.Time
+									lastAtPtr = &la
+								}
+								requests = append(requests, &types.Request{
+									ID:                rid.String(),
+									Name:              rname,
+									Method:            verb,
+									URL:               url,
+									Headers:           headers,
+									Body:              body,
+									ProtoMessage:      protoFQ.String,
+									ResponseType:      respFQ.String,
+									ErrorResponseType: errRespFQ.String,
+									LastResponse:      last,
+									LastResponseAt:    lastAtPtr,
+								})
+							}
+						}
+						reqRows.Close()
+						collections = append(collections, &types.Collection{
+							ID:          id.String(),
+							Name:        name,
+							Description: desc.String,
+							IsSample:    isSample,
+							ProtoRoots:  []string{},
+							Variables:   map[string]string{},
+							Requests:    requests,
+							CreatedAt:   createdAt,
+							UpdatedAt:   createdAt,
+						})
+					}
+				}
+			}
+		}
+
 		c.JSON(http.StatusOK, collections)
 		return
 	}
@@ -190,9 +328,10 @@ func (api *API) getCollection(c *gin.Context) {
 		var uuidID uuid.UUID
 		var name string
 		var desc sql.NullString
+		var isSample bool
 		var createdAt time.Time
-		row := apiRunnerPool.QueryRow(ctx, `SELECT id, name, description, created_at FROM collections WHERE id=$1`, id)
-		if err := row.Scan(&uuidID, &name, &desc, &createdAt); err != nil {
+		row := apiRunnerPool.QueryRow(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE id=$1`, id)
+		if err := row.Scan(&uuidID, &name, &desc, &isSample, &createdAt); err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
 			return
 		}
@@ -240,6 +379,7 @@ func (api *API) getCollection(c *gin.Context) {
 			ID:          uuidID.String(),
 			Name:        name,
 			Description: desc.String,
+			IsSample:    isSample,
 			ProtoRoots:  []string{},
 			Variables:   map[string]string{},
 			Requests:    requests,

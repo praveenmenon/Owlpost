@@ -71,8 +71,9 @@
     --modal-warning-bg: #fffbeb;
     --modal-warning-text: #d97706;
 
-    --footer-h: 36px;
-    --header-h: 56px;
+    /* App chrome sizing (match Postman-like density) */
+    --footer-h: 24px;
+    --header-h: 44px;
   }
 
   @layer base {

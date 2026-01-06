@@ -27,7 +27,7 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
   userKey,
   collectionsCount,
   hasProtos,
-  environmentsCount,
+  environmentsCount: _environmentsCount,
   children,
 }) => {
   const storageCompletedKey = `dh:hasCompletedOnboarding:${userKey}`;
@@ -46,8 +46,11 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
   const [isActive, setIsActive] = React.useState(false);
   const [stepIndex, setStepIndex] = React.useState(0);
 
-  const [requestSent, setRequestSent] = React.useState(false);
+  const [, setRequestSent] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
+  const [protoModalOpen, setProtoModalOpen] = React.useState(false);
+  const protoModalCloseHandledRef = React.useRef(false);
+  const envSavedHandledRef = React.useRef(false);
 
   // Load preferences (backend source of truth, with backwards-compat)
   React.useEffect(() => {
@@ -137,6 +140,8 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
     setIsActive(true);
     setStepIndex(0);
     setRequestSent(false);
+    setProtoModalOpen(false);
+    envSavedHandledRef.current = false;
     persistTour({ isActive: true, stepIndex: 0 });
   }, [persistTour]);
 
@@ -145,6 +150,8 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
     setIsActive(false);
     setStepIndex(0);
     setRequestSent(false);
+    setProtoModalOpen(false);
+    envSavedHandledRef.current = false;
     persistTour({ isActive: false, stepIndex: 0 });
     await markCompleted();
   }, [markCompleted, persistTour]);
@@ -166,37 +173,65 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
 
   const canGoBack = stepIndex > 0;
 
-  const stepComplete = React.useMemo(() => {
-    const id = ONBOARDING_STEPS[stepIndex]?.id;
-    if (id === 'create-collection') return collectionsCount > 0;
-    if (id === 'register-protos') return hasProtos;
-    if (id === 'add-environment') return environmentsCount > 0;
-    if (id === 'make-request') return requestSent;
-    return false;
-  }, [stepIndex, collectionsCount, hasProtos, environmentsCount, requestSent]);
-
   const nextDisabled = React.useMemo(() => {
-    const id = ONBOARDING_STEPS[stepIndex]?.id;
-    if (id === 'make-request') return !stepComplete;
+    const step = ONBOARDING_STEPS[stepIndex];
+    // Always allow finishing the tour on the final step (user can explore on their own)
+    if (step?.isFinal) return false;
     return false;
-  }, [stepIndex, stepComplete]);
+  }, [stepIndex]);
+
+  // Track proto modal open state
+  React.useEffect(() => {
+    if (!isActive) return;
+    const onModalOpen = () => {
+      setProtoModalOpen(true);
+      protoModalCloseHandledRef.current = false;
+    };
+    const onModalClosed = () => {
+      setProtoModalOpen(false);
+      if (protoModalCloseHandledRef.current) return;
+      protoModalCloseHandledRef.current = true;
+      // Auto-advance to Step 3 if we're on Step 2, protos exist, and modal just closed
+      if (ONBOARDING_STEPS[stepIndex]?.id === 'register-protos' && hasProtos) {
+        // Advance immediately to avoid a brief render of Step 2 overlay before switching to Step 3.
+        setStepIndex(2);
+      }
+    };
+
+    window.addEventListener('dh:open:register-protos', onModalOpen as any);
+    window.addEventListener('dh:modal:register-protos:closed', onModalClosed as any);
+    return () => {
+      window.removeEventListener('dh:open:register-protos', onModalOpen as any);
+      window.removeEventListener('dh:modal:register-protos:closed', onModalClosed as any);
+    };
+  }, [isActive, stepIndex, hasProtos]);
 
   // Listen for completion events (fast path)
   React.useEffect(() => {
     if (!isActive) return;
     const onCollectionCreated = () => {
       if (ONBOARDING_STEPS[stepIndex]?.id === 'create-collection') {
-        window.setTimeout(() => setStepIndex(1), 250);
+        // Advance immediately to avoid a brief render of Step 1 overlay before switching to Step 2.
+        setStepIndex(1);
       }
     };
     const onProtosUpdated = () => {
-      if (ONBOARDING_STEPS[stepIndex]?.id === 'register-protos') {
-        window.setTimeout(() => setStepIndex(2), 250);
+      // Only auto-advance if we're on Step 2 (register-protos) AND modal is NOT open
+      // This prevents advancing when user is on Step 1 or when modal is still open
+      if (ONBOARDING_STEPS[stepIndex]?.id === 'register-protos' && !protoModalOpen) {
+        // Advance immediately to avoid flicker between steps.
+        setStepIndex(2);
       }
     };
     const onEnvSaved = () => {
-      if (ONBOARDING_STEPS[stepIndex]?.id === 'add-environment') {
-        window.setTimeout(() => setStepIndex(3), 250);
+      const alreadyHandled = envSavedHandledRef.current;
+      const currentStepId = ONBOARDING_STEPS[stepIndex]?.id;
+      const willAdvance = currentStepId === 'add-environment';
+      if (alreadyHandled) return;
+      envSavedHandledRef.current = true;
+      if (willAdvance) {
+        // Advance immediately (no flicker) to Step 4.
+        setStepIndex(3);
       }
     };
     const onRequestSent = () => {
@@ -213,7 +248,7 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
       window.removeEventListener('dh:firstRun:environment:saved', onEnvSaved as any);
       window.removeEventListener('dh:firstRun:request:sent', onRequestSent as any);
     };
-  }, [isActive, stepIndex]);
+  }, [isActive, stepIndex, protoModalOpen]);
 
   // Persist current step while active
   React.useEffect(() => {
@@ -230,7 +265,8 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
       void completeTour();
       return;
     }
-    setStepIndex((i) => Math.min(ONBOARDING_STEPS.length - 1, i + 1));
+    const nextIndex = Math.min(ONBOARDING_STEPS.length - 1, stepIndex + 1);
+    setStepIndex(nextIndex);
   }, [stepIndex, completeTour]);
 
   const handleBack = React.useCallback(() => {
