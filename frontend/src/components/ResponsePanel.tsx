@@ -137,25 +137,23 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
       <div
         className={`bg-bg text-fg flex flex-col min-h-[36px] relative z-10`}
       >
-        <div className="px-4 py-3 bg-bg z-10">
+        <div className="border-t border-border px-4 py-2 bg-bg z-10 flex items-center justify-between">
+          <h3 className="text-sm font-medium text-fg leading-tight m-0">Response</h3>
           <button
             type="button"
             onClick={() => setCollapsed(!isCollapsed)}
-            className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5"
+            className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
             aria-expanded={!isCollapsed}
           >
-            <h3 className="text-sm font-medium text-fg">Response</h3>
-            <span className="inline-flex items-center text-sm text-muted">
-              {isCollapsed ? (
-                <>
-                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-                </>
-              )}
-            </span>
+            {isCollapsed ? (
+              <>
+                <ChevronRight className="h-4 w-4 mr-1" /> Expand
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+              </>
+            )}
           </button>
         </div>
         {!isCollapsed && (
@@ -177,25 +175,23 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
       <div
         className={`bg-bg text-fg flex flex-col min-h-[36px] relative z-10`}
       >
-      <div className="px-4 py-3 bg-bg z-10">
+      <div className="border-t border-border px-4 py-2 bg-bg z-10 flex items-center justify-between">
+          <h3 className="text-sm font-medium text-fg leading-tight m-0">Response</h3>
           <button
             type="button"
           onClick={() => setCollapsed(!isCollapsed)}
-          className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5"
+            className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
             aria-expanded={!isCollapsed}
           >
-            <h3 className="text-sm font-medium text-fg">Response</h3>
-            <span className="inline-flex items-center text-sm text-muted">
-              {isCollapsed ? (
-                <>
-                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-                </>
-              )}
-            </span>
+            {isCollapsed ? (
+              <>
+                <ChevronRight className="h-4 w-4 mr-1" /> Expand
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+              </>
+            )}
           </button>
         </div>
         {!isCollapsed && (
@@ -216,25 +212,23 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
     >
       {/* Header always visible (except compact saved-response mode) */}
       {!useCompactSavedHeader && (
-        <div className="px-4 py-3 bg-bg z-10">
+        <div className="px-4 py-2 bg-bg z-10 flex items-center justify-between">
+          <h3 className="text-sm font-medium text-fg leading-tight m-0">Response</h3>
           <button
             type="button"
             onClick={() => setCollapsed(!isCollapsed)}
-            className="w-full flex items-center justify-between text-left hover:bg-card/50 rounded px-1.5"
+            className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
             aria-expanded={!isCollapsed}
           >
-            <h3 className="text-sm font-medium text-fg">Response</h3>
-            <span className="inline-flex items-center text-sm text-muted">
-              {isCollapsed ? (
-                <>
-                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
-                </>
-              ) : (
-                <>
-                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-                </>
-              )}
-            </span>
+            {isCollapsed ? (
+              <>
+                <ChevronRight className="h-4 w-4 mr-1" /> Expand
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+              </>
+            )}
           </button>
         </div>
       )}
@@ -257,7 +251,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
             style={isFlexibleHeight ? undefined : { minHeight: '300px' }}
           >
             {/* Tabs */}
-            <div className="px-4 py-3 border-b border-border">
+            <div className="px-4 pt-2 pb-2 border-b border-border">
               <div className="flex items-center justify-between">
                 <nav className="flex space-x-6">
                   <button

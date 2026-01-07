@@ -3,6 +3,7 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"path/filepath"
 
 	"github.com/gin-gonic/gin"
 )
@@ -35,8 +36,49 @@ func (api *API) getMessageFields(c *gin.Context) {
 		return
 	}
 
-	// Registry is intentionally not auto-loaded; message data should reflect
-	// what has been explicitly loaded during this process lifetime.
+	// If collectionId is provided as query param, load collection protos first
+	collectionID := c.Query("collectionId")
+	if collectionID != "" && apiRunnerPool != nil {
+		// Load collection protos into registry before looking up fields
+		collectionProtos := []struct{ Name, Content string }{}
+		if rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, content string
+				if scanErr := rows.Scan(&name, &content); scanErr == nil {
+					collectionProtos = append(collectionProtos, struct{ Name, Content string }{name, content})
+				}
+			}
+		}
+
+		// Load global protos for completeness
+		globalProtos := []struct{ Name, Content string }{}
+		if rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL`); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, content string
+				if scanErr := rows.Scan(&name, &content); scanErr == nil {
+					globalProtos = append(globalProtos, struct{ Name, Content string }{name, content})
+				}
+			}
+		}
+
+		if len(collectionProtos) > 0 || len(globalProtos) > 0 {
+			fileContents := make(map[string][]byte)
+			// Add globals first
+			for _, g := range globalProtos {
+				fileContents[filepath.ToSlash(g.Name)] = []byte(g.Content)
+			}
+			// Add collection files (they take precedence)
+			for _, p := range collectionProtos {
+				fileContents[filepath.ToSlash(p.Name)] = []byte(p.Content)
+			}
+			// Register into registry
+			if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+				api.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to load collection protos for fields lookup")
+			}
+		}
+	}
 
 	// Build flattened list of fields including nested paths
 	visited := make(map[string]bool)

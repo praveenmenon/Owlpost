@@ -210,8 +210,11 @@ export const protoApi = {
     });
   },
     
-  getMessageFields: (fqn: string): Promise<MessageFieldsResponse> =>
-    apiRequest(`/api/registry/messages/${encodeURIComponent(fqn)}/fields`),
+  getMessageFields: (fqn: string, collectionId?: string): Promise<MessageFieldsResponse> => {
+    const url = `/api/registry/messages/${encodeURIComponent(fqn)}/fields`;
+    const query = collectionId ? `?collectionId=${encodeURIComponent(collectionId)}` : '';
+    return apiRequest(`${url}${query}`);
+  },
 
   // Optional advanced schema endpoint (backend may or may not expose it)
   getMessageSchema: async (fqn: string): Promise<MessageSchemaMeta> =>

@@ -69,6 +69,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filledOnly, setFilledOnly] = useState(false);
   const [showTypes, setShowTypes] = useState(true);
+  const [showMinimap, setShowMinimap] = useState(true);
   const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(() => new Set());
   const [oneofSelections, setOneofSelections] = useState<Record<string, string | undefined>>({});
   const [focusPath, setFocusPath] = useState<string | null>(null);
@@ -427,6 +428,60 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
     onChange(removeArrayIndexAndReindex(values, basePath, index));
   };
 
+  // Generate preview text for collapsed objects/arrays
+  const getCollapsedPreview = (path: string): string => {
+    const previews: string[] = [];
+    let count = 0;
+    const maxPreview = 3;
+    
+    // Get all child values that start with this path
+    for (const item of values) {
+      if (item.path.startsWith(path + '.')) {
+        const relPath = item.path.slice(path.length + 1);
+        // Skip nested objects/arrays for preview
+        if (relPath.includes('.') || relPath.includes('[')) continue;
+        
+        const key = relPath.split(/[\.\[\]]/)[0];
+        const val = item.value?.trim() || '';
+        if (val && count < maxPreview) {
+          previews.push(`${key}: ${val.length > 20 ? val.slice(0, 20) + '...' : val}`);
+          count++;
+        }
+      }
+    }
+    
+    if (previews.length === 0) return '';
+    if (previews.length === 1) return previews[0];
+    return previews.join(', ');
+  };
+
+  // Calculate fill count for collapsed objects/arrays
+  const getFillCount = (path: string): { filled: number; total: number } => {
+    const childFields = new Set<string>();
+    const filledFields = new Set<string>();
+    
+    for (const item of values) {
+      if (!item.path.startsWith(path)) continue;
+      
+      const relPath = item.path.slice(path.length);
+      if (!relPath) continue;
+      
+      // Extract direct child field (before next dot or bracket)
+      const match = relPath.match(/^[\.\[]?([^\.\[\]]+)/);
+      if (match) {
+        const childKey = match[1];
+        childFields.add(childKey);
+        
+        // Check if this field has a value
+        if (item.value?.trim()) {
+          filledFields.add(childKey);
+        }
+      }
+    }
+    
+    return { filled: filledFields.size, total: childFields.size };
+  };
+
   const removeBodyPrefixDeep = (prefix: string): BodyField[] => {
     const next: BodyField[] = [];
     for (const b of values || []) {
@@ -503,8 +558,8 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   };
 
   const toolbarContent = (
-    <div className="flex items-center justify-between gap-3 flex-1 min-w-0">
-      <div className="min-w-0 flex items-center gap-2">
+    <div className="flex items-center justify-between gap-2 flex-1 min-w-0">
+      <div className="min-w-0 flex items-center gap-1.5">
         <div className="min-w-0 truncate font-mono text-xs text-muted">{protoLabel}</div>
         {breadcrumbParts.length > 1 && (
           <div className="hidden sm:flex items-center gap-1 font-mono text-xs">
@@ -527,8 +582,8 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
         )}
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
-        <div className="flex items-center gap-1.5 rounded-md border border-json-input-border/50 bg-json-input-bg px-2.5 py-1">
+      <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 rounded-md border border-json-input-border/50 bg-json-input-bg px-2 py-0.5">
           <span className="text-xs text-muted select-none">🔍</span>
           <input
             ref={searchRef}
@@ -544,7 +599,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
           type="button"
           onClick={() => setFilledOnly((v) => !v)}
           className={cn(
-            'text-xs rounded-md border px-2.5 py-1 transition-colors',
+            'text-xs rounded-md border px-2 py-0.5 transition-colors',
             filledOnly ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
           )}
           aria-pressed={filledOnly}
@@ -556,12 +611,25 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
           type="button"
           onClick={() => setShowTypes((v) => !v)}
           className={cn(
-            'text-xs rounded-md border px-2.5 py-1 transition-colors',
+            'text-xs rounded-md border px-2 py-0.5 transition-colors',
             showTypes ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
           )}
           aria-pressed={showTypes}
         >
           Types
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowMinimap((v) => !v)}
+          className={cn(
+            'text-xs rounded-md border px-2 py-0.5 transition-colors',
+            showMinimap ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
+          )}
+          aria-pressed={showMinimap}
+          title="Toggle minimap"
+        >
+          Map
         </button>
       </div>
     </div>
@@ -591,10 +659,14 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
           <div className="font-mono text-sm leading-8 py-1">
             {displayLines.map((line) => {
               const ln = lineNumbers.get(line.id) ?? 0;
+              
+              // Only show line numbers for lines with actual content (fields, arrays, objects with content)
+              const isStructuralLine = line.kind === 'rootOpen' || line.kind === 'rootClose' || line.kind === 'objectClose' || line.kind === 'arrayClose';
+              const showLineNumber = !isStructuralLine;
 
               const gutter = (
                 <div className="w-[60px] shrink-0 flex items-center justify-end gap-2 pr-3 text-xs select-none">
-                  <span className="text-json-subtle/70">{ln}</span>
+                  {showLineNumber && <span className="text-json-subtle/70">{ln}</span>}
                 </div>
               );
 
@@ -677,6 +749,9 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
 
               if (line.kind === 'objectOpen') {
                 const isCollapsed = collapsedPaths.has(line.path);
+                const preview = isCollapsed ? getCollapsedPreview(line.path) : '';
+                const fillCount = isCollapsed ? getFillCount(line.path) : null;
+                
                 return (
                   <div
                     key={line.id}
@@ -686,6 +761,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                     className={cn(
                       'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
                       flashLineId === line.id && 'bg-accent/10',
+                      isCollapsed && 'bg-bg/30',
                     )}
                   >
                     <div className="w-[60px] shrink-0 flex items-center justify-end gap-1 pr-3 text-xs select-none">
@@ -722,6 +798,19 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                       >
                         {'{'}
                       </button>
+                      {isCollapsed && preview && (
+                        <>
+                          <span className="text-json-subtle/70 text-xs italic truncate max-w-md">
+                            {preview}
+                          </span>
+                          <span className="text-json-brace">{'}'}</span>
+                        </>
+                      )}
+                      {isCollapsed && fillCount && fillCount.total > 0 && (
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">
+                          {fillCount.filled}/{fillCount.total}
+                        </span>
+                      )}
                     </div>
                     {showTypes && (
                       <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
@@ -756,6 +845,9 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
 
               if (line.kind === 'arrayOpen') {
                 const isCollapsed = collapsedPaths.has(line.path);
+                const preview = isCollapsed ? getCollapsedPreview(line.path) : '';
+                const fillCount = isCollapsed ? getFillCount(line.path) : null;
+                
                 return (
                   <div
                     key={line.id}
@@ -765,6 +857,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                     className={cn(
                       'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
                       flashLineId === line.id && 'bg-accent/10',
+                      isCollapsed && 'bg-bg/30',
                     )}
                   >
                     <div className="w-[60px] shrink-0 flex items-center justify-end gap-1 pr-3 text-xs select-none">
@@ -801,6 +894,19 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                       >
                         {'['}
                       </button>
+                      {isCollapsed && preview && (
+                        <>
+                          <span className="text-json-subtle/70 text-xs italic truncate max-w-md">
+                            {preview}
+                          </span>
+                          <span className="text-json-brace">{']'}</span>
+                        </>
+                      )}
+                      {isCollapsed && fillCount && fillCount.total > 0 && (
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">
+                          {fillCount.filled}/{fillCount.total}
+                        </span>
+                      )}
                     </div>
                     {showTypes && (
                       <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
@@ -958,11 +1064,11 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                         }}
                         placeholder=""
                         className={cn(
-                          'min-w-[120px] max-w-[320px] w-full rounded-md px-3 py-1.5 font-mono text-sm',
+                          'w-[200px] max-w-[280px] min-w-[120px] rounded-md px-3 py-1.5 font-mono text-sm',
                           'bg-json-input-bg border border-json-input-border/50 hover:border-json-input-border',
                           'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
                           inputTextColor,
-                          hasValue && 'bg-json-filled-bg border-json-filled-border',
+                          hasValue && 'bg-json-filled-bg/8 border-json-filled-border/30',
                         )}
                         aria-label={`${line.basePath} index ${line.index}`}
                         data-jsonskin-focus="true"
@@ -1094,7 +1200,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                             'bg-json-input-bg border border-json-input-border/50 hover:border-json-input-border',
                             'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
                             'text-json-string',
-                            hasValue && 'bg-json-filled-bg border-json-filled-border',
+                            hasValue && 'bg-json-filled-bg/8 border-json-filled-border/30',
                             hasError && 'border-danger/60 bg-danger/10',
                           )}
                           aria-label={`${line.key} enum`}
@@ -1152,11 +1258,11 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                         }}
                         placeholder=""
                         className={cn(
-                          'min-w-[120px] max-w-[320px] w-full rounded-md px-3 py-1.5 font-mono text-sm',
+                          'w-[200px] max-w-[280px] min-w-[120px] rounded-md px-3 py-1.5 font-mono text-sm',
                           'bg-json-input-bg border border-json-input-border/50 hover:border-json-input-border',
                           'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
                           inputTextColor,
-                          hasValue && 'bg-json-filled-bg border-json-filled-border',
+                          hasValue && 'bg-json-filled-bg/8 border-json-filled-border/30',
                           hasError && 'border-danger/60 bg-danger/10',
                         )}
                         aria-label={line.key}
@@ -1180,35 +1286,37 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
         </div>
 
         {/* Minimap */}
-        <div className="w-16 shrink-0 border-l border-border bg-card flex flex-col min-h-0">
-          <div ref={minimapContentRef} className="relative px-2 py-2 flex-1 min-h-0 overflow-hidden">
-            <div
-              className="absolute left-1 right-1 rounded border border-accent/40 bg-accent/10 pointer-events-none"
-              style={{ top: minimapViewport.top + 8, height: minimapViewport.height }}
-            />
-            <div className="flex flex-col gap-1 h-full overflow-hidden">
-              {minimapLineMeta.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => handleMinimapJump(m.id)}
-                  title={m.title || undefined}
-                  className={cn(
-                    'w-full rounded-sm transition-transform shrink-0',
-                    m.collapsed ? 'h-[3px]' : 'h-1',
-                    m.state === 'error'
-                      ? 'bg-danger-fg'
-                      : m.state === 'value'
-                        ? 'bg-accent/50'
-                        : 'bg-border/40',
-                    'hover:scale-y-125',
-                  )}
-                  aria-label={`Jump to line ${m.ln || ''}`}
-                />
-              ))}
+        {showMinimap && (
+          <div className="w-8 shrink-0 border-l border-border/50 bg-card flex flex-col min-h-0">
+            <div ref={minimapContentRef} className="relative px-1 py-2 flex-1 min-h-0 overflow-hidden">
+              <div
+                className="absolute left-0.5 right-0.5 rounded border border-accent/30 bg-accent/8 pointer-events-none"
+                style={{ top: minimapViewport.top + 8, height: minimapViewport.height }}
+              />
+              <div className="flex flex-col gap-0.5 h-full overflow-hidden">
+                {minimapLineMeta.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => handleMinimapJump(m.id)}
+                    title={m.title || undefined}
+                    className={cn(
+                      'w-full rounded-sm transition-transform shrink-0',
+                      m.collapsed ? 'h-[2px]' : 'h-0.5',
+                      m.state === 'error'
+                        ? 'bg-danger-fg/40'
+                        : m.state === 'value'
+                          ? 'bg-accent/30'
+                          : 'bg-border/20',
+                      'hover:scale-y-125 hover:opacity-100',
+                    )}
+                    aria-label={`Jump to line ${m.ln || ''}`}
+                  />
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Status bar */}

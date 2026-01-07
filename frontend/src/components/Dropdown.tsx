@@ -56,11 +56,13 @@ export const Dropdown: React.FC<DropdownProps> = ({
 
   useEffect(() => {
     if (open) {
-      setInputValue(selected?.label || '');
+      // For searchable dropdowns, clear the input to show all options initially
+      // User can then type to filter. For non-searchable, we still show the selected label.
+      setInputValue(searchable ? '' : (selected?.label || ''));
       setHighlightIndex(-1);
       setUsingKeyboard(false);
     }
-  }, [open, selected]);
+  }, [open, selected, searchable]);
 
   useEffect(() => {
     if (!open) setInputValue(selected?.label || '');
