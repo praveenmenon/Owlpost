@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 // SchemaService provides comprehensive protobuf schema metadata
@@ -122,6 +123,10 @@ func (s *SchemaService) GetMessageSchema(fqmn string) (*MessageSchema, error) {
 	oneofs := msgDesc.Oneofs()
 	for i := 0; i < oneofs.Len(); i++ {
 		oneof := oneofs.Get(i)
+		// Skip synthetic oneofs created for proto3 optional fields.
+		if oneof.IsSynthetic() {
+			continue
+		}
 		oneofGroup := s.buildOneofGroup(oneof, fields)
 		schema.Oneofs = append(schema.Oneofs, oneofGroup)
 	}
@@ -140,6 +145,11 @@ func (s *SchemaService) GetMessageSchema(fqmn string) (*MessageSchema, error) {
 
 // buildFieldSchema builds comprehensive field metadata
 func (s *SchemaService) buildFieldSchema(field protoreflect.FieldDescriptor) FieldSchema {
+	deprecated := false
+	if opts, ok := field.Options().(*descriptorpb.FieldOptions); ok && opts != nil {
+		deprecated = opts.GetDeprecated()
+	}
+
 	fieldSchema := FieldSchema{
 		Name:        string(field.Name()),
 		JSONName:    field.JSONName(),
@@ -148,13 +158,16 @@ func (s *SchemaService) buildFieldSchema(field protoreflect.FieldDescriptor) Fie
 		Cardinality: s.getCardinality(field),
 		HasPresence: field.HasPresence(),
 		DefaultValue: s.getDefaultValue(field),
-		Deprecated:  false, // TODO: Implement proper deprecation detection
+		Deprecated:  deprecated,
 	}
 
 	// Handle oneof fields
 	if oneof := field.ContainingOneof(); oneof != nil {
-		index := int32(oneof.Index())
-		fieldSchema.OneofIndex = &index
+		// Only set OneofIndex for real oneofs, not synthetic ones (proto3 optional).
+		if !oneof.IsSynthetic() {
+			index := int32(oneof.Index())
+			fieldSchema.OneofIndex = &index
+		}
 	}
 
 	// Handle message fields
@@ -216,10 +229,14 @@ func (s *SchemaService) buildEnumSchema(enum protoreflect.EnumDescriptor) *EnumS
 	values := enum.Values()
 	for i := 0; i < values.Len(); i++ {
 		value := values.Get(i)
+		deprecated := false
+		if opts, ok := value.Options().(*descriptorpb.EnumValueOptions); ok && opts != nil {
+			deprecated = opts.GetDeprecated()
+		}
 		enumValue := EnumValue{
 			Name:       string(value.Name()),
 			Number:     int32(value.Number()),
-			Deprecated: false, // TODO: Implement proper deprecation detection
+			Deprecated: deprecated,
 		}
 		enumSchema.Values = append(enumSchema.Values, enumValue)
 	}
@@ -289,18 +306,40 @@ func (s *SchemaService) detectWellKnownType(fqmn string) *WellKnownType {
 		return &WellKnownType{Type: "Timestamp", Format: "RFC3339"}
 	case "google.protobuf.Duration":
 		return &WellKnownType{Type: "Duration", Format: "[-]Ns"}
+	case "google.protobuf.Empty":
+		return &WellKnownType{Type: "Empty", Format: "empty object"}
 	case "google.protobuf.Struct":
 		return &WellKnownType{Type: "Struct", Format: "JSON"}
 	case "google.protobuf.Value":
 		return &WellKnownType{Type: "Value", Format: "JSON"}
+	case "google.protobuf.ListValue":
+		return &WellKnownType{Type: "ListValue", Format: "JSON array"}
+	case "google.protobuf.NullValue":
+		return &WellKnownType{Type: "NullValue", Format: "null"}
 	case "google.protobuf.Any":
 		return &WellKnownType{Type: "Any", Format: "typeUrl + value"}
-	case "google.protobuf.Int32Value", "google.protobuf.Int64Value",
-		 "google.protobuf.UInt32Value", "google.protobuf.UInt64Value",
-		 "google.protobuf.FloatValue", "google.protobuf.DoubleValue",
-		 "google.protobuf.BoolValue", "google.protobuf.StringValue",
-		 "google.protobuf.BytesValue":
-		return &WellKnownType{Type: "Wrapper", Format: "scalar with presence"}
+	case "google.protobuf.FieldMask":
+		return &WellKnownType{Type: "FieldMask", Format: "comma-separated paths"}
+
+	// Wrapper types (nullable scalars): return specific scalar format for UI rendering.
+	case "google.protobuf.DoubleValue":
+		return &WellKnownType{Type: "Wrapper", Format: "double"}
+	case "google.protobuf.FloatValue":
+		return &WellKnownType{Type: "Wrapper", Format: "float"}
+	case "google.protobuf.Int64Value":
+		return &WellKnownType{Type: "Wrapper", Format: "int64"}
+	case "google.protobuf.UInt64Value":
+		return &WellKnownType{Type: "Wrapper", Format: "uint64"}
+	case "google.protobuf.Int32Value":
+		return &WellKnownType{Type: "Wrapper", Format: "int32"}
+	case "google.protobuf.UInt32Value":
+		return &WellKnownType{Type: "Wrapper", Format: "uint32"}
+	case "google.protobuf.BoolValue":
+		return &WellKnownType{Type: "Wrapper", Format: "bool"}
+	case "google.protobuf.StringValue":
+		return &WellKnownType{Type: "Wrapper", Format: "string"}
+	case "google.protobuf.BytesValue":
+		return &WellKnownType{Type: "Wrapper", Format: "bytes"}
 	}
 	return nil
 }

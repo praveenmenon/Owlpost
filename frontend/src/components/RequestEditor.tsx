@@ -5,8 +5,8 @@ import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight, AlertTriangl
 import clsx from 'clsx';
 import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest } from '../lib/types';
 import { BodyEditor } from './BodyEditor';
+import { JsonSkinBodyEditor } from './JsonSkinBodyEditor';
 import { VariableAwareInput } from './VariableAwareInput';
-import { NestedBodyEditor } from './NestedBodyEditor';
 import { HeadersEditor } from './HeadersEditor';
 import { ResponsePanel } from './ResponsePanel';
 
@@ -65,6 +65,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [responseCollapsed, setResponseCollapsed] = useState<boolean>(false);
   const [isSaved, setIsSaved] = useState<boolean>(false);
   const [requestBodyCollapsed, setRequestBodyCollapsed] = useState<boolean>(false);
+  const [configSectionCollapsed, setConfigSectionCollapsed] = useState<boolean>(false);
   const [showBodyClearedNotice, setShowBodyClearedNotice] = useState<boolean>(false);
 
   useScrollLock(showOverwriteModal, 'RequestEditorOverwriteModal');
@@ -87,6 +88,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const initializedResizeRef = useRef<boolean>(false);
   const requestBodyContentRef = useRef<HTMLDivElement | null>(null);
   const requestBodyHeaderRef = useRef<HTMLDivElement | null>(null);
+  const jsonSkinToolbarRef = useRef<HTMLDivElement | null>(null);
   const initialRequestHeightRef = useRef<number | null>(null);
   const lastExpandedHeightRef = useRef<number | null>(null);
   const collapsedByDragRef = useRef<boolean>(false);
@@ -279,7 +281,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   };
 
   const handleToggleRequestBodyCollapse = () => {
-    if (!isSaved) return;
     const area = resizableAreaRef.current;
     if (!area) return;
 
@@ -310,6 +311,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     setRequestBodyCollapsed(false);
   };
 
+  const handleProtoMessageChange = (value: string) => {
+    setProtoMessage(value);
+    // Auto-collapse response to give maximum space to request body
+    if (!responseCollapsed) {
+      setResponseCollapsed(true);
+    }
+  };
+
   const isTimestamp = (f: MessageField) =>
     !!(f.message && f.messageType && f.messageType.includes('google.protobuf.Timestamp'));
 
@@ -319,7 +328,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       (async () => {
         try { setSchema(await protoApi.getMessageSchema(protoMessage)); } catch { setSchema(null); }
         try {
-          const r = await protoApi.getMessageFields(protoMessage);
+          const r = await protoApi.getMessageFields(protoMessage, collection?.id);
           setMessageFields(r.fields);
         } catch {
           setMessageFields([]);
@@ -332,7 +341,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setSchema(null);
       setIsLoadingMessageFields(false);
     }
-  }, [protoMessage]);
+  }, [protoMessage, collection?.id]);
 
   useEffect(() => {
     if (!protoMessage || (body && body.length > 0) || !messageFields.length) return;
@@ -986,13 +995,17 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           <div className="flex flex-col flex-1 min-h-0">
             {/* Tabs */}
             <div className="px-4 pt-2 mt-3 border-b border-border">
+              <div className="flex items-center justify-between">
               <nav className="flex space-x-6">
                 <button
                   type="button"
-                  onClick={() => setActiveLeftTab('proto')}
+                    onClick={() => {
+                      setActiveLeftTab('proto');
+                      if (configSectionCollapsed) setConfigSectionCollapsed(false);
+                    }}
                   className={clsx(
                     'pb-3 inline-flex items-center text-sm font-medium border-b-2',
-                    activeLeftTab === 'proto'
+                      activeLeftTab === 'proto' && !configSectionCollapsed
                       ? 'border-accent text-accent'
                       : 'border-transparent text-muted hover:text-fg hover:border-border'
                   )}
@@ -1001,10 +1014,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveLeftTab('headers')}
+                    onClick={() => {
+                      setActiveLeftTab('headers');
+                      if (configSectionCollapsed) setConfigSectionCollapsed(false);
+                    }}
                   className={clsx(
                     'pb-3 inline-flex items-center text-sm font-medium border-b-2',
-                    activeLeftTab === 'headers'
+                      activeLeftTab === 'headers' && !configSectionCollapsed
                       ? 'border-accent text-accent'
                       : 'border-transparent text-muted hover:text-fg hover:border-border'
                   )}
@@ -1012,9 +1028,28 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   <List className="h-4 w-4 mr-2" /> Headers
                 </button>
               </nav>
+                <button
+                  type="button"
+                  onClick={() => setConfigSectionCollapsed((v) => !v)}
+                  className="pb-3 inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
+                  aria-expanded={!configSectionCollapsed}
+                  aria-label={configSectionCollapsed ? 'Expand configuration' : 'Collapse configuration'}
+                >
+                  {configSectionCollapsed ? (
+                    <>
+                      <ChevronRight className="h-4 w-4 mr-1" /> Expand
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             {/* Tab content */}
+            {!configSectionCollapsed && (
             <div className="px-4 py-3">
               {activeLeftTab === 'proto' ? (
                 <div className="space-y-3">
@@ -1036,7 +1071,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         <Dropdown
                           options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
                           value={protoMessage}
-                          onChange={setProtoMessage}
+                          onChange={handleProtoMessageChange}
                           placeholder="Select message type"
                           className="w-full"
                           disabled={noMessageTypes}
@@ -1096,24 +1131,30 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 />
               )}
             </div>
+            )}
 
             {/* Body */}
             {showRequestBody ? (
-              <div className="border-t border-border p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
-                <div ref={requestBodyHeaderRef} className="w-full flex items-center justify-between mb-2 flex-shrink-0">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <h3 className="text-sm font-medium text-fg">Request Body</h3>
-                    {requestBodyCollapsed && (
-                      <span className="text-sm text-muted truncate">
+              <div className="border-t border-border px-4 py-2 flex-1 min-h-0 flex flex-col overflow-hidden">
+                {/* Header row with Request Body title + toolbar portal */}
+                <div 
+                  ref={requestBodyHeaderRef}
+                  className="w-full flex items-center gap-2 mb-2 flex-shrink-0"
+                >
+                  <h3 className="text-sm font-medium text-fg shrink-0 leading-tight">Request Body</h3>
+                  {requestBodyCollapsed ? (
+                    <span className="text-sm text-muted truncate flex-1">
                         Request body collapsed
                       </span>
+                  ) : (
+                    /* Toolbar portal target - JsonSkinBodyEditor will render its toolbar here */
+                    <div ref={jsonSkinToolbarRef} className="flex-1 min-w-0 flex items-center" />
                     )}
-                  </div>
-                  {isSaved && !responseCollapsed && (
+                  {!responseCollapsed && (
                     <button
                       type="button"
                       onClick={handleToggleRequestBodyCollapse}
-                      className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
+                      className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors shrink-0"
                       aria-expanded={!requestBodyCollapsed}
                       aria-label={requestBodyCollapsed ? 'Expand request body' : 'Collapse request body'}
                     >
@@ -1132,22 +1173,24 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 {!requestBodyCollapsed ? (
                   <div
                     ref={requestBodyContentRef}
-                    className="bg-card p-3 rounded-md custom-scrollbar overflow-y-auto flex-1 min-h-0"
+                    className="bg-card rounded-md border border-border overflow-hidden flex-1 min-h-0 flex flex-col"
                   >
                     {protoMessage && isLoadingMessageFields ? (
                       <div className="text-center py-4 text-muted text-sm">
                         Loading message fields...
                       </div>
                     ) : messageFields?.length ? (
-                      <NestedBodyEditor
-                        key={`${protoMessage}-${messageFields.length}`}
+                      <JsonSkinBodyEditor
+                        protoMessage={protoMessage}
                         fields={messageFields}
                         values={body}
                         onChange={setBody}
-                        // @ts-ignore
                         schema={schema || undefined}
+                        onSend={handleSend}
+                        toolbarPortalRef={jsonSkinToolbarRef}
                       />
                     ) : (
+                      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3">
                       <BodyEditor
                         body={body}
                         onChange={setBody}
@@ -1156,6 +1199,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         onGenerateFromProto={handleGenerateFromProtoClick}
                         showHeader={false}
                       />
+                      </div>
                     )}
                   </div>
                 ) : null}
@@ -1262,7 +1306,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           aria-orientation="horizontal"
           title="Drag to resize request/response sections"
         >
-          <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1px] bg-border group-hover:bg-accent transition-colors" />
         </div>
       )}
 
@@ -1272,7 +1315,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         className={
           responseCollapsed
             ? 'mt-auto border-t border-border h-[36px] flex-none bg-bg'
-            : 'flex-1 min-h-0 flex flex-col overflow-hidden'
+            : 'border-t border-border flex-1 min-h-0 flex flex-col overflow-hidden'
         }
         style={responseCollapsed ? { marginTop: 'auto' } : { minHeight: 'var(--response-min-height)' }}
       >

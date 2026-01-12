@@ -327,9 +327,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             Sample
                           </span>
                         )}
-                        {collection.requests.length > 0 && (
+                        {(collection.requests?.length || 0) > 0 && (
                           <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full">
-                            {collection.requests.length}
+                            {collection.requests?.length || 0}
                           </span>
                         )}
                       </div>
@@ -362,8 +362,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {/* Requests List */}
                     {isExpanded && (
                       <div className="ml-6 mt-1">
-                        {collection.requests.map((request, idx) => {
-                          const isLast = idx === collection.requests.length - 1;
+                        {(collection.requests || []).map((request, idx) => {
+                          const requests = collection.requests || [];
+                          const isLast = idx === requests.length - 1;
                           const isActive = selectedRequest === request.id;
                           return (
                             <div

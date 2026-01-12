@@ -56,11 +56,13 @@ export const Dropdown: React.FC<DropdownProps> = ({
 
   useEffect(() => {
     if (open) {
-      setInputValue(selected?.label || '');
+      // For searchable dropdowns, clear the input to show all options initially
+      // User can then type to filter. For non-searchable, we still show the selected label.
+      setInputValue(searchable ? '' : (selected?.label || ''));
       setHighlightIndex(-1);
       setUsingKeyboard(false);
     }
-  }, [open, selected]);
+  }, [open, selected, searchable]);
 
   useEffect(() => {
     if (!open) setInputValue(selected?.label || '');
@@ -91,35 +93,122 @@ export const Dropdown: React.FC<DropdownProps> = ({
     return () => document.removeEventListener('click', onDoc);
   }, [open]);
 
+  // Find the nearest scrollable container
+  const findScrollableContainer = (el: HTMLElement | null): HTMLElement | null => {
+    if (!el) return null;
+    let current: HTMLElement | null = el.parentElement;
+    while (current) {
+      const style = window.getComputedStyle(current);
+      if (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflow === 'auto' || style.overflow === 'scroll') {
+        return current;
+      }
+      current = current.parentElement;
+    }
+    return null;
+  };
+
   // compute portal menu position
   const updateMenuPos = () => {
     if (!containerRef.current) return;
     const r = containerRef.current.getBoundingClientRect();
     const vh = window.innerHeight;
     const gap = 8;
-    const below = vh - r.bottom - gap;
-    const above = r.top - gap;
-    const desired = Math.max(180, Math.min(320, Math.floor(vh * 0.5)));
-    const placeAbove = below < 180 && above > below;
-    const maxH = placeAbove ? Math.max(140, Math.min(desired, Math.floor(above))) : Math.max(140, Math.min(desired, Math.floor(below)));
-    setMenuPos({
-      top: placeAbove ? Math.max(gap, r.top - maxH) : Math.min(vh - gap, r.bottom),
+    
+    // Find scrollable parent container to get its bounds
+    const scrollContainer = findScrollableContainer(containerRef.current);
+    let containerRect: DOMRect | null = null;
+    if (scrollContainer) {
+      containerRect = scrollContainer.getBoundingClientRect();
+    }
+    
+    // Calculate available space to viewport bottom
+    const spaceToViewportBottom = vh - r.bottom - gap;
+    
+    // Calculate available space to container bottom (if container exists)
+    const spaceToContainerBottom = containerRect 
+      ? containerRect.bottom - r.bottom - gap
+      : spaceToViewportBottom;
+    
+    // Use the minimum of viewport and container space to constrain the dropdown
+    const spaceBelow = Math.min(spaceToViewportBottom, spaceToContainerBottom);
+    
+    const minHeight = 80; // Minimum when space is available
+    const maxHeight = 320; // Cap even if more space is available
+    
+    // Only apply minimum if we actually have that much space
+    // Otherwise use the actual available space (may be smaller than minimum)
+    const maxH = spaceBelow >= minHeight
+      ? Math.max(minHeight, Math.min(maxHeight, Math.floor(spaceBelow)))
+      : Math.max(0, Math.floor(spaceBelow)); // Use actual space if less than minimum
+    
+    // Calculate width based on longest option label
+    // Create a temporary canvas to measure text width accurately
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    let maxOptionWidth = r.width;
+    if (ctx) {
+      ctx.font = '14px monospace'; // Match dropdown text style (text-sm, font-mono)
+      const padding = 48; // px-3 (12px) * 2 + gap for numeric value + icon space
+      options.forEach(opt => {
+        const textWidth = ctx.measureText(opt.label).width;
+        const totalWidth = textWidth + padding;
+        if (totalWidth > maxOptionWidth) {
+          maxOptionWidth = totalWidth;
+        }
+      });
+    }
+    
+    const newPos = {
+      top: r.bottom + gap, // Always place directly below trigger
       left: Math.max(gap, r.left),
-      width: Math.max(160, Math.floor(r.width)),
+      width: Math.max(160, Math.min(400, Math.ceil(maxOptionWidth))), // Cap at 400px max, min 160px
       maxH,
-    });
+    };
+    setMenuPos(newPos);
   };
 
   useLayoutEffect(() => {
     if (!open || !usePortal) return;
     updateMenuPos();
-    const onScroll = () => updateMenuPos();
-    const onResize = () => updateMenuPos();
+    let resizeTimeout: number | null = null;
+    const onScroll = () => {
+      updateMenuPos();
+    };
+    const onResize = () => {
+      // Debounce resize to prevent feedback loops
+      if (resizeTimeout !== null) {
+        cancelAnimationFrame(resizeTimeout);
+      }
+      resizeTimeout = requestAnimationFrame(() => {
+        updateMenuPos();
+      });
+    };
+    
+    // Listen to window scroll (with capture to catch all scrolls)
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onResize);
+    
+    // Close dropdown when scrollable container scrolls
+    const scrollContainer = containerRef.current ? findScrollableContainer(containerRef.current) : null;
+    const onContainerScroll = () => {
+      setOpen(false);
+      setHighlightIndex(-1);
+      setUsingKeyboard(false);
+    };
+    
+    if (scrollContainer) {
+      scrollContainer.addEventListener('scroll', onContainerScroll, { passive: true });
+    }
+    
     return () => {
+      if (resizeTimeout !== null) {
+        cancelAnimationFrame(resizeTimeout);
+      }
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onResize);
+      if (scrollContainer) {
+        scrollContainer.removeEventListener('scroll', onContainerScroll);
+      }
     };
   }, [open, usePortal]);
 
@@ -286,8 +375,11 @@ export const Dropdown: React.FC<DropdownProps> = ({
           type="button"
           disabled={disabled}
           onClick={() => {
+            if (!open && usePortal) {
+              // Pre-calculate position before opening to avoid initial render with null menuPos
+              updateMenuPos();
+            }
             setOpen(o => !o);
-            if (!open && usePortal) updateMenuPos();
           }}
           className={clsx(
             'w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg',

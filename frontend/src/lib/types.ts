@@ -125,11 +125,15 @@ export interface MessageField {
   message: boolean;
   messageType?: string;
   enum?: boolean;
-  enumValues?: string[];
+  enumName?: string; // Enum type name (e.g., Brand)
+  enumValues?: string[] | EnumValueMeta[];  // Array of strings (old format) or EnumValueMeta objects (new format)
+  enumValuesNames?: string[];  // For backward compatibility
   // Oneof information
   oneof?: boolean;
   oneofName?: string;
   oneofIndex?: number;
+  // Deprecated information
+  deprecated?: boolean;
 }
 
 export interface MessageFieldsResponse {

@@ -27,6 +27,20 @@ module.exports = {
         info: 'rgb(var(--info) / <alpha-value>)',
         'info-fg': 'rgb(var(--info-fg) / <alpha-value>)',
         
+        // JSON Skin editor tokens (derived from semantic tokens in index.css)
+        'json-key': 'rgb(var(--json-key) / <alpha-value>)',
+        'json-string': 'rgb(var(--json-string) / <alpha-value>)',
+        'json-number': 'rgb(var(--json-number) / <alpha-value>)',
+        'json-oneof': 'rgb(var(--json-oneof) / <alpha-value>)',
+        'json-struct': 'rgb(var(--json-struct) / <alpha-value>)',
+        'json-brace': 'rgb(var(--json-brace) / <alpha-value>)',
+        'json-subtle': 'rgb(var(--json-subtle) / <alpha-value>)',
+        'json-filled-bg': 'rgb(var(--json-filled-bg) / <alpha-value>)',
+        'json-filled-border': 'rgb(var(--json-filled-border) / <alpha-value>)',
+        'json-input-bg': 'rgb(var(--json-input-bg) / <alpha-value>)',
+        'json-input-border': 'rgb(var(--json-input-border) / <alpha-value>)',
+        'json-row-hover': 'rgb(var(--json-row-hover) / <alpha-value>)',
+        
         // Legacy modal tokens for backward compatibility
         modal: {
           bg: 'rgb(var(--modal-bg) / <alpha-value>)',

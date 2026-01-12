@@ -3,6 +3,8 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"path/filepath"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -35,8 +37,49 @@ func (api *API) getMessageFields(c *gin.Context) {
 		return
 	}
 
-	// Registry is intentionally not auto-loaded; message data should reflect
-	// what has been explicitly loaded during this process lifetime.
+	// If collectionId is provided as query param, load collection protos first
+	collectionID := c.Query("collectionId")
+	if collectionID != "" && apiRunnerPool != nil {
+		// Load collection protos into registry before looking up fields
+		collectionProtos := []struct{ Name, Content string }{}
+		if rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, content string
+				if scanErr := rows.Scan(&name, &content); scanErr == nil {
+					collectionProtos = append(collectionProtos, struct{ Name, Content string }{name, content})
+				}
+			}
+		}
+
+		// Load global protos for completeness
+		globalProtos := []struct{ Name, Content string }{}
+		if rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL`); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, content string
+				if scanErr := rows.Scan(&name, &content); scanErr == nil {
+					globalProtos = append(globalProtos, struct{ Name, Content string }{name, content})
+				}
+			}
+		}
+
+		if len(collectionProtos) > 0 || len(globalProtos) > 0 {
+			fileContents := make(map[string][]byte)
+			// Add globals first
+			for _, g := range globalProtos {
+				fileContents[filepath.ToSlash(g.Name)] = []byte(g.Content)
+			}
+			// Add collection files (they take precedence)
+			for _, p := range collectionProtos {
+				fileContents[filepath.ToSlash(p.Name)] = []byte(p.Content)
+			}
+			// Register into registry
+			if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+				api.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to load collection protos for fields lookup")
+			}
+		}
+	}
 
 	// Build flattened list of fields including nested paths
 	visited := make(map[string]bool)
@@ -139,6 +182,23 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 		entry := gin.H{
 			"path":     path,
 			"name":     name,
+			// Preserve protobuf field number so clients can sort in proto order
+			"number": func() any {
+				switch n := raw["number"].(type) {
+				case int:
+					return n
+				case int32:
+					return int(n)
+				case int64:
+					return int(n)
+				case float64:
+					return int(n)
+				case float32:
+					return int(n)
+				default:
+					return nil
+				}
+			}(),
 			"type":     typ,
 			"repeated": repeated,
 			"optional": optional,
@@ -146,19 +206,79 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 		}
 		if msgType != "" {
 			entry["messageType"] = msgType
+			// #region agent log - Log Timestamp fields specifically
+			if strings.Contains(path, "deletedAt") || strings.Contains(path, "createdAt") || strings.Contains(path, "updatedAt") {
+				api.logger.Info().
+					Str("path", path).
+					Str("name", name).
+					Str("type", typ).
+					Str("messageType", msgType).
+					Bool("isMsg", isMsg).
+					Interface("rawMessageType", raw["messageType"]).
+					Msg("Timestamp field messageType check")
+			}
+			// #endregion
+		} else if isMsg {
+			// Log when message field doesn't have messageType set (potential bug)
+			api.logger.Warn().
+				Str("path", path).
+				Str("name", name).
+				Str("type", typ).
+				Interface("rawMessageType", raw["messageType"]).
+				Msg("Message field missing messageType")
 		}
 		if enumFlag, ok := raw["enum"].(bool); ok && enumFlag {
 			entry["enum"] = true
-			if ev, ok := raw["enumValues"].([]string); ok {
-				entry["enumValues"] = ev
-			} else if ia, ok := raw["enumValues"].([]interface{}); ok {
-				vals := make([]string, 0, len(ia))
-				for _, v := range ia {
-					if s, ok := v.(string); ok {
-						vals = append(vals, s)
+			if enumName, ok := raw["enumName"].(string); ok && enumName != "" {
+				entry["enumName"] = enumName
+			}
+			// Check for enumValues in raw map
+			if enumValuesRaw, exists := raw["enumValues"]; exists {
+				// Handle []map[string]interface{} (new format from backend)
+				if enumValuesMap, ok := enumValuesRaw.([]map[string]interface{}); ok && len(enumValuesMap) > 0 {
+					// Convert to []interface{} for JSON serialization
+					enumValues := make([]interface{}, len(enumValuesMap))
+					enumNames := make([]string, 0, len(enumValuesMap))
+					for i, v := range enumValuesMap {
+						enumValues[i] = v
+						if name, ok := v["name"].(string); ok {
+							enumNames = append(enumNames, name)
+						}
 					}
+					entry["enumValues"] = enumValues
+					entry["enumValuesNames"] = enumNames
+				} else if enumValues, ok := enumValuesRaw.([]interface{}); ok && len(enumValues) > 0 {
+					// Try to handle as []interface{} (from JSON unmarshaling or conversion)
+					if _, ok := enumValues[0].(map[string]interface{}); ok {
+						// New format: array of objects
+						entry["enumValues"] = enumValues
+						// Also include enumValuesNames for backward compatibility
+						enumNames := make([]string, 0, len(enumValues))
+						for _, v := range enumValues {
+							if valMap, ok := v.(map[string]interface{}); ok {
+								if name, ok := valMap["name"].(string); ok {
+									enumNames = append(enumNames, name)
+								}
+							}
+						}
+						entry["enumValuesNames"] = enumNames
+					} else {
+						// Old format: array of strings (for backward compatibility)
+						vals := make([]string, 0, len(enumValues))
+						for _, v := range enumValues {
+							if s, ok := v.(string); ok {
+								vals = append(vals, s)
+							}
+						}
+						entry["enumValues"] = vals
+					}
+				} else if ev, ok := enumValuesRaw.([]string); ok {
+					// Direct []string (old format)
+					entry["enumValues"] = ev
+				} else {
+					// Pass through as-is if we can't identify the type
+					entry["enumValues"] = enumValuesRaw
 				}
-				entry["enumValues"] = vals
 			}
 		}
 		// Add oneof information
@@ -168,9 +288,16 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 				entry["oneofName"] = oneofName
 			}
 		}
+
+		// Add deprecated information
+		if deprecated, ok := raw["deprecated"].(bool); ok {
+			entry["deprecated"] = deprecated
+		}
+
 		out = append(out, entry)
 
 		// Do not recurse here: GetComprehensiveMessageFields already returned nested entries with full paths
 	}
+
 	return out, nil
 }
