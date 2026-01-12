@@ -145,15 +145,15 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
             className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
             aria-expanded={!isCollapsed}
           >
-            {isCollapsed ? (
-              <>
-                <ChevronRight className="h-4 w-4 mr-1" /> Expand
-              </>
-            ) : (
-              <>
-                <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-              </>
-            )}
+              {isCollapsed ? (
+                <>
+                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                </>
+              )}
           </button>
         </div>
         {!isCollapsed && (
@@ -183,15 +183,15 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
             className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
             aria-expanded={!isCollapsed}
           >
-            {isCollapsed ? (
-              <>
-                <ChevronRight className="h-4 w-4 mr-1" /> Expand
-              </>
-            ) : (
-              <>
-                <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-              </>
-            )}
+              {isCollapsed ? (
+                <>
+                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                </>
+              )}
           </button>
         </div>
         {!isCollapsed && (
@@ -220,15 +220,15 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
             className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
             aria-expanded={!isCollapsed}
           >
-            {isCollapsed ? (
-              <>
-                <ChevronRight className="h-4 w-4 mr-1" /> Expand
-              </>
-            ) : (
-              <>
-                <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-              </>
-            )}
+              {isCollapsed ? (
+                <>
+                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                </>
+              )}
           </button>
         </div>
       )}

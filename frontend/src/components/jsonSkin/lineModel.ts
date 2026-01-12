@@ -124,7 +124,7 @@ export function getPrimitiveType(field: MessageField): JsonSkinPrimitiveType {
 export function typeHintForField(field: MessageField): string {
   if (field.repeated) {
     if (field.message && field.messageType) return `${shortTypeName(field.messageType)}[]`;
-    if ((field as any).enum) return 'enum[]';
+    if ((field as any).enum) return `${(field as any).enumName || 'enum'}[]`;
     const prim = getPrimitiveType(field);
     if (prim === 'number') return 'number[]';
     if (prim === 'bool') return 'bool[]';
@@ -134,7 +134,7 @@ export function typeHintForField(field: MessageField): string {
   }
 
   if (field.message && field.messageType) return shortTypeName(field.messageType);
-  if ((field as any).enum) return 'enum';
+  if ((field as any).enum) return (field as any).enumName || 'enum';
   const prim = getPrimitiveType(field);
   if (prim === 'number') return 'number';
   if (prim === 'bool') return 'bool';
@@ -364,8 +364,13 @@ export function buildSchemaTree(fields: MessageField[]): RawTreeNode {
     // Store leaf vs self metadata based on whether this field is a message container.
     // Note: backend includes nested fields as dot-path leaves; container fields may or may not appear.
     if (cursor.fullPath === rawPath) {
-      if (f.message || f.repeated) cursor.selfField = f;
-      else cursor.leafField = f;
+      // Well-known types that should be expanded (like Timestamp with seconds/nanos) are handled
+      // by the backend providing nested fields, so we treat them like regular message fields
+      if (f.repeated || f.message) {
+        cursor.selfField = f;
+      } else {
+        cursor.leafField = f;
+      }
       // Pin the order of this node to its own field number (prevents nested fields from pulling it earlier).
       if (orderHint !== Number.POSITIVE_INFINITY) {
         cursor.pinnedOrder = orderHint;

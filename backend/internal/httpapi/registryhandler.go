@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -205,19 +206,79 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 		}
 		if msgType != "" {
 			entry["messageType"] = msgType
+			// #region agent log - Log Timestamp fields specifically
+			if strings.Contains(path, "deletedAt") || strings.Contains(path, "createdAt") || strings.Contains(path, "updatedAt") {
+				api.logger.Info().
+					Str("path", path).
+					Str("name", name).
+					Str("type", typ).
+					Str("messageType", msgType).
+					Bool("isMsg", isMsg).
+					Interface("rawMessageType", raw["messageType"]).
+					Msg("Timestamp field messageType check")
+			}
+			// #endregion
+		} else if isMsg {
+			// Log when message field doesn't have messageType set (potential bug)
+			api.logger.Warn().
+				Str("path", path).
+				Str("name", name).
+				Str("type", typ).
+				Interface("rawMessageType", raw["messageType"]).
+				Msg("Message field missing messageType")
 		}
 		if enumFlag, ok := raw["enum"].(bool); ok && enumFlag {
 			entry["enum"] = true
-			if ev, ok := raw["enumValues"].([]string); ok {
-				entry["enumValues"] = ev
-			} else if ia, ok := raw["enumValues"].([]interface{}); ok {
-				vals := make([]string, 0, len(ia))
-				for _, v := range ia {
-					if s, ok := v.(string); ok {
-						vals = append(vals, s)
+			if enumName, ok := raw["enumName"].(string); ok && enumName != "" {
+				entry["enumName"] = enumName
+			}
+			// Check for enumValues in raw map
+			if enumValuesRaw, exists := raw["enumValues"]; exists {
+				// Handle []map[string]interface{} (new format from backend)
+				if enumValuesMap, ok := enumValuesRaw.([]map[string]interface{}); ok && len(enumValuesMap) > 0 {
+					// Convert to []interface{} for JSON serialization
+					enumValues := make([]interface{}, len(enumValuesMap))
+					enumNames := make([]string, 0, len(enumValuesMap))
+					for i, v := range enumValuesMap {
+						enumValues[i] = v
+						if name, ok := v["name"].(string); ok {
+							enumNames = append(enumNames, name)
+						}
 					}
+					entry["enumValues"] = enumValues
+					entry["enumValuesNames"] = enumNames
+				} else if enumValues, ok := enumValuesRaw.([]interface{}); ok && len(enumValues) > 0 {
+					// Try to handle as []interface{} (from JSON unmarshaling or conversion)
+					if _, ok := enumValues[0].(map[string]interface{}); ok {
+						// New format: array of objects
+						entry["enumValues"] = enumValues
+						// Also include enumValuesNames for backward compatibility
+						enumNames := make([]string, 0, len(enumValues))
+						for _, v := range enumValues {
+							if valMap, ok := v.(map[string]interface{}); ok {
+								if name, ok := valMap["name"].(string); ok {
+									enumNames = append(enumNames, name)
+								}
+							}
+						}
+						entry["enumValuesNames"] = enumNames
+					} else {
+						// Old format: array of strings (for backward compatibility)
+						vals := make([]string, 0, len(enumValues))
+						for _, v := range enumValues {
+							if s, ok := v.(string); ok {
+								vals = append(vals, s)
+							}
+						}
+						entry["enumValues"] = vals
+					}
+				} else if ev, ok := enumValuesRaw.([]string); ok {
+					// Direct []string (old format)
+					entry["enumValues"] = ev
+				} else {
+					// Pass through as-is if we can't identify the type
+					entry["enumValues"] = enumValuesRaw
 				}
-				entry["enumValues"] = vals
 			}
 		}
 		// Add oneof information
@@ -226,6 +287,11 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 			if oneofName, ok := raw["oneofName"].(string); ok {
 				entry["oneofName"] = oneofName
 			}
+		}
+
+		// Add deprecated information
+		if deprecated, ok := raw["deprecated"].(bool); ok {
+			entry["deprecated"] = deprecated
 		}
 
 		out = append(out, entry)

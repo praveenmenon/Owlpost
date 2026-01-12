@@ -996,38 +996,38 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             {/* Tabs */}
             <div className="px-4 pt-2 mt-3 border-b border-border">
               <div className="flex items-center justify-between">
-                <nav className="flex space-x-6">
-                  <button
-                    type="button"
+              <nav className="flex space-x-6">
+                <button
+                  type="button"
                     onClick={() => {
                       setActiveLeftTab('proto');
                       if (configSectionCollapsed) setConfigSectionCollapsed(false);
                     }}
-                    className={clsx(
-                      'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                  className={clsx(
+                    'pb-3 inline-flex items-center text-sm font-medium border-b-2',
                       activeLeftTab === 'proto' && !configSectionCollapsed
-                        ? 'border-accent text-accent'
-                        : 'border-transparent text-muted hover:text-fg hover:border-border'
-                    )}
-                  >
-                    <Code2 className="h-4 w-4 mr-2" /> Protobuf Configuration
-                  </button>
-                  <button
-                    type="button"
+                      ? 'border-accent text-accent'
+                      : 'border-transparent text-muted hover:text-fg hover:border-border'
+                  )}
+                >
+                  <Code2 className="h-4 w-4 mr-2" /> Protobuf Configuration
+                </button>
+                <button
+                  type="button"
                     onClick={() => {
                       setActiveLeftTab('headers');
                       if (configSectionCollapsed) setConfigSectionCollapsed(false);
                     }}
-                    className={clsx(
-                      'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                  className={clsx(
+                    'pb-3 inline-flex items-center text-sm font-medium border-b-2',
                       activeLeftTab === 'headers' && !configSectionCollapsed
-                        ? 'border-accent text-accent'
-                        : 'border-transparent text-muted hover:text-fg hover:border-border'
-                    )}
-                  >
-                    <List className="h-4 w-4 mr-2" /> Headers
-                  </button>
-                </nav>
+                      ? 'border-accent text-accent'
+                      : 'border-transparent text-muted hover:text-fg hover:border-border'
+                  )}
+                >
+                  <List className="h-4 w-4 mr-2" /> Headers
+                </button>
+              </nav>
                 <button
                   type="button"
                   onClick={() => setConfigSectionCollapsed((v) => !v)}
@@ -1144,12 +1144,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   <h3 className="text-sm font-medium text-fg shrink-0 leading-tight">Request Body</h3>
                   {requestBodyCollapsed ? (
                     <span className="text-sm text-muted truncate flex-1">
-                      Request body collapsed
-                    </span>
+                        Request body collapsed
+                      </span>
                   ) : (
                     /* Toolbar portal target - JsonSkinBodyEditor will render its toolbar here */
                     <div ref={jsonSkinToolbarRef} className="flex-1 min-w-0 flex items-center" />
-                  )}
+                    )}
                   {!responseCollapsed && (
                     <button
                       type="button"
@@ -1191,14 +1191,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                       />
                     ) : (
                       <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3">
-                        <BodyEditor
-                          body={body}
-                          onChange={setBody}
-                          protoMessage={protoMessage}
-                          messageFields={messageFields}
-                          onGenerateFromProto={handleGenerateFromProtoClick}
-                          showHeader={false}
-                        />
+                      <BodyEditor
+                        body={body}
+                        onChange={setBody}
+                        protoMessage={protoMessage}
+                        messageFields={messageFields}
+                        onGenerateFromProto={handleGenerateFromProtoClick}
+                        showHeader={false}
+                      />
                       </div>
                     )}
                   </div>

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { BodyField, MessageField, MessageSchemaMeta } from '../lib/types';
 import { cn } from '../lib/cn';
+import { AlertTriangle } from 'lucide-react';
+import { Dropdown } from './Dropdown';
 import {
   bodySemanticallyEqual,
   buildJsonSkinLines,
@@ -63,6 +65,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   fields,
   values,
   onChange,
+  schema,
   onSend,
   toolbarPortalRef,
 }) => {
@@ -93,6 +96,15 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   const nodes = useMemo(() => buildJsonSkinNodes(fields), [fields]);
 
   const valueMap = useMemo(() => getBodyValueMap(values), [values]);
+
+  const schemaFieldByName = useMemo(() => {
+    const m = new Map<string, NonNullable<MessageSchemaMeta['fields']>[number]>();
+    for (const f of schema?.fields || []) {
+      m.set(f.name, f);
+      if (f.jsonName) m.set(f.jsonName, f);
+    }
+    return m;
+  }, [schema]);
 
   const fullLines = useMemo(
     () =>
@@ -235,6 +247,16 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
       // Only mark as required if the field has an explicit `required` annotation/option.
       const req = !!(f as any).required;
       if (req) m.set(p, true);
+    }
+    return m;
+  }, [fields]);
+
+  const deprecatedByPath = useMemo(() => {
+    const m = new Map<string, boolean>();
+    for (const f of fields || []) {
+      const p = (f.path || f.name || '').trim();
+      if (!p) continue;
+      if (f.deprecated) m.set(p, true);
     }
     return m;
   }, [fields]);
@@ -442,7 +464,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
         if (relPath.includes('.') || relPath.includes('[')) continue;
         
         const key = relPath.split(/[\.\[\]]/)[0];
-        const val = item.value?.trim() || '';
+        const val = typeof item.value === 'string' ? item.value.trim() : String(item.value || '');
         if (val && count < maxPreview) {
           previews.push(`${key}: ${val.length > 20 ? val.slice(0, 20) + '...' : val}`);
           count++;
@@ -473,7 +495,8 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
         childFields.add(childKey);
         
         // Check if this field has a value
-        if (item.value?.trim()) {
+        const val = typeof item.value === 'string' ? item.value.trim() : item.value;
+        if (val !== null && val !== undefined && val !== '') {
           filledFields.add(childKey);
         }
       }
@@ -538,11 +561,6 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
     );
   };
 
-  const protoLabel = useMemo(() => {
-    const short = protoMessage ? protoMessage.split('.').pop() : '';
-    return short ? `◇ ${protoMessage}` : '◇';
-  }, [protoMessage]);
-
   const breadcrumbParts = useMemo(() => {
     if (!focusPath) return ['root'];
     return ['root', ...splitDotPath(focusPath)];
@@ -560,7 +578,6 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   const toolbarContent = (
     <div className="flex items-center justify-between gap-2 flex-1 min-w-0">
       <div className="min-w-0 flex items-center gap-1.5">
-        <div className="min-w-0 truncate font-mono text-xs text-muted">{protoLabel}</div>
         {breadcrumbParts.length > 1 && (
           <div className="hidden sm:flex items-center gap-1 font-mono text-xs">
             {breadcrumbParts.map((p, i) => (
@@ -681,6 +698,11 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                   >
                     {gutter}
                     <div className="flex items-center gap-2 min-w-0">
+                      {line.kind === 'rootOpen' && protoMessage && (
+                        <span className="text-json-subtle/60 font-mono text-xs truncate" title={protoMessage}>
+                          {protoMessage}
+                        </span>
+                      )}
                       <span className="text-json-brace">{line.kind === 'rootOpen' ? '{' : '}'}</span>
                     </div>
                   </div>
@@ -715,32 +737,27 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                       <span className="text-json-oneof select-none">⚡</span>
                       <span className="text-json-oneof truncate">"{line.oneofName}"</span>
                       <span className="text-json-brace">:</span>
-                      <select
-                        value={line.selectedKey}
-                        onChange={(e) => {
-                          const next = line.options.find((o) => o.key === e.target.value);
-                          if (!next) return;
-                          handleOneofChange(line.groupId, next, line.options);
-                        }}
-                        onFocus={() => {
+                      <div
+                        className="min-w-[160px] max-w-[320px] w-full"
+                        onFocusCapture={() => {
                           setFocused({ kind: 'oneofSelector', lineId: line.id, depth: line.depth, parentPath: line.parentPath, oneofName: line.oneofName });
                           setCursorCol(1);
                         }}
-                        className={cn(
-                          'min-w-[160px] max-w-[320px] rounded-md px-3 py-1.5 font-mono text-sm',
-                          'bg-json-input-bg border border-json-input-border/50 hover:border-json-oneof/60',
-                          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
-                          'text-json-oneof',
-                        )}
-                        aria-label={`${line.oneofName} oneof selector`}
                         data-jsonskin-focus="true"
                       >
-                        {line.options.map((o) => (
-                          <option key={o.key} value={o.key}>
-                            {o.key}
-                          </option>
-                        ))}
-                      </select>
+                        <Dropdown
+                          options={line.options.map((o) => ({ label: o.key, value: o.key }))}
+                          value={line.selectedKey || ''}
+                          onChange={(val) => {
+                            const next = line.options.find((o) => o.key === val);
+                            if (!next) return;
+                            handleOneofChange(line.groupId, next, line.options);
+                          }}
+                          placeholder="Select…"
+                          className="w-full"
+                          labelClassName={cn('font-mono text-sm', 'text-json-oneof')}
+                        />
+                      </div>
                     </div>
                     {showTypes && <div className="shrink-0 pl-3 pr-3 text-xs text-json-oneof/80">oneof</div>}
                   </div>
@@ -1099,6 +1116,17 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                 const oneof = line.oneof;
                 const isRequired = requiredByPath.get(line.path) === true;
                 const hasError = isRequired && !v.trim();
+                const isDeprecated = deprecatedByPath.get(line.path) === true;
+
+                const deprecatedBadge = isDeprecated ? (
+                  <span
+                    className="inline-flex items-center gap-1 rounded border border-warning/20 bg-warning/15 px-1.5 py-0.5 text-[9px] font-medium text-warning-fg leading-none"
+                    title="Deprecated"
+                  >
+                    <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
+                    DEPRECATED
+                  </span>
+                ) : null;
 
                 if (prim === 'bool') {
                   const activeTrue = v === 'true';
@@ -1118,9 +1146,22 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                       {gutter}
                       {renderIndentGuides(line.depth, oneof)}
                       <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <span className={cn('text-json-key truncate', oneof && 'text-json-oneof')}>"{line.key}"</span>
+                        <span
+                          className={cn(
+                            'text-json-key truncate',
+                            oneof && 'text-json-oneof',
+                            isDeprecated && 'line-through opacity-60',
+                          )}
+                        >
+                          "{line.key}"
+                        </span>
                         <span className="text-json-brace">:</span>
-                        <div className="inline-flex overflow-hidden rounded-md border border-border bg-bg/20">
+                        <div
+                          className={cn(
+                            'inline-flex overflow-hidden rounded-md border border-border bg-bg/20',
+                            isDeprecated && 'opacity-60',
+                          )}
+                        >
                           <button
                             type="button"
                             onClick={() => handleSetValue(line.path, 'false')}
@@ -1154,6 +1195,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                             true
                           </button>
                         </div>
+                        {deprecatedBadge}
                       </div>
                       {showTypes && (
                         <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
@@ -1168,9 +1210,40 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                 // enum: native select for MVP
                 if (prim === 'enum') {
                   const mf = fields.find((f) => (f.path || f.name) === line.path);
-                  const opts = (mf as any)?.enumValues as string[] | undefined;
-                  const options = Array.isArray(opts) ? opts : [];
-                  const current = v && options.includes(v) ? v : '';
+                  // Try to find schema field by name (schema only has top-level fields)
+                  const schemaField = schemaFieldByName.get(line.key);
+                  const schemaEnumMeta = schemaField?.enum;
+                  const schemaMetaValues = schemaEnumMeta?.values || [];
+                  
+                  // Build metaByName from schema (for top-level fields) or from fields API (for nested fields)
+                  let metaByName = new Map<string, { name: string; number: number; deprecated?: boolean }>(schemaMetaValues.map((mv: { name: string; number: number; deprecated?: boolean }) => [mv.name, mv]));
+                  
+                  // Check if fields API provides enum metadata (new format: array of objects)
+                  const fieldsEnumValues = mf?.enumValues;
+                  if (fieldsEnumValues && Array.isArray(fieldsEnumValues) && fieldsEnumValues.length > 0) {
+                    // Check if first element is an object (new format) or string (old format)
+                    const firstVal = fieldsEnumValues[0];
+                    if (typeof firstVal === 'object' && firstVal !== null && 'name' in firstVal && 'number' in firstVal) {
+                      // New format: array of EnumValueMeta objects
+                      const enumValuesMeta = fieldsEnumValues as Array<{ name: string; number: number; deprecated?: boolean }>;
+                      metaByName = new Map<string, { name: string; number: number; deprecated?: boolean }>(
+                        enumValuesMeta.map((mv) => [mv.name, mv])
+                      );
+                    }
+                  }
+
+                  // Get option names from metaByName or fallback to enumValuesNames/enumValues
+                  const optionNames: string[] = metaByName.size > 0 
+                    ? Array.from(metaByName.keys())
+                    : (mf?.enumValuesNames as string[] | undefined) || 
+                      (Array.isArray(fieldsEnumValues) && typeof fieldsEnumValues[0] === 'string' 
+                        ? (fieldsEnumValues as string[])
+                        : []);
+                  
+                  const current = v && optionNames.includes(v) ? v : '';
+                  const typeLabel = schemaEnumMeta?.name || line.typeHint || '';
+
+                  const dropdownOptions = optionNames.map((name) => ({ label: name, value: name }));
                   return (
                     <div
                       key={line.id}
@@ -1186,37 +1259,71 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                       {gutter}
                       {renderIndentGuides(line.depth, oneof)}
                       <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <span className={cn('text-json-key truncate', oneof && 'text-json-oneof')}>"{line.key}"</span>
+                        <span
+                          className={cn(
+                            'text-json-key truncate',
+                            oneof && 'text-json-oneof',
+                            isDeprecated && 'line-through opacity-60',
+                          )}
+                        >
+                          "{line.key}"
+                        </span>
                         <span className="text-json-brace">:</span>
-                        <select
-                          value={current}
-                          onChange={(e) => handleSetValue(line.path, e.target.value)}
-                          onFocus={() => {
+                        <div
+                          className={cn('min-w-[160px] max-w-[320px] font-mono text-sm', isDeprecated && 'opacity-60')}
+                          onFocusCapture={() => {
                             setFocused({ kind: 'field', lineId: line.id, depth: line.depth, path: line.path });
                             setCursorCol(1);
                           }}
-                          className={cn(
-                            'min-w-[160px] max-w-[320px] rounded-md px-3 py-1.5 font-mono text-sm',
-                            'bg-json-input-bg border border-json-input-border/50 hover:border-json-input-border',
-                            'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
-                            'text-json-string',
-                            hasValue && 'bg-json-filled-bg/8 border-json-filled-border/30',
-                            hasError && 'border-danger/60 bg-danger/10',
-                          )}
-                          aria-label={`${line.key} enum`}
                           data-jsonskin-focus="true"
                         >
-                          <option value="">Select…</option>
-                          {options.map((o) => (
-                            <option key={o} value={o}>
-                              {o}
-                            </option>
-                          ))}
-                        </select>
+                          <Dropdown
+                            options={dropdownOptions}
+                            value={current}
+                            onChange={(val) => handleSetValue(line.path, val)}
+                            placeholder="Select…"
+                            className="w-full"
+                            labelClassName={cn('font-mono text-sm', hasValue ? 'text-json-string' : 'text-muted')}
+                            renderItem={(opt, onSelect) => {
+                              const mv = metaByName.get(opt.value);
+                              const isOptDeprecated = !!mv?.deprecated;
+                              const num = mv ? `= ${mv.number}` : '';
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={onSelect}
+                                  className={cn(
+                                    'w-full px-3 py-2 text-left transition-colors duration-100',
+                                    'hover:bg-accent/10',
+                                    current === opt.value && 'bg-accent/10 font-medium',
+                                  )}
+                                >
+                                  <div className="flex items-center justify-between gap-3 min-w-0">
+                                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                                      <span
+                                        className={cn(
+                                          'min-w-0',
+                                          isOptDeprecated && 'line-through text-warning-fg opacity-70',
+                                        )}
+                                      >
+                                        {opt.label}
+                                      </span>
+                                      {isOptDeprecated && (
+                                        <AlertTriangle className="h-3 w-3 text-warning-fg shrink-0" aria-hidden="true" />
+                                      )}
+                                    </div>
+                                    {num && <span className="text-xs text-json-subtle/70 font-mono shrink-0">{num}</span>}
+                                  </div>
+                                </button>
+                              );
+                            }}
+                          />
+                        </div>
+                        {deprecatedBadge}
                       </div>
                       {showTypes && (
                         <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
-                          {line.typeHint || ''}
+                          {typeLabel}
                           {isRequired && <span className="text-danger-fg font-bold"> •</span>}
                         </div>
                       )}
@@ -1240,7 +1347,15 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                     {gutter}
                     {renderIndentGuides(line.depth, oneof)}
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span className={cn('text-json-key truncate', oneof && 'text-json-oneof')}>"{line.key}"</span>
+                      <span
+                        className={cn(
+                          'text-json-key truncate',
+                          oneof && 'text-json-oneof',
+                          isDeprecated && 'line-through opacity-60',
+                        )}
+                      >
+                        "{line.key}"
+                      </span>
                       <span className="text-json-brace">:</span>
                       <input
                         value={v}
@@ -1262,12 +1377,14 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                           'bg-json-input-bg border border-json-input-border/50 hover:border-json-input-border',
                           'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
                           inputTextColor,
+                          isDeprecated && 'opacity-60',
                           hasValue && 'bg-json-filled-bg/8 border-json-filled-border/30',
                           hasError && 'border-danger/60 bg-danger/10',
                         )}
                         aria-label={line.key}
                         data-jsonskin-focus="true"
                       />
+                      {deprecatedBadge}
                     </div>
                     {showTypes && (
                       <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
