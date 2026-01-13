@@ -83,7 +83,9 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   const editorScrollRef = useRef<HTMLDivElement | null>(null);
   const lineElByIdRef = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const minimapContentRef = useRef<HTMLDivElement | null>(null);
+  const minimapLinesRef = useRef<HTMLDivElement | null>(null);
   const [minimapViewport, setMinimapViewport] = useState<{ top: number; height: number }>({ top: 0, height: 24 });
+  const [minimapScale, setMinimapScale] = useState<number>(1);
   const flashTimeoutRef = useRef<number | null>(null);
 
   // Migrate legacy repeated field base values like tags: '["a","b"]' → tags[0], tags[1]
@@ -306,33 +308,63 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   };
 
   useEffect(() => {
+    if (!showMinimap) return; // Don't run effect when minimap is hidden
+    
     const scrollEl = editorScrollRef.current;
     const mmEl = minimapContentRef.current;
-    if (!scrollEl || !mmEl) return;
+    const mmLinesEl = minimapLinesRef.current;
+    if (!scrollEl || !mmEl || !mmLinesEl) return;
 
     let raf = 0;
+    let resizeObserver: ResizeObserver | null = null;
+    
     const handle = () => {
       if (raf) cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
-        const maxScroll = Math.max(1, scrollEl.scrollHeight - scrollEl.clientHeight);
-        const scrollPct = scrollEl.scrollTop / maxScroll;
-        const mmH = Math.max(1, mmEl.clientHeight);
-        const viewportH = Math.max(12, (scrollEl.clientHeight / Math.max(1, scrollEl.scrollHeight)) * mmH);
+        const scrollHeight = scrollEl.scrollHeight;
+        const clientHeight = scrollEl.clientHeight;
+        const mmH = Math.max(1, mmEl.clientHeight - 16); // Account for py-2 padding (8px top + 8px bottom)
+        const mmLinesNaturalHeight = mmLinesEl.scrollHeight;
+        
+        // Don't calculate if measurements aren't ready yet
+        if (mmLinesNaturalHeight === 0 || mmH === 0) return;
+        
+        // Calculate scale factor: we want the natural height to represent the full scrollHeight
+        // targetHeight = (scrollHeight / clientHeight) * mmH
+        // scale = targetHeight / mmLinesNaturalHeight
+        const targetHeight = (scrollHeight / Math.max(1, clientHeight)) * mmH;
+        const calculatedScale = mmLinesNaturalHeight > 0 ? targetHeight / mmLinesNaturalHeight : 1;
+        setMinimapScale(Math.max(0.01, Math.min(1, calculatedScale))); // Clamp between 0.01 and 1
+        
+        const maxScroll = Math.max(1, scrollHeight - clientHeight);
+        const scrollPct = maxScroll > 0 ? scrollEl.scrollTop / maxScroll : 0;
+        // Viewport height should be based on the minimap container height (mmH), not the scaled targetHeight
+        const viewportH = Math.max(12, (clientHeight / Math.max(1, scrollHeight)) * mmH);
+        // maxTop should also be based on mmH since the viewport moves within the minimap container
         const maxTop = Math.max(0, mmH - viewportH);
         const top = Math.max(0, Math.min(maxTop, scrollPct * maxTop));
         setMinimapViewport({ top, height: viewportH });
       });
     };
 
-    handle();
-    scrollEl.addEventListener('scroll', handle, { passive: true });
-    window.addEventListener('resize', handle);
+    // Delay initial calculation to ensure DOM is rendered
+    const timeoutId = setTimeout(() => {
+      handle();
+      scrollEl.addEventListener('scroll', handle, { passive: true });
+      window.addEventListener('resize', handle);
+      // Observe minimap lines container size changes
+      resizeObserver = new ResizeObserver(handle);
+      resizeObserver.observe(mmLinesEl);
+    }, 0);
+
     return () => {
+      clearTimeout(timeoutId);
       if (raf) cancelAnimationFrame(raf);
-      scrollEl.removeEventListener('scroll', handle);
+      scrollEl?.removeEventListener('scroll', handle);
       window.removeEventListener('resize', handle);
+      resizeObserver?.disconnect();
     };
-  }, [displayLines.length, focusPath, searchQuery, filledOnly, showTypes]);
+  }, [displayLines.length, focusPath, searchQuery, filledOnly, showTypes, showMinimap]);
 
   const minimapLineMeta = useMemo(() => {
     return displayLines.map((l) => {
@@ -1407,10 +1439,14 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
           <div className="w-8 shrink-0 border-l border-border/50 bg-card flex flex-col min-h-0">
             <div ref={minimapContentRef} className="relative px-1 py-2 flex-1 min-h-0 overflow-hidden">
               <div
-                className="absolute left-0.5 right-0.5 rounded border border-accent/30 bg-accent/8 pointer-events-none"
+                className="absolute left-0.5 right-0.5 rounded border border-accent/30 bg-accent/8 pointer-events-none z-10"
                 style={{ top: minimapViewport.top + 8, height: minimapViewport.height }}
               />
-              <div className="flex flex-col gap-0.5 h-full overflow-hidden">
+              <div 
+                ref={minimapLinesRef}
+                className="absolute left-1 right-1 top-2 origin-top flex flex-col gap-1"
+                style={{ transform: `scaleY(${minimapScale})` }}
+              >
                 {minimapLineMeta.map((m) => (
                   <button
                     key={m.id}
@@ -1419,7 +1455,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                     title={m.title || undefined}
                     className={cn(
                       'w-full rounded-sm transition-transform shrink-0',
-                      m.collapsed ? 'h-[2px]' : 'h-0.5',
+                      m.collapsed ? 'h-1' : 'h-1',
                       m.state === 'error'
                         ? 'bg-danger-fg/40'
                         : m.state === 'value'
