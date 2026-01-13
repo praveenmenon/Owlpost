@@ -84,17 +84,16 @@ export const TopBar: React.FC<TopBarProps> = ({
     if (!window.dh?.onMenuCommand) return;
     
     const handleMenuCommand = (command: string) => {
-      console.log('[TopBar] Menu command received:', command);
       switch (command) {
         case 'open-settings':
           setShowSettings(true);
           break;
         case 'open-help-guide':
           // Could trigger help guide modal or navigate
-          console.log('[TopBar] Help guide requested from menu');
           break;
         default:
-          console.log('[TopBar] Unknown menu command:', command);
+          // Unknown menu command
+          break;
       }
     };
     

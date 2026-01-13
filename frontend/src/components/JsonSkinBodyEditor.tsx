@@ -349,9 +349,9 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
 
     // Delay initial calculation to ensure DOM is rendered
     const timeoutId = setTimeout(() => {
-      handle();
-      scrollEl.addEventListener('scroll', handle, { passive: true });
-      window.addEventListener('resize', handle);
+    handle();
+    scrollEl.addEventListener('scroll', handle, { passive: true });
+    window.addEventListener('resize', handle);
       // Observe minimap lines container size changes
       resizeObserver = new ResizeObserver(handle);
       resizeObserver.observe(mmLinesEl);
@@ -1564,19 +1564,19 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                   }
 
                   return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => handleMinimapJump(m.id)}
-                      title={m.title || undefined}
-                      className={cn(
-                        'w-full rounded-sm transition-transform shrink-0',
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => handleMinimapJump(m.id)}
+                    title={m.title || undefined}
+                    className={cn(
+                      'w-full rounded-sm transition-transform shrink-0',
                         m.collapsed ? 'h-1' : 'h-1',
                         bgColor,
                         m.fieldType !== 'structural' && 'hover:scale-y-125 hover:opacity-100',
-                      )}
-                      aria-label={`Jump to line ${m.ln || ''}`}
-                    />
+                    )}
+                    aria-label={`Jump to line ${m.ln || ''}`}
+                  />
                   );
                 })}
               </div>

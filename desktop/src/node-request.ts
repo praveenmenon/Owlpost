@@ -144,17 +144,6 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
         }
       }
       if (cookies.length > 0) {
-        const cookieNames = cookies.map(c => c.name);
-        log.info(`[node-request] ✅ Found ${cookies.length} cookies in defaultSession (persisted):`, cookieNames);
-        windows.forEach(win => {
-          if (!win.isDestroyed()) {
-            win.webContents.send('log', { 
-              level: 'info', 
-              message: `[node-request] ✅ Found ${cookies.length} cookies in defaultSession: ${cookieNames.join(', ')}`,
-              data: cookies.map(c => ({ name: c.name, domain: c.domain, path: c.path, expirationDate: c.expirationDate }))
-            });
-          }
-        });
         allCookies = allCookies.concat(cookies);
       }
     } catch (err: any) {
@@ -163,13 +152,6 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
     
     // PRIORITY 2: Check window sessions as fallback (for cookies set during current session)
     if (allCookies.length === 0) {
-      log.info(`[node-request] No cookies in defaultSession, checking ${windows.length} window sessions`);
-      windows.forEach(win => {
-        if (!win.isDestroyed()) {
-          win.webContents.send('log', { level: 'info', message: `[node-request] Checking ${windows.length} window sessions for cookies` });
-        }
-      });
-      
       for (const window of windows) {
         try {
           const ses = window.webContents.session;
@@ -188,53 +170,17 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
             }
           }
           if (cookies.length > 0) {
-            const cookieNames = cookies.map(c => c.name);
-            log.info(`[node-request] Found ${cookies.length} cookies in window session:`, cookieNames);
-            windows.forEach(win => {
-              if (!win.isDestroyed()) {
-                win.webContents.send('log', { 
-                  level: 'info', 
-                  message: `[node-request] Found ${cookies.length} cookies in window: ${cookieNames.join(', ')}`,
-                  data: cookies.map(c => ({ name: c.name, domain: c.domain, path: c.path }))
-                });
-              }
-            });
             allCookies = allCookies.concat(cookies);
           }
         } catch (err: any) {
-          log.debug(`[node-request] Error getting cookies from window:`, err?.message);
+          // Silently handle errors getting cookies from window
         }
       }
     }
     
-    // If still no cookies, list ALL cookies for debugging
+    // If still no cookies, silently continue (cookies may not be needed)
     if (allCookies.length === 0) {
-      try {
-        const defaultSession = session.defaultSession;
-        const allCookiesInSession = await defaultSession.cookies.get({});
-        const allCookiesInfo = allCookiesInSession.map(c => ({ 
-          name: c.name, 
-          domain: c.domain || '(host-only)', 
-          path: c.path,
-          expirationDate: c.expirationDate,
-          expirationDateFormatted: c.expirationDate ? new Date(c.expirationDate * 1000).toISOString() : 'none',
-          expired: c.expirationDate ? c.expirationDate < Date.now() / 1000 : false,
-          httpOnly: c.httpOnly,
-          secure: c.secure
-        }));
-        log.warn(`[node-request] ❌ No cookies found for ${urlObj.hostname}. Total cookies in defaultSession: ${allCookiesInSession.length}`, allCookiesInfo);
-        windows.forEach(win => {
-          if (!win.isDestroyed()) {
-            win.webContents.send('log', { 
-              level: 'warn', 
-              message: `[node-request] ❌ No cookies found for ${urlObj.hostname}. Total cookies in defaultSession: ${allCookiesInSession.length}`,
-              data: allCookiesInfo
-            });
-          }
-        });
-      } catch (err: any) {
-        log.error(`[node-request] Error listing all cookies:`, err?.message);
-      }
+      // No cookies found - this is normal for unauthenticated requests
     }
     
     // Remove duplicates (same name) - prefer cookies from defaultSession
@@ -262,13 +208,11 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
             cookie: c, 
             reason: `path mismatch: ${cookiePath} vs ${urlObj.pathname}` 
           });
-          log.debug(`[node-request] Cookie ${c.name} path mismatch: ${cookiePath} vs ${urlObj.pathname}`);
         } else if (!notExpired && c.expirationDate) {
           invalidCookies.push({ 
             cookie: c, 
             reason: `expired: ${new Date(c.expirationDate * 1000).toISOString()}` 
           });
-          log.debug(`[node-request] Cookie ${c.name} expired: ${new Date(c.expirationDate * 1000).toISOString()}`);
         } else {
           validCookies.push(c);
         }
@@ -277,44 +221,7 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
       if (validCookies.length > 0) {
         const cookieHeader = validCookies.map(c => `${c.name}=${c.value}`).join('; ');
         init.headers['Cookie'] = cookieHeader;
-        const cookieInfo = validCookies.map(c => ({ 
-          name: c.name, 
-          domain: c.domain || '(host-only)', 
-          path: c.path,
-          expirationDate: c.expirationDate,
-          expirationDateFormatted: c.expirationDate ? new Date(c.expirationDate * 1000).toISOString() : 'none'
-        }));
-        log.info(`[node-request] ✅ Including ${validCookies.length} valid cookies for ${urlObj.hostname}:`, cookieInfo);
-        windows.forEach(win => {
-          if (!win.isDestroyed()) {
-            win.webContents.send('log', { 
-              level: 'info', 
-              message: `[node-request] ✅ Including ${validCookies.length} cookies: ${validCookies.map(c => c.name).join(', ')}`,
-              data: cookieInfo
-            });
-          }
-        });
-      } else {
-        log.warn(`[node-request] ❌ Found ${cookies.length} cookies but none are valid:`, 
-          invalidCookies.map(iv => ({ name: iv.cookie.name, reason: iv.reason }))
-        );
-        windows.forEach(win => {
-          if (!win.isDestroyed()) {
-            win.webContents.send('log', { 
-              level: 'warn', 
-              message: `[node-request] ❌ Found ${cookies.length} cookies but none are valid`,
-              data: invalidCookies.map(iv => ({ name: iv.cookie.name, reason: iv.reason }))
-            });
-          }
-        });
       }
-    } else {
-      log.warn(`[node-request] ❌ No cookies found for ${urlObj.hostname}`);
-      windows.forEach(win => {
-        if (!win.isDestroyed()) {
-          win.webContents.send('log', { level: 'warn', message: `[node-request] ❌ No cookies found for ${urlObj.hostname}` });
-        }
-      });
     }
   } catch (err: any) {
     // Log error but continue - cookies might not be critical
@@ -343,11 +250,9 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   if (setCookieHeaders.length > 0) {
     const windows = BrowserWindow.getAllWindows();
     try {
-      log.info(`[node-request] Processing ${setCookieHeaders.length} Set-Cookie header(s) from response`);
       for (const cookieStr of setCookieHeaders) {
         const cookieObj = parseSetCookieHeader(cookieStr, fullUrl);
         if (!cookieObj) {
-          log.warn(`[node-request] Failed to parse Set-Cookie header:`, cookieStr);
           continue;
         }
         const syncResult = await syncBackendSetCookie(cookieObj, fullUrl);
@@ -355,10 +260,6 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
           const authenticated = syncResult === "signed-in";
           windows.forEach(win => {
             if (!win.isDestroyed()) {
-              win.webContents.send('log', {
-                level: 'info',
-                message: `[node-request] ✅ Synced backend session cookie ${cookieObj.name}`
-              });
               win.webContents.send('dh:session-changed', { authenticated });
             }
           });

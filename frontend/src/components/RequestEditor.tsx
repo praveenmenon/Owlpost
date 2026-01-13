@@ -1331,6 +1331,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           isFlexibleHeight={true}
           collapsed={responseCollapsed}
           isSavedRequest={isSaved}
+          responseType={responseType}
           onCollapseChange={(collapsed) => {
             setResponseCollapsed(collapsed);
             if (collapsed) {

@@ -64,6 +64,14 @@
     --json-input-border: 209 213 219;
     --json-row-hover:   243 244 246;
 
+    /* Response Viewer Syntax Colors */
+    --response-key:      125 211 252;  /* Cyan #7dd3fc */
+    --response-string:   251 191 36;   /* Amber #fbbf24 */
+    --response-number:   34 211 238;   /* Teal #22d3ee */
+    --response-boolean:  74 222 128;   /* Green #4ade80 */
+    --response-null:     248 113 113;  /* Red #f87171 */
+    --response-punctuation: 74 69 64; /* Gray #4a4540 */
+
     /* Minimap color tokens */
     --minimap-string:   34 167 242;  /* Blue #22A7F2 */
     --minimap-number:   125 211 252; /* Cyan #7dd3fc */
@@ -170,6 +178,14 @@
     --json-input-border: 61 68 77;
     --json-row-hover:   35 41 49;
 
+    /* Response Viewer Syntax Colors */
+    --response-key:      125 211 252;  /* Cyan #7dd3fc */
+    --response-string:   251 191 36;   /* Amber #fbbf24 */
+    --response-number:   34 211 238;   /* Teal #22d3ee */
+    --response-boolean:  74 222 128;   /* Green #4ade80 */
+    --response-null:     248 113 113;  /* Red #f87171 */
+    --response-punctuation: 74 69 64; /* Gray #4a4540 */
+
     /* Minimap color tokens */
     --minimap-string:   34 167 242;  /* Blue #22A7F2 */
     --minimap-number:   125 211 252; /* Cyan #7dd3fc */
@@ -261,6 +277,14 @@
     --json-input-border: 216 211 204;
     --json-row-hover:   245 242 237;
 
+    /* Response Viewer Syntax Colors */
+    --response-key:      125 211 252;  /* Cyan #7dd3fc */
+    --response-string:   251 191 36;   /* Amber #fbbf24 */
+    --response-number:   34 211 238;   /* Teal #22d3ee */
+    --response-boolean:  74 222 128;   /* Green #4ade80 */
+    --response-null:     248 113 113;  /* Red #f87171 */
+    --response-punctuation: 74 69 64; /* Gray #4a4540 */
+
     /* Minimap color tokens */
     --minimap-string:   34 167 242;  /* Blue #22A7F2 */
     --minimap-number:   125 211 252; /* Cyan #7dd3fc */
@@ -347,6 +371,14 @@
     --json-input-bg-focus: 36 33 32;
     --json-input-border: 61 56 53;
     --json-row-hover:   45 40 35;
+
+    /* Response Viewer Syntax Colors */
+    --response-key:      125 211 252;  /* Cyan #7dd3fc */
+    --response-string:   251 191 36;   /* Amber #fbbf24 */
+    --response-number:   34 211 238;   /* Teal #22d3ee */
+    --response-boolean:  74 222 128;   /* Green #4ade80 */
+    --response-null:     248 113 113;  /* Red #f87171 */
+    --response-punctuation: 74 69 64; /* Gray #4a4540 */
 
     /* Minimap color tokens */
     --minimap-string:   34 167 242;  /* Blue #22A7F2 */

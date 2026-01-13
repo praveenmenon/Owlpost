@@ -21,9 +21,7 @@ const defaultApiBase = process.env.DESKTOP_API_URL && process.env.DESKTOP_API_UR
   ? String(process.env.DESKTOP_API_URL).replace(/\/+$/, '')
   : 'http://localhost:8080';
 
-// Log to help diagnose issues
-console.log('[preload] DESKTOP_API_URL raw:', process.env.DESKTOP_API_URL);
-console.log('[preload] defaultApiBase:', defaultApiBase);
+// API base configuration
 
 contextBridge.exposeInMainWorld("dh", {
   platform: "desktop" as const,
@@ -86,8 +84,7 @@ contextBridge.exposeInMainWorld("dh", {
   }
 });
 
-// Log after exposing to window
-console.log('[preload] Exposed window.dh with apiBase:', defaultApiBase);
+// Exposed window.dh with apiBase
 
 declare global {
   interface Window {

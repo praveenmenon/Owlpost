@@ -54,6 +54,14 @@ module.exports = {
         'minimap-empty': 'rgb(var(--minimap-empty) / <alpha-value>)',
         'minimap-structural': 'rgb(var(--minimap-structural) / <alpha-value>)',
         
+        // Response Viewer Syntax Colors
+        'response-key': 'rgb(var(--response-key) / <alpha-value>)',
+        'response-string': 'rgb(var(--response-string) / <alpha-value>)',
+        'response-number': 'rgb(var(--response-number) / <alpha-value>)',
+        'response-boolean': 'rgb(var(--response-boolean) / <alpha-value>)',
+        'response-null': 'rgb(var(--response-null) / <alpha-value>)',
+        'response-punctuation': 'rgb(var(--response-punctuation) / <alpha-value>)',
+        
         // Legacy modal tokens for backward compatibility
         modal: {
           bg: 'rgb(var(--modal-bg) / <alpha-value>)',

@@ -361,43 +361,43 @@ export const Dropdown: React.FC<DropdownProps> = ({
     >
       {searchable ? (
         <div className="relative">
-          <input
-            ref={inputRef}
-            type="text"
-            value={inputValue}
-            onChange={(e) => {
-              setInputValue(e.target.value);
-              setOpen(true);
-              if (usePortal) updateMenuPos();
-            }}
-            onFocus={() => {
+        <input
+          ref={inputRef}
+          type="text"
+          value={inputValue}
+          onChange={(e) => {
+            setInputValue(e.target.value);
+            setOpen(true);
+            if (usePortal) updateMenuPos();
+          }}
+          onFocus={() => {
               setIsFocused(true);
-              setOpen(true);
-              if (usePortal) updateMenuPos();
-            }}
-            onBlur={() => {
+            setOpen(true);
+            if (usePortal) updateMenuPos();
+          }}
+          onBlur={() => {
               setIsFocused(false);
-              if (selected?.label) setInputValue(selected.label);
-              // allow click to register first
-              setTimeout(() => {
-                setOpen(false);
-                setHighlightIndex(-1);
-                setUsingKeyboard(false);
-              }, 0);
-            }}
-            onKeyDown={onKeyDown}
-            placeholder={searchPlaceholder}
-            className={clsx(
-              'w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg',
+            if (selected?.label) setInputValue(selected.label);
+            // allow click to register first
+            setTimeout(() => {
+              setOpen(false);
+              setHighlightIndex(-1);
+              setUsingKeyboard(false);
+            }, 0);
+          }}
+          onKeyDown={onKeyDown}
+          placeholder={searchPlaceholder}
+          className={clsx(
+            'w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg',
               showClearButton && 'pr-9',
-              'focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent',
-              disabled && 'opacity-50 cursor-not-allowed'
-            )}
-            disabled={disabled}
-            aria-autocomplete="list"
-            aria-expanded={open}
-            aria-controls="dropdown-suggestions-popup"
-          />
+            'focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent',
+            disabled && 'opacity-50 cursor-not-allowed'
+          )}
+          disabled={disabled}
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-controls="dropdown-suggestions-popup"
+        />
           {showClearButton && (
             <button
               type="button"
@@ -412,29 +412,29 @@ export const Dropdown: React.FC<DropdownProps> = ({
         </div>
       ) : (
         <div className="relative">
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => {
-              if (!open && usePortal) {
-                // Pre-calculate position before opening to avoid initial render with null menuPos
-                updateMenuPos();
-              }
-              setOpen(o => !o);
-            }}
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            if (!open && usePortal) {
+              // Pre-calculate position before opening to avoid initial render with null menuPos
+              updateMenuPos();
+            }
+            setOpen(o => !o);
+          }}
             onFocus={() => setIsFocused(true)}
             onBlur={() => setIsFocused(false)}
-            className={clsx(
-              'w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg',
+          className={clsx(
+            'w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg',
               showClearButton && 'pr-9',
-              'focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent',
+            'focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent',
               disabled && 'opacity-50 cursor-not-allowed',
               buttonClassName
-            )}
-          >
-            <span className={clsx(!selected && 'text-muted', labelClassName)}>
-              {selected ? selected.label : placeholder}
-            </span>
+          )}
+        >
+          <span className={clsx(!selected && 'text-muted', labelClassName)}>
+            {selected ? selected.label : placeholder}
+          </span>
           </button>
           <div className="absolute inset-y-0 right-0 flex items-center pr-2 pointer-events-none">
             {showClearButton ? (
@@ -448,12 +448,12 @@ export const Dropdown: React.FC<DropdownProps> = ({
               </button>
             ) : (
               <svg className={clsx('h-4 w-4 text-muted', chevronClassName)} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                <path
-                  fillRule="evenodd"
-                  d="M5.23 7.21a.75.75 0 011.06.02L10 10.94l3.71-3.71a.75.75 0 111.06 1.06l-4.24 4.24a.75.75 0 01-1.06 0L5.25 8.29a.75.75 0 01-.02-1.08z"
-                  clipRule="evenodd"
-                />
-              </svg>
+              <path
+                fillRule="evenodd"
+                d="M5.23 7.21a.75.75 0 011.06.02L10 10.94l3.71-3.71a.75.75 0 111.06 1.06l-4.24 4.24a.75.75 0 01-1.06 0L5.25 8.29a.75.75 0 01-.02-1.08z"
+                clipRule="evenodd"
+              />
+            </svg>
             )}
           </div>
         </div>
