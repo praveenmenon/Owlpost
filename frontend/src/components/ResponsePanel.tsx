@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Copy,
   Check,
@@ -11,6 +11,9 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { JsonViewer } from './JsonViewer';
+import { EnhancedJsonViewer } from './EnhancedJsonViewer';
+import { protoApi } from '../lib/api';
+import type { MessageSchemaMeta } from '../lib/types';
 import clsx from 'clsx';
 
 interface ResponseData {
@@ -31,6 +34,7 @@ interface ResponsePanelProps {
   collapsed?: boolean;
   onCollapseChange?: (collapsed: boolean) => void;
   isSavedRequest?: boolean;
+  responseType?: string; // FQN of response message type
 }
 
 export const ResponsePanel: React.FC<ResponsePanelProps> = ({
@@ -43,10 +47,23 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
   collapsed,
   onCollapseChange,
   isSavedRequest = false,
+  responseType,
 }) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'decoded' | 'rawProto' | 'headers'>('decoded');
   const [internalCollapsed, setInternalCollapsed] = useState<boolean>(false);
+  const [responseSchema, setResponseSchema] = useState<MessageSchemaMeta | null>(null);
+
+  // Fetch proto schema when responseType changes
+  useEffect(() => {
+    if (responseType) {
+      protoApi.getMessageSchema(responseType)
+        .then(setResponseSchema)
+        .catch(() => setResponseSchema(null));
+    } else {
+      setResponseSchema(null);
+    }
+  }, [responseType]);
 
   const isCollapsed = typeof collapsed === 'boolean' ? collapsed : internalCollapsed;
   const setCollapsed = (v: boolean) => {
@@ -321,29 +338,18 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
               {activeTab === 'decoded' ? (
                 <div className={isFlexibleHeight ? 'flex flex-col h-full min-h-0' : 'flex flex-col h-full'}>
                   {resp.decoded ? (
-                    <>
-                      <div className="flex items-center justify-between mb-2">
-                        <h3 className="text-sm font-medium text-fg">Decoded Response (Protobuf → JSON)</h3>
-                        <button
-                          onClick={() => copyToClipboard(resp.decoded!, 'decoded')}
-                          className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
-                        >
-                          {copiedField === 'decoded' ? (
-                            <Check className="h-4 w-4 mr-1" />
-                          ) : (
-                            <Copy className="h-4 w-4 mr-1" />
-                          )}
-                          {copiedField === 'decoded' ? 'Copied!' : 'Copy'}
-                        </button>
-                      </div>
-                      <div
-                        key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                        className="overflow-auto custom-scrollbar flex-1 min-h-0"
-                        style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
-                      >
-                        <JsonViewer data={safeParse(resp.decoded)} showLineNumbers defaultExpanded />
-                      </div>
-                    </>
+                    <div
+                      key={isFlexibleHeight ? 'flexible' : 'fixed'}
+                      className="flex-1 min-h-0"
+                      style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
+                    >
+                      <EnhancedJsonViewer
+                        data={safeParse(resp.decoded)}
+                        schema={responseSchema}
+                        responseType={responseType}
+                        showLineNumbers={true}
+                      />
+                    </div>
                   ) : (
                     <div className="h-full flex items-center justify-center text-muted">
                       <div className="text-center">
@@ -373,7 +379,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                       </div>
                       <div
                         key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                        className="overflow-auto custom-scrollbar flex-1 min-h-0"
+                        className="overflow-x-hidden overflow-y-auto custom-scrollbar flex-1 min-h-0"
                         style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
                       >
                         <JsonViewer data={resp.raw} showLineNumbers defaultExpanded />
@@ -390,32 +396,122 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                 </div>
               ) : (
                 <div className={isFlexibleHeight ? 'flex flex-col h-full min-h-0' : 'flex flex-col h-full'}>
-                  <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-sm font-medium text-fg">Response Headers</h3>
-                  </div>
                   <div
                     key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                    className="bg-card border border-border p-3 rounded-md overflow-auto custom-scrollbar flex-1 min-h-0"
-                    style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { maxHeight: '24rem', minHeight: '200px' }}
+                    className="overflow-x-hidden overflow-y-auto custom-scrollbar flex-1 min-h-0"
+                    style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
                   >
-                    {Object.entries(resp.headers).map(([key, value]) => (
-                      <div key={key} className="text-xs mb-2">
-                        <div className="font-medium text-fg">{key}</div>
-                        <div className="text-muted break-all">{value}</div>
-                      </div>
-                    ))}
-                    {Object.keys(resp.headers).length === 0 && (
+                    {Object.keys(resp.headers).length === 0 ? (
                       <div className="h-full flex items-center justify-center text-muted">
                         <div className="text-center">
                           <p className="text-sm">No headers received</p>
                           <p className="text-xs">This response has no headers</p>
                         </div>
                       </div>
+                    ) : (
+                      <ResponseHeadersView headers={resp.headers} onCopy={copyToClipboard} copiedField={copiedField} />
                     )}
                   </div>
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Helper function to categorize headers
+function categorizeHeaders(headers: Record<string, string>): { content: Array<[string, string]>, custom: Array<[string, string]> } {
+  const content: Array<[string, string]> = [];
+  const custom: Array<[string, string]> = [];
+  
+  const contentHeaders = ['content-type', 'content-length', 'content-encoding', 'content-disposition', 'content-language', 'content-location', 'content-range'];
+  
+  for (const [key, value] of Object.entries(headers)) {
+    const lowerKey = key.toLowerCase();
+    if (contentHeaders.includes(lowerKey)) {
+      content.push([key, value]);
+    } else {
+      custom.push([key, value]);
+    }
+  }
+  
+  return { content, custom };
+}
+
+// Response Headers View Component
+const ResponseHeadersView: React.FC<{
+  headers: Record<string, string>;
+  onCopy: (text: string, field: string) => void;
+  copiedField: string | null;
+}> = ({ headers, onCopy, copiedField }) => {
+  const { content, custom } = categorizeHeaders(headers);
+  const isImportantHeader = (key: string) => {
+    const lowerKey = key.toLowerCase();
+    return lowerKey.includes('proto') || lowerKey.includes('x-proto') || lowerKey === 'x-demo-type';
+  };
+
+  const HeaderRow: React.FC<{ keyName: string; value: string; isImportant?: boolean }> = ({ keyName, value, isImportant = false }) => {
+    const fieldId = `header-${keyName}`;
+    const isCopied = copiedField === fieldId;
+    
+    return (
+      <div className={clsx(
+        'flex items-center gap-3 py-2 px-3 rounded hover:bg-json-row-hover transition-colors group',
+        isImportant && 'bg-json-oneof/10'
+      )}>
+        <div className="flex-1 min-w-0">
+          <span className={clsx(
+            'text-xs font-medium',
+            isImportant ? 'text-json-oneof' : 'text-info'
+          )}>
+            {keyName}
+          </span>
+          <span className="text-xs text-muted mx-2">:</span>
+          <span className="text-xs text-warning break-all">{value}</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => onCopy(value, fieldId)}
+          className={clsx(
+            'opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-json-row-hover',
+            isCopied && 'opacity-100 text-accent'
+          )}
+          title={isCopied ? 'Copied!' : 'Copy value'}
+          aria-label="Copy header value"
+        >
+          {isCopied ? (
+            <Check className="h-3.5 w-3.5" />
+          ) : (
+            <Copy className="h-3.5 w-3.5 text-muted" />
+          )}
+        </button>
+      </div>
+    );
+  };
+
+  return (
+    <div className="p-4 space-y-4">
+      {content.length > 0 && (
+        <div>
+          <div className="text-xs uppercase text-muted mb-2 px-3">Content</div>
+          <div className="bg-card border border-border rounded-md divide-y divide-border">
+            {content.map(([key, value]) => (
+              <HeaderRow key={key} keyName={key} value={value} />
+            ))}
+          </div>
+        </div>
+      )}
+      
+      {custom.length > 0 && (
+        <div>
+          <div className="text-xs uppercase text-muted mb-2 px-3">Custom / Proto</div>
+          <div className="bg-card border border-border rounded-md divide-y divide-border">
+            {custom.map(([key, value]) => (
+              <HeaderRow key={key} keyName={key} value={value} isImportant={isImportantHeader(key)} />
+            ))}
           </div>
         </div>
       )}

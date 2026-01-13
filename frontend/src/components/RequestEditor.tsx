@@ -1078,6 +1078,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                           searchable
                           searchPlaceholder="Search message types..."
                           emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
+                          clearable
                         />
                       </div>
                     </div>
@@ -1099,6 +1100,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         searchable
                         searchPlaceholder="Search message types..."
                         emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
+                        clearable
                       />
                     </div>
                   </div>
@@ -1119,6 +1121,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         searchable
                         searchPlaceholder="Search message types..."
                         emptyMessage={collection ? `No protos registered for "${collection.name}"` : 'No message types available'}
+                        clearable
                       />
                     </div>
                   </div>
@@ -1328,6 +1331,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           isFlexibleHeight={true}
           collapsed={responseCollapsed}
           isSavedRequest={isSaved}
+          responseType={responseType}
           onCollapseChange={(collapsed) => {
             setResponseCollapsed(collapsed);
             if (collapsed) {
