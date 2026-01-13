@@ -132,10 +132,23 @@ func (fi *virtualFileInfo) ModTime() time.Time { return time.Now() }
 func (fi *virtualFileInfo) IsDir() bool        { return false }
 func (fi *virtualFileInfo) Sys() interface{}   { return nil }
 
-// Minimal vendored WKT sources (vendor-lite to satisfy imports)
+// builtinWKT provides minimal proto source text for protoparse (Stage 1).
+// protoparse needs actual .proto source text to resolve imports during parsing.
+//
+// For protodesc.NewFiles() (Stage 2), we use protoregistry.GlobalFiles which
+// contains pre-compiled descriptors. This two-stage approach is necessary because:
+// - protoparse operates on source text
+// - protodesc.NewFiles() operates on compiled FileDescriptorProto
+//
+// Both stages must cover the same WKTs for the full pipeline to work.
 var builtinWKT = map[string]string{
-	"google/protobuf/empty.proto":     "syntax=\"proto3\";package google.protobuf;message Empty{}",
-	"google/protobuf/timestamp.proto": "syntax=\"proto3\";package google.protobuf;message Timestamp{int64 seconds=1;int32 nanos=2;}",
+	"google/protobuf/empty.proto": `syntax="proto3";package google.protobuf;message Empty{}`,
+	"google/protobuf/timestamp.proto": `syntax="proto3";package google.protobuf;message Timestamp{int64 seconds=1;int32 nanos=2;}`,
+	"google/protobuf/duration.proto": `syntax="proto3";package google.protobuf;message Duration{int64 seconds=1;int32 nanos=2;}`,
+	"google/protobuf/wrappers.proto": `syntax="proto3";package google.protobuf;message DoubleValue{double value=1;}message FloatValue{float value=1;}message Int64Value{int64 value=1;}message UInt64Value{uint64 value=1;}message Int32Value{int32 value=1;}message UInt32Value{uint32 value=1;}message BoolValue{bool value=1;}message StringValue{string value=1;}message BytesValue{bytes value=1;}`,
+	"google/protobuf/any.proto": `syntax="proto3";package google.protobuf;message Any{string type_url=1;bytes value=2;}`,
+	"google/protobuf/struct.proto": `syntax="proto3";package google.protobuf;message Struct{map<string,Value> fields=1;}message Value{oneof kind{NullValue null_value=1;double number_value=2;string string_value=3;bool bool_value=4;Struct struct_value=5;ListValue list_value=6;}}message ListValue{repeated Value values=1;}enum NullValue{NULL_VALUE=0;}`,
+	"google/protobuf/field_mask.proto": `syntax="proto3";package google.protobuf;message FieldMask{repeated string paths=1;}`,
 }
 
 // RegisterFromVirtualFS registers proto files using the virtual filesystem approach
@@ -254,7 +267,7 @@ func (s *Service) RegisterFromVirtualFS(fileContents map[string][]byte) error {
 // rewriteImports rewrites import statements to use actual filenames
 func (s *Service) rewriteImports(content string, basenameToFile map[string]string) string {
 	// Find all import statements
-	importRegex := regexp.MustCompile(`import\s+"([^"]+\.proto)";`)
+	importRegex := regexp.MustCompile(`import\s+(?:public\s+|weak\s+)?"([^"]+\.proto)";`)
 
 	return importRegex.ReplaceAllStringFunc(content, func(match string) string {
 		// Extract the import path
@@ -334,21 +347,78 @@ func (s *Service) storeProtoparseDescriptors(fileDescriptors []*desc.FileDescrip
 
 	// Additionally, convert to a FileDescriptorSet and merge into protoregistry so
 	// callers that rely on protoregistry (e.g., encoder) can find message descriptors
-	set := &descriptorpb.FileDescriptorSet{File: make([]*descriptorpb.FileDescriptorProto, 0, len(userFiles))}
+	// Collect any google/protobuf/* dependencies from user files dynamically.
+	//
+	// Important: protodesc.NewFiles() expects dependencies to appear BEFORE the files that import them.
+	// So we build a WKT slice in dependency order (imports-first), then append user files after.
+	addedDeps := make(map[string]bool)
+	wktFiles := make([]*descriptorpb.FileDescriptorProto, 0)
+
+	var addDepRecursive func(path string)
+	addDepRecursive = func(path string) {
+		if addedDeps[path] {
+			return
+		}
+		// Mark before recursing to prevent infinite loops on circular deps (e.g., struct.proto)
+		addedDeps[path] = true
+
+		gfd, err := protoregistry.GlobalFiles.FindFileByPath(path)
+		if err != nil {
+			// Optional enhancement (implemented): warn for visibility if a non-standard google/protobuf/* import is used.
+			s.logger.Warn().
+				Str("path", path).
+				Err(err).
+				Msg("WKT dependency not found in GlobalFiles - this may cause protodesc.NewFiles() to fail")
+			return
+		}
+
+		// Debug logging for dependency resolution (implemented).
+		s.logger.Debug().Str("path", path).Msg("Adding WKT dependency from GlobalFiles")
+
+		// Add transitive dependencies FIRST (before this file) to satisfy ordering requirements.
+		imports := gfd.Imports()
+		for i := 0; i < imports.Len(); i++ {
+			depPath := imports.Get(i).Path()
+			if strings.HasPrefix(depPath, "google/protobuf/") {
+				addDepRecursive(depPath)
+			}
+		}
+
+		wktFiles = append(wktFiles, protodesc.ToFileDescriptorProto(gfd))
+	}
+
+	// Scan user files for google/protobuf/* imports and add them.
+	for _, fd := range userFiles {
+		for _, dep := range fd.GetDependencies() {
+			depPath := dep.GetName()
+			if strings.HasPrefix(depPath, "google/protobuf/") {
+				addDepRecursive(depPath)
+			}
+		}
+	}
+	// Always include descriptor.proto as it's commonly needed for custom options.
+	addDepRecursive("google/protobuf/descriptor.proto")
+
+	// Optional enhancement (implemented): log a summary of resolved WKT dependencies.
+	if len(addedDeps) > 0 {
+		deps := make([]string, 0, len(addedDeps))
+		for dep := range addedDeps {
+			deps = append(deps, dep)
+		}
+		sort.Strings(deps)
+		s.logger.Info().
+			Int("count", len(deps)).
+			Strs("dependencies", deps).
+			Msg("Added WKT dependencies to FileDescriptorSet")
+	}
+
+	set := &descriptorpb.FileDescriptorSet{File: make([]*descriptorpb.FileDescriptorProto, 0, len(wktFiles)+len(userFiles))}
+	set.File = append(set.File, wktFiles...)
 	for _, fd := range userFiles {
 		if proto := fd.AsFileDescriptorProto(); proto != nil {
 			set.File = append(set.File, proto)
 		}
 	}
-	// Add well-known types that user files commonly import so NewFiles can resolve
-	addWellKnown := func(path string) {
-		if gfd, err := protoregistry.GlobalFiles.FindFileByPath(path); err == nil {
-			set.File = append(set.File, protodesc.ToFileDescriptorProto(gfd))
-		}
-	}
-	addWellKnown("google/protobuf/descriptor.proto")
-	addWellKnown("google/protobuf/timestamp.proto")
-	addWellKnown("google/protobuf/empty.proto")
 	if err := s.registerDescriptorSet(set); err != nil {
 		return fmt.Errorf("failed to register protoparse descriptors into registry: %w", err)
 	}

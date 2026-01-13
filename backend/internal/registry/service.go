@@ -408,6 +408,7 @@ func (s *Service) GetMessageFields(fqn string) ([]map[string]interface{}, error)
 						}
 						if enumDesc := field.GetEnumType(); enumDesc != nil {
 							fi["enum"] = true
+							fi["enumName"] = enumDesc.GetName()
 							vals := enumDesc.GetValues()
 							enumNames := make([]string, 0, len(vals))
 							for _, v := range vals {
@@ -484,12 +485,26 @@ func (s *Service) GetMessageFields(fqn string) ([]map[string]interface{}, error)
 			}
 			if enumDesc := fd.Enum(); enumDesc != nil {
 				fi["enum"] = true
+				fi["enumName"] = string(enumDesc.Name())
 				vals := enumDesc.Values()
+				enumValues := make([]map[string]interface{}, 0, vals.Len())
 				enumNames := make([]string, 0, vals.Len())
 				for j := 0; j < vals.Len(); j++ {
-					enumNames = append(enumNames, string(vals.Get(j).Name()))
+					val := vals.Get(j)
+					deprecated := false
+					if opts, ok := val.Options().(*descriptorpb.EnumValueOptions); ok && opts != nil {
+						deprecated = opts.GetDeprecated()
+					}
+					enumValues = append(enumValues, map[string]interface{}{
+						"name":       string(val.Name()),
+						"number":     int32(val.Number()),
+						"deprecated": deprecated,
+					})
+					enumNames = append(enumNames, string(val.Name()))
 				}
-				fi["enumValues"] = enumNames
+				fi["enumValues"] = enumValues
+				// Also include enumValuesNames for backward compatibility
+				fi["enumValuesNames"] = enumNames
 			}
 			// Add oneof information
 			if oneof := fd.ContainingOneof(); oneof != nil {
@@ -562,8 +577,14 @@ func (s *Service) extractComprehensiveFields(msg *desc.MessageDescriptor, prefix
 	fields := make([]map[string]interface{}, 0)
 
 	// Prevent infinite recursion
+	// Exception: well-known types that should be expanded (like Timestamp) can be extracted multiple times
 	msgFqn := msg.GetFullyQualifiedName()
-	if visited[msgFqn] {
+	shouldExpandWellKnown := msgFqn == "google.protobuf.Timestamp" || 
+		msgFqn == "google.protobuf.Duration" ||
+		msgFqn == "google.type.Date" ||
+		msgFqn == "google.type.TimeOfDay"
+	
+	if visited[msgFqn] && !shouldExpandWellKnown {
 		return fields, nil
 	}
 	visited[msgFqn] = true
@@ -584,15 +605,37 @@ func (s *Service) extractComprehensiveFields(msg *desc.MessageDescriptor, prefix
 			"message":  field.GetMessageType() != nil,
 		}
 
+		// Add deprecated information
+		if opts := field.GetFieldOptions(); opts != nil {
+			fieldInfo["deprecated"] = opts.GetDeprecated()
+		}
+
 		// Enum metadata
 		if enumDesc := field.GetEnumType(); enumDesc != nil {
 			fieldInfo["enum"] = true
+			fieldInfo["enumName"] = enumDesc.GetName()
 			vals := enumDesc.GetValues()
+			enumValues := make([]map[string]interface{}, 0, len(vals))
+			for _, v := range vals {
+				deprecated := false
+				if opts := v.GetOptions(); opts != nil {
+					if deprecatedOpt, ok := opts.(*descriptorpb.EnumValueOptions); ok {
+						deprecated = deprecatedOpt.GetDeprecated()
+					}
+				}
+				enumValues = append(enumValues, map[string]interface{}{
+					"name":       v.GetName(),
+					"number":     int32(v.GetNumber()),
+					"deprecated": deprecated,
+				})
+			}
+			fieldInfo["enumValues"] = enumValues
+			// Also include enumValuesNames for backward compatibility
 			enumNames := make([]string, 0, len(vals))
 			for _, v := range vals {
 				enumNames = append(enumNames, v.GetName())
 			}
-			fieldInfo["enumValues"] = enumNames
+			fieldInfo["enumValuesNames"] = enumNames
 		}
 
 		// Add oneof information
@@ -609,13 +652,27 @@ func (s *Service) extractComprehensiveFields(msg *desc.MessageDescriptor, prefix
 
 		// Add message type if it's a message field
 		if field.GetMessageType() != nil {
-			fieldInfo["messageType"] = field.GetMessageType().GetFullyQualifiedName()
+			msgFqn := field.GetMessageType().GetFullyQualifiedName()
+			fieldInfo["messageType"] = msgFqn
 
 			// Recursively get nested fields
-			if nestedFields, err := s.extractComprehensiveFields(field.GetMessageType(), fieldPath, visited); err == nil {
-				fields = append(fields, fieldInfo)
-				fields = append(fields, nestedFields...)
+			// For well-known types that should be expanded (like Timestamp), allow recursion
+			// For others (like Any, Empty), skip recursion
+			shouldExpandWellKnown := msgFqn == "google.protobuf.Timestamp" || 
+				msgFqn == "google.protobuf.Duration" ||
+				msgFqn == "google.type.Date" ||
+				msgFqn == "google.type.TimeOfDay"
+			isWellKnownType := strings.HasPrefix(msgFqn, "google.protobuf.") || strings.HasPrefix(msgFqn, "google.type.")
+			
+			if !isWellKnownType || shouldExpandWellKnown {
+				if nestedFields, err := s.extractComprehensiveFields(field.GetMessageType(), fieldPath, visited); err == nil {
+					fields = append(fields, fieldInfo)
+					fields = append(fields, nestedFields...)
+				} else {
+					fields = append(fields, fieldInfo)
+				}
 			} else {
+				// For well-known types that shouldn't be expanded, just add the field without recursing
 				fields = append(fields, fieldInfo)
 			}
 		} else {
@@ -631,8 +688,14 @@ func (s *Service) extractComprehensiveFieldsFromProtoreflect(msg protoreflect.Me
 	fields := make([]map[string]interface{}, 0)
 
 	// Prevent infinite recursion
+	// Exception: well-known types that should be expanded (like Timestamp) can be extracted multiple times
 	msgFqn := string(msg.FullName())
-	if visited[msgFqn] {
+	shouldExpandWellKnown := msgFqn == "google.protobuf.Timestamp" || 
+		msgFqn == "google.protobuf.Duration" ||
+		msgFqn == "google.type.Date" ||
+		msgFqn == "google.type.TimeOfDay"
+	
+	if visited[msgFqn] && !shouldExpandWellKnown {
 		return fields, nil
 	}
 	visited[msgFqn] = true
@@ -655,15 +718,34 @@ func (s *Service) extractComprehensiveFieldsFromProtoreflect(msg protoreflect.Me
 			"message":  fd.Message() != nil,
 		}
 
+		// Add deprecated information
+		if opts, ok := fd.Options().(*descriptorpb.FieldOptions); ok && opts != nil {
+			fieldInfo["deprecated"] = opts.GetDeprecated()
+		}
+
 		// Enum metadata
 		if enumDesc := fd.Enum(); enumDesc != nil {
 			fieldInfo["enum"] = true
+			fieldInfo["enumName"] = string(enumDesc.Name())
 			vals := enumDesc.Values()
+			enumValues := make([]map[string]interface{}, 0, vals.Len())
 			enumNames := make([]string, 0, vals.Len())
 			for j := 0; j < vals.Len(); j++ {
-				enumNames = append(enumNames, string(vals.Get(j).Name()))
+				val := vals.Get(j)
+				deprecated := false
+				if opts, ok := val.Options().(*descriptorpb.EnumValueOptions); ok && opts != nil {
+					deprecated = opts.GetDeprecated()
+				}
+				enumValues = append(enumValues, map[string]interface{}{
+					"name":       string(val.Name()),
+					"number":     int32(val.Number()),
+					"deprecated": deprecated,
+				})
+				enumNames = append(enumNames, string(val.Name()))
 			}
-			fieldInfo["enumValues"] = enumNames
+			fieldInfo["enumValues"] = enumValues
+			// Also include enumValuesNames for backward compatibility
+			fieldInfo["enumValuesNames"] = enumNames
 		}
 
 		// Add oneof information
@@ -681,13 +763,27 @@ func (s *Service) extractComprehensiveFieldsFromProtoreflect(msg protoreflect.Me
 
 		// Add message type if it's a message field
 		if fd.Message() != nil {
-			fieldInfo["messageType"] = string(fd.Message().FullName())
+			msgFullName := string(fd.Message().FullName())
+			fieldInfo["messageType"] = msgFullName
 
 			// Recursively get nested fields
-			if nestedFields, err := s.extractComprehensiveFieldsFromProtoreflect(fd.Message(), fieldPath, visited); err == nil {
-				fields = append(fields, fieldInfo)
-				fields = append(fields, nestedFields...)
+			// For well-known types that should be expanded (like Timestamp), allow recursion
+			// For others (like Any, Empty), skip recursion
+			shouldExpandWellKnown := msgFullName == "google.protobuf.Timestamp" || 
+				msgFullName == "google.protobuf.Duration" ||
+				msgFullName == "google.type.Date" ||
+				msgFullName == "google.type.TimeOfDay"
+			isWellKnownType := strings.HasPrefix(msgFullName, "google.protobuf.") || strings.HasPrefix(msgFullName, "google.type.")
+			
+			if !isWellKnownType || shouldExpandWellKnown {
+				if nestedFields, err := s.extractComprehensiveFieldsFromProtoreflect(fd.Message(), fieldPath, visited); err == nil {
+					fields = append(fields, fieldInfo)
+					fields = append(fields, nestedFields...)
+				} else {
+					fields = append(fields, fieldInfo)
+				}
 			} else {
+				// For well-known types that shouldn't be expanded, just add the field without recursing
 				fields = append(fields, fieldInfo)
 			}
 		} else {

@@ -3,10 +3,14 @@ package httpapi
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/datahopper/backend/internal/runner"
 	"github.com/datahopper/backend/internal/types"
@@ -298,9 +302,43 @@ func (api *API) runRequest(c *gin.Context) {
 		}
 	}
 
+	// Demo URLs are handled via a safe, in-process mock. This avoids any network calls and is safe for prod.
+	if isDemoURL(req.URL) {
+		mock, err := api.generateMockDemoResponse(&req)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("Failed to generate demo mock response")
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, mock)
+		return
+	}
+
 	// Execute request
 	result, err := api.runner.Run(&req)
 	if err != nil {
+		// If errorResponseType is provided, try to encode the error as a structured error response
+		if req.ErrorResponseType != "" {
+			errorFields := generateErrorResponseFields(req.ErrorResponseType, err.Error())
+			errorBytes, encodeErr := api.runner.EncodeBody(req.ErrorResponseType, errorFields)
+			if encodeErr == nil {
+				// Successfully encoded error response - decode it and return as RunRes
+				errorB64 := base64.StdEncoding.EncodeToString(errorBytes)
+				decoded, _ := api.runner.DecodeBody(req.ErrorResponseType, errorBytes)
+				errorResult := &runner.RunRes{
+					Status: 400,
+					Headers: map[string]string{
+						"Content-Type":     "application/x-protobuf",
+						"X-Error-Response": "true",
+					},
+					Decoded: decoded,
+					Raw:     "base64:" + errorB64,
+				}
+				c.JSON(http.StatusOK, errorResult)
+				return
+			}
+			// If encoding error response also fails, fall through to plain error
+		}
 		api.logger.Error().Err(err).Msg("Failed to execute request")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -332,4 +370,275 @@ func (api *API) runRequest(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, result)
+}
+
+var demoPathRe = regexp.MustCompile(`(?i)/api/demo/`)
+
+func isDemoURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	// Absolute URL
+	if u, err := url.Parse(trimmed); err == nil && u != nil {
+		if demoPathRe.MatchString(u.Path) {
+			return true
+		}
+	}
+	// Fallback for odd inputs
+	return demoPathRe.MatchString(trimmed)
+}
+
+func (api *API) generateMockDemoResponse(req *runner.RunReq) (*runner.RunRes, error) {
+	// For demo requests, we still run the protobuf encoding pipeline for the request body.
+	// This validates field types/oneofs and gives users realistic feedback.
+	requestProtoB64 := ""
+	if strings.TrimSpace(req.ProtoMessage) != "" && len(req.Body) > 0 {
+		encodedReq, err := api.runner.EncodeBody(req.ProtoMessage, req.Body)
+		if err != nil {
+			// If errorResponseType is provided, try to encode the error as a structured error response
+			if req.ErrorResponseType != "" {
+				errorFields := generateErrorResponseFields(req.ErrorResponseType, err.Error())
+				errorBytes, encodeErr := api.runner.EncodeBody(req.ErrorResponseType, errorFields)
+				if encodeErr == nil {
+					// Successfully encoded error response - return it with 400 status
+					errorB64 := base64.StdEncoding.EncodeToString(errorBytes)
+					decoded, _ := api.runner.DecodeBody(req.ErrorResponseType, errorBytes)
+					return &runner.RunRes{
+						Status: 400,
+						Headers: map[string]string{
+							"Content-Type":    "application/x-protobuf",
+							"X-Error-Response": "true",
+						},
+						Decoded: decoded,
+						Raw:     "base64:" + errorB64,
+					}, nil
+				}
+			}
+			// If encoding error response also fails, return original error
+			return nil, err
+		}
+		requestProtoB64 = base64.StdEncoding.EncodeToString(encodedReq)
+	}
+
+	status := 200
+	respType := strings.TrimSpace(req.ResponseType)
+	if respType == "" {
+		// If not specified, fall back to a sensible default based on URL.
+		respType = defaultDemoResponseType(req.URL)
+	}
+
+	fields := generateMockFieldsForType(respType, req, requestProtoB64)
+
+	// Encode the mock response as protobuf bytes.
+	encodedResp, err := api.runner.EncodeBody(respType, fields)
+	if err != nil {
+		return nil, err
+	}
+	respB64 := base64.StdEncoding.EncodeToString(encodedResp)
+
+	decoded, decErr := api.runner.DecodeBody(respType, encodedResp)
+	decodeError := ""
+	if decErr != nil {
+		decodeError = decErr.Error()
+	}
+
+	return &runner.RunRes{
+		Status: status,
+		Headers: map[string]string{
+			"Content-Type":    "application/x-protobuf",
+			"X-Demo-Response": "true",
+			"X-Demo-Type":     respType,
+		},
+		Decoded:     decoded,
+		Raw:         "base64:" + respB64,
+		DecodeError: decodeError,
+	}, nil
+}
+
+func defaultDemoResponseType(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u == nil {
+		return "demo.v1.CreateUserResponse"
+	}
+	p := u.Path
+	if strings.Contains(p, "/api/demo/users/list") {
+		return "demo.v1.ListUsersResponse"
+	}
+	if strings.Contains(p, "/api/demo/users/") {
+		return "demo.v1.GetUserResponse"
+	}
+	return "demo.v1.CreateUserResponse"
+}
+
+func generateMockFieldsForType(responseType string, req *runner.RunReq, requestProtoB64 string) []types.BodyField {
+	nowSec := time.Now().Unix()
+
+	// The demo types are stable; keep the switch explicit so it's easy to evolve.
+	switch strings.TrimSpace(responseType) {
+	case "demo.v1.CreateUserResponse":
+		fields := []types.BodyField{
+			{Path: "user_id", Value: "user-123"},
+			{Path: "status", Value: "success"},
+			{Path: "created_user.id", Value: "user-123"},
+			{Path: "created_user.first_name", Value: "John"},
+			{Path: "created_user.last_name", Value: "Doe"},
+			{Path: "created_user.email", Value: "john@example.com"},
+			{Path: "created_user.age", Value: 30},
+			{Path: "created_user.user_id", Value: int64(9007199254740991)},
+			{Path: "created_user.score", Value: 1337},
+			{Path: "created_user.points", Value: int64(9007199254740990)},
+			{Path: "created_user.signed_score", Value: -42},
+			{Path: "created_user.signed_points", Value: int64(-1234567)},
+			{Path: "created_user.fixed_id", Value: 4294967295},
+			{Path: "created_user.fixed_ts", Value: int64(9007199254740991)},
+			{Path: "created_user.sfixed_value", Value: 2147483647},
+			{Path: "created_user.sfixed_large", Value: int64(9007199254740991)},
+			{Path: "created_user.rating", Value: 4.5},
+			{Path: "created_user.balance", Value: 1234.5678},
+			{Path: "created_user.is_active", Value: true},
+			{Path: "created_user.is_verified", Value: false},
+			{Path: "created_user.avatar", Value: "aGVsbG8="},
+			{Path: "created_user.signature", Value: "ZGF0YWhvcHBlcg=="},
+			{Path: "created_user.status", Value: "USER_STATUS_ACTIVE"},
+			{Path: "created_user.created_at.seconds", Value: nowSec - 60},
+			{Path: "created_user.created_at.nanos", Value: 0},
+			{Path: "created_user.updated_at.seconds", Value: nowSec},
+			{Path: "created_user.updated_at.nanos", Value: 0},
+			{Path: "created_user.session_duration", Value: "3600s"},
+			{Path: "created_user.address.street", Value: "123 Main St"},
+			{Path: "created_user.address.city", Value: "San Francisco"},
+			{Path: "created_user.address.state", Value: "CA"},
+			{Path: "created_user.address.zip_code", Value: "94102"},
+			{Path: "created_user.address.country", Value: "USA"},
+			{Path: "created_user.tags", Value: []any{"developer", "premium"}},
+			{Path: "created_user.scores", Value: []any{95, 87, 92}},
+			{Path: "created_user.previous_addresses[0].street", Value: "1 Old Rd"},
+			{Path: "created_user.previous_addresses[0].city", Value: "Austin"},
+			{Path: "created_user.previous_addresses[0].state", Value: "TX"},
+			{Path: "created_user.previous_addresses[0].zip_code", Value: "73301"},
+			{Path: "created_user.previous_addresses[0].country", Value: "USA"},
+			{Path: "created_user.metadata.plan", Value: "pro"},
+			{Path: "created_user.metadata.source", Value: "demo"},
+			{Path: "created_user.address_book.home.street", Value: "10 Home St"},
+			{Path: "created_user.address_book.home.city", Value: "Seattle"},
+			{Path: "created_user.address_book.home.state", Value: "WA"},
+			{Path: "created_user.address_book.home.zip_code", Value: "98101"},
+			{Path: "created_user.address_book.home.country", Value: "USA"},
+			{Path: "created_user.nickname", Value: "JD"},
+			{Path: "created_user.optional_age", Value: 31},
+			{Path: "created_at.seconds", Value: nowSec},
+			{Path: "created_at.nanos", Value: 0},
+			{Path: "warnings", Value: []any{"This is demo data", "Edit fields to explore types"}},
+			{Path: "metadata.demo", Value: "true"},
+			{Path: "metadata.request_url", Value: strings.TrimSpace(req.URL)},
+		}
+		if requestProtoB64 != "" {
+			fields = append(fields, types.BodyField{Path: "metadata.request_proto_base64", Value: requestProtoB64})
+		}
+		return fields
+
+	case "demo.v1.GetUserResponse":
+		id := extractDemoUserID(req.URL)
+		fields := []types.BodyField{
+			{Path: "user.id", Value: id},
+			{Path: "user.first_name", Value: "Jane"},
+			{Path: "user.last_name", Value: "Doe"},
+			{Path: "user.email", Value: "jane@example.com"},
+			{Path: "user.age", Value: 28},
+			{Path: "user.user_id", Value: int64(123456789)},
+			{Path: "user.score", Value: 100},
+			{Path: "user.points", Value: int64(9999)},
+			{Path: "user.rating", Value: 4.2},
+			{Path: "user.balance", Value: 42.01},
+			{Path: "user.is_active", Value: true},
+			{Path: "user.is_verified", Value: true},
+			{Path: "user.avatar", Value: "aGVsbG8="},
+			{Path: "user.signature", Value: "ZGF0YWhvcHBlcg=="},
+			{Path: "user.status", Value: "USER_STATUS_ACTIVE"},
+			{Path: "user.created_at.seconds", Value: nowSec - 3600},
+			{Path: "user.created_at.nanos", Value: 0},
+			{Path: "user.updated_at.seconds", Value: nowSec},
+			{Path: "user.updated_at.nanos", Value: 0},
+			{Path: "user.session_duration", Value: "1800s"},
+			{Path: "user.address.street", Value: "456 Oak Ave"},
+			{Path: "user.address.city", Value: "San Francisco"},
+			{Path: "user.address.state", Value: "CA"},
+			{Path: "user.address.zip_code", Value: "94103"},
+			{Path: "user.address.country", Value: "USA"},
+			{Path: "user.tags", Value: []any{"designer", "beta"}},
+			{Path: "user.scores", Value: []any{10, 20, 30}},
+			{Path: "user.metadata.key1", Value: "value1"},
+			{Path: "user.metadata.key2", Value: "value2"},
+			{Path: "retrieved_at.seconds", Value: nowSec},
+			{Path: "retrieved_at.nanos", Value: 0},
+			{Path: "metadata.demo", Value: "true"},
+			{Path: "metadata.user_id", Value: id},
+		}
+		return fields
+
+	case "demo.v1.UpdateUserResponse":
+		id := extractDemoUserID(req.URL)
+		fields := []types.BodyField{
+			{Path: "updated_user.id", Value: id},
+			{Path: "updated_user.first_name", Value: "Jane"},
+			{Path: "updated_user.last_name", Value: "Doe"},
+			{Path: "updated_user.email", Value: "jane.updated@example.com"},
+			{Path: "updated_user.status", Value: "USER_STATUS_ACTIVE"},
+			{Path: "updated_user.updated_at.seconds", Value: nowSec},
+			{Path: "updated_user.updated_at.nanos", Value: 0},
+			{Path: "updated_at.seconds", Value: nowSec},
+			{Path: "updated_at.nanos", Value: 0},
+			{Path: "changed_fields", Value: []any{"first_name", "email", "status"}},
+			{Path: "metadata.demo", Value: "true"},
+		}
+		if requestProtoB64 != "" {
+			fields = append(fields, types.BodyField{Path: "metadata.request_proto_base64", Value: requestProtoB64})
+		}
+		return fields
+
+	case "demo.v1.ListUsersResponse":
+		return []types.BodyField{
+			{Path: "users[0].id", Value: "user-1"},
+			{Path: "users[0].first_name", Value: "Alice"},
+			{Path: "users[0].last_name", Value: "Anderson"},
+			{Path: "users[0].email", Value: "alice@example.com"},
+			{Path: "users[0].age", Value: 25},
+			{Path: "users[0].status", Value: "USER_STATUS_ACTIVE"},
+			{Path: "users[0].tags", Value: []any{"developer"}},
+
+			{Path: "users[1].id", Value: "user-2"},
+			{Path: "users[1].first_name", Value: "Bob"},
+			{Path: "users[1].last_name", Value: "Brown"},
+			{Path: "users[1].email", Value: "bob@example.com"},
+			{Path: "users[1].age", Value: 31},
+			{Path: "users[1].status", Value: "USER_STATUS_INACTIVE"},
+			{Path: "users[1].tags", Value: []any{"premium"}},
+
+			{Path: "next_page_token", Value: "token-123"},
+			{Path: "total_count", Value: 42},
+			{Path: "retrieved_at.seconds", Value: nowSec},
+			{Path: "retrieved_at.nanos", Value: 0},
+			{Path: "metadata.demo", Value: "true"},
+		}
+	default:
+		// Generic fallback for any other message types
+		return []types.BodyField{
+			{Path: "metadata.demo", Value: "true"},
+		}
+	}
+}
+
+func extractDemoUserID(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u == nil {
+		return "user-123"
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	for i := 0; i < len(parts); i++ {
+		if parts[i] == "users" && i+1 < len(parts) && parts[i+1] != "" {
+			return parts[i+1]
+		}
+	}
+	return "user-123"
 }

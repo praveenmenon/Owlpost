@@ -1,12 +1,12 @@
 // NOTE: This is the full component with the resize/jump fixes applied.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight, AlertTriangle, X } from 'lucide-react';
 import clsx from 'clsx';
 import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest } from '../lib/types';
 import { BodyEditor } from './BodyEditor';
+import { JsonSkinBodyEditor } from './JsonSkinBodyEditor';
 import { VariableAwareInput } from './VariableAwareInput';
-import { NestedBodyEditor } from './NestedBodyEditor';
 import { HeadersEditor } from './HeadersEditor';
 import { ResponsePanel } from './ResponsePanel';
 
@@ -65,8 +65,20 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [responseCollapsed, setResponseCollapsed] = useState<boolean>(false);
   const [isSaved, setIsSaved] = useState<boolean>(false);
   const [requestBodyCollapsed, setRequestBodyCollapsed] = useState<boolean>(false);
+  const [configSectionCollapsed, setConfigSectionCollapsed] = useState<boolean>(false);
+  const [showBodyClearedNotice, setShowBodyClearedNotice] = useState<boolean>(false);
 
   useScrollLock(showOverwriteModal, 'RequestEditorOverwriteModal');
+
+  const prevMethodRef = useRef<string>('GET');
+  const pendingBodylessSwitchRef = useRef<{ from: string; to: string } | null>(null);
+  const bodyBackupRef = useRef<{
+    methodBeforeClear: string;
+    protoMessage: string;
+    body: BodyField[];
+    messageFields: MessageField[];
+    schema: MessageSchemaMeta | null;
+  } | null>(null);
 
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
@@ -76,6 +88,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const initializedResizeRef = useRef<boolean>(false);
   const requestBodyContentRef = useRef<HTMLDivElement | null>(null);
   const requestBodyHeaderRef = useRef<HTMLDivElement | null>(null);
+  const jsonSkinToolbarRef = useRef<HTMLDivElement | null>(null);
   const initialRequestHeightRef = useRef<number | null>(null);
   const lastExpandedHeightRef = useRef<number | null>(null);
   const collapsedByDragRef = useRef<boolean>(false);
@@ -221,8 +234,53 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     }
   }, [collection, requestId]);
 
+  const handleMethodChange = (nextMethod: string) => {
+    const prev = method;
+    prevMethodRef.current = prev;
+    const nextIsBodyless = nextMethod === 'GET' || nextMethod === 'HEAD';
+    const currentIsBodyless = prev === 'GET' || prev === 'HEAD';
+
+    // Switching away from GET/HEAD hides the "cleared" notice.
+    if (!nextIsBodyless) {
+      setShowBodyClearedNotice(false);
+    }
+
+    // If we're leaving a body-less method and returning to the method that was cleared,
+    // restore the previous body/proto to avoid accidental data loss.
+    if (
+      currentIsBodyless &&
+      !nextIsBodyless &&
+      bodyBackupRef.current &&
+      bodyBackupRef.current.methodBeforeClear === nextMethod &&
+      (!protoMessage && (!body || body.length === 0))
+    ) {
+      const snap = bodyBackupRef.current;
+      setProtoMessage(snap.protoMessage);
+      setBody(snap.body);
+      setMessageFields(snap.messageFields);
+      setSchema(snap.schema);
+      bodyBackupRef.current = null;
+      setMethod(nextMethod);
+      return;
+    }
+
+    // Body-less switch: backup current body/proto so we can restore if user switches back.
+    // We still clear the body (required for GET/HEAD), but we avoid *silent* data loss by offering restore.
+    if (nextIsBodyless && !currentIsBodyless && (protoMessage || (body && body.length > 0))) {
+      bodyBackupRef.current = {
+        methodBeforeClear: prev,
+        protoMessage,
+        body,
+        messageFields,
+        schema,
+      };
+      pendingBodylessSwitchRef.current = { from: prev, to: nextMethod };
+      setShowBodyClearedNotice(false);
+    }
+    setMethod(nextMethod);
+  };
+
   const handleToggleRequestBodyCollapse = () => {
-    if (!isSaved) return;
     const area = resizableAreaRef.current;
     if (!area) return;
 
@@ -253,6 +311,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     setRequestBodyCollapsed(false);
   };
 
+  const handleProtoMessageChange = (value: string) => {
+    setProtoMessage(value);
+    // Auto-collapse response to give maximum space to request body
+    if (!responseCollapsed) {
+      setResponseCollapsed(true);
+    }
+  };
+
   const isTimestamp = (f: MessageField) =>
     !!(f.message && f.messageType && f.messageType.includes('google.protobuf.Timestamp'));
 
@@ -262,7 +328,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       (async () => {
         try { setSchema(await protoApi.getMessageSchema(protoMessage)); } catch { setSchema(null); }
         try {
-          const r = await protoApi.getMessageFields(protoMessage);
+          const r = await protoApi.getMessageFields(protoMessage, collection?.id);
           setMessageFields(r.fields);
         } catch {
           setMessageFields([]);
@@ -275,7 +341,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setSchema(null);
       setIsLoadingMessageFields(false);
     }
-  }, [protoMessage]);
+  }, [protoMessage, collection?.id]);
 
   useEffect(() => {
     if (!protoMessage || (body && body.length > 0) || !messageFields.length) return;
@@ -335,6 +401,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setBody([]);
         setMessageFields([]);
         setSchema(null);
+        // Show inline notice only when this clear was the result of a user-initiated switch.
+        if (pendingBodylessSwitchRef.current && pendingBodylessSwitchRef.current.to === method) {
+          setShowBodyClearedNotice(true);
+          pendingBodylessSwitchRef.current = null;
+        }
       }
     }
   }, [method]);
@@ -635,6 +706,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       const resp = await runRequest.mutateAsync(requestData);
       setResponse(resp);
+      try {
+        window.dispatchEvent(new CustomEvent('dh:firstRun:request:sent'));
+      } catch {}
 
       if (protoMessage && collection?.id) trackProtobufUsage(protoMessage, 'request_message', collection.id, requestId || undefined);
       if (responseType && collection?.id) trackProtobufUsage(responseType, 'response_message', collection.id, requestId || undefined);
@@ -753,7 +827,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   }
 
   return (
-    <div className={`flex-1 min-h-0 flex flex-col bg-bg text-fg ${isResizingVertical ? 'select-none' : ''}`}>
+    <div
+      data-tour="request-section"
+      className={`flex-1 min-h-0 flex flex-col bg-bg text-fg ${isResizingVertical ? 'select-none' : ''}`}
+    >
       {/* Header */}
       <div className="border-b border-border p-4 pb-[9px] relative z-40">
         <div className="space-y-3">
@@ -792,7 +869,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               <Dropdown
                 options={['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'].map(m => ({ label: m, value: m }))}
                 value={method}
-                onChange={setMethod}
+                onChange={handleMethodChange}
                 labelClassName={
                   method === 'GET' ? 'text-success' :
                   method === 'POST' ? 'text-info' :
@@ -826,6 +903,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             </div>
             <button
               onClick={handleSend}
+              data-tour="send-btn"
               disabled={runRequest.isLoading || !canSend}
               className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
@@ -833,6 +911,43 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               {runRequest.isLoading ? 'Sending...' : 'Send (⌘⏎)'}
             </button>
           </div>
+          {showBodyClearedNotice && bodyBackupRef.current && (method === 'GET' || method === 'HEAD') && (
+            <div className="mt-2 flex items-center justify-between gap-3 rounded-md border border-warning/15 bg-warning/15 px-3 py-2 text-xs text-warning-fg">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span className="truncate">
+                  Body cleared for {method}. You can restore by switching back to {bodyBackupRef.current.methodBeforeClear}.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  className="px-2 py-1 rounded border border-border bg-card text-fg hover:bg-accent/10"
+                  onClick={() => {
+                    const snap = bodyBackupRef.current;
+                    if (!snap) return;
+                    setMethod(snap.methodBeforeClear);
+                    setProtoMessage(snap.protoMessage);
+                    setBody(snap.body);
+                    setMessageFields(snap.messageFields);
+                    setSchema(snap.schema);
+                    bodyBackupRef.current = null;
+                    setShowBodyClearedNotice(false);
+                  }}
+                >
+                  Restore
+                </button>
+                <button
+                  type="button"
+                  className="p-1 rounded hover:bg-warning/15"
+                  onClick={() => setShowBodyClearedNotice(false)}
+                  aria-label="Dismiss"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
           {!canSend && (
             <div className="mt-1 text-xs text-muted">
               {isUrlRestricted
@@ -880,13 +995,17 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           <div className="flex flex-col flex-1 min-h-0">
             {/* Tabs */}
             <div className="px-4 pt-2 mt-3 border-b border-border">
+              <div className="flex items-center justify-between">
               <nav className="flex space-x-6">
                 <button
                   type="button"
-                  onClick={() => setActiveLeftTab('proto')}
+                    onClick={() => {
+                      setActiveLeftTab('proto');
+                      if (configSectionCollapsed) setConfigSectionCollapsed(false);
+                    }}
                   className={clsx(
                     'pb-3 inline-flex items-center text-sm font-medium border-b-2',
-                    activeLeftTab === 'proto'
+                      activeLeftTab === 'proto' && !configSectionCollapsed
                       ? 'border-accent text-accent'
                       : 'border-transparent text-muted hover:text-fg hover:border-border'
                   )}
@@ -895,10 +1014,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveLeftTab('headers')}
+                    onClick={() => {
+                      setActiveLeftTab('headers');
+                      if (configSectionCollapsed) setConfigSectionCollapsed(false);
+                    }}
                   className={clsx(
                     'pb-3 inline-flex items-center text-sm font-medium border-b-2',
-                    activeLeftTab === 'headers'
+                      activeLeftTab === 'headers' && !configSectionCollapsed
                       ? 'border-accent text-accent'
                       : 'border-transparent text-muted hover:text-fg hover:border-border'
                   )}
@@ -906,9 +1028,28 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   <List className="h-4 w-4 mr-2" /> Headers
                 </button>
               </nav>
+                <button
+                  type="button"
+                  onClick={() => setConfigSectionCollapsed((v) => !v)}
+                  className="pb-3 inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
+                  aria-expanded={!configSectionCollapsed}
+                  aria-label={configSectionCollapsed ? 'Expand configuration' : 'Collapse configuration'}
+                >
+                  {configSectionCollapsed ? (
+                    <>
+                      <ChevronRight className="h-4 w-4 mr-1" /> Expand
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             {/* Tab content */}
+            {!configSectionCollapsed && (
             <div className="px-4 py-3">
               {activeLeftTab === 'proto' ? (
                 <div className="space-y-3">
@@ -930,7 +1071,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         <Dropdown
                           options={availableMessageTypes.map((m) => ({ label: m.fqName, value: m.fqName }))}
                           value={protoMessage}
-                          onChange={setProtoMessage}
+                          onChange={handleProtoMessageChange}
                           placeholder="Select message type"
                           className="w-full"
                           disabled={noMessageTypes}
@@ -990,24 +1131,30 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 />
               )}
             </div>
+            )}
 
             {/* Body */}
             {showRequestBody ? (
-              <div className="border-t border-border p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
-                <div ref={requestBodyHeaderRef} className="w-full flex items-center justify-between mb-2 flex-shrink-0">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <h3 className="text-sm font-medium text-fg">Request Body</h3>
-                    {requestBodyCollapsed && (
-                      <span className="text-sm text-muted truncate">
+              <div className="border-t border-border px-4 py-2 flex-1 min-h-0 flex flex-col overflow-hidden">
+                {/* Header row with Request Body title + toolbar portal */}
+                <div 
+                  ref={requestBodyHeaderRef}
+                  className="w-full flex items-center gap-2 mb-2 flex-shrink-0"
+                >
+                  <h3 className="text-sm font-medium text-fg shrink-0 leading-tight">Request Body</h3>
+                  {requestBodyCollapsed ? (
+                    <span className="text-sm text-muted truncate flex-1">
                         Request body collapsed
                       </span>
+                  ) : (
+                    /* Toolbar portal target - JsonSkinBodyEditor will render its toolbar here */
+                    <div ref={jsonSkinToolbarRef} className="flex-1 min-w-0 flex items-center" />
                     )}
-                  </div>
-                  {isSaved && !responseCollapsed && (
+                  {!responseCollapsed && (
                     <button
                       type="button"
                       onClick={handleToggleRequestBodyCollapse}
-                      className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
+                      className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors shrink-0"
                       aria-expanded={!requestBodyCollapsed}
                       aria-label={requestBodyCollapsed ? 'Expand request body' : 'Collapse request body'}
                     >
@@ -1026,22 +1173,24 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 {!requestBodyCollapsed ? (
                   <div
                     ref={requestBodyContentRef}
-                    className="bg-card p-3 rounded-md custom-scrollbar overflow-y-auto flex-1 min-h-0"
+                    className="bg-card rounded-md border border-border overflow-hidden flex-1 min-h-0 flex flex-col"
                   >
                     {protoMessage && isLoadingMessageFields ? (
                       <div className="text-center py-4 text-muted text-sm">
                         Loading message fields...
                       </div>
                     ) : messageFields?.length ? (
-                      <NestedBodyEditor
-                        key={`${protoMessage}-${messageFields.length}`}
+                      <JsonSkinBodyEditor
+                        protoMessage={protoMessage}
                         fields={messageFields}
                         values={body}
                         onChange={setBody}
-                        // @ts-ignore
                         schema={schema || undefined}
+                        onSend={handleSend}
+                        toolbarPortalRef={jsonSkinToolbarRef}
                       />
                     ) : (
+                      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3">
                       <BodyEditor
                         body={body}
                         onChange={setBody}
@@ -1050,6 +1199,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         onGenerateFromProto={handleGenerateFromProtoClick}
                         showHeader={false}
                       />
+                      </div>
                     )}
                   </div>
                 ) : null}
@@ -1156,7 +1306,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           aria-orientation="horizontal"
           title="Drag to resize request/response sections"
         >
-          <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1px] bg-border group-hover:bg-accent transition-colors" />
         </div>
       )}
 
@@ -1166,7 +1315,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         className={
           responseCollapsed
             ? 'mt-auto border-t border-border h-[36px] flex-none bg-bg'
-            : 'flex-1 min-h-0 flex flex-col overflow-hidden'
+            : 'border-t border-border flex-1 min-h-0 flex flex-col overflow-hidden'
         }
         style={responseCollapsed ? { marginTop: 'auto' } : { minHeight: 'var(--response-min-height)' }}
       >

@@ -42,6 +42,8 @@ export const CreateCollectionModal: React.FC<CreateCollectionModalProps> = ({
     if (!isLoading) {
       setName('');
       setDescription('');
+      // Notify tour overlay that modal closed without completing
+      try { window.dispatchEvent(new CustomEvent('dh:modal:create-collection:closed')); } catch {}
       onClose();
     }
   };

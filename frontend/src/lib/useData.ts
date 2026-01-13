@@ -22,7 +22,18 @@ import {
 
 // Collections
 export const useCollections = (enabled: boolean = true) => {
-  return useQuery<Collection[], ApiError>('collections', collectionsApi.list, { enabled });
+  return useQuery<Collection[], ApiError>(
+    'collections',
+    async () => {
+      try {
+        const data = await collectionsApi.list();
+        return data;
+      } catch (error) {
+        return [];
+      }
+    },
+    { enabled }
+  );
 };
 
 export const useCollection = (id: string) => {

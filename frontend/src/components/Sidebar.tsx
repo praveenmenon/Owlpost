@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive } from 'lucide-react';
+import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive, MoreHorizontal } from 'lucide-react';
 import { Collection, Environment } from '../lib/types';
+import { Tooltip } from './Tooltip';
+import { cn } from '../lib/cn';
 import {
   useCreateCollection,
   useDeleteCollection,
@@ -71,6 +73,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [pendingDelete, setPendingDelete] = useState<{ collectionId: string; requestId: string } | null>(null);
   const [confirmDeletePref, setConfirmDeletePref] = useState<boolean>(true);
   const [confirmDeleteCollection, setConfirmDeleteCollection] = useState<{ open: boolean; collectionId?: string; name?: string }>({ open: false });
+  const [collectionMenu, setCollectionMenu] = useState<{ open: boolean; collectionId: string | null; x: number; y: number }>({
+    open: false,
+    collectionId: null,
+    x: 0,
+    y: 0,
+  });
 
   useScrollLock(showDeleteModal || !!confirmDeleteCollection.open, 'SidebarConfirmModal');
 
@@ -107,7 +115,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setShowCreateCollection(true);
       setIsFirstRunCollection(true);
     };
-    const openCreateEnvironment = () => setShowEnvModal(true);
     const openCreateRequest = () => {
       const col = selectedCollection || collections[0] || null;
       if (!col) return;
@@ -115,25 +122,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setExpandedCollections(prev => new Set([...Array.from(prev), col.id]));
       onRequestSelect(col.id, '');
     };
-    const openRegisterProtos = () => {
-      if (selectedCollection) {
-        setShowProtobufManager(selectedCollection.id);
-      } else if (collections.length > 0) {
-        setShowProtobufManager(collections[0].id);
-      } else {
-        // no collections; guide to create collection first
-        setShowCreateCollection(true);
-      }
-    };
     window.addEventListener('dh:open:create-collection', openCreateCollection as any);
-    window.addEventListener('dh:open:create-environment', openCreateEnvironment as any);
     window.addEventListener('dh:open:create-request', openCreateRequest as any);
-    window.addEventListener('dh:open:register-protos', openRegisterProtos as any);
     return () => {
       window.removeEventListener('dh:open:create-collection', openCreateCollection as any);
-      window.removeEventListener('dh:open:create-environment', openCreateEnvironment as any);
       window.removeEventListener('dh:open:create-request', openCreateRequest as any);
-      window.removeEventListener('dh:open:register-protos', openRegisterProtos as any);
     };
   }, [selectedCollection]);
 
@@ -194,9 +187,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setShowDeleteModal(true);
   };
 
+  const closeCollectionMenu = () => setCollectionMenu({ open: false, collectionId: null, x: 0, y: 0 });
+
+  useEffect(() => {
+    if (!collectionMenu.open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeCollectionMenu();
+    };
+    const handlePointer = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (target?.closest?.('[data-collection-menu="1"]')) return;
+      closeCollectionMenu();
+    };
+    window.addEventListener('keydown', handleKey);
+    document.addEventListener('mousedown', handlePointer);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      document.removeEventListener('mousedown', handlePointer);
+    };
+  }, [collectionMenu.open]);
+
+  const openCollectionMenuAt = (collectionId: string, x: number, y: number) => {
+    setCollectionMenu({ open: true, collectionId, x, y });
+  };
+
+  const getMethodPillClass = (method?: string) => {
+    const m = (method || '').toUpperCase();
+    if (m === 'GET') return 'bg-success/15 text-success-fg border border-success/15';
+    if (m === 'POST') return 'bg-info/15 text-info-fg border border-info/15';
+    if (m === 'PUT' || m === 'PATCH') return 'bg-warning/15 text-warning-fg border border-warning/15';
+    if (m === 'DELETE') return 'bg-danger/15 text-danger-fg border border-danger/15';
+    return 'bg-card text-muted border border-border';
+  };
+
   return (
     <>
-      <div className="w-full h-full bg-bg flex flex-col text-fg transition-all duration-300">
+      <div className="w-full h-full bg-card flex flex-col text-fg transition-all duration-300">
         {/* Header */}
         <div className="p-4 pb-4">
           <div className="flex items-center justify-between mb-0">
@@ -211,15 +237,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
               Collections
             </div>
-            <button
-              onClick={() => {
-                setShowCreateCollection(true);
-                setIsFirstRunCollection(false);
-              }}
-              className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
+            <Tooltip content="Create a new collection" position="bottom">
+              <button
+                data-tour="new-collection-btn"
+                onClick={() => {
+                  try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
+                  setShowCreateCollection(true);
+                  setIsFirstRunCollection(false);
+                }}
+                className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </Tooltip>
           </div>
         </div>
 
@@ -233,8 +263,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="flex items-center justify-center gap-3">
                 <button
                   type="button"
+                  data-tour="new-collection-btn"
                   className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
-                  onClick={() => setShowCreateCollection(true)}
+                  onClick={() => {
+                    try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
+                    setShowCreateCollection(true);
+                  }}
                 >
                   New collection
                 </button>
@@ -260,6 +294,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       className={`group flex items-center justify-between p-2 rounded-md cursor-pointer transition-colors ${
                         isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10'
                       }`}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openCollectionMenuAt(collection.id, e.clientX, e.clientY);
+                      }}
                       onClick={() => {
                         onCollectionSelect(collection);
                         // Track collection selection from sidebar
@@ -283,9 +322,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </button>
                         <Folder className="h-4 w-4 text-muted" />
                         <span className="text-sm font-medium truncate">{collection.name}</span>
-                        {collection.requests.length > 0 && (
+                        {collection.isSample && (
+                          <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-accent/10 text-accent border border-border">
+                            Sample
+                          </span>
+                        )}
+                        {(collection.requests?.length || 0) > 0 && (
                           <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full">
-                            {collection.requests.length}
+                            {collection.requests?.length || 0}
                           </span>
                         )}
                       </div>
@@ -296,97 +340,79 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             e.stopPropagation();
                             handleCreateRequest(collection.id);
                           }}
-                          className="p-1 text-muted hover:text-accent hover:bg-accent/10 focus:bg-accent/10 rounded transition-colors"
+                          className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
                           title="Add Request"
                         >
-                          <Plus className="h-3 w-3" />
+                          <Plus className="h-4 w-4" />
                         </button>
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            setEditingCollectionId(collection.id);
-                            // Track collection edit action
-                            trackCollectionEdit(
-                              collection.id,
-                              collection.name,
-                              ['open_edit_modal']
-                            );
+                            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                            openCollectionMenuAt(collection.id, Math.round(rect.right), Math.round(rect.bottom));
                           }}
-                          className="p-1 text-muted hover:text-accent hover:bg-accent/10 focus:bg-accent/10 rounded transition-colors"
-                          title="Edit Collection"
+                          className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
+                          title="More"
                         >
-                          <Pencil className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setShowProtobufManager(collection.id);
-                            // Track protobuf management action
-                            trackCollectionProtobufManagement(
-                              collection.id,
-                              collection.name,
-                              'open'
-                            );
-                          }}
-                          className="p-1 text-muted hover:text-accent hover:bg-accent/10 focus:bg-accent/10 rounded transition-colors"
-                          title="Manage Protobufs"
-                        >
-                          <FileText className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleCollectionDelete(collection.id);
-                          }}
-                          className="p-1 text-muted hover:text-danger hover:bg-danger/10 focus:bg-danger/10 rounded transition-colors"
-                          title="Delete Collection"
-                        >
-                          <Trash2 className="h-3 w-3" />
+                          <MoreHorizontal className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
 
                     {/* Requests List */}
                     {isExpanded && (
-                      <div className="ml-6 space-y-1">
-                        {collection.requests.map((request) => (
-                          <div
-                            key={request.id}
-                            className={`group flex items-center justify-between p-2 rounded-md cursor-pointer transition-colors ${
-                              selectedRequest === request.id ? 'bg-accent/10 text-fg' : 'hover:bg-accent/10'
-                            }`}
-                            onClick={() => onRequestSelect(collection.id, request.id)}
-                          >
-                            <div className="flex items-center space-x-2 flex-1">
-                              <FileText className="h-3 w-3 text-muted" />
-                              <span className="text-sm truncate">{request.name}</span>
-                              <span
-                                className={`text-xs px-2 py-0.5 rounded bg-card border border-border ${
-                                  request.method === 'GET' ? 'text-success-fg' :
-                                  request.method === 'POST' ? 'text-accent' :
-                                  request.method === 'PUT' ? 'text-warning-fg' :
-                                  request.method === 'PATCH' ? 'text-info-fg' :
-                                  request.method === 'DELETE' ? 'text-danger-fg' :
-                                  request.method === 'HEAD' ? 'text-muted' :
-                                  request.method === 'OPTIONS' ? 'text-muted' :
-                                  'text-muted'
-                                }`}
-                              >
-                                {request.method}
-                              </span>
-                            </div>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleRequestDelete(collection.id, request.id);
-                              }}
-                              className="p-1 text-muted hover:text-danger hover:bg-danger/10 focus:bg-danger/10 rounded transition-colors opacity-0 group-hover:opacity-100 transition-opacity"
-                              title="Delete Request"
+                      <div className="ml-6 mt-1">
+                        {(collection.requests || []).map((request, idx) => {
+                          const requests = collection.requests || [];
+                          const isLast = idx === requests.length - 1;
+                          const isActive = selectedRequest === request.id;
+                          return (
+                            <div
+                              key={request.id}
+                              className={cn(
+                                'group flex items-stretch gap-2 rounded-md cursor-pointer transition-colors',
+                                isActive ? 'bg-accent/10 text-fg' : 'hover:bg-accent/10',
+                              )}
+                              onClick={() => onRequestSelect(collection.id, request.id)}
                             >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          </div>
-                        ))}
+                              {/* Tree connector gutter */}
+                              <div className="relative w-4 shrink-0">
+                                <div
+                                  className={cn(
+                                    'absolute left-1/2 top-0 bottom-0 w-px bg-border',
+                                    isLast && 'bottom-1/2',
+                                  )}
+                                />
+                                <div className="absolute left-1/2 top-1/2 w-2 h-px bg-border" />
+                              </div>
+
+                              {/* Row content */}
+                              <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className={cn(
+                                      'inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide',
+                                      getMethodPillClass(request.method),
+                                    )}
+                                  >
+                                    {(request.method || 'GET').toUpperCase()}
+                                  </span>
+                                  <span className="text-sm truncate">{request.name}</span>
+                                </div>
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRequestDelete(collection.id, request.id);
+                                  }}
+                                  className="p-1 text-muted hover:text-danger hover:bg-danger/10 focus:bg-danger/10 rounded transition-colors opacity-0 group-hover:opacity-100 transition-opacity"
+                                  title="Delete Request"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -396,6 +422,82 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
       </div>
+
+      {/* Collection context menu */}
+      {collectionMenu.open && collectionMenu.collectionId && (() => {
+        const col = collections.find(c => c.id === collectionMenu.collectionId);
+        if (!col) return null;
+        const isExpanded = expandedCollections.has(col.id);
+        const x = Math.max(8, Math.min(window.innerWidth - 240, collectionMenu.x));
+        const y = Math.max(8, Math.min(window.innerHeight - 280, collectionMenu.y));
+        return (
+          <div
+            className="fixed z-50"
+            style={{ left: x, top: y }}
+            data-collection-menu="1"
+            role="menu"
+            aria-label="Collection actions"
+          >
+            <div className="w-56 rounded-md border border-border bg-card shadow-lg overflow-hidden">
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent/10"
+                onClick={() => { closeCollectionMenu(); handleCreateRequest(col.id); }}
+              >
+                <Plus className="h-4 w-4 text-muted" />
+                Add request
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent/10"
+                onClick={() => { closeCollectionMenu(); toggleCollection(col.id); }}
+              >
+                {isExpanded ? <ChevronDown className="h-4 w-4 text-muted" /> : <ChevronRight className="h-4 w-4 text-muted" />}
+                {isExpanded ? 'Collapse' : 'Expand'}
+              </button>
+              <div className="h-px bg-border" />
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent/10"
+                onClick={() => {
+                  closeCollectionMenu();
+                  setEditingCollectionId(col.id);
+                  trackCollectionEdit(col.id, col.name, ['open_edit_modal']);
+                }}
+              >
+                <Pencil className="h-4 w-4 text-muted" />
+                Rename / Edit collection
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent/10"
+                onClick={() => {
+                  closeCollectionMenu();
+                  setShowProtobufManager(col.id);
+                  trackCollectionProtobufManagement(col.id, col.name, 'open');
+                }}
+              >
+                <FileText className="h-4 w-4 text-muted" />
+                Manage protos
+              </button>
+              <div className="h-px bg-border" />
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-danger-fg hover:bg-danger/15"
+                onClick={() => { closeCollectionMenu(); handleCollectionDelete(col.id); }}
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete collection
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Create Collection Modal */}
       <CreateCollectionModal
@@ -407,6 +509,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         onCreate={async (data) => {
           try {
             const created = await createCollection.mutateAsync(data);
+            // IMPORTANT: when create succeeds we close the modal via state, but the tour overlay
+            // only resumes on an explicit "modal closed" event. Emit it here.
+            try { window.dispatchEvent(new CustomEvent('dh:modal:create-collection:closed')); } catch {}
             setShowCreateCollection(false);
             setIsFirstRunCollection(false);
             if (created?.id) {

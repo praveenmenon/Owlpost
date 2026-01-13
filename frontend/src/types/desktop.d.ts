@@ -4,6 +4,7 @@ declare global {
   interface Window {
     dh?: {
       platform: "desktop";
+      os?: "darwin" | "win32" | "linux";
       apiBase?: string;
       // Core request bridge
       request: (opts: {

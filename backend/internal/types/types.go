@@ -43,6 +43,7 @@ type Collection struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
+	IsSample    bool              `json:"isSample"`
 	ProtoRoots  []string          `json:"protoRoots"`  // Paths to .proto files
 	Variables   map[string]string `json:"variables"`   // Collection-scoped variables
 	Requests    []*Request        `json:"requests"`

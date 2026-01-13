@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Navigate } from 'react-router-dom';
 import { TopBar } from './components/TopBar';
@@ -6,17 +6,17 @@ import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
 import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount } from './lib/useData';
-import { useQueryClient } from 'react-query';
 import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
-import { FirstRunChecklist } from './components/FirstRunChecklist';
 import { UpdateNotification } from './components/UpdateNotification';
 import { ReleaseNotesModal } from './components/ReleaseNotesModal';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
 import { trackCollectionSelection, trackEnvironmentSelection } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
+import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
+import { X } from 'lucide-react';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
@@ -78,7 +78,7 @@ function App() {
       
       const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
       const data = await resp.json() as { authenticated: boolean; user?: any };
-      
+
       console.log('[App] ✅ Authentication check result:', data);
       if (data.authenticated) {
         console.log('[App] ✅ User is authenticated:', data.user?.email || data.user?.name || 'Unknown');
@@ -196,7 +196,6 @@ function App() {
 }
 
 function MainArea({ userKey }: { userKey: string }) {
-  const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
   const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null);
@@ -210,10 +209,6 @@ function MainArea({ userKey }: { userKey: string }) {
   const [variablesPanelWidth, setVariablesPanelWidth] = useState<number>(320);
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
-  const [showSetupToast, setShowSetupToast] = useState<boolean>(false);
-  const [hasShownSetupToast, setHasShownSetupToast] = useState<boolean>(() => {
-    try { return localStorage.getItem(`dh:setupToastShown:${userKey}`) === 'true'; } catch { return false; }
-  });
 
   // Data fetching (always enabled here; we are past auth gate)
   const { data: collections = [], isLoading: collectionsLoading } = useCollections(true);
@@ -223,6 +218,12 @@ function MainArea({ userKey }: { userKey: string }) {
   const { data: globalProtoCount = 0 } = useGlobalProtobufsCount();
 
   const currentEnvironment = environments.find(env => env.name === activeEnvironment);
+
+  // Calculate count of user-created (non-sample) collections for onboarding
+  const userCollectionsCount = useMemo(() => 
+    collections.filter(c => !c.isSample).length, 
+    [collections]
+  );
 
   // First-run completion rules
   const collectionsDone = useMemo(() => (collections?.length || 0) > 0, [collections]);
@@ -235,152 +236,7 @@ function MainArea({ userKey }: { userKey: string }) {
     const hasUserProtos = (globalProtoCount > 0) || (colCount > 0);
     return hasUserProtos;
   }, [collectionsDone, selectedCollection, collectionProtoLists, globalProtoCount]);
-  const environmentDone = useMemo(() => !!currentEnvironment || (environments?.length || 0) > 0, [currentEnvironment, environments]);
-  const requiredComplete = protosDone && collectionsDone;
-
-  const [firstRunCollapsed, setFirstRunCollapsed] = useState<boolean>(() => {
-    try { return localStorage.getItem(`dh:firstRun:collapsed:${userKey}`) === 'true'; } catch { return false; }
-  });
-  const [envSkipped, setEnvSkipped] = useState<boolean>(() => {
-    try { return localStorage.getItem(`dh:firstRun:envSkipped:${userKey}`) === 'true'; } catch { return false; }
-  });
-  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
-    try { return localStorage.getItem(`onboarding_dismissed:${userKey}`) === 'true'; } catch { return false; }
-  });
-  const [onboardingHydrated, setOnboardingHydrated] = useState<boolean>(() => {
-    try { return localStorage.getItem(`onboarding_dismissed:${userKey}`) != null; } catch { return false; }
-  });
-  const setupDismissed = onboardingDismissed;
-  const prevSetupDismissedRef = useRef<boolean>(setupDismissed);
-
-  const bootstrapReady = !collectionsLoading && !environmentsLoading && !messageTypesLoading;
-  const shouldShowFirstRunChecklist = onboardingHydrated && !setupDismissed;
   const isProfileOpen = location.pathname === '/profile';
-
-
-  // Visual statuses for checklist steps
-  const [protosStatus, setProtosStatus] = useState<'ready' | 'inprogress' | 'done' | 'error' | 'skipped'>('ready');
-  const [collectionStatus, setCollectionStatus] = useState<'ready' | 'inprogress' | 'done' | 'error' | 'skipped'>('ready');
-  const [environmentStatus, setEnvironmentStatus] = useState<'ready' | 'inprogress' | 'done' | 'error' | 'skipped'>('ready');
-
-  useEffect(() => {
-    // Collapse only after both required steps are done AND environment is done or skipped
-    if (setupDismissed && !firstRunCollapsed) {
-      setFirstRunCollapsed(true);
-      try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, 'true'); } catch {}
-    }
-  }, [setupDismissed, userKey]);
-
-  // When onboarding is dismissed (Close), proactively refresh proto-related queries
-  useEffect(() => {
-    if (!setupDismissed) return;
-    queryClient.refetchQueries('messageTypes');
-    queryClient.refetchQueries('globalProtosCount');
-    if (selectedCollection?.id) {
-      queryClient.invalidateQueries(['collectionMessageTypes', selectedCollection.id]);
-      queryClient.invalidateQueries(['collectionProtobufs', selectedCollection.id]);
-      queryClient.refetchQueries(['collectionMessageTypes', selectedCollection.id]);
-    }
-  }, [setupDismissed, selectedCollection?.id, queryClient]);
-
-  // Auto-dismiss when onboarding becomes eligible (rising-edge only)
-  const autoCompletePrevRef = useRef<boolean>(false);
-  const autoCompleteReady = requiredComplete && (environmentDone || envSkipped);
-  useEffect(() => {
-    const prev = autoCompletePrevRef.current;
-    if (autoCompleteReady && !prev && !setupDismissed) {
-      const autoTimeout = setTimeout(async () => {
-        try {
-          await preferencesApi.update({ onboardingDismissed: true });
-        } catch {}
-        try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
-        setOnboardingDismissed(true);
-
-        // Brief toast and open a new request to get users started (only once)
-        if (!hasShownSetupToast) {
-          setShowSetupToast(true);
-          setHasShownSetupToast(true);
-          try { localStorage.setItem(`dh:setupToastShown:${userKey}`, 'true'); } catch {}
-          setTimeout(() => setShowSetupToast(false), 2000);
-        }
-
-        if (!selectedCollection && collections.length > 0) {
-          setSelectedCollection(collections[0]);
-        }
-        setTimeout(() => {
-          try { window.dispatchEvent(new CustomEvent('dh:open:create-request')); } catch {}
-        }, 1500);
-      }, 800);
-      return () => clearTimeout(autoTimeout);
-    }
-    autoCompletePrevRef.current = autoCompleteReady;
-  }, [autoCompleteReady, setupDismissed, userKey, selectedCollection, collections.length, hasShownSetupToast]);
-
-  // When setup just completed, show a brief toast and open a new request
-  useEffect(() => {
-    // rising edge detection: previously not dismissed, now dismissed
-    if (setupDismissed && !prevSetupDismissedRef.current) {
-      if (!hasShownSetupToast) {
-        setShowSetupToast(true);
-        setHasShownSetupToast(true);
-        try { localStorage.setItem(`dh:setupToastShown:${userKey}`, 'true'); } catch {}
-      }
-      // Ensure a collection is selected
-      if (!selectedCollection && collections.length > 0) {
-        setSelectedCollection(collections[0]);
-      }
-      // After a short delay, open a new request (only if one isn't already open)
-      const t = window.setTimeout(() => {
-        if (!selectedCollection || selectedRequest === null) {
-          try { window.dispatchEvent(new CustomEvent('dh:open:create-request')); } catch {}
-        }
-        setShowSetupToast(false);
-      }, 1500);
-      return () => window.clearTimeout(t);
-    }
-    prevSetupDismissedRef.current = setupDismissed;
-  }, [setupDismissed, selectedCollection, selectedRequest, collections.length, hasShownSetupToast, userKey]);
-
-  // Ensure banner is open for truly new users (no protos and no collections)
-  useEffect(() => {
-    // Avoid "flash" during bootstrap: only auto-expand after we know onboarding state + data.
-    if (!bootstrapReady || !onboardingHydrated || setupDismissed) return;
-    if (!protosDone && !collectionsDone && firstRunCollapsed) {
-      setFirstRunCollapsed(false);
-      try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, 'false'); } catch {}
-    }
-  }, [bootstrapReady, onboardingHydrated, setupDismissed, protosDone, collectionsDone, firstRunCollapsed, userKey]);
-
-  // Demote TopBar "Register protos" button when checklist expanded
-  useEffect(() => {
-    const btn = document.querySelector('button[data-dh-register-protos]') as HTMLButtonElement | null;
-    if (!btn) return;
-    if (!firstRunCollapsed && !requiredComplete) {
-      btn.className = 'inline-flex items-center px-0 py-0 border-0 text-sm font-medium rounded-md text-accent hover:text-accent/90 focus:outline-none underline';
-    } else {
-      btn.className = 'inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ring transition-colors shadow-sm';
-    }
-  }, [firstRunCollapsed, requiredComplete]);
-
-  // Promote to done when derived data indicates completion
-  useEffect(() => {
-    if (protosDone) setProtosStatus('done');
-    else if (protosStatus === 'done') setProtosStatus('ready');
-  }, [protosDone]);
-  useEffect(() => {
-    if (collectionsDone) setCollectionStatus('done');
-    else if (collectionStatus === 'done') setCollectionStatus('ready');
-  }, [collectionsDone]);
-  useEffect(() => {
-    if (environmentDone) setEnvironmentStatus('done');
-    else if (environmentStatus === 'done' && !envSkipped) setEnvironmentStatus('ready');
-  }, [environmentDone, envSkipped]);
-
-  const handleToggleFirstRun = () => {
-    const next = !firstRunCollapsed;
-    setFirstRunCollapsed(next);
-    try { localStorage.setItem(`dh:firstRun:collapsed:${userKey}`, next ? 'true' : 'false'); } catch {}
-  };
 
   // Restore previously selected environment on first load (backend pref first, then local)
   useEffect(() => {
@@ -389,26 +245,10 @@ function MainArea({ userKey }: { userKey: string }) {
       let candidate = '';
       try {
         const pref = await preferencesApi.get();
-        // Load onboarding dismissed state from backend (fallback to local)
-        if (typeof pref?.onboardingDismissed === 'boolean') {
-          const dismissed = !!pref.onboardingDismissed;
-          setOnboardingDismissed(dismissed);
-          setOnboardingHydrated(true);
-          try { localStorage.setItem(`onboarding_dismissed:${userKey}`, dismissed ? 'true' : 'false'); } catch {}
-        } else {
-          const localDismissed = localStorage.getItem(`onboarding_dismissed:${userKey}`);
-          const dismissed = localDismissed === 'true';
-          setOnboardingDismissed(dismissed);
-          setOnboardingHydrated(true);
-        }
         const fromBackend = pref?.activeEnvironment as string | undefined;
         candidate = fromBackend || localStorage.getItem(`activeEnvironment:${userKey}`) || '';
       } catch {
         candidate = localStorage.getItem(`activeEnvironment:${userKey}`) || '';
-        const localDismissed = localStorage.getItem(`onboarding_dismissed:${userKey}`);
-        const dismissed = localDismissed === 'true';
-        setOnboardingDismissed(dismissed);
-        setOnboardingHydrated(true);
       }
       if (candidate && environments.length > 0 && environments.find(env => env.name === candidate)) {
         setActiveEnvironment(candidate);
@@ -523,27 +363,7 @@ function MainArea({ userKey }: { userKey: string }) {
   };
 
   // Listen to checklist events to update visual statuses
-  useEffect(() => {
-    const onProtosUpdated = () => setProtosStatus('done');
-    // If the user opens register protos and then cancels/ closes without uploading,
-    // Only reset to ready if it was in progress (user canceled without uploading)
-    const onProtosClosed = () => {
-      // If it's 'done', keep it as 'done'
-      setProtosStatus(current => current === 'inprogress' ? 'ready' : current);
-    };
-    const onCollectionCreated = () => setCollectionStatus('done');
-    const onEnvironmentSaved = () => setEnvironmentStatus('done');
-    window.addEventListener('dh:firstRun:protos:updated', onProtosUpdated as any);
-    window.addEventListener('dh:firstRun:protos:closed', onProtosClosed as any);
-    window.addEventListener('dh:firstRun:collection:created', onCollectionCreated as any);
-    window.addEventListener('dh:firstRun:environment:saved', onEnvironmentSaved as any);
-    return () => {
-      window.removeEventListener('dh:firstRun:protos:updated', onProtosUpdated as any);
-      window.removeEventListener('dh:firstRun:protos:closed', onProtosClosed as any);
-      window.removeEventListener('dh:firstRun:collection:created', onCollectionCreated as any);
-      window.removeEventListener('dh:firstRun:environment:saved', onEnvironmentSaved as any);
-    };
-  }, []);
+  // (First-run checklist banner removed in favor of the onboarding tour.)
 
   if (collectionsLoading || environmentsLoading || messageTypesLoading) {
     return (
@@ -557,28 +377,34 @@ function MainArea({ userKey }: { userKey: string }) {
   }
 
   return (
-    <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
-      <ProfileModal
-        isOpen={isProfileOpen}
-        onClose={() => navigate('/app')}
-      />
-      <TopBar 
-        environments={environments}
-        activeEnvironment={activeEnvironment}
-        onEnvironmentChange={(name) => {
-          setActiveEnvironment(name);
-          if (name) localStorage.setItem(`activeEnvironment:${userKey}`, name);
-          try { preferencesApi.update({ activeEnvironment: name }); } catch {}
-        }}
-        showEnvironmentSelector={hasRestoredEnv}
-        hasProtos={protosDone}
-        currentCollectionId={selectedCollection?.id}
-      />
+    <OnboardingProvider
+      userKey={userKey}
+      collectionsCount={userCollectionsCount}
+      hasProtos={protosDone}
+      environmentsCount={environments.length}
+    >
+      <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
+        <ProfileModal
+          isOpen={isProfileOpen}
+          onClose={() => navigate('/app')}
+        />
+        <TopBar 
+          environments={environments}
+          activeEnvironment={activeEnvironment}
+          onEnvironmentChange={(name) => {
+            setActiveEnvironment(name);
+            if (name) localStorage.setItem(`activeEnvironment:${userKey}`, name);
+            try { preferencesApi.update({ activeEnvironment: name }); } catch {}
+          }}
+          showEnvironmentSelector={hasRestoredEnv}
+          hasProtos={protosDone}
+          currentCollectionId={selectedCollection?.id}
+        />
       
       {/* Main row; reserve space for fixed footer to prevent overlap */}
-      <div className={`flex flex-1 min-h-0 pt-16 pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
+      <div className={`flex flex-1 min-h-0 pt-[var(--header-h)] pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
         <div
-          className={`relative transition-[width] duration-150 h-full bg-bg border-r border-border`}
+          className={`relative transition-[width] duration-150 h-full bg-card border-r border-border`}
           id="sidebar-width-wrapper"
           style={{ width: sidebarCollapsed ? 48 : sidebarWidth, minWidth: sidebarCollapsed ? 48 : 200, maxWidth: 600 }}
         >
@@ -630,66 +456,8 @@ function MainArea({ userKey }: { userKey: string }) {
         </div>
         
         <div className="flex-1 min-h-0 flex flex-col min-w-0 overflow-hidden">
-          {/* First-run Checklist banner */}
-          {shouldShowFirstRunChecklist && (
-            <FirstRunChecklist
-              protosDone={protosDone}
-              collectionsDone={collectionsDone}
-              environmentDone={environmentDone}
-              envSkipped={envSkipped}
-              collapsed={firstRunCollapsed}
-              onToggleCollapsed={handleToggleFirstRun}
-              protosStatus={protosStatus}
-              collectionStatus={collectionStatus}
-              environmentStatus={environmentStatus}
-              onDismiss={async () => {
-                try {
-                  await preferencesApi.update({ onboardingDismissed: true });
-                } catch {}
-                try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
-                setOnboardingDismissed(true);
-              }}
-              onOpenRegisterProtos={() => {
-                // Emit a custom event listened by Sidebar to open proto manager for collection if selected, else global
-                setProtosStatus('inprogress');
-                window.dispatchEvent(new CustomEvent('dh:open:register-protos'));
-              }}
-              onOpenCreateCollection={() => {
-                setCollectionStatus('inprogress');
-                window.dispatchEvent(new CustomEvent('dh:open:create-collection'));
-              }}
-              onOpenCreateEnvironment={() => {
-                if (environmentDone) {
-                  // If already has environments, open the TopBar dropdown to manage them
-                  window.dispatchEvent(new CustomEvent('dh:open:manage-environments'));
-                } else {
-                  setEnvironmentStatus('inprogress');
-                  window.dispatchEvent(new CustomEvent('dh:open:create-environment'));
-                }
-              }}
-              onSkipEnvironment={() => {
-                setEnvSkipped(true);
-                try { localStorage.setItem(`dh:firstRun:envSkipped:${userKey}`, 'true'); } catch {}
-                // Immediately dismiss onboarding instead of just collapsing
-                (async () => {
-                  try { await preferencesApi.update({ onboardingDismissed: true }); } catch {}
-                  try { localStorage.setItem(`onboarding_dismissed:${userKey}`, 'true'); } catch {}
-                  setOnboardingDismissed(true);
-                })();
-                // If no collection selected, select the first available collection
-                if (!selectedCollection && collections.length > 0) {
-                  setSelectedCollection(collections[0]);
-                }
-                // Fast-track: open new request only if none is already open
-                if (!selectedCollection || selectedRequest === null) {
-                  try { window.dispatchEvent(new CustomEvent('dh:open:create-request')); } catch {}
-                }
-              }}
-            />
-          )}
-
           {/* Center canvas must fill height so collapsed Response can push to footer */}
-          <div className={(shouldShowFirstRunChecklist && firstRunCollapsed === false && (!requiredComplete) ? 'hidden ' : '') + 'flex-1 min-h-0 flex flex-col'}>
+          <div className="flex-1 min-h-0 flex flex-col">
             <RequestEditor 
               collection={selectedCollection}
               requestId={selectedRequest}
@@ -705,15 +473,6 @@ function MainArea({ userKey }: { userKey: string }) {
             />
           </div>
         </div>
-
-        {/* Completion Toast */}
-        {showSetupToast && (
-          <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50">
-            <div className="pointer-events-auto rounded-md border border-border bg-card px-4 py-2 shadow-sm text-sm text-fg">
-              You're all set! Opening a new request…
-            </div>
-          </div>
-        )}
 
         {/* Variables Preview Right Sidebar Resize Handle */}
         <div
@@ -763,10 +522,11 @@ function MainArea({ userKey }: { userKey: string }) {
                 <button
                   type="button"
                   onClick={() => setVariablesPanelCollapsed(true)}
-                  className="p-1 rounded hover:bg-accent/10"
+                  className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
                   title="Collapse variables panel"
+                  aria-label="Collapse variables panel"
                 >
-                  <span className="text-sm text-muted">×</span>
+                  <X className="h-4 w-4" />
                 </button>
               </div>
               
@@ -799,10 +559,11 @@ function MainArea({ userKey }: { userKey: string }) {
       <ReleaseNotesModal />
 
       {/* Fixed footer at the viewport bottom; content reserves space via pb-[--footer-h] */}
-      <footer className="fixed bottom-0 left-0 right-0 h-[var(--footer-h)] flex items-center px-4 text-xs text-muted border-t border-border bg-bg z-30">
+      <footer className="fixed bottom-0 left-0 right-0 h-[var(--footer-h)] flex items-center px-4 text-xs text-muted border-t border-border bg-card z-30">
         DataHopper — Ready
       </footer>
-    </div>
+      </div>
+    </OnboardingProvider>
   );
 }
 

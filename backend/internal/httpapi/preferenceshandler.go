@@ -17,6 +17,7 @@ type Preferences struct {
 	ProtoWKTStrict       *bool   `json:"protoWKTStrict,omitempty"`
 	ProtoWKTVersion      *string `json:"protoWKTVersion,omitempty"`
     OnboardingDismissed  *bool   `json:"onboardingDismissed,omitempty"`
+	HasCompletedOnboarding *bool `json:"hasCompletedOnboarding,omitempty"`
 }
 
 func (api *API) getPreferences(c *gin.Context) {
@@ -82,6 +83,13 @@ func (api *API) getPreferences(c *gin.Context) {
     } else {
         _ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE key='onboarding_dismissed'`).Scan(&dismissed)
     }
+	// Completed onboarding flag
+	var completed sql.NullBool
+	if hasUID {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE owner_id=$1 AND key='has_completed_onboarding'`, uid).Scan(&completed)
+	} else {
+		_ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE key='has_completed_onboarding'`).Scan(&completed)
+	}
 	c.JSON(http.StatusOK, Preferences{
 		ConfirmDeleteRequest: ptrBool(v.Bool),
 		ActiveEnvironment:    ae,
@@ -89,6 +97,7 @@ func (api *API) getPreferences(c *gin.Context) {
 		ProtoWKTStrict:       ptrBool(strict.Bool),
         ProtoWKTVersion:      &ver.String,
         OnboardingDismissed:  func() *bool { if dismissed.Valid { return ptrBool(dismissed.Bool) }; return nil }(),
+		HasCompletedOnboarding: func() *bool { if completed.Valid { return ptrBool(completed.Bool) }; return nil }(),
 	})
 }
 
@@ -182,6 +191,19 @@ func (api *API) updatePreferences(c *gin.Context) {
             }
         }
     }
+	if p.HasCompletedOnboarding != nil {
+		if hasUID {
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,'has_completed_onboarding',$2)
+				ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, uid, *p.HasCompletedOnboarding); err != nil {
+				api.logger.Error().Err(err).Str("uid", uid.String()).Str("key", "has_completed_onboarding").Msg("Failed to save has_completed_onboarding preference")
+			}
+		} else {
+			if _, err := apiRunnerPool.Exec(ctx, `INSERT INTO preferences(key,bool_value) VALUES('has_completed_onboarding',$1)
+				ON CONFLICT (key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, *p.HasCompletedOnboarding); err != nil {
+				api.logger.Error().Err(err).Str("key", "has_completed_onboarding").Msg("Failed to save has_completed_onboarding preference (no UID)")
+			}
+		}
+	}
 	c.JSON(http.StatusOK, p)
 }
 

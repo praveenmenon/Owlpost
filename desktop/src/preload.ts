@@ -27,6 +27,7 @@ console.log('[preload] defaultApiBase:', defaultApiBase);
 
 contextBridge.exposeInMainWorld("dh", {
   platform: "desktop" as const,
+  os: process.platform as "darwin" | "win32" | "linux",
   apiBase: defaultApiBase as unknown as string,
   request: (opts: {
     url: string;
@@ -92,6 +93,7 @@ declare global {
   interface Window {
     dh?: {
       platform: "desktop";
+      os?: "darwin" | "win32" | "linux";
       apiBase?: string;
       request: (opts: {
         url: string;

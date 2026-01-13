@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Settings, Pencil, Trash2, User, Book, HelpCircle, LogOut } from 'lucide-react';
+import { Settings, Pencil, Trash2, User, HelpCircle, LogOut } from 'lucide-react';
 import { Environment } from '../lib/types';
 import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { SettingsModal } from './SettingsModal';
@@ -8,6 +8,7 @@ import { type ThemeMode, setTheme as persistTheme, getStoredTheme } from '../lib
 import { EnvironmentModal } from './EnvironmentModal';
 import { useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment } from '../lib/useData';
 import { logoutViaBackend } from '../lib/auth';
+import { cn } from '../lib/cn';
 import { 
   trackEnvironmentSelection, 
   trackEnvironmentCreation, 
@@ -39,6 +40,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   currentCollectionId,
 }) => {
   const navigate = useNavigate();
+  const isMacDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.dh?.os === 'darwin';
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showEnvModal, setShowEnvModal] = useState(false);
@@ -108,6 +110,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Element;
       if (!target.closest('.environment-dropdown')) {
+        // Just close the dropdown; don't dispatch resume event here
+        // Resume is handled by: selecting an env, or modal close buttons
         setShowEnvDropdown(false);
       }
       if (!target.closest('.profile-menu')) {
@@ -133,25 +137,32 @@ export const TopBar: React.FC<TopBarProps> = ({
     setThemeState(t);
     persistTheme(t);
   };
+
+  const headerClassName = useMemo(() => cn(
+    "dh-titlebar-drag bg-card border-b border-border fixed top-0 left-0 right-0 z-50 text-fg h-[var(--header-h)]",
+    "pr-6",
+    // macOS traffic lights sit in the top-left; pad content to avoid overlap.
+    // Important: do not include both pl-* classes at once; Tailwind CSS order can override unexpectedly.
+    isMacDesktop ? "pl-36" : "pl-6",
+  ), [isMacDesktop]);
   
 
   return (
     <>
-      <header className="bg-bg border-b border-border px-6 py-4 fixed top-0 left-0 right-0 z-50 text-fg">
-        <div className="flex items-center justify-between">
+      <header
+        className={headerClassName}
+      >
+        <div className="flex h-full items-center justify-between">
           {/* Brand */}
           <div className="flex items-center space-x-3">
             <div className="flex items-center space-x-2">
-              <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-8 w-8" />
-              <h1 className="text-2xl font-bold text-fg">DataHopper</h1>
+              <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-7 w-7" />
+              <h1 className="text-lg font-semibold leading-none text-fg">DataHopper</h1>
             </div>
-            <span className="text-sm text-muted font-medium">
-              Hop between APIs with protobuf speed
-            </span>
           </div>
 
           {/* Environment Selector */}
-          <div className="flex items-center space-x-4">
+          <div className="dh-titlebar-no-drag flex items-center space-x-4">
             {showEnvironmentSelector && (
               <div className="flex items-center space-x-2">
                 <label htmlFor="environment" className="text-sm font-medium text-fg">
@@ -160,9 +171,28 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <div className="w-56 relative environment-dropdown">
                   <button
                     type="button"
-                    onClick={() => setShowEnvDropdown(!showEnvDropdown)}
+                    data-tour="environment-selector"
+                    onClick={() => {
+                      // If no environments exist, open Create Environment modal directly
+                      if (environments.length === 0) {
+                        setShowEnvDropdown(false); // Ensure dropdown is closed
+                        try { window.dispatchEvent(new CustomEvent('dh:open:create-environment')); } catch {}
+                        setShowEnvModal(true);
+                        return;
+                      }
+                      
+                      // Otherwise, toggle dropdown as normal
+                      if (!showEnvDropdown) {
+                        // Pause tour overlay when dropdown opens (different event from modal open)
+                        try { window.dispatchEvent(new CustomEvent('dh:env-dropdown:opened')); } catch {}
+                      } else {
+                        // Resume tour overlay when dropdown closes via toggle
+                        try { window.dispatchEvent(new CustomEvent('dh:env-dropdown:closed')); } catch {}
+                      }
+                      setShowEnvDropdown(!showEnvDropdown);
+                    }}
                     ref={envButtonRef}
-                    className="w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                    className="relative w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
                   >
                     <span className={!activeEnvironment ? 'text-muted' : ''}>
                       {activeEnvironment || 'Select environment'}
@@ -185,7 +215,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           <button
                             type="button"
                             className="px-2 py-1 text-sm rounded bg-accent text-accent-contrast hover:bg-accent/90"
-                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowEnvModal(true); setShowEnvDropdown(false); }}
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowEnvDropdown(false); try { window.dispatchEvent(new CustomEvent('dh:open:create-environment')); } catch {} setShowEnvModal(true); }}
                           >
                             New
                           </button>
@@ -202,6 +232,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                                 trackEnvironmentSwitching(activeEnvironment, env.name);
                                 trackEnvironmentSelection(env.name, 'dropdown');
                                 onEnvironmentChange(env.name); 
+                                // Resume tour when dropdown closes
+                                try { window.dispatchEvent(new CustomEvent('dh:env-dropdown:closed')); } catch {}
                                 setShowEnvDropdown(false); 
                               }}
                             >
@@ -214,9 +246,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                                 onClick={(e) => {
                                   e.preventDefault();
                                   e.stopPropagation();
+                                  setShowEnvDropdown(false);
+                                  try { window.dispatchEvent(new CustomEvent('dh:open:create-environment')); } catch {}
                                   setEditingEnvironment(env);
                                   setShowEnvModal(true);
-                                  setShowEnvDropdown(false);
                                 }}
                                 title="Edit environment"
                               >
@@ -242,9 +275,14 @@ export const TopBar: React.FC<TopBarProps> = ({
 
             {/* Register/Manage protos Button (style can be downgraded by app when checklist is expanded) */}
             <button
-              onClick={() => setShowRegisterModal(true)}
+              onClick={() => {
+                // Notify tour overlay to pause when modal opens
+                try { window.dispatchEvent(new CustomEvent('dh:open:register-protos')); } catch {}
+                setShowRegisterModal(true);
+              }}
+              data-tour="register-protos-btn"
               data-dh-register-protos
-              className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ring transition-colors shadow-sm"
+              className="inline-flex items-center gap-2 h-9 px-3 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors focus:outline-none focus:ring-2 focus:ring-ring"
             >
               {hasProtos ? 'Manage protos' : 'Register protos'}
             </button>
@@ -252,7 +290,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             {/* Profile Menu */}
             <div className="relative profile-menu flex items-center">
               <button
-                className="flex items-center justify-center h-9 w-9 text-muted hover:text-fg transition-colors rounded-full hover:ring-2 hover:ring-accent/50 hover:bg-accent/10"
+                className="flex items-center justify-center h-9 w-9 shrink-0 self-center text-muted hover:text-fg transition-colors rounded-full hover:ring-2 hover:ring-accent/50 hover:bg-accent/10"
                 onClick={() => setShowProfileMenu(v => !v)}
                 title={userProfile?.name || 'Profile'}
               >
@@ -260,10 +298,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <img
                     src={userProfile.picture}
                     alt={userProfile.name || 'Profile'}
-                    className="h-8 w-8 rounded-full object-cover"
+                    className="block h-9 w-9 rounded-full object-cover"
                   />
                 ) : (
-                  <User className="h-5 w-5" />
+                  <User className="h-6 w-6" />
                 )}
               </button>
               {showProfileMenu && (
@@ -284,25 +322,6 @@ export const TopBar: React.FC<TopBarProps> = ({
                       <span>Settings</span>
                     </button>
                     <div className="my-2 border-t border-border" />
-                    <button
-                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={async () => {
-                        const url = 'https://docs.datahopper.app';
-                        setShowProfileMenu(false);
-                        try {
-                          if (window.dh?.openExternal) {
-                            await window.dh.openExternal(url);
-                            return;
-                          }
-                          window.open(url, '_blank', 'noreferrer');
-                        } catch {
-                          // ignore
-                        }
-                      }}
-                    >
-                      <Book className="h-4 w-4" />
-                      <span>Help Guide</span>
-                    </button>
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
                       onClick={() => {
