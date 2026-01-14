@@ -69,7 +69,7 @@ export const JsonLine: React.FC<JsonLineProps> = ({
   formatDates,
   isMatch,
   onToggleCollapse,
-  onCopyValue,
+  onCopyValue: _onCopyValue,
   isOpeningBrace = false,
   isClosingBrace = false,
   isCollapsed = false,
@@ -77,7 +77,6 @@ export const JsonLine: React.FC<JsonLineProps> = ({
   isLast = false,
 }) => {
   const { key, value, type, path, depth, isTimestamp: nodeIsTimestamp } = node;
-  const isObjectOrArray = type === 'object' || type === 'array';
   // Show collapse button on opening braces or when collapsed (to allow expanding)
   const showCollapseButton = (isOpeningBrace || (isCollapsed && childCount !== undefined));
   
