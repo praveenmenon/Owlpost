@@ -5,14 +5,12 @@ import clsx from 'clsx';
 interface CollapseButtonProps {
   isCollapsed: boolean;
   onClick: () => void;
-  childCount?: number;
   className?: string;
 }
 
 export const CollapseButton: React.FC<CollapseButtonProps> = ({
   isCollapsed,
   onClick,
-  childCount,
   className
 }) => {
   return (

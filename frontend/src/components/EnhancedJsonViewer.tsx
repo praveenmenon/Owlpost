@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import type { MessageSchemaMeta } from '../lib/types';
 import { protoApi } from '../lib/api';
 import { ResponseToolbar } from './response/ResponseToolbar';
-import { JsonTreeView, searchJson } from './response/JsonTreeView';
+import { JsonTreeView } from './response/JsonTreeView';
 
 interface EnhancedJsonViewerProps {
   data: any;
@@ -16,7 +16,7 @@ interface EnhancedJsonViewerProps {
 export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
   data,
   schema,
-  responseType,
+  responseType: _responseType,
   showLineNumbers = true,
   className,
 }) => {
@@ -160,7 +160,7 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
     }
   }, [data]);
 
-  const handleCopyValue = useCallback((value: any) => {
+  const handleCopyValue = useCallback(() => {
     // Handled by CopyValueButton component
   }, []);
 

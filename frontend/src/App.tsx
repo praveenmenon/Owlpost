@@ -39,7 +39,7 @@ function App() {
         const level = logData?.level || 'info';
         // Logs from main process are now silent to reduce console noise
         // Only log errors in development
-        if (level === 'error' && process.env.NODE_ENV === 'development') {
+        if (level === 'error' && import.meta.env.DEV) {
           const message = logData?.message || '';
           const data = logData?.data;
           console.error('[Main]', message, data);
@@ -87,7 +87,7 @@ function App() {
     if (window.dh?.platform !== 'desktop') {
       return;
     }
-    const handleSessionChanged = (payload?: { authenticated?: boolean }) => {
+    const handleSessionChanged = () => {
       refreshSession();
     };
     // @ts-ignore - electron IPC exposed via preload
@@ -409,7 +409,11 @@ function MainArea({ userKey }: { userKey: string }) {
               onRequestSelect={handleRequestSelect}
               onCollectionSelect={setSelectedCollection}
               environments={environments}
-              onEnvironmentCreated={(name) => { setActiveEnvironment(name); localStorage.setItem(`activeEnvironment:${userKey}`, name); try { preferencesApi.update({ activeEnvironment: name }); } catch {} }}
+              onEnvironmentCreated={(name) => {
+                setActiveEnvironment(name);
+                localStorage.setItem(`activeEnvironment:${userKey}`, name);
+                try { preferencesApi.update({ activeEnvironment: name }); } catch {}
+              }}
               onCollapse={() => setSidebarCollapsed(true)}
             />
           )}
