@@ -92,8 +92,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   useEffect(() => {
     const migrated = migrateLegacyRepeatedJsonArrays(fields, values);
     if (!bodySemanticallyEqual(migrated, values)) onChange(migrated);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fields]);
+  }, [fields, values, onChange]);
 
   const nodes = useMemo(() => buildJsonSkinNodes(fields), [fields]);
 
@@ -552,7 +551,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
         // Skip nested objects/arrays for preview
         if (relPath.includes('.') || relPath.includes('[')) continue;
         
-        const key = relPath.split(/[\.\[\]]/)[0];
+        const key = relPath.split(/[.[\]]/)[0];
         const val = typeof item.value === 'string' ? item.value.trim() : String(item.value || '');
         if (val && count < maxPreview) {
           previews.push(`${key}: ${val.length > 20 ? val.slice(0, 20) + '...' : val}`);
@@ -578,7 +577,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
       if (!relPath) continue;
       
       // Extract direct child field (before next dot or bracket)
-      const match = relPath.match(/^[\.\[]?([^\.\[\]]+)/);
+      const match = relPath.match(/^[.[]?([^.[\]]+)/);
       if (match) {
         const childKey = match[1];
         childFields.add(childKey);
@@ -637,7 +636,6 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
       <div className="flex items-stretch self-stretch">
         {guides.map((_, i) => (
           <div
-            // eslint-disable-next-line react/no-array-index-key
             key={i}
             className={cn(
               'w-7 border-l',

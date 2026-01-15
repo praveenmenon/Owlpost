@@ -73,8 +73,6 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
       // Close the modal after a successful save so the tour can resume.
       try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {}
       onClose();
-    } catch (e: unknown) {
-      throw e;
     } finally {
       setSaving(false);
     }

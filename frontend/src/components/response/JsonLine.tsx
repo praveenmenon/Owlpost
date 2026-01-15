@@ -109,7 +109,6 @@ export const JsonLine: React.FC<JsonLineProps> = ({
           <CollapseButton
             isCollapsed={isCollapsed}
             onClick={() => onToggleCollapse(path)}
-            childCount={childCount}
           />
         )}
         

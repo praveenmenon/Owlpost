@@ -49,7 +49,7 @@ function findFieldInSchema(
   
   // Find field by name (first path segment)
   const fieldName = path[0];
-  let field = schema.fields.find(f => f.name === fieldName || f.jsonName === fieldName);
+  const field = schema.fields.find(f => f.name === fieldName || f.jsonName === fieldName);
   
   if (!field) return undefined;
   
