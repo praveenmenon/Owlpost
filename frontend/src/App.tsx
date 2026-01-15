@@ -409,7 +409,11 @@ function MainArea({ userKey }: { userKey: string }) {
               onRequestSelect={handleRequestSelect}
               onCollectionSelect={setSelectedCollection}
               environments={environments}
-              onEnvironmentCreated={(name) => { setActiveEnvironment(name); localStorage.setItem(`activeEnvironment:${userKey}`, name); try { preferencesApi.update({ activeEnvironment: name }); } catch {} }}
+              onEnvironmentCreated={(name) => {
+                setActiveEnvironment(name);
+                localStorage.setItem(`activeEnvironment:${userKey}`, name);
+                try { preferencesApi.update({ activeEnvironment: name }); } catch {}
+              }}
               onCollapse={() => setSidebarCollapsed(true)}
             />
           )}

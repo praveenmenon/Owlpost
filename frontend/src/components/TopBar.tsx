@@ -246,7 +246,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                                   e.preventDefault();
                                   e.stopPropagation();
                                   setShowEnvDropdown(false);
-                                  try { window.dispatchEvent(new CustomEvent('dh:open:create-environment')); } catch {}
+                                  // Don't dispatch create-environment event - that opens Sidebar's modal in create mode
+                                  // TopBar manages its own modal state for editing
                                   setEditingEnvironment(env);
                                   setShowEnvModal(true);
                                 }}
