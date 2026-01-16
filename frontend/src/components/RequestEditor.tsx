@@ -300,6 +300,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setHasUserResized(true);
       setRequestHeight(clamped);
       setRequestBodyCollapsed(true);
+      // Automatically expand Response Body to fill available space when Request Body is collapsed
+      if (responseCollapsed) {
+        setResponseCollapsed(false);
+      }
       return;
     }
 
