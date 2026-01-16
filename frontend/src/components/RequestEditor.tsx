@@ -313,6 +313,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     setHasUserResized(true);
     setRequestHeight(restoreClamped);
     setRequestBodyCollapsed(false);
+    // Update lastExpandedHeightRef when expanding
+    lastExpandedHeightRef.current = restoreClamped;
   };
 
   const handleProtoMessageChange = (value: string) => {
@@ -1243,9 +1245,17 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             if (!hasUserResized) {
               setRequestHeight(currentHeight);
               setHasUserResized(true); // mark ONLY here
+            } else {
+              // Sync state with actual DOM height to prevent state/DOM mismatch
+              // This ensures startHeight calculations are based on real DOM measurements
+              if (Math.abs(requestHeight - currentHeight) > 1) {
+                setRequestHeight(currentHeight);
+              }
             }
 
-            const startHeight = hasUserResized ? requestHeight : currentHeight;
+            // Always use actual DOM height as startHeight to avoid state/DOM mismatch
+            // This prevents false collapse triggers when state doesn't match DOM
+            const startHeight = currentHeight;
 
             const onMove = (ev: MouseEvent) => {
               const deltaY = ev.clientY - startY;
@@ -1261,13 +1271,16 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 }
               }
               let maxRequest = 800;
+              let areaRect = null;
+              let containerRect = null;
+              let computedMax = null;
               if (area && containerEl) {
-                const areaRect = area.getBoundingClientRect();
-                const containerRect = containerEl.getBoundingClientRect();
+                areaRect = area.getBoundingClientRect();
+                containerRect = containerEl.getBoundingClientRect();
                 const handleHeight = handleEl?.offsetHeight || 1;
                 const responseHeaderMin = 40;
                 const availableFromAreaTop = containerRect.bottom - areaRect.top;
-                const computedMax = Math.floor(availableFromAreaTop - (responseHeaderMin + handleHeight));
+                computedMax = Math.floor(availableFromAreaTop - (responseHeaderMin + handleHeight));
                 if (Number.isFinite(computedMax)) {
                   maxRequest = Math.max(minSnap, computedMax);
                 }
