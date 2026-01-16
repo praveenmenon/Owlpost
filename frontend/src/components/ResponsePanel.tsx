@@ -161,15 +161,12 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
             onClick={() => setCollapsed(!isCollapsed)}
             className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
             aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? 'Expand response' : 'Collapse response'}
           >
               {isCollapsed ? (
-                <>
-                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
-                </>
+                <ChevronRight className="h-4 w-4" />
               ) : (
-                <>
-                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-                </>
+                <ChevronDown className="h-4 w-4" />
               )}
           </button>
         </div>
@@ -199,15 +196,12 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
           onClick={() => setCollapsed(!isCollapsed)}
             className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
             aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? 'Expand response' : 'Collapse response'}
           >
               {isCollapsed ? (
-                <>
-                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
-                </>
+                <ChevronRight className="h-4 w-4" />
               ) : (
-                <>
-                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-                </>
+                <ChevronDown className="h-4 w-4" />
               )}
           </button>
         </div>
@@ -236,15 +230,12 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
             onClick={() => setCollapsed(!isCollapsed)}
             className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
             aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? 'Expand response' : 'Collapse response'}
           >
               {isCollapsed ? (
-                <>
-                  <ChevronRight className="h-4 w-4 mr-1" /> Expand
-                </>
+                <ChevronRight className="h-4 w-4" />
               ) : (
-                <>
-                  <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-                </>
+                <ChevronDown className="h-4 w-4" />
               )}
           </button>
         </div>
@@ -326,7 +317,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                       aria-expanded={!isCollapsed}
                       aria-label={isCollapsed ? 'Expand response' : 'Collapse response'}
                     >
-                      <ChevronDown className="h-4 w-4 mr-1" /> Collapse
+                      <ChevronDown className="h-4 w-4" />
                     </button>
                   )}
                 </div>
