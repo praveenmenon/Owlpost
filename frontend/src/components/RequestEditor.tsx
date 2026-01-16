@@ -300,6 +300,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setHasUserResized(true);
       setRequestHeight(clamped);
       setRequestBodyCollapsed(true);
+      // Automatically expand Response Body to fill available space when Request Body is collapsed
+      if (responseCollapsed) {
+        setResponseCollapsed(false);
+      }
       return;
     }
 
@@ -309,6 +313,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     setHasUserResized(true);
     setRequestHeight(restoreClamped);
     setRequestBodyCollapsed(false);
+    // Update lastExpandedHeightRef when expanding
+    lastExpandedHeightRef.current = restoreClamped;
   };
 
   const handleProtoMessageChange = (value: string) => {
@@ -981,21 +987,33 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           // otherwise tall request bodies will push the response panel off-screen.
           responseCollapsed ? 'flex-1 flex min-h-0 overflow-hidden' : 'flex min-h-0 overflow-hidden',
           // Default split before first drag: make both panes flex-1 for a true 50/50 split.
-          !responseCollapsed && !hasUserResized && 'flex-1'
+          // When both sections are collapsed, don't use flex-1 to allow shrinking
+          !responseCollapsed && !hasUserResized && !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && 'flex-1',
+          // When both sections are collapsed, allow the container to shrink
+          !responseCollapsed && (configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && 'flex-shrink'
         )}
         style={
           responseCollapsed
             ? undefined
-            : hasUserResized
-              ? { height: `${requestHeight}px` } // respect user drag
+            : hasUserResized && !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed))
+              ? { height: `${requestHeight}px` } // respect user drag, but allow shrinking when both collapsed
               : undefined
         }
       >
-        <div className="flex-1 flex flex-col min-w-0 min-h-0">
-          <div className="flex flex-col flex-1 min-h-0">
+        <div className={clsx(
+          'flex flex-col min-w-0 min-h-0 w-full',
+          // Only use flex-1 when there's content to show (not both collapsed)
+          // If config is collapsed and (body is hidden or body is collapsed), don't use flex-1
+          !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && 'flex-1'
+        )}>
+          <div className={clsx(
+            'flex flex-col min-h-0 w-full',
+            // Only use flex-1 when there's content to show (not both collapsed)
+            !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && 'flex-1'
+          )}>
             {/* Tabs */}
             <div className="px-4 pt-2 mt-3 border-b border-border">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between w-full">
               <nav className="flex space-x-6">
                 <button
                   type="button"
@@ -1036,13 +1054,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   aria-label={configSectionCollapsed ? 'Expand configuration' : 'Collapse configuration'}
                 >
                   {configSectionCollapsed ? (
-                    <>
-                      <ChevronRight className="h-4 w-4 mr-1" /> Expand
-                    </>
+                    <ChevronRight className="h-4 w-4" />
                   ) : (
-                    <>
-                      <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-                    </>
+                    <ChevronDown className="h-4 w-4" />
                   )}
                 </button>
               </div>
@@ -1142,7 +1156,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 {/* Header row with Request Body title + toolbar portal */}
                 <div 
                   ref={requestBodyHeaderRef}
-                  className="w-full flex items-center gap-2 mb-2 flex-shrink-0"
+                  className="w-full flex items-center justify-between gap-2 mb-2 flex-shrink-0"
                 >
                   <h3 className="text-sm font-medium text-fg shrink-0 leading-tight">Request Body</h3>
                   {requestBodyCollapsed ? (
@@ -1153,25 +1167,19 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     /* Toolbar portal target - JsonSkinBodyEditor will render its toolbar here */
                     <div ref={jsonSkinToolbarRef} className="flex-1 min-w-0 flex items-center" />
                     )}
-                  {!responseCollapsed && (
-                    <button
-                      type="button"
-                      onClick={handleToggleRequestBodyCollapse}
-                      className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors shrink-0"
-                      aria-expanded={!requestBodyCollapsed}
-                      aria-label={requestBodyCollapsed ? 'Expand request body' : 'Collapse request body'}
-                    >
-                      {requestBodyCollapsed ? (
-                        <>
-                          <ChevronRight className="h-4 w-4 mr-1" /> Expand
-                        </>
-                      ) : (
-                        <>
-                          <ChevronDown className="h-4 w-4 mr-1" /> Collapse
-                        </>
-                      )}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handleToggleRequestBodyCollapse}
+                    className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors shrink-0"
+                    aria-expanded={!requestBodyCollapsed}
+                    aria-label={requestBodyCollapsed ? 'Expand request body' : 'Collapse request body'}
+                  >
+                    {requestBodyCollapsed ? (
+                      <ChevronRight className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </button>
                 </div>
                 {!requestBodyCollapsed ? (
                   <div
@@ -1208,11 +1216,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 ) : null}
               </div>
             ) : (
-              // Ensure the response header baseline matches POST by reserving the
-              // same vertical space as the empty Request Body card.
-              <div className="border-t border-border p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
-                <div className="bg-card/50 border border-border rounded-md p-4 flex-1 min-h-0" />
-              </div>
+              // When body section doesn't exist (GET/HEAD), show empty placeholder
+              // Only reserve space if config section is expanded, otherwise let it shrink
+              configSectionCollapsed ? null : (
+                <div className="border-t border-border p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
+                  <div className="bg-card/50 border border-border rounded-md p-4 flex-1 min-h-0" />
+                </div>
+              )
             )}
           </div>
         </div>
@@ -1221,7 +1231,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       {/* Vertical Resize Handle (hidden when response is collapsed) */}
       {!responseCollapsed && (
         <div
-          className="relative z-40 w-full h-3 cursor-row-resize group"
+          className="relative z-40 w-full h-[1px] cursor-row-resize group bg-border hover:bg-accent transition-colors"
           onMouseDown={(e) => {
             e.preventDefault();
             setIsResizingVertical(true);
@@ -1235,9 +1245,17 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             if (!hasUserResized) {
               setRequestHeight(currentHeight);
               setHasUserResized(true); // mark ONLY here
+            } else {
+              // Sync state with actual DOM height to prevent state/DOM mismatch
+              // This ensures startHeight calculations are based on real DOM measurements
+              if (Math.abs(requestHeight - currentHeight) > 1) {
+                setRequestHeight(currentHeight);
+              }
             }
 
-            const startHeight = hasUserResized ? requestHeight : currentHeight;
+            // Always use actual DOM height as startHeight to avoid state/DOM mismatch
+            // This prevents false collapse triggers when state doesn't match DOM
+            const startHeight = currentHeight;
 
             const onMove = (ev: MouseEvent) => {
               const deltaY = ev.clientY - startY;
@@ -1253,13 +1271,16 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 }
               }
               let maxRequest = 800;
+              let areaRect = null;
+              let containerRect = null;
+              let computedMax = null;
               if (area && containerEl) {
-                const areaRect = area.getBoundingClientRect();
-                const containerRect = containerEl.getBoundingClientRect();
+                areaRect = area.getBoundingClientRect();
+                containerRect = containerEl.getBoundingClientRect();
                 const handleHeight = handleEl?.offsetHeight || 1;
                 const responseHeaderMin = 40;
                 const availableFromAreaTop = containerRect.bottom - areaRect.top;
-                const computedMax = Math.floor(availableFromAreaTop - (responseHeaderMin + handleHeight));
+                computedMax = Math.floor(availableFromAreaTop - (responseHeaderMin + handleHeight));
                 if (Number.isFinite(computedMax)) {
                   maxRequest = Math.max(minSnap, computedMax);
                 }
@@ -1309,6 +1330,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           aria-orientation="horizontal"
           title="Drag to resize request/response sections"
         >
+          <div className="absolute inset-x-0 top-[-3px] h-2 cursor-row-resize" />
         </div>
       )}
 
