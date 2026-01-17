@@ -1,4 +1,4 @@
-import type { BodyField, MessageField } from '../../lib/types';
+import type { BodyField, MessageField, MessageSchemaMeta } from '../../lib/types';
 
 export type JsonSkinPrimitiveType = 'string' | 'number' | 'bool' | 'enum' | 'bytes' | 'unknown';
 
