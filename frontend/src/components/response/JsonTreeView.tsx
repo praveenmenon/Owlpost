@@ -395,6 +395,37 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
     return elements;
   };
   
+  // Handle primitive root values (string, number, boolean, null)
+  const rootValueType = getValueType(data);
+  if (rootValueType !== 'object' && rootValueType !== 'array') {
+    // Render primitive root directly without braces
+    lineNumber++;
+    const rootNode: JsonNode = {
+      key: null,
+      value: data,
+      type: rootValueType,
+      path: [],
+      depth: 0,
+      isCollapsed: false,
+    };
+    return (
+      <div className="font-mono text-xs leading-relaxed">
+        <JsonLine
+          key="root-primitive"
+          node={rootNode}
+          lineNumber={showLineNumbers ? lineNumber : 0}
+          showLineNumbers={showLineNumbers}
+          showTypes={showTypes}
+          formatDates={formatDates}
+          isMatch={false}
+          onToggleCollapse={() => {}}
+          onCopyValue={onCopyValue}
+          isLast={true}
+        />
+      </div>
+    );
+  }
+  
   // Render root object/array
   const rootType = Array.isArray(data) ? 'array' : 'object';
   const rootPathKey = '';
