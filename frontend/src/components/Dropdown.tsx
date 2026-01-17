@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
+import { X } from 'lucide-react';
 
 export type DropdownOption = { label: string; value: string };
 
@@ -13,6 +14,8 @@ type DropdownProps = {
   disabled?: boolean;
   itemClassName?: string;
   labelClassName?: string;
+  buttonClassName?: string;
+  chevronClassName?: string;
   itemClassNameFn?: (opt: DropdownOption) => string | undefined;
   headerContent?: React.ReactNode;
   renderItem?: (opt: DropdownOption, onSelect: () => void) => React.ReactNode;
@@ -21,6 +24,7 @@ type DropdownProps = {
   emptyMessage?: string;
   /** escape stacking/overflow issues (recommended: true) */
   usePortal?: boolean;
+  clearable?: boolean;
 };
 
 export const Dropdown: React.FC<DropdownProps> = ({
@@ -32,6 +36,8 @@ export const Dropdown: React.FC<DropdownProps> = ({
   disabled,
   itemClassName,
   labelClassName,
+  buttonClassName,
+  chevronClassName,
   itemClassNameFn,
   headerContent,
   renderItem,
@@ -39,11 +45,14 @@ export const Dropdown: React.FC<DropdownProps> = ({
   searchPlaceholder = 'Search…',
   emptyMessage = 'No options',
   usePortal = true,
+  clearable = false,
 }) => {
   const [open, setOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState<number>(-1);
   const [usingKeyboard, setUsingKeyboard] = useState(false);
   const [inputValue, setInputValue] = useState('');
+  const [isHovered, setIsHovered] = useState(false);
+  const [isFocused, setIsFocused] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -333,9 +342,25 @@ export const Dropdown: React.FC<DropdownProps> = ({
     </div>
   );
 
+  const handleClear = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onChange('');
+    setOpen(false);
+    if (inputRef.current) inputRef.current.focus();
+  };
+
+  const showClearButton = clearable && value && (isHovered || isFocused || open);
+
   return (
-    <div ref={containerRef} className={clsx('relative', className)}>
+    <div 
+      ref={containerRef} 
+      className={clsx('relative', className)}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
       {searchable ? (
+        <div className="relative">
         <input
           ref={inputRef}
           type="text"
@@ -346,10 +371,12 @@ export const Dropdown: React.FC<DropdownProps> = ({
             if (usePortal) updateMenuPos();
           }}
           onFocus={() => {
+              setIsFocused(true);
             setOpen(true);
             if (usePortal) updateMenuPos();
           }}
           onBlur={() => {
+              setIsFocused(false);
             if (selected?.label) setInputValue(selected.label);
             // allow click to register first
             setTimeout(() => {
@@ -362,6 +389,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
           placeholder={searchPlaceholder}
           className={clsx(
             'w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg',
+              showClearButton && 'pr-9',
             'focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent',
             disabled && 'opacity-50 cursor-not-allowed'
           )}
@@ -370,7 +398,20 @@ export const Dropdown: React.FC<DropdownProps> = ({
           aria-expanded={open}
           aria-controls="dropdown-suggestions-popup"
         />
+          {showClearButton && (
+            <button
+              type="button"
+              onClick={handleClear}
+              className="absolute right-8 top-1/2 -translate-y-1/2 p-1 hover:bg-accent/10 rounded transition-colors"
+              aria-label="Clear selection"
+              tabIndex={-1}
+            >
+              <X className="h-4 w-4 text-muted hover:text-fg" />
+            </button>
+          )}
+        </div>
       ) : (
+        <div className="relative">
         <button
           type="button"
           disabled={disabled}
@@ -381,25 +422,41 @@ export const Dropdown: React.FC<DropdownProps> = ({
             }
             setOpen(o => !o);
           }}
+            onFocus={() => setIsFocused(true)}
+            onBlur={() => setIsFocused(false)}
           className={clsx(
             'w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg',
+              showClearButton && 'pr-9',
             'focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent',
-            disabled && 'opacity-50 cursor-not-allowed'
+              disabled && 'opacity-50 cursor-not-allowed',
+              buttonClassName
           )}
         >
           <span className={clsx(!selected && 'text-muted', labelClassName)}>
             {selected ? selected.label : placeholder}
           </span>
-          <span className="absolute inset-y-0 right-0 flex items-center pr-2 pointer-events-none">
-            <svg className="h-4 w-4 text-muted" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          </button>
+          <div className="absolute inset-y-0 right-0 flex items-center pr-2 pointer-events-none">
+            {showClearButton ? (
+              <button
+                type="button"
+                onClick={handleClear}
+                className="pointer-events-auto p-1 hover:bg-accent/10 rounded transition-colors"
+                aria-label="Clear selection"
+              >
+                <X className="h-4 w-4 text-muted hover:text-fg" />
+              </button>
+            ) : (
+              <svg className={clsx('h-4 w-4 text-muted', chevronClassName)} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
               <path
                 fillRule="evenodd"
                 d="M5.23 7.21a.75.75 0 011.06.02L10 10.94l3.71-3.71a.75.75 0 111.06 1.06l-4.24 4.24a.75.75 0 01-1.06 0L5.25 8.29a.75.75 0 01-.02-1.08z"
                 clipRule="evenodd"
               />
             </svg>
-          </span>
-        </button>
+            )}
+          </div>
+        </div>
       )}
 
       {open && (

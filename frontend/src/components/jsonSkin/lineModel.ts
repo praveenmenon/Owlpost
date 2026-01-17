@@ -1,4 +1,4 @@
-import type { BodyField, MessageField } from '../../lib/types';
+import type { BodyField, MessageField, MessageSchemaMeta } from '../../lib/types';
 
 export type JsonSkinPrimitiveType = 'string' | 'number' | 'bool' | 'enum' | 'bytes' | 'unknown';
 
@@ -210,30 +210,41 @@ export function migrateLegacyRepeatedJsonArrays(fields: MessageField[], body: Bo
     }
 
     const v = bf.value;
-    if (typeof v !== 'string') {
-      next.push(bf);
-      continue;
-    }
-    const trimmed = v.trim();
-    if (!trimmed.startsWith('[')) {
-      next.push(bf);
-      continue;
-    }
-    try {
-      const arr = JSON.parse(trimmed) as unknown;
-      if (!Array.isArray(arr)) {
+    let arr: unknown[] | null = null;
+    
+    // Handle case where value is already an array (from backend JSON serialization)
+    if (Array.isArray(v)) {
+      arr = v;
+    } else if (typeof v === 'string') {
+      // Handle legacy format: value is a JSON array string, e.g. '["a","b"]'
+      const trimmed = v.trim();
+      if (!trimmed.startsWith('[')) {
         next.push(bf);
         continue;
       }
-      // Drop the legacy base field and expand to indexed paths.
-      changed = true;
-      for (let i = 0; i < arr.length; i++) {
-        const item = arr[i];
-        const itemStr = typeof item === 'string' ? item : JSON.stringify(item);
-        next.push({ path: `${p}[${i}]`, value: itemStr });
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (!Array.isArray(parsed)) {
+          next.push(bf);
+          continue;
+        }
+        arr = parsed;
+      } catch {
+        next.push(bf);
+        continue;
       }
-    } catch {
+    } else {
+      // Not an array or string, skip migration
       next.push(bf);
+      continue;
+    }
+    
+    // Drop the legacy base field and expand to indexed paths.
+    changed = true;
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
+      const itemStr = typeof item === 'string' ? item : JSON.stringify(item);
+      next.push({ path: `${p}[${i}]`, value: itemStr });
     }
   }
 
@@ -340,7 +351,7 @@ function ensureChild(node: RawTreeNode, part: string, fullPath: string): RawTree
   return created;
 }
 
-export function buildSchemaTree(fields: MessageField[]): RawTreeNode {
+export function buildSchemaTree(fields: MessageField[], schemaCache?: Map<string, MessageSchemaMeta>): RawTreeNode {
   const root: RawTreeNode = { name: 'root', fullPath: '', children: new Map(), order: Number.POSITIVE_INFINITY };
   for (const f of fields || []) {
     const rawPath = (f.path || f.name || '').trim();
@@ -378,6 +389,50 @@ export function buildSchemaTree(fields: MessageField[]): RawTreeNode {
       }
     }
   }
+  
+  // After building the tree from fields, enrich repeated message type arrays with nested fields from schema
+  if (schemaCache) {
+    const enrichNode = (node: RawTreeNode) => {
+      // If this is a repeated message type field that has no children, try to add them from schema
+      // The nested fields should be added as children of the array node itself (they represent the element type structure)
+      if (node.selfField?.repeated && node.selfField?.message && node.selfField?.messageType && node.children.size === 0) {
+        const nestedSchema = schemaCache.get(node.selfField.messageType);
+        if (nestedSchema?.fields) {
+          // Add nested fields as children of this array node (they represent the structure of array elements)
+          for (const nestedField of nestedSchema.fields) {
+            const nestedPath = `${node.fullPath}.${nestedField.name}`;
+            const nestedNode = ensureChild(node, nestedField.name, nestedPath);
+            // Convert FieldSchemaMeta to MessageField-like structure
+            const messageField: MessageField = {
+              path: nestedPath,
+              name: nestedField.name,
+              number: nestedField.number,
+              type: nestedField.kind,
+              repeated: nestedField.cardinality === 'repeated',
+              optional: nestedField.cardinality === 'optional',
+              message: nestedField.kind === 'message' || !!nestedField.messageFqmn,
+              messageType: nestedField.messageFqmn,
+              enum: nestedField.kind === 'enum' || !!nestedField.enum,
+              enumName: nestedField.enum?.name,
+            };
+            if (nestedField.cardinality === 'repeated' || nestedField.kind === 'message' || nestedField.messageFqmn) {
+              nestedNode.selfField = messageField;
+            } else {
+              nestedNode.leafField = messageField;
+            }
+            nestedNode.order = nestedField.number;
+            nestedNode.pinnedOrder = nestedField.number;
+          }
+        }
+      }
+      // Recursively enrich children
+      for (const child of node.children.values()) {
+        enrichNode(child);
+      }
+    };
+    enrichNode(root);
+  }
+  
   return root;
 }
 
@@ -387,6 +442,25 @@ function rawToJsonSkinNode(node: RawTreeNode, depth: number): JsonSkinNode {
   const children = Array.from(node.children.values())
     .sort((a, b) => (a.order - b.order) || a.name.localeCompare(b.name))
     .map((ch) => rawToJsonSkinNode(ch, depth + 1));
+
+  // Detect map types: protobuf maps are represented as repeated message entries with "key" and "value" children
+  // Check if this looks like a map entry type (has exactly "key" and "value" children)
+  const isMapEntryType = children.length === 2 && 
+    children.some(ch => ch.key === 'key') && 
+    children.some(ch => ch.key === 'value');
+  
+  // If this is a repeated field that looks like a map entry type, treat it as a map (object), not an array
+  if (self?.repeated && isMapEntryType) {
+    // This is a map type - render as object, not array
+    return {
+      kind: 'object',
+      key: node.name,
+      path: node.fullPath,
+      depth,
+      selfField: self,
+      children,
+    };
+  }
 
   if (self?.repeated) {
     const prim = getPrimitiveType(self);
@@ -444,8 +518,8 @@ function rawToJsonSkinNode(node: RawTreeNode, depth: number): JsonSkinNode {
   };
 }
 
-export function buildJsonSkinNodes(fields: MessageField[]): JsonSkinNode[] {
-  const tree = buildSchemaTree(fields);
+export function buildJsonSkinNodes(fields: MessageField[], schemaCache?: Map<string, MessageSchemaMeta>): JsonSkinNode[] {
+  const tree = buildSchemaTree(fields, schemaCache);
   return Array.from(tree.children.values())
     .sort((a, b) => (a.order - b.order) || a.name.localeCompare(b.name))
     .map((ch) => rawToJsonSkinNode(ch, 0));
@@ -602,6 +676,12 @@ function buildLinesForNode(
   if (node.kind === 'object') {
     const isCollapsed = collapsedPaths.has(node.path);
     const typeHint = showTypes && node.selfField ? typeHintForField(node.selfField) : undefined;
+    
+    // Detect if this is a map type: has exactly two children named "key" and "value"
+    const isMapType = node.children.length === 2 && 
+      node.children.some(ch => ch.key === 'key') && 
+      node.children.some(ch => ch.key === 'value');
+    
     out.push({
       kind: 'objectOpen',
       id: `o+:${node.path}`,
@@ -612,6 +692,87 @@ function buildLinesForNode(
       oneof: !!(node.selfField as any)?.oneof,
     });
     if (!isCollapsed) {
+      // For map types, extract actual map keys from valueMap and render them
+      if (isMapType) {
+        const mapPrefix = node.path + '.';
+        const mapKeys = new Set<string>();
+        // Extract map keys from valueMap paths like "user.metadata.plan" -> "plan"
+        for (const path in valueMap) {
+          if (path.startsWith(mapPrefix)) {
+            const rest = path.slice(mapPrefix.length);
+            const firstDot = rest.indexOf('.');
+            if (firstDot > 0) {
+              // This is a nested field under a map key (e.g., "user.address_book.home.street")
+              const mapKey = rest.slice(0, firstDot);
+              mapKeys.add(mapKey);
+            } else if (firstDot === -1 && rest) {
+              // This is a direct map value (e.g., "user.metadata.plan")
+              mapKeys.add(rest);
+            }
+          }
+        }
+        
+        // Get the value type from the "value" child
+        const valueChild = node.children.find(ch => ch.key === 'value');
+        const valueType = valueChild?.kind === 'field' ? valueChild.primitiveType : 
+                         valueChild?.kind === 'object' ? 'message' : 'string';
+        
+        // Render each map entry
+        const sortedKeys = Array.from(mapKeys).sort();
+        for (const mapKey of sortedKeys) {
+          const mapKeyPath = `${node.path}.${mapKey}`;
+          // Check if this is a message value type (like address_book.home)
+          if (valueChild?.kind === 'object' && valueChild.children.length > 0) {
+            // Render as nested object
+            out.push({
+              kind: 'objectOpen',
+              id: `o+:${mapKeyPath}`,
+              depth: node.depth + 1,
+              path: mapKeyPath,
+              key: mapKey,
+              typeHint: showTypes && valueChild.selfField ? typeHintForField(valueChild.selfField) : undefined,
+            });
+            // Render nested fields
+            for (const nestedChild of valueChild.children) {
+              const nestedPath = `${mapKeyPath}.${nestedChild.key}`;
+              const virtualNested: JsonSkinNode = {
+                ...nestedChild,
+                path: nestedPath,
+                depth: node.depth + 2,
+              };
+              buildLinesForNode(virtualNested, valueMap, args, out);
+            }
+            out.push({
+              kind: 'objectClose',
+              id: `o-:${mapKeyPath}`,
+              depth: node.depth + 1,
+              path: mapKeyPath,
+            });
+          } else {
+            // Render as simple field
+            const mapValuePath = mapKeyPath;
+            const v = valueMap[mapValuePath] ?? '';
+            if (filledOnly && !isNonEmptyValue(v)) continue;
+            if (searchQuery && !shouldIncludeForSearch(mapValuePath, mapKey, v, searchQuery)) continue;
+            out.push({
+              kind: 'field',
+              id: `f:${mapValuePath}`,
+              depth: node.depth + 1,
+              path: mapValuePath,
+              key: mapKey,
+              primitiveType: valueType as JsonSkinPrimitiveType,
+              typeHint: showTypes && valueChild?.kind === 'field' ? typeHintForField(valueChild.field) : undefined,
+            });
+          }
+        }
+        // Add "+ Add item" button for maps
+        if (!filledOnly && !searchQuery) {
+          out.push({ kind: 'addArrayItem', id: `add:${node.path}`, depth: node.depth + 1, basePath: node.path });
+        }
+        out.push({ kind: 'objectClose', id: `o-:${node.path}`, depth: node.depth, path: node.path });
+        return;
+      }
+      
       // oneof handling at this object scope (group direct children by oneofName)
       const groups = new Map<string, JsonSkinNode[]>();
       for (const ch of node.children) {

@@ -37,15 +37,12 @@ function App() {
     if (window.dh?.platform === 'desktop') {
       const handleLog = (logData: { level: string; message: string; data?: any }) => {
         const level = logData?.level || 'info';
-        const message = logData?.message || '';
-        const data = logData?.data;
-        
-        if (level === 'error') {
+        // Logs from main process are now silent to reduce console noise
+        // Only log errors in development
+        if (level === 'error' && import.meta.env.DEV) {
+          const message = logData?.message || '';
+          const data = logData?.data;
           console.error('[Main]', message, data);
-        } else if (level === 'warn') {
-          console.warn('[Main]', message, data);
-        } else {
-          console.log('[Main]', message, data);
         }
       };
       
@@ -69,26 +66,15 @@ function App() {
   }, []);
   
   const refreshSession = useCallback(async () => {
-    console.log('[App] 🔄 Refreshing authentication state...');
     try {
       const { getApiBase } = await import('./lib/config');
       const base = getApiBase();
-      console.log('[App] 🔍 Checking authentication status at:', `${base}/me`);
-      console.log('[App] Making request with credentials: include');
       
       const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
       const data = await resp.json() as { authenticated: boolean; user?: any };
-
-      console.log('[App] ✅ Authentication check result:', data);
-      if (data.authenticated) {
-        console.log('[App] ✅ User is authenticated:', data.user?.email || data.user?.name || 'Unknown');
-      } else {
-        console.log('[App] ❌ User is NOT authenticated');
-      }
       
       setSession(data);
     } catch (err) {
-      console.error('[App] ❌ Authentication check failed:', err);
       setSession({ authenticated: false });
     }
   }, []);
@@ -101,8 +87,7 @@ function App() {
     if (window.dh?.platform !== 'desktop') {
       return;
     }
-    const handleSessionChanged = (payload?: { authenticated?: boolean }) => {
-      console.log('[App] 🔁 Received session change from main process:', payload);
+    const handleSessionChanged = () => {
       refreshSession();
     };
     // @ts-ignore - electron IPC exposed via preload
@@ -124,13 +109,11 @@ function App() {
     }
     const handleFocus = () => {
       if (!session?.authenticated) {
-        console.log('[App] 🔁 Window focused; session not authenticated, re-checking…');
         refreshSession();
       }
     };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible' && !session?.authenticated) {
-        console.log('[App] 🔁 Document visible; session not authenticated, re-checking…');
         refreshSession();
       }
     };
@@ -150,7 +133,6 @@ function App() {
       return;
     }
     const interval = window.setInterval(() => {
-      console.log('[App] 🔁 Polling /me while awaiting authentication…');
       refreshSession();
     }, 4000);
     return () => window.clearInterval(interval);
@@ -427,7 +409,11 @@ function MainArea({ userKey }: { userKey: string }) {
               onRequestSelect={handleRequestSelect}
               onCollectionSelect={setSelectedCollection}
               environments={environments}
-              onEnvironmentCreated={(name) => { setActiveEnvironment(name); localStorage.setItem(`activeEnvironment:${userKey}`, name); try { preferencesApi.update({ activeEnvironment: name }); } catch {} }}
+              onEnvironmentCreated={(name) => {
+                setActiveEnvironment(name);
+                localStorage.setItem(`activeEnvironment:${userKey}`, name);
+                try { preferencesApi.update({ activeEnvironment: name }); } catch {}
+              }}
               onCollapse={() => setSidebarCollapsed(true)}
             />
           )}

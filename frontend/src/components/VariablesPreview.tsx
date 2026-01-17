@@ -59,7 +59,22 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
     return { ...collectionVars, ...environmentVars };
   }, [collectionVars, environmentVars, variablesOverride]);
 
-  const interpolateText = (text: string, variables: Record<string, string>) => {
+  const interpolateText = (text: string | any, variables: Record<string, string>) => {
+    // Convert to string if not already a string
+    if (typeof text !== 'string') {
+      // For non-string values, try to stringify if it's a primitive or JSON-serializable
+      if (text === null || text === undefined) {
+        return '';
+      }
+      if (typeof text === 'object') {
+        try {
+          return JSON.stringify(text);
+        } catch {
+          return String(text);
+        }
+      }
+      return String(text);
+    }
     let result = text;
     Object.entries(variables).forEach(([key, value]) => {
       result = result.replace(new RegExp(`{{${key}}}`, 'g'), value);

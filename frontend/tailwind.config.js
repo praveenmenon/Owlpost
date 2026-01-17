@@ -32,14 +32,35 @@ module.exports = {
         'json-string': 'rgb(var(--json-string) / <alpha-value>)',
         'json-number': 'rgb(var(--json-number) / <alpha-value>)',
         'json-oneof': 'rgb(var(--json-oneof) / <alpha-value>)',
+        'json-oneof-bg': 'rgb(var(--json-oneof-bg) / <alpha-value>)',
+        'json-oneof-bg-from': 'rgb(var(--json-oneof-bg-from) / <alpha-value>)',
+        'json-oneof-bg-to': 'rgb(var(--json-oneof-bg-to) / <alpha-value>)',
         'json-struct': 'rgb(var(--json-struct) / <alpha-value>)',
         'json-brace': 'rgb(var(--json-brace) / <alpha-value>)',
         'json-subtle': 'rgb(var(--json-subtle) / <alpha-value>)',
         'json-filled-bg': 'rgb(var(--json-filled-bg) / <alpha-value>)',
         'json-filled-border': 'rgb(var(--json-filled-border) / <alpha-value>)',
         'json-input-bg': 'rgb(var(--json-input-bg) / <alpha-value>)',
+        'json-input-bg-focus': 'rgb(var(--json-input-bg-focus) / <alpha-value>)',
         'json-input-border': 'rgb(var(--json-input-border) / <alpha-value>)',
         'json-row-hover': 'rgb(var(--json-row-hover) / <alpha-value>)',
+        
+        // Minimap color tokens
+        'minimap-string': 'rgb(var(--minimap-string) / <alpha-value>)',
+        'minimap-number': 'rgb(var(--minimap-number) / <alpha-value>)',
+        'minimap-bool': 'rgb(var(--minimap-bool) / <alpha-value>)',
+        'minimap-enum': 'rgb(var(--minimap-enum) / <alpha-value>)',
+        'minimap-deprecated': 'rgb(var(--minimap-deprecated) / <alpha-value>)',
+        'minimap-empty': 'rgb(var(--minimap-empty) / <alpha-value>)',
+        'minimap-structural': 'rgb(var(--minimap-structural) / <alpha-value>)',
+        
+        // Response Viewer Syntax Colors
+        'response-key': 'rgb(var(--response-key) / <alpha-value>)',
+        'response-string': 'rgb(var(--response-string) / <alpha-value>)',
+        'response-number': 'rgb(var(--response-number) / <alpha-value>)',
+        'response-boolean': 'rgb(var(--response-boolean) / <alpha-value>)',
+        'response-null': 'rgb(var(--response-null) / <alpha-value>)',
+        'response-punctuation': 'rgb(var(--response-punctuation) / <alpha-value>)',
         
         // Legacy modal tokens for backward compatibility
         modal: {

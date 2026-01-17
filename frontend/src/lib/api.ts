@@ -172,10 +172,6 @@ export const protoApi = {
     files.forEach(file => {
       const rel = (file as any).webkitRelativePath || (file as any)._relativePath || file.name;
       rels.push(rel);
-      console.log('Adding to FormData:', { 
-        fileName: rel, 
-        size: file.size
-      });
       // Supply the filename parameter to preserve relative path on backend (may be sanitized by server)
       formData.append('files', file, rel);
     });

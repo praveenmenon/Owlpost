@@ -122,11 +122,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setExpandedCollections(prev => new Set([...Array.from(prev), col.id]));
       onRequestSelect(col.id, '');
     };
+    const openCreateEnvironment = () => {
+      setShowEnvModal(true);
+      setEditingEnv(null);
+    };
     window.addEventListener('dh:open:create-collection', openCreateCollection as any);
     window.addEventListener('dh:open:create-request', openCreateRequest as any);
+    window.addEventListener('dh:open:create-environment', openCreateEnvironment as any);
     return () => {
       window.removeEventListener('dh:open:create-collection', openCreateCollection as any);
       window.removeEventListener('dh:open:create-request', openCreateRequest as any);
+      window.removeEventListener('dh:open:create-environment', openCreateEnvironment as any);
     };
   }, [selectedCollection]);
 

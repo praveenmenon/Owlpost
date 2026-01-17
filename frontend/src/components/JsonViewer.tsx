@@ -70,7 +70,7 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({ data, showLineNumbers = 
     if (value === null) return <span className="text-danger">null</span>;
     switch (typeof value) {
       case 'string':
-        return <span className="text-success-fg">"{value}"</span>;
+        return <span className="text-success-fg break-all">"{value}"</span>;
       case 'number':
         return <span className="text-warning-fg">{String(value)}</span>;
       case 'boolean':
@@ -92,7 +92,7 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({ data, showLineNumbers = 
           {showLineNumbers && <LineNumber>{line}</LineNumber>}
           <div className="flex items-start font-mono text-xs text-fg">
             <IndentGuides depth={depth} />
-            <div className="flex-1 whitespace-pre-wrap break-words">{content}</div>
+            <div className="flex-1 whitespace-pre-wrap break-words overflow-wrap-anywhere">{content}</div>
           </div>
         </div>
       );
@@ -158,7 +158,7 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({ data, showLineNumbers = 
   };
 
   return (
-    <div className={clsx("bg-card p-3 rounded-md overflow-auto h-full", className)}>
+    <div className={clsx("bg-card p-3 rounded-md overflow-x-hidden overflow-y-auto h-full", className)}>
       {renderNode(null, data, 'root', 0)}
     </div>
   );

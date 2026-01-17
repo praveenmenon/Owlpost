@@ -84,17 +84,16 @@ export const TopBar: React.FC<TopBarProps> = ({
     if (!window.dh?.onMenuCommand) return;
     
     const handleMenuCommand = (command: string) => {
-      console.log('[TopBar] Menu command received:', command);
       switch (command) {
         case 'open-settings':
           setShowSettings(true);
           break;
         case 'open-help-guide':
           // Could trigger help guide modal or navigate
-          console.log('[TopBar] Help guide requested from menu');
           break;
         default:
-          console.log('[TopBar] Unknown menu command:', command);
+          // Unknown menu command
+          break;
       }
     };
     
@@ -247,7 +246,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                                   e.preventDefault();
                                   e.stopPropagation();
                                   setShowEnvDropdown(false);
-                                  try { window.dispatchEvent(new CustomEvent('dh:open:create-environment')); } catch {}
+                                  // Don't dispatch create-environment event - that opens Sidebar's modal in create mode
+                                  // TopBar manages its own modal state for editing
                                   setEditingEnvironment(env);
                                   setShowEnvModal(true);
                                 }}

@@ -4,6 +4,7 @@ import type { BodyField, MessageField, MessageSchemaMeta } from '../lib/types';
 import { cn } from '../lib/cn';
 import { AlertTriangle } from 'lucide-react';
 import { Dropdown } from './Dropdown';
+import { protoApi } from '../lib/api';
 import {
   bodySemanticallyEqual,
   buildJsonSkinLines,
@@ -60,6 +61,28 @@ const splitDotPath = (path: string): string[] => {
 
 const joinDotPath = (parts: string[]): string => parts.join('.');
 
+/**
+ * Calculate key column width in pixels from character count
+ * @param charCount Number of characters in the key (including quotes)
+ * @returns Pixel width clamped between 80px and 200px
+ */
+const calculateKeyWidth = (charCount: number): number => {
+  // Approximate monospace character width: ~8px per character
+  // Add padding for quotes and spacing: +16px
+  const baseWidth = charCount * 8 + 16;
+  return Math.max(80, Math.min(200, baseWidth));
+};
+
+/**
+ * Get parent object path from a field path
+ * @param path Full field path (e.g., "user.address.street")
+ * @returns Parent object path (e.g., "user.address") or "" for root level
+ */
+const getParentPath = (path: string): string => {
+  const lastDot = path.lastIndexOf('.');
+  return lastDot === -1 ? '' : path.slice(0, lastDot);
+};
+
 export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   protoMessage,
   fields,
@@ -83,19 +106,64 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   const editorScrollRef = useRef<HTMLDivElement | null>(null);
   const lineElByIdRef = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const minimapContentRef = useRef<HTMLDivElement | null>(null);
+  const minimapLinesRef = useRef<HTMLDivElement | null>(null);
   const [minimapViewport, setMinimapViewport] = useState<{ top: number; height: number }>({ top: 0, height: 24 });
+  const [minimapScale, setMinimapScale] = useState<number>(1);
   const flashTimeoutRef = useRef<number | null>(null);
 
   // Migrate legacy repeated field base values like tags: '["a","b"]' → tags[0], tags[1]
   useEffect(() => {
     const migrated = migrateLegacyRepeatedJsonArrays(fields, values);
     if (!bodySemanticallyEqual(migrated, values)) onChange(migrated);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fields]);
+  }, [fields, values, onChange]);
 
-  const nodes = useMemo(() => buildJsonSkinNodes(fields), [fields]);
+  // Build schema cache for nested message types
+  const [schemaCache, setSchemaCache] = useState<Map<string, MessageSchemaMeta>>(new Map());
+  
+  useEffect(() => {
+    if (!schema) {
+      setSchemaCache(new Map());
+      return;
+    }
 
-  const valueMap = useMemo(() => getBodyValueMap(values), [values]);
+    const cache = new Map<string, MessageSchemaMeta>();
+    cache.set(schema.fqmn, schema);
+
+    const fetchNestedSchemas = async (s: MessageSchemaMeta) => {
+      for (const field of s.fields || []) {
+        if (field.messageFqmn && !cache.has(field.messageFqmn)) {
+          // Skip map entry types (synthetic types)
+          const isMapEntry = field.cardinality === 'map' || 
+                            field.map !== undefined ||
+                            (field.messageFqmn.endsWith('Entry') && field.messageFqmn.includes('.'));
+          
+          if (isMapEntry) {
+            continue;
+          }
+          
+          try {
+            const nestedSchema = await protoApi.getMessageSchema(field.messageFqmn);
+            cache.set(field.messageFqmn, nestedSchema);
+            // Recursively fetch nested schemas
+            await fetchNestedSchemas(nestedSchema);
+          } catch (err) {
+            console.warn('Failed to fetch nested schema:', field.messageFqmn, err);
+          }
+        }
+      }
+    };
+
+    fetchNestedSchemas(schema).then(() => {
+      setSchemaCache(cache);
+    });
+  }, [schema]);
+
+  const nodes = useMemo(() => buildJsonSkinNodes(fields, schemaCache), [fields, schemaCache]);
+
+  const valueMap = useMemo(() => {
+    const map = getBodyValueMap(values);
+    return map;
+  }, [values]);
 
   const schemaFieldByName = useMemo(() => {
     const m = new Map<string, NonNullable<MessageSchemaMeta['fields']>[number]>();
@@ -145,6 +213,66 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
     const map = new Map<string, number>();
     for (let i = 0; i < displayLines.length; i++) map.set(displayLines[i].id, i + 1);
     return map;
+  }, [displayLines]);
+
+  // Calculate key column width for each object scope
+  const keyColumnWidths = useMemo(() => {
+    const widths = new Map<string, number>();
+    
+    // Build a map of object/array path -> array of direct child field keys
+    const objectFields = new Map<string, string[]>();
+    // Separate map for array indices (array path -> array of index strings)
+    const arrayIndices = new Map<string, string[]>();
+    
+    for (const line of displayLines) {
+      // Collect field keys for their parent objects
+      if (line.kind === 'field') {
+        const parentPath = getParentPath(line.path);
+        if (!objectFields.has(parentPath)) {
+          objectFields.set(parentPath, []);
+        }
+        objectFields.get(parentPath)!.push(line.key);
+      } else if (line.kind === 'arrayItemScalar' || line.kind === 'arrayItemObjectOpen') {
+        // Array items: group by array's base path for alignment within the array
+        const arrayPath = line.basePath;
+        if (!arrayIndices.has(arrayPath)) {
+          arrayIndices.set(arrayPath, []);
+        }
+        // Store index notation for width calculation
+        arrayIndices.get(arrayPath)!.push(`[${line.index}]`);
+      } else if (line.kind === 'oneofSelector') {
+        // Oneof selectors: parent is the oneof's parent path
+        const parentPath = line.parentPath;
+        if (!objectFields.has(parentPath)) {
+          objectFields.set(parentPath, []);
+        }
+        objectFields.get(parentPath)!.push(line.oneofName);
+      }
+    }
+    
+    // Calculate max key width for each object
+    for (const [objectPath, keys] of objectFields.entries()) {
+      if (keys.length === 0) continue;
+      
+      // Find longest key (including quotes: "key" = key.length + 2)
+      const maxKeyLength = Math.max(...keys.map(key => key.length + 2));
+      const width = calculateKeyWidth(maxKeyLength);
+      widths.set(objectPath, width);
+    }
+    
+    // Calculate max width for array indices (no quotes needed for indices, just the bracket notation)
+    for (const [arrayPath, indices] of arrayIndices.entries()) {
+      if (indices.length === 0) continue;
+      
+      // Find longest index notation (e.g., "[999]" - already includes brackets, no quotes)
+      const maxIndexLength = Math.max(...indices.map(idx => idx.length));
+      // For indices, we don't add quote padding since they don't have quotes
+      const baseWidth = maxIndexLength * 8 + 8; // 8px per char + 8px padding
+      const width = Math.max(80, Math.min(200, baseWidth));
+      widths.set(arrayPath, width);
+    }
+    
+    return widths;
   }, [displayLines]);
 
   useEffect(() => {
@@ -306,35 +434,72 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   };
 
   useEffect(() => {
+    if (!showMinimap) return; // Don't run effect when minimap is hidden
+    
     const scrollEl = editorScrollRef.current;
     const mmEl = minimapContentRef.current;
-    if (!scrollEl || !mmEl) return;
+    const mmLinesEl = minimapLinesRef.current;
+    if (!scrollEl || !mmEl || !mmLinesEl) return;
 
     let raf = 0;
+    let resizeObserver: ResizeObserver | null = null;
+    
     const handle = () => {
       if (raf) cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
-        const maxScroll = Math.max(1, scrollEl.scrollHeight - scrollEl.clientHeight);
-        const scrollPct = scrollEl.scrollTop / maxScroll;
-        const mmH = Math.max(1, mmEl.clientHeight);
-        const viewportH = Math.max(12, (scrollEl.clientHeight / Math.max(1, scrollEl.scrollHeight)) * mmH);
+        const scrollHeight = scrollEl.scrollHeight;
+        const clientHeight = scrollEl.clientHeight;
+        const mmH = Math.max(1, mmEl.clientHeight - 16); // Account for py-2 padding (8px top + 8px bottom)
+        const mmLinesNaturalHeight = mmLinesEl.scrollHeight;
+        
+        // Don't calculate if measurements aren't ready yet
+        if (mmLinesNaturalHeight === 0 || mmH === 0) return;
+        
+        // Calculate scale factor: we want the natural height to represent the full scrollHeight
+        // targetHeight = (scrollHeight / clientHeight) * mmH
+        // scale = targetHeight / mmLinesNaturalHeight
+        const targetHeight = (scrollHeight / Math.max(1, clientHeight)) * mmH;
+        const calculatedScale = mmLinesNaturalHeight > 0 ? targetHeight / mmLinesNaturalHeight : 1;
+        setMinimapScale(Math.max(0.01, Math.min(1, calculatedScale))); // Clamp between 0.01 and 1
+        
+        const maxScroll = Math.max(1, scrollHeight - clientHeight);
+        const scrollPct = maxScroll > 0 ? scrollEl.scrollTop / maxScroll : 0;
+        // Viewport height should be based on the minimap container height (mmH), not the scaled targetHeight
+        const viewportH = Math.max(12, (clientHeight / Math.max(1, scrollHeight)) * mmH);
+        // maxTop should also be based on mmH since the viewport moves within the minimap container
         const maxTop = Math.max(0, mmH - viewportH);
         const top = Math.max(0, Math.min(maxTop, scrollPct * maxTop));
         setMinimapViewport({ top, height: viewportH });
       });
     };
 
+    // Delay initial calculation to ensure DOM is rendered
+    const timeoutId = setTimeout(() => {
     handle();
     scrollEl.addEventListener('scroll', handle, { passive: true });
     window.addEventListener('resize', handle);
+      // Observe minimap lines container size changes
+      resizeObserver = new ResizeObserver(handle);
+      resizeObserver.observe(mmLinesEl);
+    }, 0);
+
     return () => {
+      clearTimeout(timeoutId);
       if (raf) cancelAnimationFrame(raf);
-      scrollEl.removeEventListener('scroll', handle);
+      scrollEl?.removeEventListener('scroll', handle);
       window.removeEventListener('resize', handle);
+      resizeObserver?.disconnect();
     };
-  }, [displayLines.length, focusPath, searchQuery, filledOnly, showTypes]);
+  }, [displayLines.length, focusPath, searchQuery, filledOnly, showTypes, showMinimap]);
 
   const minimapLineMeta = useMemo(() => {
+    // Build a map of fields by path for WKT detection
+    const fieldByPath = new Map<string, MessageField>();
+    for (const f of fields || []) {
+      const p = (f.path || f.name || '').trim();
+      if (p) fieldByPath.set(p, f);
+    }
+
     return displayLines.map((l) => {
       const ln = lineNumbers.get(l.id) ?? 0;
       if (l.kind === 'field') {
@@ -342,11 +507,38 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
         const required = requiredByPath.get(l.path) === true;
         const hasError = required && !v.trim();
         const hasValue = !!v.trim();
+        const isDeprecated = deprecatedByPath.get(l.path) === true;
+        const isOneof = l.oneof === true;
+        const field = fieldByPath.get(l.path);
+        const isWKT = !!(field?.messageType && field.messageType.startsWith('google.protobuf.'));
+        const isEnum = l.primitiveType === 'enum';
+        
+        // Determine field type for color
+        let fieldType: 'string' | 'number' | 'bool' | 'enum' | 'deprecated' | 'empty' | 'error' | 'structural' = 'empty';
+        if (hasError) {
+          fieldType = 'error';
+        } else if (isDeprecated) {
+          fieldType = 'deprecated';
+        } else if (hasValue) {
+          if (isEnum || isOneof || isWKT) {
+            fieldType = 'enum';
+          } else if (l.primitiveType === 'string') {
+            fieldType = 'string';
+          } else if (l.primitiveType === 'number') {
+            fieldType = 'number';
+          } else if (l.primitiveType === 'bool') {
+            fieldType = 'bool';
+          } else {
+            fieldType = 'string'; // Default to string for unknown types
+          }
+        }
+        
         return {
           id: l.id,
           ln,
           kind: 'field' as const,
-          state: hasError ? 'error' : hasValue ? 'value' : 'empty',
+          fieldType,
+          state: fieldType,
           title: hasError ? `${l.key}: Required` : `${l.key}${hasValue ? `: ${v}` : ''}`,
           collapsed: false,
         };
@@ -354,11 +546,29 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
       if (l.kind === 'arrayItemScalar') {
         const v = valueMap[l.path] ?? '';
         const hasValue = !!v.trim();
+        const isEnum = l.primitiveType === 'enum';
+        
+        let fieldType: 'string' | 'number' | 'bool' | 'enum' | 'empty' | 'structural' | 'error' | 'deprecated' = 'empty';
+        if (hasValue) {
+          if (isEnum) {
+            fieldType = 'enum';
+          } else if (l.primitiveType === 'string') {
+            fieldType = 'string';
+          } else if (l.primitiveType === 'number') {
+            fieldType = 'number';
+          } else if (l.primitiveType === 'bool') {
+            fieldType = 'bool';
+          } else {
+            fieldType = 'string';
+          }
+        }
+        
         return {
           id: l.id,
           ln,
           kind: 'arrayItemScalar' as const,
-          state: hasValue ? 'value' : 'empty',
+          fieldType,
+          state: fieldType,
           title: `[${l.index}]${hasValue ? `: ${v}` : ''}`,
           collapsed: false,
         };
@@ -368,19 +578,23 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
           id: l.id,
           ln,
           kind: 'oneofSelector' as const,
-          state: l.selectedKey ? 'value' : 'empty',
+          fieldType: l.selectedKey ? 'enum' : 'empty',
+          state: l.selectedKey ? 'enum' : 'empty',
           title: `${l.oneofName}: ${l.selectedKey}`,
           collapsed: l.collapsed,
         };
       }
-      if (l.kind === 'objectOpen' || l.kind === 'arrayOpen') {
-        const isCollapsed = collapsedPaths.has(l.path);
+      if (l.kind === 'objectOpen' || l.kind === 'arrayOpen' || l.kind === 'objectClose' || l.kind === 'arrayClose' || l.kind === 'rootOpen' || l.kind === 'rootClose') {
+        const isCollapsed = (l.kind === 'objectOpen' || l.kind === 'arrayOpen' || l.kind === 'objectClose' || l.kind === 'arrayClose') && 'path' in l
+          ? collapsedPaths.has(l.path)
+          : false;
         return {
           id: l.id,
           ln,
           kind: l.kind,
-          state: 'empty' as const,
-          title: `${l.key}`,
+          fieldType: 'structural' as const,
+          state: 'structural' as const,
+          title: `${(l.kind === 'objectOpen' || l.kind === 'arrayOpen') && 'key' in l ? l.key : ''}`,
           collapsed: isCollapsed,
         };
       }
@@ -388,12 +602,13 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
         id: l.id,
         ln,
         kind: 'struct' as const,
-        state: 'empty' as const,
+        fieldType: 'structural' as const,
+        state: 'structural' as const,
         title: '',
         collapsed: false,
       };
     });
-  }, [displayLines, lineNumbers, valueMap, requiredByPath, collapsedPaths]);
+  }, [displayLines, lineNumbers, valueMap, requiredByPath, deprecatedByPath, collapsedPaths, fields]);
 
   const handleMinimapJump = (lineId: string) => {
     const el = lineElByIdRef.current.get(lineId);
@@ -463,7 +678,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
         // Skip nested objects/arrays for preview
         if (relPath.includes('.') || relPath.includes('[')) continue;
         
-        const key = relPath.split(/[\.\[\]]/)[0];
+        const key = relPath.split(/[.[\]]/)[0];
         const val = typeof item.value === 'string' ? item.value.trim() : String(item.value || '');
         if (val && count < maxPreview) {
           previews.push(`${key}: ${val.length > 20 ? val.slice(0, 20) + '...' : val}`);
@@ -489,7 +704,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
       if (!relPath) continue;
       
       // Extract direct child field (before next dot or bracket)
-      const match = relPath.match(/^[\.\[]?([^\.\[\]]+)/);
+      const match = relPath.match(/^[.[]?([^.[\]]+)/);
       if (match) {
         const childKey = match[1];
         childFields.add(childKey);
@@ -541,14 +756,27 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
     setOneofSelections((m) => ({ ...m, [groupId]: option.key }));
   };
 
-  const renderIndentGuides = (depth: number, oneof?: boolean) => {
-    if (depth <= 0) return null;
-    const guides = Array.from({ length: depth });
+  const renderIndentGuides = (depth: number, oneof?: boolean, isRootLevelField?: boolean) => {
+    // Root-level fields (depth 0) should be indented by one level
+    // Root open/close braces (depth 0) should not be indented
+    // Nested items (depth > 0) should be indented by depth + 1 to account for root level indentation
+    let indentDepth: number;
+    if (isRootLevelField && depth === 0) {
+      // Root-level fields get 1 level of indentation
+      indentDepth = 1;
+    } else if (depth > 0) {
+      // Nested items get depth + 1 to account for root level indentation
+      indentDepth = depth + 1;
+    } else {
+      // Root open/close braces (depth 0, not a field) get no indentation
+      indentDepth = 0;
+    }
+    if (indentDepth <= 0) return null;
+    const guides = Array.from({ length: indentDepth });
     return (
       <div className="flex items-stretch self-stretch">
         {guides.map((_, i) => (
           <div
-            // eslint-disable-next-line react/no-array-index-key
             key={i}
             className={cn(
               'w-7 border-l',
@@ -680,6 +908,12 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
               // Only show line numbers for lines with actual content (fields, arrays, objects with content)
               const isStructuralLine = line.kind === 'rootOpen' || line.kind === 'rootClose' || line.kind === 'objectClose' || line.kind === 'arrayClose';
               const showLineNumber = !isStructuralLine;
+              
+              // Helper to get key column width for a field line
+              const getKeyColumnWidth = (fieldPath: string): number | undefined => {
+                const parentPath = getParentPath(fieldPath);
+                return keyColumnWidths.get(parentPath);
+              };
 
               const gutter = (
                 <div className="w-[60px] shrink-0 flex items-center justify-end gap-2 pr-3 text-xs select-none">
@@ -710,6 +944,15 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
               }
 
               if (line.kind === 'oneofSelector') {
+                // Build a map of field numbers for oneof options
+                const oneofFieldNumbers = new Map<string, number>();
+                for (const opt of line.options) {
+                  const field = fields.find((f) => (f.path || f.name) === opt.path);
+                  if (field && Number.isFinite(field.number) && field.number > 0) {
+                    oneofFieldNumbers.set(opt.key, field.number);
+                  }
+                }
+
                 return (
                   <div
                     key={line.id}
@@ -732,19 +975,33 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                       </button>
                       <span className="text-json-subtle/70">{ln}</span>
                     </div>
-                    {renderIndentGuides(line.depth, true)}
+                    {renderIndentGuides(line.depth, true, line.depth === 0)}
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="text-json-oneof select-none">⚡</span>
-                      <span className="text-json-oneof truncate">"{line.oneofName}"</span>
-                      <span className="text-json-brace">:</span>
+                      {(() => {
+                        const keyWidth = keyColumnWidths.get(line.parentPath);
+                        return (
+                          <span
+                            className="text-json-key truncate shrink-0"
+                            style={keyWidth ? { width: `${keyWidth}px`, display: 'inline-block' } : undefined}
+                          >
+                            "{line.oneofName}"
+                          </span>
+                        );
+                      })()}
+                      <span className="text-json-brace shrink-0">:</span>
                       <div
-                        className="min-w-[160px] max-w-[320px] w-full"
+                        className="min-w-[160px] max-w-[320px] w-full relative"
                         onFocusCapture={() => {
                           setFocused({ kind: 'oneofSelector', lineId: line.id, depth: line.depth, parentPath: line.parentPath, oneofName: line.oneofName });
                           setCursorCol(1);
                         }}
                         data-jsonskin-focus="true"
                       >
+                        <div className="absolute left-2 top-1/2 -translate-y-1/2 z-20 pointer-events-none text-json-oneof text-sm">
+                          ◆
+                        </div>
+                        <div className="absolute inset-0 rounded-md bg-gradient-to-r from-json-oneof-bg-from/10 to-json-oneof-bg-to/10 border border-json-oneof/30 pointer-events-none" />
                         <Dropdown
                           options={line.options.map((o) => ({ label: o.key, value: o.key }))}
                           value={line.selectedKey || ''}
@@ -754,12 +1011,42 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                             handleOneofChange(line.groupId, next, line.options);
                           }}
                           placeholder="Select…"
-                          className="w-full"
-                          labelClassName={cn('font-mono text-sm', 'text-json-oneof')}
+                          className="w-full relative z-10"
+                          labelClassName={cn('font-mono text-sm pl-5', 'text-json-oneof')}
+                          buttonClassName="bg-transparent border-transparent"
+                          chevronClassName="text-json-oneof/60"
+                          renderItem={(opt, onSelect) => {
+                            const fieldNum = oneofFieldNumbers.get(opt.value);
+                            const num = fieldNum ? `= ${fieldNum}` : '';
+                            return (
+                              <button
+                                type="button"
+                                onClick={onSelect}
+                                className={cn(
+                                  'w-full px-3 py-2 text-left transition-colors duration-100',
+                                  'hover:bg-accent/10',
+                                  line.selectedKey === opt.value && 'bg-accent/10 font-medium',
+                                )}
+                              >
+                                <div className="flex items-center justify-between gap-3 min-w-0">
+                                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                                    <span className="min-w-0">{opt.label}</span>
+                                  </div>
+                                  {num && <span className="text-xs text-json-subtle/70 font-mono shrink-0">{num}</span>}
+                                </div>
+                              </button>
+                            );
+                          }}
                         />
                       </div>
                     </div>
-                    {showTypes && <div className="shrink-0 pl-3 pr-3 text-xs text-json-oneof/80">oneof</div>}
+                    {showTypes && (
+                      <div className="shrink-0 pl-3 pr-3">
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-json-oneof/20 text-json-oneof border border-json-oneof/30">
+                          oneof
+                        </span>
+                      </div>
+                    )}
                   </div>
                 );
               }
@@ -792,7 +1079,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                       </button>
                       <span className="text-json-subtle/70">{ln}</span>
                     </div>
-                    {renderIndentGuides(line.depth, line.oneof)}
+                    {renderIndentGuides(line.depth, line.oneof, line.depth === 0)}
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <button
                         type="button"
@@ -800,7 +1087,6 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                         className={cn(
                           'text-left truncate',
                           'text-json-key',
-                          line.oneof && 'text-json-oneof',
                         )}
                         aria-label={`Focus ${line.key}`}
                       >
@@ -839,6 +1125,9 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
               }
 
               if (line.kind === 'objectClose') {
+                // Closing braces should align with their opening braces
+                // Opening braces use: renderIndentGuides(line.depth, line.oneof, line.depth === 0)
+                // So closing braces should use the same logic to match
                 return (
                   <div
                     key={line.id}
@@ -851,7 +1140,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                     )}
                   >
                     {gutter}
-                    {renderIndentGuides(line.depth)}
+                    {renderIndentGuides(line.depth, false, line.depth === 0)}
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="text-json-brace">{'}'}</span>
                     </div>
@@ -888,7 +1177,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                       </button>
                       <span className="text-json-subtle/70">{ln}</span>
                     </div>
-                    {renderIndentGuides(line.depth, line.oneof)}
+                    {renderIndentGuides(line.depth, line.oneof, line.depth === 0)}
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <button
                         type="button"
@@ -896,7 +1185,6 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                         className={cn(
                           'text-left truncate',
                           'text-json-key',
-                          line.oneof && 'text-json-oneof',
                         )}
                         aria-label={`Focus ${line.key}`}
                       >
@@ -935,6 +1223,9 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
               }
 
               if (line.kind === 'arrayClose') {
+                // Closing brackets should align with their opening brackets
+                // Opening brackets use: renderIndentGuides(line.depth, line.oneof, line.depth === 0)
+                // So closing brackets should use the same logic to match
                 return (
                   <div
                     key={line.id}
@@ -947,7 +1238,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                     )}
                   >
                     {gutter}
-                    {renderIndentGuides(line.depth)}
+                    {renderIndentGuides(line.depth, false, line.depth === 0)}
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="text-json-brace">]</span>
                     </div>
@@ -1002,8 +1293,19 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                     {gutter}
                     {renderIndentGuides(line.depth)}
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span className="text-json-subtle/80">[{line.index}]</span>
-                      <span className="text-json-brace">{'{'}</span>
+                      {(() => {
+                        // Array item object open: align index within array scope
+                        const keyWidth = keyColumnWidths.get(line.basePath);
+                        return (
+                          <span
+                            className="text-json-subtle/80 shrink-0"
+                            style={keyWidth ? { width: `${keyWidth}px`, display: 'inline-block' } : undefined}
+                          >
+                            [{line.index}]
+                          </span>
+                        );
+                      })()}
+                      <span className="text-json-brace shrink-0">{'{'}</span>
                     </div>
                     <div className="shrink-0 pr-3">
                       <button
@@ -1020,6 +1322,8 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
               }
 
               if (line.kind === 'arrayItemObjectClose') {
+                // Closing braces for array item objects should align with their opening braces
+                // Array item objects are always nested (depth > 0), so they use depth + 1 logic
                 return (
                   <div
                     key={line.id}
@@ -1032,7 +1336,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                     )}
                   >
                     {gutter}
-                    {renderIndentGuides(line.depth)}
+                    {renderIndentGuides(line.depth, false, false)}
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="text-json-brace">{'}'}</span>
                     </div>
@@ -1062,9 +1366,20 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                     )}
                   >
                     {gutter}
-                    {renderIndentGuides(line.depth)}
+                    {renderIndentGuides(line.depth, false, line.depth === 0)}
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span className="text-json-subtle/80">[{line.index}]</span>
+                      {(() => {
+                        // For array items, align within the array scope (basePath is the array path)
+                        const keyWidth = keyColumnWidths.get(line.basePath);
+                        return (
+                          <span
+                            className="text-json-subtle/80 shrink-0"
+                            style={keyWidth ? { width: `${keyWidth}px`, display: 'inline-block' } : undefined}
+                          >
+                            [{line.index}]
+                          </span>
+                        );
+                      })()}
                       <input
                         value={v}
                         onChange={(e) => handleSetValue(line.path, e.target.value)}
@@ -1079,11 +1394,11 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                           const col = typeof el.selectionStart === 'number' ? el.selectionStart + 1 : 1;
                           setCursorCol(col);
                         }}
-                        placeholder=""
+                        placeholder={hasValue ? '' : 'Enter value...'}
                         className={cn(
                           'w-[200px] max-w-[280px] min-w-[120px] rounded-md px-3 py-1.5 font-mono text-sm',
-                          'bg-json-input-bg border border-json-input-border/50 hover:border-json-input-border',
-                          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
+                          'bg-json-input-bg border border-json-input-border hover:border-json-input-border',
+                          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent focus:bg-json-input-bg-focus',
                           inputTextColor,
                           hasValue && 'bg-json-filled-bg/8 border-json-filled-border/30',
                         )}
@@ -1144,18 +1459,23 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                       )}
                     >
                       {gutter}
-                      {renderIndentGuides(line.depth, oneof)}
+                      {renderIndentGuides(line.depth, oneof, line.depth === 0)}
                       <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <span
-                          className={cn(
-                            'text-json-key truncate',
-                            oneof && 'text-json-oneof',
-                            isDeprecated && 'line-through opacity-60',
-                          )}
-                        >
-                          "{line.key}"
-                        </span>
-                        <span className="text-json-brace">:</span>
+                        {(() => {
+                          const keyWidth = getKeyColumnWidth(line.path);
+                          return (
+                            <span
+                              className={cn(
+                                'text-json-key truncate shrink-0',
+                                isDeprecated && 'line-through opacity-60',
+                              )}
+                              style={keyWidth ? { width: `${keyWidth}px`, display: 'inline-block' } : undefined}
+                            >
+                              "{line.key}"
+                            </span>
+                          );
+                        })()}
+                        <span className="text-json-brace shrink-0">:</span>
                         <div
                           className={cn(
                             'inline-flex overflow-hidden rounded-md border border-border bg-bg/20',
@@ -1257,18 +1577,23 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                       )}
                     >
                       {gutter}
-                      {renderIndentGuides(line.depth, oneof)}
+                      {renderIndentGuides(line.depth, oneof, line.depth === 0)}
                       <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <span
-                          className={cn(
-                            'text-json-key truncate',
-                            oneof && 'text-json-oneof',
-                            isDeprecated && 'line-through opacity-60',
-                          )}
-                        >
-                          "{line.key}"
-                        </span>
-                        <span className="text-json-brace">:</span>
+                        {(() => {
+                          const keyWidth = getKeyColumnWidth(line.path);
+                          return (
+                            <span
+                              className={cn(
+                                'text-json-key truncate shrink-0',
+                                isDeprecated && 'line-through opacity-60',
+                              )}
+                              style={keyWidth ? { width: `${keyWidth}px`, display: 'inline-block' } : undefined}
+                            >
+                              "{line.key}"
+                            </span>
+                          );
+                        })()}
+                        <span className="text-json-brace shrink-0">:</span>
                         <div
                           className={cn('min-w-[160px] max-w-[320px] font-mono text-sm', isDeprecated && 'opacity-60')}
                           onFocusCapture={() => {
@@ -1345,18 +1670,23 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                     )}
                   >
                     {gutter}
-                    {renderIndentGuides(line.depth, oneof)}
+                    {renderIndentGuides(line.depth, oneof, line.depth === 0)}
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span
-                        className={cn(
-                          'text-json-key truncate',
-                          oneof && 'text-json-oneof',
-                          isDeprecated && 'line-through opacity-60',
-                        )}
-                      >
-                        "{line.key}"
-                      </span>
-                      <span className="text-json-brace">:</span>
+                      {(() => {
+                        const keyWidth = getKeyColumnWidth(line.path);
+                        return (
+                          <span
+                            className={cn(
+                              'text-json-key truncate shrink-0',
+                              isDeprecated && 'line-through opacity-60',
+                            )}
+                            style={keyWidth ? { width: `${keyWidth}px`, display: 'inline-block' } : undefined}
+                          >
+                            "{line.key}"
+                          </span>
+                        );
+                      })()}
+                      <span className="text-json-brace shrink-0">:</span>
                       <input
                         value={v}
                         onChange={(e) => handleSetValue(line.path, e.target.value)}
@@ -1371,11 +1701,11 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                           const col = typeof el.selectionStart === 'number' ? el.selectionStart + 1 : 1;
                           setCursorCol(col);
                         }}
-                        placeholder=""
+                        placeholder={hasValue ? '' : 'Enter value...'}
                         className={cn(
                           'w-[200px] max-w-[280px] min-w-[120px] rounded-md px-3 py-1.5 font-mono text-sm',
-                          'bg-json-input-bg border border-json-input-border/50 hover:border-json-input-border',
-                          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent',
+                          'bg-json-input-bg border border-json-input-border hover:border-json-input-border',
+                          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent focus:bg-json-input-bg-focus',
                           inputTextColor,
                           isDeprecated && 'opacity-60',
                           hasValue && 'bg-json-filled-bg/8 border-json-filled-border/30',
@@ -1407,11 +1737,36 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
           <div className="w-8 shrink-0 border-l border-border/50 bg-card flex flex-col min-h-0">
             <div ref={minimapContentRef} className="relative px-1 py-2 flex-1 min-h-0 overflow-hidden">
               <div
-                className="absolute left-0.5 right-0.5 rounded border border-accent/30 bg-accent/8 pointer-events-none"
+                className="absolute left-0.5 right-0.5 rounded border border-accent/30 bg-accent/8 pointer-events-none z-10"
                 style={{ top: minimapViewport.top + 8, height: minimapViewport.height }}
               />
-              <div className="flex flex-col gap-0.5 h-full overflow-hidden">
-                {minimapLineMeta.map((m) => (
+              <div 
+                ref={minimapLinesRef}
+                className="absolute left-1 right-1 top-2 origin-top flex flex-col gap-1"
+                style={{ transform: `scaleY(${minimapScale})` }}
+              >
+                {minimapLineMeta.map((m) => {
+                  // Determine color based on field type using new minimap color tokens
+                  let bgColor = '';
+                  if (m.fieldType === 'error') {
+                    bgColor = 'bg-danger/40'; // Red for errors
+                  } else if (m.fieldType === 'deprecated') {
+                    bgColor = 'bg-minimap-deprecated/40'; // Orange #fb923c
+                  } else if (m.fieldType === 'enum') {
+                    bgColor = 'bg-minimap-enum/40'; // Purple #c084fc
+                  } else if (m.fieldType === 'string') {
+                    bgColor = 'bg-minimap-string/40'; // Blue #22A7F2
+                  } else if (m.fieldType === 'number') {
+                    bgColor = 'bg-minimap-number/40'; // Cyan #7dd3fc
+                  } else if (m.fieldType === 'bool') {
+                    bgColor = 'bg-minimap-bool/40'; // Green #4ade80
+                  } else if (m.fieldType === 'structural') {
+                    bgColor = 'bg-minimap-structural/10'; // Very dim gray (hidden)
+                  } else {
+                    bgColor = 'bg-minimap-empty/40'; // Gray #3d3530
+                  }
+
+                  return (
                   <button
                     key={m.id}
                     type="button"
@@ -1419,17 +1774,14 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                     title={m.title || undefined}
                     className={cn(
                       'w-full rounded-sm transition-transform shrink-0',
-                      m.collapsed ? 'h-[2px]' : 'h-0.5',
-                      m.state === 'error'
-                        ? 'bg-danger-fg/40'
-                        : m.state === 'value'
-                          ? 'bg-accent/30'
-                          : 'bg-border/20',
-                      'hover:scale-y-125 hover:opacity-100',
+                        m.collapsed ? 'h-1' : 'h-1',
+                        bgColor,
+                        m.fieldType !== 'structural' && 'hover:scale-y-125 hover:opacity-100',
                     )}
                     aria-label={`Jump to line ${m.ln || ''}`}
                   />
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
