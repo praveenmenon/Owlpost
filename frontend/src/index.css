@@ -3,7 +3,9 @@
 @tailwind utilities;
 
 @layer base {
-  :root {
+  :root,
+  :root[data-theme='light'],
+  [data-theme='light'] {
     /* text/caret used by the overlay/input */
     --dh-fg:            #111827;                /* neutral-900 on light */
     --dh-caret:         #0f172a;                /* slate-900 */
@@ -44,6 +46,41 @@
     --info:             59 130 246;
     --info-fg:          30 64 175;
 
+    /* JSON Skin editor tokens (derived from semantic tokens) */
+    --json-key:         13 115 119;   /* Deep Teal #0d7377 */
+    --json-string:      var(--warning);
+    --json-number:      29 78 216;    /* Deep Blue #1d4ed8 */
+    --json-oneof:       168 85 247;
+    --json-oneof-bg:    168 85 247;
+    --json-oneof-bg-from: 139 92 246;
+    --json-oneof-bg-to: 192 132 252;
+    --json-struct:      var(--border);
+    --json-brace:       107 114 128;
+    --json-subtle:      var(--muted);
+    --json-filled-bg:   59 130 246;
+    --json-filled-border: 59 130 246;
+    --json-input-bg:    243 244 246;
+    --json-input-bg-focus: 249 250 251;
+    --json-input-border: 209 213 219;
+    --json-row-hover:   243 244 246;
+
+    /* Response Viewer Syntax Colors - Light theme optimized */
+    --response-key:      13 115 119;   /* Deep Teal #0d7377 - 6.8:1 contrast */
+    --response-string:   180 83 9;     /* Warm Brown #b45309 - 5.9:1 contrast */
+    --response-number:   29 78 216;    /* Deep Blue #1d4ed8 - 6.5:1 contrast */
+    --response-boolean:  21 128 61;    /* Forest Green #15803d - 5.7:1 contrast */
+    --response-null:     185 28 28;    /* Deep Red #b91c1c - 6.2:1 contrast */
+    --response-punctuation: 120 113 108; /* Medium Gray #78716c - 4.6:1 contrast */
+
+    /* Minimap color tokens - Light theme optimized */
+    --minimap-string:   13 115 119;  /* Deep Teal #0d7377 */
+    --minimap-number:   29 78 216;   /* Deep Blue #1d4ed8 */
+    --minimap-bool:     21 128 61;   /* Forest Green #15803d */
+    --minimap-enum:     124 58 237;  /* Deep Purple #7c3aed */
+    --minimap-deprecated: 180 83 9;  /* Warm Brown #b45309 */
+    --minimap-empty:    214 211 209; /* Light Gray #d6d3d1 */
+    --minimap-structural: 168 162 158; /* Medium Gray #a8a29e */
+
     /* Modal design tokens */
     --modal-bg:         #ffffff;
     --modal-border:     #e5e7eb;
@@ -69,7 +106,9 @@
     --modal-warning-bg: #fffbeb;
     --modal-warning-text: #d97706;
 
-    --footer-h: 36px;
+    /* App chrome sizing (match Postman-like density) */
+    --footer-h: 24px;
+    --header-h: 44px;
   }
 
   @layer base {
@@ -87,7 +126,9 @@
     --response-min-height: 200px;
     --snap-threshold: 4px;
   }
-  .dark {
+  :root.dark,
+  :root[data-theme='dark'],
+  [data-theme='dark'] {
     --dh-fg:            #ffffff;
     --dh-caret:         #ffffff;
     --dh-input-border:  #374151;                /* gray-700 */
@@ -119,6 +160,41 @@
     --info:             59 130 246;
     --info-fg:          59 130 246;
 
+    /* JSON Skin editor tokens (derived from semantic tokens) */
+    --json-key:         var(--info);
+    --json-string:      var(--warning);
+    --json-number:      var(--info);
+    --json-oneof:       168 85 247;
+    --json-oneof-bg:    168 85 247;
+    --json-oneof-bg-from: 139 92 246;
+    --json-oneof-bg-to: 192 132 252;
+    --json-struct:      var(--border);
+    --json-brace:       156 163 175;
+    --json-subtle:      var(--muted);
+    --json-filled-bg:   21 150 246;
+    --json-filled-border: 21 150 246;
+    --json-input-bg:    30 35 42;
+    --json-input-bg-focus: 36 41 48;
+    --json-input-border: 61 68 77;
+    --json-row-hover:   35 41 49;
+
+    /* Response Viewer Syntax Colors */
+    --response-key:      125 211 252;  /* Cyan #7dd3fc */
+    --response-string:   251 191 36;   /* Amber #fbbf24 */
+    --response-number:   34 211 238;   /* Teal #22d3ee */
+    --response-boolean:  74 222 128;   /* Green #4ade80 */
+    --response-null:     248 113 113;  /* Red #f87171 */
+    --response-punctuation: 74 69 64; /* Gray #4a4540 */
+
+    /* Minimap color tokens */
+    --minimap-string:   34 167 242;  /* Blue #22A7F2 */
+    --minimap-number:   125 211 252; /* Cyan #7dd3fc */
+    --minimap-bool:     74 222 128;  /* Green #4ade80 */
+    --minimap-enum:     192 132 252; /* Purple #c084fc */
+    --minimap-deprecated: 251 146 60; /* Orange #fb923c */
+    --minimap-empty:    61 53 48;    /* Gray #3d3530 */
+    --minimap-structural: 156 163 175; /* Very dim gray */
+
     /* Modal design tokens - Dark theme */
     --modal-bg:         #111418;
     --modal-border:     #2a3139;
@@ -145,6 +221,198 @@
     --modal-warning-text: #d97706;
 
 
+  }
+}
+
+@layer base {
+  :root[data-theme='sky-sand'],
+  [data-theme='sky-sand'] {
+    /* App overlay/input helpers (light) */
+    --dh-fg:            #252218;
+    --dh-caret:         #252218;
+    --dh-input-border:  #e8e4dd;
+    --dh-chip-known-bg:   color-mix(in oklab, #16a34a 18%, transparent);
+    --dh-chip-known-fg:   #14532d;
+    --dh-chip-unknown-bg: color-mix(in oklab, #b45309 18%, transparent);
+    --dh-chip-unknown-fg: #713f12;
+    --dh-ring-success:  #16a34a;
+    --dh-ring-warn:     #b45309;
+    --dh-icon-success:  #16a34a;
+    --dh-icon-warn:     #b45309;
+
+    /* Semantic color tokens - Sky Sand (light) */
+    --bg:               255 255 255;
+    --card:             245 242 237;
+    --popover:          255 255 255;
+    --border:           232 228 221;
+    --ring:             34 167 242;
+    --fg:               37 34 24;
+    --muted:            107 101 96;
+    --accent:           34 167 242;
+    --accent-contrast:  255 255 255;
+    --success:          22 163 74;
+    --success-fg:       21 128 61;
+    --warning:          180 83 9;
+    --warning-fg:       180 83 9;
+    --danger:           185 28 28;
+    --danger-fg:        185 28 28;
+    --info:             34 167 242;
+    --info-fg:          2 132 199;
+
+    /* JSON Skin editor tokens (derived from semantic tokens) */
+    --json-key:         13 115 119;   /* Deep Teal #0d7377 */
+    --json-string:      var(--warning);
+    --json-number:      29 78 216;    /* Deep Blue #1d4ed8 */
+    --json-oneof:       168 85 247;
+    --json-oneof-bg:    168 85 247;
+    --json-oneof-bg-from: 139 92 246;
+    --json-oneof-bg-to: 192 132 252;
+    --json-struct:      var(--border);
+    --json-brace:       107 101 96;
+    --json-subtle:      var(--muted);
+    --json-filled-bg:   34 167 242;
+    --json-filled-border: 34 167 242;
+    --json-input-bg:    250 248 245;
+    --json-input-bg-focus: 252 250 248;
+    --json-input-border: 216 211 204;
+    --json-row-hover:   245 242 237;
+
+    /* Response Viewer Syntax Colors - Sky Sand optimized for warm cream background */
+    --response-key:      13 115 119;   /* Deep Teal #0d7377 - 6.8:1 contrast */
+    --response-string:   180 83 9;     /* Warm Brown #b45309 - 5.9:1 contrast */
+    --response-number:   29 78 216;    /* Deep Blue #1d4ed8 - 6.5:1 contrast */
+    --response-boolean:  21 128 61;    /* Forest Green #15803d - 5.7:1 contrast */
+    --response-null:     185 28 28;    /* Deep Red #b91c1c - 6.2:1 contrast */
+    --response-punctuation: 120 113 108; /* Medium Gray #78716c - 4.6:1 contrast */
+
+    /* Minimap color tokens - Sky Sand optimized */
+    --minimap-string:   13 115 119;  /* Deep Teal #0d7377 */
+    --minimap-number:   29 78 216;   /* Deep Blue #1d4ed8 */
+    --minimap-bool:     21 128 61;   /* Forest Green #15803d */
+    --minimap-enum:     124 58 237;  /* Deep Purple #7c3aed */
+    --minimap-deprecated: 180 83 9;  /* Warm Brown #b45309 */
+    --minimap-empty:    216 211 204; /* Light Gray matching border #d8d3cc */
+    --minimap-structural: 168 162 158; /* Medium Gray #a8a29e */
+
+    /* Modal design tokens (light) */
+    --modal-bg:         #ffffff;
+    --modal-border:     #e8e4dd;
+    --modal-text:       #252218;
+    --modal-text-muted: #6b6560;
+    --modal-card-bg:    #ffffff;
+    --modal-card-border: #e8e4dd;
+    --modal-card-selected: #f5f2ed;
+    --modal-accent:     #22A7F2;
+    --modal-accent-hover: #0284c7;
+    --modal-accent-subtle: color-mix(in oklab, var(--modal-accent) 15%, transparent);
+    --modal-success:    #16a34a;
+    --modal-success-bg: #e8f5ea;
+    --modal-success-text: #15803d;
+    --modal-backdrop:   rgba(0,0,0,0.45);
+    --modal-backdrop-blur: rgba(0,0,0,0.08);
+    --modal-ring:       color-mix(in oklab, var(--modal-accent) 60%, transparent);
+    --modal-shadow:     0 10px 30px rgba(0,0,0,.55);
+    --modal-danger:     #b91c1c;
+    --modal-danger-bg:  #fef2f2;
+    --modal-danger-text: #b91c1c;
+    --modal-warning:    #b45309;
+    --modal-warning-bg: #fffbeb;
+    --modal-warning-text: #b45309;
+  }
+
+  :root[data-theme='sky-ember'],
+  [data-theme='sky-ember'] {
+    /* App overlay/input helpers (dark) */
+    --dh-fg:            #e8e4de;
+    --dh-caret:         #e8e4de;
+    --dh-input-border:  #2e2a26;
+    --dh-chip-known-bg:   color-mix(in oklab, #4ade80 20%, transparent);
+    --dh-chip-known-fg:   #e8e4de;
+    --dh-chip-unknown-bg: color-mix(in oklab, #fb923c 22%, transparent);
+    --dh-chip-unknown-fg: #fde68a;
+    --dh-ring-success:  #4ade80;
+    --dh-ring-warn:     #fb923c;
+    --dh-icon-success:  #4ade80;
+    --dh-icon-warn:     #fb923c;
+
+    /* Semantic color tokens - Sky Ember (dark) */
+    --bg:               19 17 15;
+    --card:             26 24 22;
+    --popover:          31 28 25;
+    --border:           46 42 38;
+    --ring:             34 167 242;
+    --fg:               232 228 222;
+    --muted:            154 149 144;
+    --accent:           34 167 242;
+    --accent-contrast:  255 255 255;
+    --success:          74 222 128;
+    --success-fg:       74 222 128;
+    --warning:          251 146 60;
+    --warning-fg:       251 146 60;
+    --danger:           248 113 113;
+    --danger-fg:        248 113 113;
+    --info:             34 167 242;
+    --info-fg:          34 167 242;
+
+    /* JSON Skin editor tokens (derived from semantic tokens) */
+    --json-key:         var(--info);
+    --json-string:      var(--warning);
+    --json-number:      var(--info);
+    --json-oneof:       168 85 247;
+    --json-oneof-bg:    168 85 247;
+    --json-oneof-bg-from: 139 92 246;
+    --json-oneof-bg-to: 192 132 252;
+    --json-struct:      var(--border);
+    --json-brace:       154 149 144;
+    --json-subtle:      var(--muted);
+    --json-filled-bg:   34 167 242;
+    --json-filled-border: 34 167 242;
+    --json-input-bg:    31 28 25;
+    --json-input-bg-focus: 36 33 32;
+    --json-input-border: 61 56 53;
+    --json-row-hover:   45 40 35;
+
+    /* Response Viewer Syntax Colors */
+    --response-key:      125 211 252;  /* Cyan #7dd3fc */
+    --response-string:   251 191 36;   /* Amber #fbbf24 */
+    --response-number:   34 211 238;   /* Teal #22d3ee */
+    --response-boolean:  74 222 128;   /* Green #4ade80 */
+    --response-null:     248 113 113;  /* Red #f87171 */
+    --response-punctuation: 74 69 64; /* Gray #4a4540 */
+
+    /* Minimap color tokens */
+    --minimap-string:   34 167 242;  /* Blue #22A7F2 */
+    --minimap-number:   125 211 252; /* Cyan #7dd3fc */
+    --minimap-bool:     74 222 128;  /* Green #4ade80 */
+    --minimap-enum:     192 132 252; /* Purple #c084fc */
+    --minimap-deprecated: 251 146 60; /* Orange #fb923c */
+    --minimap-empty:    61 53 48;    /* Gray #3d3530 */
+    --minimap-structural: 154 149 144; /* Very dim gray */
+
+    /* Modal design tokens (dark) */
+    --modal-bg:         #13110f;
+    --modal-border:     #2e2a26;
+    --modal-text:       #e8e4de;
+    --modal-text-muted: #9a9590;
+    --modal-card-bg:    #1a1816;
+    --modal-card-border: #2e2a26;
+    --modal-card-selected: #1f1c19;
+    --modal-accent:     #22A7F2;
+    --modal-accent-hover: #1286db;
+    --modal-accent-subtle: color-mix(in oklab, var(--modal-accent) 15%, transparent);
+    --modal-success:    #4ade80;
+    --modal-success-bg: #0d3f2a;
+    --modal-success-text: #4ade80;
+    --modal-backdrop:   rgba(0,0,0,0.45);
+    --modal-backdrop-blur: rgba(0,0,0,0.08);
+    --modal-ring:       color-mix(in oklab, var(--modal-accent) 60%, transparent);
+    --modal-shadow:     0 8px 24px rgba(0,0,0,.65);
+    --modal-danger:     #f87171;
+    --modal-danger-bg:  #3a1a1a;
+    --modal-danger-text: #f87171;
+    --modal-warning:    #fb923c;
+    --modal-warning-bg: #3a2b0f;
+    --modal-warning-text: #fb923c;
   }
 }
 
@@ -201,6 +469,10 @@
   /* Root backgrounds */
   html, body, #root { @apply bg-bg; }
   body { @apply bg-transparent; }
+
+  /* Desktop titlebar integration (Electron): allow dragging window from header areas */
+  .dh-titlebar-drag { -webkit-app-region: drag; }
+  .dh-titlebar-no-drag { -webkit-app-region: no-drag; }
   
   /* Prevent body scroll on main app */
   body.no-scroll {
@@ -228,6 +500,15 @@
   
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
     background: rgb(var(--muted));
+  }
+
+  /* Hide scrollbar but keep scroll functionality */
+  .scrollbar-none {
+    scrollbar-width: none; /* Firefox */
+    -ms-overflow-style: none; /* IE/Edge */
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none; /* Chrome, Safari, Opera */
   }
   
   /* Spacer that grows to push Response header to bottom when body is hidden */

@@ -109,7 +109,31 @@ export async function crossFetch(input: string | URL, init?: RequestInit): Promi
   const url = typeof input === "string" || input instanceof URL ? String(input) : "";
   const method = init?.method ?? "GET";
   const headers = (init?.headers ?? {}) as Record<string, string>;
-  const body = (init?.body as any) ?? undefined;
+  let body = (init?.body as any) ?? undefined;
+
+  // Handle FormData for desktop - need to serialize it manually
+  if (typeof FormData !== 'undefined' && body instanceof FormData) {
+    // FormData cannot be serialized over IPC; convert to multipart manually
+    const boundary = '----FormBoundary' + Math.random().toString(36).substring(2);
+    let multipartBody = '';
+    
+    for (const [key, value] of body.entries()) {
+      multipartBody += `--${boundary}\r\n`;
+      if (value instanceof File) {
+        const fileContent = await value.text();
+        multipartBody += `Content-Disposition: form-data; name="${key}"; filename="${value.name}"\r\n`;
+        multipartBody += `Content-Type: ${value.type || 'application/octet-stream'}\r\n\r\n`;
+        multipartBody += fileContent + '\r\n';
+      } else {
+        multipartBody += `Content-Disposition: form-data; name="${key}"\r\n\r\n`;
+        multipartBody += value + '\r\n';
+      }
+    }
+    multipartBody += `--${boundary}--\r\n`;
+    
+    body = multipartBody;
+    headers['Content-Type'] = `multipart/form-data; boundary=${boundary}`;
+  }
 
   const raw = await send({ url, method, headers, body });
   return new ResponseLike(raw);

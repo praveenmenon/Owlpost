@@ -55,7 +55,14 @@ async function apiRequest<T = any>(
     const duration = Math.round(performance.now() - startTime);
 
     if (!response.ok) {
+      // Try to parse as JSON to check if it's a structured error response
+      let errorData: any = null;
       const errorText = await response.text();
+      try {
+        errorData = JSON.parse(errorText);
+      } catch {
+        // Not JSON, treat as plain text error
+      }
       
       // Track failed API request
       trackAPIRequestExecution(
@@ -77,7 +84,15 @@ async function apiRequest<T = any>(
         response.status
       );
       
-      throw new ApiError(response.status, errorText || `HTTP ${response.status}`);
+      // If this is a structured error response (from /api/encode with errorResponseType),
+      // attach it to the error so the caller can handle it
+      const apiError = new ApiError(response.status, errorText || `HTTP ${response.status}`);
+      if (errorData && errorData.isError && errorData.decoded) {
+        (apiError as any).isErrorResponse = true;
+        (apiError as any).decodedError = errorData.decoded;
+        (apiError as any).errorBodyBase64 = errorData.bodyBase64;
+      }
+      throw apiError;
     }
 
     // Track successful API request
@@ -157,10 +172,6 @@ export const protoApi = {
     files.forEach(file => {
       const rel = (file as any).webkitRelativePath || (file as any)._relativePath || file.name;
       rels.push(rel);
-      console.log('Adding to FormData:', { 
-        fileName: rel, 
-        size: file.size
-      });
       // Supply the filename parameter to preserve relative path on backend (may be sanitized by server)
       formData.append('files', file, rel);
     });
@@ -195,8 +206,11 @@ export const protoApi = {
     });
   },
     
-  getMessageFields: (fqn: string): Promise<MessageFieldsResponse> =>
-    apiRequest(`/api/registry/messages/${encodeURIComponent(fqn)}/fields`),
+  getMessageFields: (fqn: string, collectionId?: string): Promise<MessageFieldsResponse> => {
+    const url = `/api/registry/messages/${encodeURIComponent(fqn)}/fields`;
+    const query = collectionId ? `?collectionId=${encodeURIComponent(collectionId)}` : '';
+    return apiRequest(`${url}${query}`);
+  },
 
   // Optional advanced schema endpoint (backend may or may not expose it)
   getMessageSchema: async (fqn: string): Promise<MessageSchemaMeta> =>
@@ -396,12 +410,31 @@ export const runnerApi = {
 
     if (data.protoMessage && (resolvedFields?.length || 0) > 0) {
       // Ask backend to encode protobuf
-      const enc = await apiRequest<{ contentType: string; bodyBase64: string }>('/api/encode', {
-        method: 'POST',
-        body: JSON.stringify({ messageType: data.protoMessage, fields: resolvedFields || [] }),
-      });
-      headers['Content-Type'] = enc.contentType || 'application/x-protobuf';
-      bodyBase64 = enc.bodyBase64;
+      try {
+        const enc = await apiRequest<{ contentType: string; bodyBase64: string; isError?: boolean; decoded?: string }>('/api/encode', {
+          method: 'POST',
+          body: JSON.stringify({ 
+            messageType: data.protoMessage, 
+            fields: resolvedFields || [],
+            errorResponseType: data.errorResponseType || undefined,
+          }),
+        });
+        headers['Content-Type'] = enc.contentType || 'application/x-protobuf';
+        bodyBase64 = enc.bodyBase64;
+      } catch (err: any) {
+        // If encoding failed but we got a structured error response, return it as the response
+        if (err.isErrorResponse && err.decodedError && data.errorResponseType) {
+          return {
+            status: 400,
+            headers: { 'Content-Type': 'application/x-protobuf' },
+            decoded: err.decodedError,
+            raw: err.errorBodyBase64 ? `base64:${err.errorBodyBase64}` : '',
+            decodeError: '',
+          } as RunResponse;
+        }
+        // Otherwise, re-throw the error
+        throw err;
+      }
     } else if ((resolvedFields?.length || 0) > 0) {
       headers['Content-Type'] = headers['Content-Type'] || 'application/json';
       textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
@@ -447,9 +480,9 @@ export const runnerApi = {
 
 // Preferences API
 export const preferencesApi = {
-  get: (): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean }> =>
+  get: (): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean; hasCompletedOnboarding?: boolean }> =>
     apiRequest('/api/preferences'),
-  update: (data: { confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean }): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean }> =>
+  update: (data: { confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean; hasCompletedOnboarding?: boolean }): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean; hasCompletedOnboarding?: boolean }> =>
     apiRequest('/api/preferences', {
       method: 'PUT',
       body: JSON.stringify(data),

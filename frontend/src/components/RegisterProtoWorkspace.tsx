@@ -34,6 +34,29 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
   const queryClient = useQueryClient();
   const { data: collections = [] } = useCollections();
 
+  // Ensure onboarding/tour can reliably pause/resume around this modal regardless of how it's opened/closed.
+  const onboardingModalOpenRef = React.useRef(false);
+  React.useEffect(() => {
+    if (isOpen && !onboardingModalOpenRef.current) {
+      onboardingModalOpenRef.current = true;
+      try { window.dispatchEvent(new CustomEvent('dh:open:register-protos')); } catch {}
+      return;
+    }
+
+    if (!isOpen && onboardingModalOpenRef.current) {
+      onboardingModalOpenRef.current = false;
+      try { window.dispatchEvent(new CustomEvent('dh:modal:register-protos:closed')); } catch {}
+    }
+  }, [isOpen]);
+
+  React.useEffect(() => {
+    return () => {
+      if (!onboardingModalOpenRef.current) return;
+      onboardingModalOpenRef.current = false;
+      try { window.dispatchEvent(new CustomEvent('dh:modal:register-protos:closed')); } catch {}
+    };
+  }, []);
+
   const [scope, setScope] = React.useState<'global' | 'collection'>('global');
   const [selectedCollectionId, setSelectedCollectionId] = React.useState<string>('');
   const collectionDropdownRef = React.useRef<HTMLDivElement>(null);
@@ -474,7 +497,13 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-border flex-shrink-0">
           <h2 className="text-lg font-semibold text-fg">Protobuf Registry</h2>
-          <button onClick={onClose} className="text-muted hover:text-fg transition-colors">
+          <button
+            onClick={() => {
+              // Close is emitted by the isOpen effect / unmount handler so we don't double-dispatch.
+              onClose();
+            }}
+            className="text-muted hover:text-fg transition-colors"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>

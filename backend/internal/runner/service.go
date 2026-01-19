@@ -208,8 +208,9 @@ func (s *Service) encodeProtobufBody(messageType string, body interface{}, origi
 		AllowPartial:   true, // Allow partial messages
 	}
 	if err := unmarshalOpts.Unmarshal(jsonBytes, dynamicMsg); err != nil {
-		// If unmarshaling fails, try to provide a more helpful error
-		return nil, fmt.Errorf("failed to unmarshal JSON into protobuf: %w. This often happens when conflicting values are set for oneof fields or when required fields are missing", err)
+		// If unmarshaling fails, provide a helpful error message
+		// Common causes: type mismatches (e.g., object where string expected), oneof conflicts, invalid enum values
+		return nil, fmt.Errorf("failed to encode protobuf: %w. Common causes: invalid field types (e.g., object/array where string/number expected), conflicting oneof values, or invalid enum values. Check that all field types match the protobuf schema", err)
 	}
 
 	// Marshal to protobuf bytes
@@ -282,7 +283,17 @@ func (s *Service) transformWellKnownTypesForJSON(md protoreflect.MessageDescript
 	for i := 0; i < md.Fields().Len(); i++ {
 		fd := md.Fields().Get(i)
 		jsonName := fd.JSONName()
+		protoName := string(fd.Name()) // Original proto field name (snake_case)
 		val, exists := m[jsonName]
+		// Fallback: try proto field name if JSON name not found (handles snake_case keys from dot paths)
+		if !exists {
+			val, exists = m[protoName]
+			if exists {
+				// Update map to use JSON name for consistency
+				delete(m, protoName)
+				m[jsonName] = val
+			}
+		}
 		if !exists {
 			continue
 		}
@@ -325,18 +336,38 @@ func (s *Service) transformWellKnownTypesForJSON(md protoreflect.MessageDescript
 				continue
 			}
 
-			// Recurse into nested message fields
-			switch typed := val.(type) {
-			case map[string]interface{}:
-				s.transformWellKnownTypesForJSON(childMd, typed)
-			case []interface{}:
-				for idx, item := range typed {
-					if itemMap, ok := item.(map[string]interface{}); ok {
-						s.transformWellKnownTypesForJSON(childMd, itemMap)
-						typed[idx] = itemMap
+			// Check if this is a map field
+			if fd.IsMap() {
+				// For map fields, iterate over map values and transform each value
+				mapValueFd := fd.MapValue()
+				if mapValueFd.Kind() == protoreflect.MessageKind {
+					mapValueMd := mapValueFd.Message()
+					switch typed := val.(type) {
+					case map[string]interface{}:
+						// Iterate over map entries and transform each value
+						for mapKey, mapVal := range typed {
+							if mapValMap, ok := mapVal.(map[string]interface{}); ok {
+								s.transformWellKnownTypesForJSON(mapValueMd, mapValMap)
+								typed[mapKey] = mapValMap
+							}
+						}
+						m[jsonName] = typed
 					}
 				}
-				m[jsonName] = typed
+			} else {
+				// Regular message field - recurse normally
+				switch typed := val.(type) {
+				case map[string]interface{}:
+					s.transformWellKnownTypesForJSON(childMd, typed)
+				case []interface{}:
+					for idx, item := range typed {
+						if itemMap, ok := item.(map[string]interface{}); ok {
+							s.transformWellKnownTypesForJSON(childMd, itemMap)
+							typed[idx] = itemMap
+						}
+					}
+					m[jsonName] = typed
+				}
 			}
 		}
 	}
@@ -349,7 +380,17 @@ func (s *Service) coerceJSONTypesToProtoKinds(md protoreflect.MessageDescriptor,
 	for i := 0; i < md.Fields().Len(); i++ {
 		fd := md.Fields().Get(i)
 		jsonName := fd.JSONName()
+		protoName := string(fd.Name()) // Original proto field name (snake_case)
 		val, exists := m[jsonName]
+		// Fallback: try proto field name if JSON name not found (handles snake_case keys from dot paths)
+		if !exists {
+			val, exists = m[protoName]
+			if exists {
+				// Update map to use JSON name for consistency
+				delete(m, protoName)
+				m[jsonName] = val
+			}
+		}
 		if !exists {
 			continue
 		}
@@ -362,26 +403,76 @@ func (s *Service) coerceJSONTypesToProtoKinds(md protoreflect.MessageDescriptor,
 				for idx, item := range v {
 					switch iv := item.(type) {
 					case int, int32, int64, uint, uint32, uint64, float32, float64, bool:
+						// Coerce primitive to string - this is safe and expected for string fields
 						v[idx] = formatPrimitiveAsString(iv)
+					case string:
+						// Already a string, no coercion needed
+					default:
+						// Unsupported type - will fail during unmarshal, but we let it through
+						// to get a more specific error from protojson
 					}
 				}
 				m[jsonName] = v
 			case int, int32, int64, uint, uint32, uint64, float32, float64, bool:
+				// Coerce primitive to string - this is safe and expected for string fields
 				m[jsonName] = formatPrimitiveAsString(v)
+			case string:
+				// Already a string, no coercion needed
+			default:
+				// Unsupported type (e.g., map, slice, etc.) - will fail during unmarshal
+				// We don't coerce these as they're likely user errors
 			}
 		case protoreflect.MessageKind:
 			childMd := fd.Message()
-			switch typed := val.(type) {
-			case map[string]interface{}:
-				s.coerceJSONTypesToProtoKinds(childMd, typed)
-			case []interface{}:
-				for idx, item := range typed {
-					if itemMap, ok := item.(map[string]interface{}); ok {
-						s.coerceJSONTypesToProtoKinds(childMd, itemMap)
-						typed[idx] = itemMap
+			// Check if this is a map field
+			if fd.IsMap() {
+				// For map fields, iterate over map values and coerce each value
+				mapValueFd := fd.MapValue()
+				if mapValueFd.Kind() == protoreflect.MessageKind {
+					mapValueMd := mapValueFd.Message()
+					switch typed := val.(type) {
+					case map[string]interface{}:
+						// Iterate over map entries and coerce each value
+						for mapKey, mapVal := range typed {
+							if mapValMap, ok := mapVal.(map[string]interface{}); ok {
+								s.coerceJSONTypesToProtoKinds(mapValueMd, mapValMap)
+								typed[mapKey] = mapValMap
+							}
+						}
+						m[jsonName] = typed
+					}
+				} else if mapValueFd.Kind() == protoreflect.StringKind {
+					// Map with string values - coerce each value to string
+					switch typed := val.(type) {
+					case map[string]interface{}:
+						for mapKey, mapVal := range typed {
+							switch v := mapVal.(type) {
+							case int, int32, int64, uint, uint32, uint64, float32, float64, bool:
+								// Coerce primitive to string for map<string, string> values
+								typed[mapKey] = formatPrimitiveAsString(v)
+							case string:
+								// Already a string, no coercion needed
+							default:
+								// Unsupported type - will fail during unmarshal with specific error
+							}
+						}
+						m[jsonName] = typed
 					}
 				}
-				m[jsonName] = typed
+			} else {
+				// Regular message field - recurse normally
+				switch typed := val.(type) {
+				case map[string]interface{}:
+					s.coerceJSONTypesToProtoKinds(childMd, typed)
+				case []interface{}:
+					for idx, item := range typed {
+						if itemMap, ok := item.(map[string]interface{}); ok {
+							s.coerceJSONTypesToProtoKinds(childMd, itemMap)
+							typed[idx] = itemMap
+						}
+					}
+					m[jsonName] = typed
+				}
 			}
 		}
 	}

@@ -251,6 +251,9 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
           `dh:setupToastShown:${sub}`,
           `activeEnvironment:${sub}`,
           `lastCollectionId:${sub}`,
+          // New onboarding tour keys
+          `dh:hasCompletedOnboarding:${sub}`,
+          `dh:onboardingTour:${sub}`,
         ];
         for (const k of keys) {
           try { localStorage.removeItem(k); } catch {}
