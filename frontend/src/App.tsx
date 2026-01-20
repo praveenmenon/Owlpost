@@ -188,7 +188,14 @@ function MainArea({ userKey }: { userKey: string }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(320); // px
   const [isResizing, setIsResizing] = useState<boolean>(false);
-  const [variablesPanelCollapsed, setVariablesPanelCollapsed] = useState<boolean>(false);
+  const [variablesPanelCollapsed, setVariablesPanelCollapsed] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem(`variablesPanelCollapsed:${userKey}`);
+      return stored === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [variablesPanelWidth, setVariablesPanelWidth] = useState<number>(320);
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
@@ -304,6 +311,13 @@ function MainArea({ userKey }: { userKey: string }) {
       try { localStorage.setItem(`lastCollectionId:${userKey}`, selectedCollection.id); } catch {}
     }
   }, [selectedCollection?.id, userKey]);
+
+  // Persist variables panel collapsed state
+  useEffect(() => {
+    try {
+      localStorage.setItem(`variablesPanelCollapsed:${userKey}`, String(variablesPanelCollapsed));
+    } catch {}
+  }, [variablesPanelCollapsed, userKey]);
 
   // Restore last-opened collection, or auto-select when only one exists
   useEffect(() => {

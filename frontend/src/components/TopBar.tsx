@@ -185,9 +185,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="dh-titlebar-no-drag flex items-center space-x-4">
             {showEnvironmentSelector && (
               <div className="flex items-center space-x-2">
-                <label htmlFor="environment" className="text-sm font-medium text-fg">
-                  Environment:
-                </label>
                 <div className="w-56 relative environment-dropdown">
                   <button
                     type="button"
