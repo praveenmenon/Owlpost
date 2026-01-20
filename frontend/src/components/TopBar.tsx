@@ -42,7 +42,18 @@ export const TopBar: React.FC<TopBarProps> = ({
   const navigate = useNavigate();
   const isMacDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.dh?.os === 'darwin';
   const [showRegisterModal, setShowRegisterModal] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
+  // Listen for theme changes from SettingsModal
+  useEffect(() => {
+    const handleThemeChanged = (e: CustomEvent) => {
+      const newTheme = e.detail?.theme;
+      if (newTheme) {
+        setThemeState(newTheme);
+        applyTheme(newTheme);
+      }
+    };
+    window.addEventListener('dh:theme:changed', handleThemeChanged as EventListener);
+    return () => window.removeEventListener('dh:theme:changed', handleThemeChanged as EventListener);
+  }, []);
   const [showEnvModal, setShowEnvModal] = useState(false);
   const [editingEnvironment, setEditingEnvironment] = useState<Environment | null>(null);
   const [showEnvDropdown, setShowEnvDropdown] = useState(false);
@@ -86,7 +97,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     const handleMenuCommand = (command: string) => {
       switch (command) {
         case 'open-settings':
-          setShowSettings(true);
+          window.dispatchEvent(new CustomEvent('dh:open:settings'));
           break;
         case 'open-help-guide':
           // Could trigger help guide modal or navigate
@@ -130,6 +141,16 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
     window.addEventListener('dh:open:manage-environments', openManageEnvs as any);
     return () => window.removeEventListener('dh:open:manage-environments', openManageEnvs as any);
+  }, []);
+
+  // Listen for modal close event to close TopBar's modal
+  React.useEffect(() => {
+    const handleModalClosed = () => {
+      setShowEnvModal(false);
+      setEditingEnvironment(null);
+    };
+    window.addEventListener('dh:modal:environment:closed', handleModalClosed as any);
+    return () => window.removeEventListener('dh:modal:environment:closed', handleModalClosed as any);
   }, []);
 
   const applyTheme = (t: ThemeMode) => {
@@ -316,7 +337,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                     </button>
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { setShowSettings(true); setShowProfileMenu(false); }}
+                      onClick={() => { 
+                        window.dispatchEvent(new CustomEvent('dh:open:settings')); 
+                        setShowProfileMenu(false); 
+                      }}
                     >
                       <Settings className="h-4 w-4" />
                       <span>Settings</span>
@@ -353,12 +377,6 @@ export const TopBar: React.FC<TopBarProps> = ({
         isOpen={showRegisterModal}
         onClose={() => setShowRegisterModal(false)}
         currentCollectionId={currentCollectionId}
-      />
-      <SettingsModal
-        isOpen={showSettings}
-        onClose={() => setShowSettings(false)}
-        theme={theme}
-        onThemeChange={applyTheme}
       />
       <EnvironmentModal
         isOpen={showEnvModal}

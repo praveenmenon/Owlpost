@@ -15,6 +15,7 @@ import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
 import { trackCollectionSelection, trackEnvironmentSelection } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
+import { SettingsModal } from './components/SettingsModal';
 import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
 import { X } from 'lucide-react';
 
@@ -219,6 +220,16 @@ function MainArea({ userKey }: { userKey: string }) {
     return hasUserProtos;
   }, [collectionsDone, selectedCollection, collectionProtoLists, globalProtoCount]);
   const isProfileOpen = location.pathname === '/profile';
+  const [showSettings, setShowSettings] = useState(false);
+  
+  // Listen for settings modal open event
+  useEffect(() => {
+    const handleOpenSettings = () => {
+      setShowSettings(true);
+    };
+    window.addEventListener('dh:open:settings', handleOpenSettings);
+    return () => window.removeEventListener('dh:open:settings', handleOpenSettings);
+  }, []);
 
   // Restore previously selected environment on first load (backend pref first, then local)
   useEffect(() => {
@@ -366,10 +377,6 @@ function MainArea({ userKey }: { userKey: string }) {
       environmentsCount={environments.length}
     >
       <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
-        <ProfileModal
-          isOpen={isProfileOpen}
-          onClose={() => navigate('/app')}
-        />
         <TopBar 
           environments={environments}
           activeEnvironment={activeEnvironment}
@@ -548,6 +555,18 @@ function MainArea({ userKey }: { userKey: string }) {
       <footer className="fixed bottom-0 left-0 right-0 h-[var(--footer-h)] flex items-center px-4 text-xs text-muted border-t border-border bg-card z-30">
         DataHopper — Ready
       </footer>
+      
+      {/* Profile Modal - rendered after TopBar to ensure proper z-index stacking */}
+      <ProfileModal
+        isOpen={isProfileOpen}
+        onClose={() => navigate('/app')}
+      />
+      
+      {/* Settings Modal - rendered after TopBar to ensure proper z-index stacking */}
+      <SettingsModal
+        isOpen={showSettings}
+        onClose={() => setShowSettings(false)}
+      />
       </div>
     </OnboardingProvider>
   );
