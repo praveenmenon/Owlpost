@@ -678,8 +678,8 @@ export const trackSettingsInteraction = (
 
 // Track theme changes
 export const trackThemeChange = (
-  theme: 'light' | 'dark' | 'system',
-  previousTheme?: 'light' | 'dark' | 'system'
+  theme: 'light' | 'dark' | 'system' | 'sky-sand' | 'sky-ember',
+  previousTheme?: 'light' | 'dark' | 'system' | 'sky-sand' | 'sky-ember'
 ): void => {
   trackEvent('theme_change', {
     theme,

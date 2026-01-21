@@ -45,9 +45,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     persistTheme(t);
     
     // Track theme change
-    const themeKey = t === 'system' ? 'system' : t === 'light' ? 'light' : t === 'dark' ? 'dark' : t;
-    const prevThemeKey = previousTheme === 'system' ? 'system' : previousTheme === 'light' ? 'light' : previousTheme === 'dark' ? 'dark' : previousTheme;
-    trackThemeChange(themeKey as 'light' | 'dark' | 'system', prevThemeKey as 'light' | 'dark' | 'system' | undefined);
+    trackThemeChange(t, previousTheme);
     
     // Dispatch event so TopBar can update its state
     window.dispatchEvent(new CustomEvent('dh:theme:changed', { detail: { theme: t } }));
