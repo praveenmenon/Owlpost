@@ -15,6 +15,7 @@ import { EnhancedJsonViewer } from './EnhancedJsonViewer';
 import { protoApi } from '../lib/api';
 import type { MessageSchemaMeta } from '../lib/types';
 import clsx from 'clsx';
+import { trackResponsePanelInteraction } from '../analytics';
 
 interface ResponseData {
   status: number;
@@ -67,6 +68,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
 
   const isCollapsed = typeof collapsed === 'boolean' ? collapsed : internalCollapsed;
   const setCollapsed = (v: boolean) => {
+    trackResponsePanelInteraction(v ? 'collapse' : 'expand');
     if (typeof collapsed === 'boolean') {
       onCollapseChange && onCollapseChange(v);
     } else {
@@ -80,6 +82,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedField(field);
+      trackResponsePanelInteraction('copy', activeTab, field);
       setTimeout(() => setCopiedField(null), 2000);
     } catch (err) {
       console.error('Failed to copy to clipboard:', err);
@@ -158,7 +161,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
           <h3 className="text-sm font-medium text-fg leading-tight m-0">Response</h3>
           <button
             type="button"
-            onClick={() => setCollapsed(!isCollapsed)}
+            onClick={() => {
+              const newCollapsed = !isCollapsed;
+              setCollapsed(newCollapsed);
+            }}
             className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
             aria-expanded={!isCollapsed}
             aria-label={isCollapsed ? 'Expand response' : 'Collapse response'}
@@ -227,7 +233,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
           <h3 className="text-sm font-medium text-fg leading-tight m-0">Response</h3>
           <button
             type="button"
-            onClick={() => setCollapsed(!isCollapsed)}
+            onClick={() => {
+              const newCollapsed = !isCollapsed;
+              setCollapsed(newCollapsed);
+            }}
             className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
             aria-expanded={!isCollapsed}
             aria-label={isCollapsed ? 'Expand response' : 'Collapse response'}
@@ -264,7 +273,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                 <nav className="flex space-x-6">
                   <button
                     type="button"
-                    onClick={() => setActiveTab('decoded')}
+                    onClick={() => {
+                      setActiveTab('decoded');
+                      trackResponsePanelInteraction('tab_switch', 'decoded');
+                    }}
                     className={clsx(
                       'pb-3 inline-flex items-center text-sm font-medium border-b-2',
                       activeTab === 'decoded'
@@ -276,7 +288,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('rawProto')}
+                    onClick={() => {
+                      setActiveTab('rawProto');
+                      trackResponsePanelInteraction('tab_switch', 'rawProto');
+                    }}
                     className={clsx(
                       'pb-3 inline-flex items-center text-sm font-medium border-b-2',
                       activeTab === 'rawProto'
@@ -288,7 +303,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('headers')}
+                    onClick={() => {
+                      setActiveTab('headers');
+                      trackResponsePanelInteraction('tab_switch', 'headers');
+                    }}
                     className={clsx(
                       'pb-3 inline-flex items-center text-sm font-medium border-b-2',
                       activeTab === 'headers'

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { trackDownloadClick } from '../../analytics';
 
 interface PlatformInfo {
   name: string;
@@ -38,6 +38,10 @@ const platforms: PlatformInfo[] = [
 ];
 
 const handleDownload = (platform: string) => {
+  // Track download click
+  const platformKey = platform === 'macOS' ? 'mac' : platform.toLowerCase() === 'windows' ? 'windows' : platform.toLowerCase() === 'linux' ? 'linux' : 'unknown';
+  trackDownloadClick(platformKey as 'mac' | 'windows' | 'linux' | 'unknown', 'home');
+  
   // Navigate to download page for the specific platform
   const platformPath = platform === 'macOS' ? 'mac' : platform.toLowerCase();
   window.location.href = `/download/${platformPath}`;

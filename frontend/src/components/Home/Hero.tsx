@@ -1,4 +1,5 @@
 import React from 'react';
+import { trackHomeCTAClick } from '../../analytics';
 
 const handleScrollTo = (id: string) => {
   const element = document.getElementById(id);
@@ -49,6 +50,7 @@ export const Hero: React.FC = () => {
           <button
             onClick={(e) => {
               e.preventDefault();
+              trackHomeCTAClick('scroll_to_download', 'hero');
               handleScrollTo('download');
             }}
             className="bg-[#22A7F2] text-white px-7 py-3.5 rounded-[10px] font-semibold text-[0.95rem] inline-flex items-center justify-center gap-2 transition-all hover:bg-[#1a8ed4]"
@@ -62,6 +64,7 @@ export const Hero: React.FC = () => {
           <button
             onClick={(e) => {
               e.preventDefault();
+              trackHomeCTAClick('scroll_to_download', 'hero_features');
               handleScrollTo('features');
             }}
             className="bg-[#161618] text-fg px-7 py-3.5 rounded-[10px] font-semibold text-[0.95rem] inline-flex items-center justify-center gap-2 border border-[#27272a] transition-all hover:bg-[#1c1c1f] hover:border-[#3f3f46]"

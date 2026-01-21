@@ -1,5 +1,4 @@
 import React from 'react';
-import { Check, X, Triangle } from 'lucide-react';
 
 type ComparisonValue = 'yes' | 'partial' | 'no';
 
