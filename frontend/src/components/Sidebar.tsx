@@ -399,17 +399,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               </div>
 
                               {/* Row content */}
-                              <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2">
-                                <div className="flex items-center gap-2 min-w-0">
+                              <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2 min-w-0">
+                                <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                                   <span
                                     className={cn(
-                                      'inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide',
+                                      'inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide w-[50px] flex-shrink-0',
                                       getMethodPillClass(request.method),
                                     )}
                                   >
                                     {(request.method || 'GET').toUpperCase()}
                                   </span>
-                                  <span className="text-sm truncate">{request.name}</span>
+                                  <span className="text-sm truncate min-w-0">{request.name}</span>
                                 </div>
                                 <button
                                   onClick={(e) => {
