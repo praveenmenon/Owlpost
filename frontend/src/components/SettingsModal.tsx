@@ -5,8 +5,9 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { useScrollLock } from '../lib/useScrollLock';
+import { trackSettingsInteraction, trackThemeChange, trackUpdateCheck } from '../analytics';
 
-import { type ThemeMode, getStoredTheme, setTheme as persistTheme, applyTheme } from '../lib/theme';
+import { type ThemeMode, getStoredTheme, setTheme as persistTheme } from '../lib/theme';
 type SettingsTab = 'theme' | 'update' | 'about';
 
 interface UpdateInfo {
@@ -39,8 +40,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [isOpen]);
 
   const handleThemeChange = (t: ThemeMode) => {
+    const previousTheme = theme;
     setThemeState(t);
     persistTheme(t);
+    
+    // Track theme change
+    const themeKey = t === 'system' ? 'system' : t === 'light' ? 'light' : t === 'dark' ? 'dark' : t;
+    const prevThemeKey = previousTheme === 'system' ? 'system' : previousTheme === 'light' ? 'light' : previousTheme === 'dark' ? 'dark' : previousTheme;
+    trackThemeChange(themeKey as 'light' | 'dark' | 'system', prevThemeKey as 'light' | 'dark' | 'system' | undefined);
+    
     // Dispatch event so TopBar can update its state
     window.dispatchEvent(new CustomEvent('dh:theme:changed', { detail: { theme: t } }));
   };
@@ -56,6 +64,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [autoDownloadEnabled, setAutoDownloadEnabled] = useState(true);
   const [appUrlBase, setAppUrlBase] = useState<string>('');
   const [allowBackdropClose, setAllowBackdropClose] = useState(false);
+
+  // Track settings modal open/close
+  useEffect(() => {
+    if (isOpen) {
+      trackSettingsInteraction('open');
+    } else {
+      trackSettingsInteraction('close');
+    }
+  }, [isOpen]);
 
   // Prevent immediate backdrop close from event bubbling
   useEffect(() => {
@@ -144,6 +161,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleCheckForUpdates = async () => {
     if (!window.dh?.checkForUpdates) return;
     
+    trackUpdateCheck('check');
     setIsCheckingUpdate(true);
     setUpdateCheckResult(null);
     
@@ -219,7 +237,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <nav className="p-2">
               <button
                 type="button"
-                onClick={() => setActiveTab('theme')}
+                onClick={() => {
+                  setActiveTab('theme');
+                  trackSettingsInteraction('tab_change', 'theme');
+                }}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                   activeTab === 'theme' 
                     ? 'bg-accent/10 text-accent border-l-2 border-accent' 
@@ -232,7 +253,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {isDesktop && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('update')}
+                  onClick={() => {
+                    setActiveTab('update');
+                    trackSettingsInteraction('tab_change', 'update');
+                  }}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                     activeTab === 'update' 
                       ? 'bg-accent/10 text-accent border-l-2 border-accent' 
@@ -248,7 +272,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => setActiveTab('about')}
+                onClick={() => {
+                  setActiveTab('about');
+                  trackSettingsInteraction('tab_change', 'about');
+                }}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                   activeTab === 'about' 
                     ? 'bg-accent/10 text-accent border-l-2 border-accent' 

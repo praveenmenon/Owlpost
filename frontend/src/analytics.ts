@@ -523,3 +523,283 @@ export const trackGlobalProtobufUsage = (
     event_category: 'Protobufs',
   });
 };
+
+// ===== REQUEST MANAGEMENT TRACKING =====
+
+// Track request creation
+export const trackRequestCreation = (
+  collectionId: string,
+  method: string,
+  hasProtoMessage: boolean,
+  hasResponseType: boolean,
+  hasErrorResponseType: boolean
+): void => {
+  trackEvent('request_creation', {
+    collection_id: collectionId,
+    method,
+    has_proto_message: hasProtoMessage,
+    has_response_type: hasResponseType,
+    has_error_response_type: hasErrorResponseType,
+    event_category: 'Requests',
+  });
+};
+
+// Track request saving
+export const trackRequestSave = (
+  collectionId: string,
+  requestId: string,
+  method: string,
+  isNewRequest: boolean,
+  hasProtoMessage: boolean,
+  hasResponseType: boolean,
+  fieldCount: number,
+  headerCount: number
+): void => {
+  trackEvent('request_save', {
+    collection_id: collectionId,
+    request_id: requestId,
+    method,
+    is_new_request: isNewRequest,
+    has_proto_message: hasProtoMessage,
+    has_response_type: hasResponseType,
+    field_count: fieldCount,
+    header_count: headerCount,
+    event_category: 'Requests',
+  });
+};
+
+// Track request editing
+export const trackRequestEdit = (
+  collectionId: string,
+  requestId: string,
+  changes: string[]
+): void => {
+  trackEvent('request_edit', {
+    collection_id: collectionId,
+    request_id: requestId,
+    changes: changes.join(','),
+    event_category: 'Requests',
+  });
+};
+
+// Track request deletion
+export const trackRequestDeletion = (
+  collectionId: string,
+  requestId: string,
+  requestName: string
+): void => {
+  trackEvent('request_deletion', {
+    collection_id: collectionId,
+    request_id: requestId,
+    request_name: requestName.substring(0, 100),
+    event_category: 'Requests',
+  });
+};
+
+// ===== ONBOARDING TRACKING =====
+
+// Track onboarding welcome modal interactions
+export const trackOnboardingWelcome = (
+  action: 'open' | 'start_tour' | 'skip'
+): void => {
+  trackEvent('onboarding_welcome', {
+    action,
+    event_category: 'Onboarding',
+  });
+};
+
+// Track onboarding tour interactions
+export const trackOnboardingTour = (
+  action: 'start' | 'next' | 'back' | 'skip' | 'complete',
+  stepIndex?: number,
+  stepId?: string
+): void => {
+  trackEvent('onboarding_tour', {
+    action,
+    step_index: stepIndex,
+    step_id: stepId,
+    event_category: 'Onboarding',
+  });
+};
+
+// Track onboarding completion
+export const trackOnboardingCompletion = (
+  completedSteps: number,
+  skippedSteps: number,
+  totalTimeSeconds?: number
+): void => {
+  trackEvent('onboarding_completion', {
+    completed_steps: completedSteps,
+    skipped_steps: skippedSteps,
+    total_time_seconds: totalTimeSeconds,
+    event_category: 'Onboarding',
+  });
+};
+
+// ===== HOME PAGE & MARKETING TRACKING =====
+
+// Track home page CTA clicks
+export const trackHomeCTAClick = (
+  ctaType: 'download' | 'get_started' | 'scroll_to_download' | 'demo' | 'docs',
+  location?: string
+): void => {
+  trackEvent('home_cta_click', {
+    cta_type: ctaType,
+    location: location?.substring(0, 100),
+    event_category: 'Marketing',
+  });
+};
+
+// Track download button clicks
+export const trackDownloadClick = (
+  platform: 'mac' | 'windows' | 'linux' | 'unknown',
+  source: 'home' | 'download_page' | 'header'
+): void => {
+  trackEvent('download_click', {
+    platform,
+    source,
+    event_category: 'Marketing',
+  });
+};
+
+// ===== SETTINGS TRACKING =====
+
+// Track settings modal interactions
+export const trackSettingsInteraction = (
+  action: 'open' | 'close' | 'tab_change',
+  tab?: 'theme' | 'update' | 'about'
+): void => {
+  trackEvent('settings_interaction', {
+    action,
+    tab,
+    event_category: 'Settings',
+  });
+};
+
+// Track theme changes
+export const trackThemeChange = (
+  theme: 'light' | 'dark' | 'system',
+  previousTheme?: 'light' | 'dark' | 'system'
+): void => {
+  trackEvent('theme_change', {
+    theme,
+    previous_theme: previousTheme,
+    event_category: 'Settings',
+  });
+};
+
+// Track update check actions
+export const trackUpdateCheck = (
+  action: 'check' | 'download' | 'install',
+  version?: string
+): void => {
+  trackEvent('update_check', {
+    action,
+    version: version?.substring(0, 50),
+    event_category: 'Settings',
+  });
+};
+
+// ===== RESPONSE PANEL TRACKING =====
+
+// Track response panel interactions
+export const trackResponsePanelInteraction = (
+  action: 'tab_switch' | 'copy' | 'collapse' | 'expand' | 'search',
+  tab?: 'decoded' | 'rawProto' | 'headers',
+  copiedField?: string
+): void => {
+  trackEvent('response_panel_interaction', {
+    action,
+    tab,
+    copied_field: copiedField?.substring(0, 50),
+    event_category: 'Response',
+  });
+};
+
+// ===== EDITOR INTERACTIONS TRACKING =====
+
+// Track body editor interactions
+export const trackBodyEditorInteraction = (
+  action: 'generate_from_proto' | 'add_field' | 'remove_field' | 'cleanup' | 'field_update',
+  fieldCount?: number,
+  hasProtoMessage?: boolean
+): void => {
+  trackEvent('body_editor_interaction', {
+    action,
+    field_count: fieldCount,
+    has_proto_message: hasProtoMessage,
+    event_category: 'Editor',
+  });
+};
+
+// Track headers editor interactions
+export const trackHeadersEditorInteraction = (
+  action: 'add_header' | 'remove_header' | 'cleanup' | 'header_update',
+  headerCount?: number
+): void => {
+  trackEvent('headers_editor_interaction', {
+    action,
+    header_count: headerCount,
+    event_category: 'Editor',
+  });
+};
+
+// Track request editor field changes
+export const trackRequestEditorChange = (
+  field: 'method' | 'url' | 'proto_message' | 'response_type' | 'error_response_type' | 'timeout',
+  previousValue?: string,
+  newValue?: string
+): void => {
+  trackEvent('request_editor_change', {
+    field,
+    previous_value: previousValue?.substring(0, 100),
+    new_value: newValue?.substring(0, 100),
+    event_category: 'Editor',
+  });
+};
+
+// ===== PROFILE & ACCOUNT TRACKING =====
+
+// Track profile modal interactions
+export const trackProfileInteraction = (
+  action: 'open' | 'close' | 'tab_change',
+  tab?: 'account' | 'security' | 'data'
+): void => {
+  trackEvent('profile_interaction', {
+    action,
+    tab,
+    event_category: 'Profile',
+  });
+};
+
+// Track password change attempts
+export const trackPasswordChange = (
+  success: boolean,
+  errorType?: string
+): void => {
+  trackEvent('password_change', {
+    success,
+    error_type: errorType?.substring(0, 100),
+    event_category: 'Profile',
+  });
+};
+
+// Track account deletion
+export const trackAccountDeletion = (
+  confirmed: boolean
+): void => {
+  trackEvent('account_deletion', {
+    confirmed,
+    event_category: 'Profile',
+  });
+};
+
+// Track logout
+export const trackLogout = (
+  source: 'profile' | 'topbar' | 'profile_page'
+): void => {
+  trackEvent('logout', {
+    source,
+    event_category: 'Profile',
+  });
+};

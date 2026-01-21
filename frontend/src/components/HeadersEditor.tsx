@@ -3,6 +3,7 @@ import { HeaderKeyInput } from './HeaderKeyInput';
 import { VariableAwareInput } from './VariableAwareInput';
 import { Plus, Trash2 } from 'lucide-react';
 import { HeaderKV } from '../lib/types';
+import { trackHeadersEditorInteraction } from '../analytics';
 
 interface HeadersEditorProps {
   headers: HeaderKV[];
@@ -37,6 +38,7 @@ export const HeadersEditor: React.FC<HeadersEditorProps> = ({ headers, onChange,
     'Content-Type: application/x-protobuf'
   ];
   const addHeader = () => {
+    trackHeadersEditorInteraction('add_header', headers.length + 1);
     onChange([...headers, { key: '', value: '' }]);
   };
 
@@ -44,15 +46,18 @@ export const HeadersEditor: React.FC<HeadersEditorProps> = ({ headers, onChange,
     const newHeaders = [...headers];
     newHeaders[index] = { ...newHeaders[index], [field]: value };
     onChange(newHeaders);
+    trackHeadersEditorInteraction('header_update', newHeaders.length);
   };
 
   const removeHeader = (index: number) => {
+    trackHeadersEditorInteraction('remove_header', headers.length - 1);
     const newHeaders = headers.filter((_, i) => i !== index);
     onChange(newHeaders);
   };
 
   const removeEmptyHeaders = () => {
     const newHeaders = headers.filter(header => header.key.trim() || header.value.trim());
+    trackHeadersEditorInteraction('cleanup', newHeaders.length);
     onChange(newHeaders);
   };
 

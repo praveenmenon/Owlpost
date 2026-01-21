@@ -15,7 +15,7 @@ import { protoApi, saveRequest as saveRequestApi } from '../lib/api';
 import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
 import { Dropdown } from './Dropdown';
-import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage } from '../analytics';
+import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage, trackRequestSave } from '../analytics';
 import { TransportPlatform } from '../platform/transport';
 import { useScrollLock } from '../lib/useScrollLock';
 
@@ -821,6 +821,19 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       try {
         const newReqId = String((saved as any)?.request?.id || requestId || '');
         const colId = String((saved as any)?.collection?.id || collection.id || '');
+        
+        // Track request save
+        trackRequestSave(
+          colId,
+          newReqId,
+          method,
+          !requestId, // isNewRequest
+          !!protoMessage,
+          !!responseType,
+          body.length,
+          headers.length
+        );
+        
         if (onSaved && colId && newReqId) onSaved(colId, newReqId);
       } catch {}
     } catch (e) {

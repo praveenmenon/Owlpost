@@ -1,6 +1,7 @@
 import React from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Download, Monitor, Cpu, HardDrive } from 'lucide-react';
+import { trackDownloadClick } from '../../analytics';
 
 interface DownloadOption {
   id: string;
@@ -88,6 +89,10 @@ export const DownloadPage: React.FC = () => {
       }
       
       if (assetName) {
+        // Track download click
+        const platformKey = platform === 'mac' ? 'mac' : platform === 'windows' ? 'windows' : platform === 'linux' ? 'linux' : 'unknown';
+        trackDownloadClick(platformKey as 'mac' | 'windows' | 'linux' | 'unknown', 'download_page');
+        
         const downloadUrl = `/api/releases/download?name=${encodeURIComponent(assetName)}`;
         window.open(downloadUrl, '_blank');
       } else {

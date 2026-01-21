@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Folder, FileText, Settings2, Send } from 'lucide-react';
+import { trackOnboardingWelcome } from '../../analytics';
 
 interface WelcomeModalProps {
   isOpen: boolean;
@@ -8,7 +9,23 @@ interface WelcomeModalProps {
 }
 
 export const WelcomeModal: React.FC<WelcomeModalProps> = ({ isOpen, onStart, onSkip }) => {
+  useEffect(() => {
+    if (isOpen) {
+      trackOnboardingWelcome('open');
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const handleStart = () => {
+    trackOnboardingWelcome('start_tour');
+    onStart();
+  };
+
+  const handleSkip = () => {
+    trackOnboardingWelcome('skip');
+    onSkip();
+  };
 
   return (
     <div className="fixed inset-0 z-[70] bg-backdrop-blur backdrop-blur-sm flex items-center justify-center px-4">
@@ -52,14 +69,14 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ isOpen, onStart, onS
           <div className="mt-7 w-full flex flex-col sm:flex-row gap-3">
             <button
               type="button"
-              onClick={onStart}
+              onClick={handleStart}
               className="flex-1 inline-flex items-center justify-center rounded-md bg-accent text-accent-contrast px-4 py-2.5 text-sm font-medium hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
             >
               Start Guided Tour →
             </button>
             <button
               type="button"
-              onClick={onSkip}
+              onClick={handleSkip}
               className="flex-1 inline-flex items-center justify-center rounded-md border border-border bg-bg px-4 py-2.5 text-sm font-medium text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50"
             >
               Skip, I&apos;ll explore

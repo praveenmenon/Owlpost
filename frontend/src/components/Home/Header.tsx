@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { trackHomeCTAClick, trackDownloadClick } from '../../analytics';
 
 const handleScrollTo = (id: string) => {
   const element = document.getElementById(id);
@@ -60,6 +61,7 @@ export const Header: React.FC = () => {
           </a>
           <Link
             to="/docs"
+            onClick={() => trackHomeCTAClick('docs', 'header')}
             className="text-[0.95rem] font-medium text-[#a1a1aa] no-underline transition-colors hover:text-fg"
           >
             Docs
@@ -68,6 +70,7 @@ export const Header: React.FC = () => {
         <button
           onClick={(e) => {
             e.preventDefault();
+            trackDownloadClick('unknown', 'header');
             handleScrollTo('download');
           }}
           className="bg-[#22A7F2] text-white px-6 py-2.5 rounded-lg font-semibold text-[0.95rem] transition-all hover:bg-[#1a8ed4]"

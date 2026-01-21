@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { logoutViaBackend } from '../lib/auth';
 import { useScrollLock } from '../lib/useScrollLock';
+import { trackProfileInteraction, trackPasswordChange, trackAccountDeletion, trackLogout } from '../analytics';
 
 type ProfileTab = 'account' | 'security' | 'data';
 
@@ -67,6 +68,15 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
   const [deleteAccountMessage, setDeleteAccountMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
   useScrollLock(isOpen, 'ProfileModal');
+
+  // Track profile modal open/close
+  useEffect(() => {
+    if (isOpen) {
+      trackProfileInteraction('open');
+    } else {
+      trackProfileInteraction('close');
+    }
+  }, [isOpen]);
 
   // Fetch user data
   useEffect(() => {
@@ -144,12 +154,15 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
       const data = (await resp.json()) as { success?: boolean; message?: string; error?: string };
       
       if (resp.ok && data.success) {
+        trackPasswordChange(true);
         setPasswordMessage({ type: 'success', text: data.message || 'Password reset email sent!' });
         setPasswordCooldown(30); // 30 second cooldown
       } else {
+        trackPasswordChange(false, data.error || 'Failed to send reset email');
         setPasswordMessage({ type: 'error', text: data.message || data.error || 'Failed to send reset email' });
       }
     } catch {
+      trackPasswordChange(false, 'Network error');
       setPasswordMessage({ type: 'error', text: 'Failed to contact server' });
     } finally {
       setIsChangingPassword(false);
@@ -185,9 +198,11 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
     if (isDeletingAccount) return;
     if (deleteConfirmText.trim() !== 'DELETE') {
       setDeleteAccountMessage({ type: 'error', text: 'Type DELETE to confirm.' });
+      trackAccountDeletion(false);
       return;
     }
 
+    trackAccountDeletion(true);
     setIsDeletingAccount(true);
     setDeleteAccountMessage(null);
 
@@ -294,7 +309,10 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
               <nav className="p-2">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('account')}
+                  onClick={() => {
+                    setActiveTab('account');
+                    trackProfileInteraction('tab_change', 'account');
+                  }}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                     activeTab === 'account'
                       ? 'bg-accent/10 text-accent border-l-2 border-accent'
@@ -306,7 +324,10 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('security')}
+                  onClick={() => {
+                    setActiveTab('security');
+                    trackProfileInteraction('tab_change', 'security');
+                  }}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                     activeTab === 'security'
                       ? 'bg-accent/10 text-accent border-l-2 border-accent'
@@ -318,7 +339,10 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('data')}
+                  onClick={() => {
+                    setActiveTab('data');
+                    trackProfileInteraction('tab_change', 'data');
+                  }}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                     activeTab === 'data'
                       ? 'bg-accent/10 text-accent border-l-2 border-accent'
@@ -515,7 +539,10 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                       </div>
                       <button
                         type="button"
-                        onClick={() => logoutViaBackend('/')}
+                        onClick={() => {
+                          trackLogout('profile');
+                          logoutViaBackend('/');
+                        }}
                         className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md border border-danger-fg/30 text-danger-fg hover:bg-danger/10 transition-colors"
                       >
                         <LogOut className="w-3.5 h-3.5" />

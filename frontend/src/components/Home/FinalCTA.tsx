@@ -1,4 +1,5 @@
 import React from 'react';
+import { trackHomeCTAClick } from '../../analytics';
 
 const handleScrollTo = (id: string) => {
   const element = document.getElementById(id);
@@ -26,6 +27,7 @@ export const FinalCTA: React.FC = () => {
         <button
           onClick={(e) => {
             e.preventDefault();
+            trackHomeCTAClick('scroll_to_download', 'final_cta');
             handleScrollTo('download');
           }}
           className="bg-[#22A7F2] text-white px-12 py-5 rounded-xl font-semibold text-[1.15rem] inline-flex items-center gap-2.5 transition-all hover:bg-[#1a8ed4] hover:-translate-y-0.5"
