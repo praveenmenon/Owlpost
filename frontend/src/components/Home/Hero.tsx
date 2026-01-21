@@ -1,83 +1,151 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { onLogin } from '../../lib/auth';
 
-const H1 = 'Test and manage your Protobuf APIs with ease';
-const SUB = 'The modern gRPC/Protobuf client with collections, environments, and a proto registry.';
+const handleScrollTo = (id: string) => {
+  const element = document.getElementById(id);
+  if (element) {
+    element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+};
 
 export const Hero: React.FC = () => {
-  const hasHero = true;
-  const [preview, setPreview] = React.useState<'dark' | 'light'>(() => {
-    try { return (localStorage.getItem('heroPreviewTheme') as 'dark' | 'light') || 'dark'; } catch { return 'dark'; }
-  });
-  React.useEffect(() => {
-    try { localStorage.setItem('heroPreviewTheme', preview); } catch {}
-  }, [preview]);
   return (
-    <section className="bg-bg text-fg">
-      <div className="mx-auto max-w-7xl px-6 py-16 grid grid-cols-1 lg:grid-cols-2 gap-10 items-center">
-        <div>
-          <h1 className="text-3xl md:text-5xl font-bold tracking-tight">{H1}</h1>
-          <p className="mt-4 text-base md:text-lg text-muted">{SUB}</p>
-          <div className="mt-8 flex items-center gap-3">
-            <a href="#/docs" className="hidden" aria-hidden="true" rel="prefetch">Docs</a>
-            <button className="px-4 py-2 rounded bg-accent text-accent-contrast focus-visible:ring-2 focus-visible:ring-accent/50" onClick={onLogin}>
-              Get Started
-            </button>
-            <Link to="/demo" className="inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium bg-transparent text-fg ring-1 ring-border hover:bg-card/60">
-              Watch 60-sec Demo
-            </Link>
+    <section className="pt-32 pb-24 px-8 text-center" style={{ paddingTop: '160px' }}>
+      <div className="mx-auto max-w-[1200px]">
+        <div
+          className="inline-flex items-center gap-2 bg-[rgba(34,167,242,0.1)] border border-[rgba(34,167,242,0.2)] px-4 py-2 rounded-full text-[0.85rem] mb-8"
+          style={{ color: '#22A7F2' }}
+        >
+          <span className="w-2 h-2 bg-[#22c55e] rounded-full animate-pulse" />
+          v0.2.0 — Now with 5 themes & dynamic field alignment
+        </div>
+
+        <h1
+          className="text-[4rem] font-extrabold leading-[1.1] mb-6 tracking-[-0.03em] max-w-[900px] mx-auto"
+          style={{ fontSize: 'clamp(2.25rem, 5vw, 4rem)' }}
+        >
+          The{' '}
+          <span
+            className="bg-gradient-to-r from-[#22A7F2] to-[#0d7377] bg-clip-text text-transparent"
+            style={{
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+            }}
+          >
+            Protobuf API Client
+          </span>
+          <br />
+          That Just Works
+        </h1>
+
+        <p className="text-[1.35rem] text-[#a1a1aa] mb-5 max-w-[700px] mx-auto leading-relaxed" style={{ fontSize: 'clamp(1.1rem, 2vw, 1.35rem)' }}>
+          Protobuf setup shouldn't take hours. Register your .proto files once, and start testing in minutes.
+        </p>
+
+        <p className="text-base text-[#71717a] mb-12">
+          Built for developers who want <strong style={{ color: '#22A7F2' }}>simplicity over complexity</strong>
+        </p>
+
+        <div className="flex justify-center gap-4 mb-16 flex-wrap">
+          <button
+            onClick={(e) => {
+              e.preventDefault();
+              handleScrollTo('download');
+            }}
+            className="bg-[#22A7F2] text-white px-7 py-3.5 rounded-[10px] font-semibold text-[0.95rem] inline-flex items-center justify-center gap-2 transition-all hover:bg-[#1a8ed4]"
+            style={{
+              boxShadow: '0 0 40px rgba(34, 167, 242, 0.3)',
+            }}
+          >
+            Download for Free
+            <span>↓</span>
+          </button>
+          <button
+            onClick={(e) => {
+              e.preventDefault();
+              handleScrollTo('features');
+            }}
+            className="bg-[#161618] text-fg px-7 py-3.5 rounded-[10px] font-semibold text-[0.95rem] inline-flex items-center justify-center gap-2 border border-[#27272a] transition-all hover:bg-[#1c1c1f] hover:border-[#3f3f46]"
+          >
+            See Features
+            <span>→</span>
+          </button>
+        </div>
+
+        <div className="flex justify-center gap-6 mb-20 flex-wrap">
+          <div className="flex items-center gap-2 text-[#71717a] text-[0.9rem]">
+            <img
+              src="/assets/datahopper_logo/mac/mac_brand.svg"
+              alt="macOS"
+              className="h-5 w-5"
+            />
+            macOS
           </div>
-          <div className="mt-8 flex items-center gap-2 text-xs text-muted">
-            <a href="#features" className="inline-flex items-center gap-2 rounded-full px-3 py-1 bg-card text-fg ring-1 ring-border hover:bg-card/80">gRPC-native</a>
-            <a href="#features" className="inline-flex items-center gap-2 rounded-full px-3 py-1 bg-card text-fg ring-1 ring-border hover:bg-card/80">Proto Registry</a>
-            <a href="#comparison" className="inline-flex items-center gap-2 rounded-full px-3 py-1 bg-card text-fg ring-1 ring-border hover:bg-card/80">Fast</a>
-            <a href="#features" className="inline-flex items-center gap-2 rounded-full px-3 py-1 bg-card text-fg ring-1 ring-border hover:bg-card/80">Dark & Light</a>
+          <div className="flex items-center gap-2 text-[#71717a] text-[0.9rem]">
+            <img
+              src="/assets/datahopper_logo/win/windows_brand.svg"
+              alt="Windows"
+              className="h-5 w-5"
+            />
+            Windows
+          </div>
+          <div className="flex items-center gap-2 text-[#71717a] text-[0.9rem]">
+            <img
+              src="/assets/datahopper_logo/linux/linux_brand.svg"
+              alt="Linux"
+              className="h-5 w-5"
+            />
+            Linux
           </div>
         </div>
+
         <div className="relative">
-          {hasHero ? (
-            <div>
-              <div className="inline-flex rounded-md border border-border mb-3 overflow-hidden">
-                <button
-                  type="button"
-                  className={`px-3 py-1 text-sm ${preview==='dark' ? 'bg-accent text-accent-contrast' : 'bg-card text-fg'}`}
-                  onClick={() => setPreview('dark')}
-                  aria-pressed={preview==='dark'}
-                >
-                  Dark
-                </button>
-                <button
-                  type="button"
-                  className={`px-3 py-1 text-sm border-l border-border ${preview==='light' ? 'bg-accent text-accent-contrast' : 'bg-card text-fg'}`}
-                  onClick={() => setPreview('light')}
-                  aria-pressed={preview==='light'}
-                >
-                  Light
-                </button>
-              </div>
-              <img
-                src={preview==='dark' ? '/assets/app-hero-dark.png' : '/assets/app-hero.png'}
-                alt={preview==='dark' ? 'App screenshot in dark mode' : 'App screenshot in light mode'}
-                loading="eager"
-                className="w-full rounded-2xl shadow-lg"
-              />
-            </div>
-          ) : (
-            <div className="w-full aspect-[16/10] rounded-xl border border-border bg-gradient-to-br from-[oklch(var(--accent)_/_0.15)] to-transparent grid place-items-center text-muted">
-              App Screenshot Placeholder
-            </div>
-          )}
+          {/* Background glow effect */}
+          <div
+            className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+            style={{
+              width: '120%',
+              height: '120%',
+              background: 'radial-gradient(ellipse at center, rgba(34, 167, 242, 0.15) 0%, rgba(13, 115, 119, 0.08) 40%, transparent 70%)',
+              zIndex: -1,
+            }}
+          />
+          
+          {/* Screenshot container */}
+          <div
+            className="max-w-[1200px] mx-auto rounded-2xl overflow-hidden transition-all duration-300 hover:scale-[1.02]"
+            style={{
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              boxShadow: `
+                0 0 0 1px rgba(255, 255, 255, 0.1),
+                0 25px 50px -12px rgba(0, 0, 0, 0.5),
+                0 0 80px rgba(34, 167, 242, 0.15),
+                0 0 40px rgba(34, 167, 242, 0.1)
+              `,
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.boxShadow = `
+                0 0 0 1px rgba(255, 255, 255, 0.15),
+                0 30px 60px -15px rgba(0, 0, 0, 0.6),
+                0 0 100px rgba(34, 167, 242, 0.2),
+                0 0 50px rgba(34, 167, 242, 0.15)
+              `;
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.boxShadow = `
+                0 0 0 1px rgba(255, 255, 255, 0.1),
+                0 25px 50px -12px rgba(0, 0, 0, 0.5),
+                0 0 80px rgba(34, 167, 242, 0.15),
+                0 0 40px rgba(34, 167, 242, 0.1)
+              `;
+            }}
+          >
+            <img
+              src="/assets/app-hero-dark.png"
+              alt="DataHopper - Visual Protobuf Editor"
+              className="w-full block"
+            />
+          </div>
         </div>
-      </div>
-      {/* Benefits */}
-      <div className="mx-auto max-w-7xl px-6 mt-10 grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-        <div className="rounded-2xl bg-card p-4 shadow-md">• Register protos once, reuse everywhere.</div>
-        <div className="rounded-2xl bg-card p-4 shadow-md">• Typed requests with variable previews.</div>
-        <div className="rounded-2xl bg-card p-4 shadow-md">• Environment-safe, team-ready collections.</div>
-      </div>
-      <div className="mx-auto max-w-7xl px-6 mt-4">
-        <Link to="/roadmap" className="inline-flex items-center text-sm text-accent hover:underline">On the roadmap →</Link>
       </div>
     </section>
   );

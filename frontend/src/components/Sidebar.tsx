@@ -126,13 +126,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setShowEnvModal(true);
       setEditingEnv(null);
     };
+    const handleModalClosed = () => {
+      setShowEnvModal(false);
+      setEditingEnv(null);
+    };
     window.addEventListener('dh:open:create-collection', openCreateCollection as any);
     window.addEventListener('dh:open:create-request', openCreateRequest as any);
     window.addEventListener('dh:open:create-environment', openCreateEnvironment as any);
+    window.addEventListener('dh:modal:environment:closed', handleModalClosed as any);
     return () => {
       window.removeEventListener('dh:open:create-collection', openCreateCollection as any);
       window.removeEventListener('dh:open:create-request', openCreateRequest as any);
       window.removeEventListener('dh:open:create-environment', openCreateEnvironment as any);
+      window.removeEventListener('dh:modal:environment:closed', handleModalClosed as any);
     };
   }, [selectedCollection]);
 

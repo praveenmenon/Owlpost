@@ -7,8 +7,8 @@ export const TermsPage: React.FC = () => {
   }, []);
 
   return (
-    <div className="min-h-screen bg-bg text-fg">
-      <header className="border-b border-border bg-bg">
+    <div className="min-h-screen" style={{ background: '#0a0a0b', color: '#fafafa' }}>
+      <header className="border-b" style={{ background: '#0a0a0b', borderColor: '#27272a' }}>
         <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
           <Link to="/home" className="flex items-center gap-2">
             <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-7 w-7" />
@@ -89,7 +89,7 @@ export const TermsPage: React.FC = () => {
         </section>
       </main>
 
-      <footer className="border-t border-border bg-bg">
+      <footer className="border-t" style={{ background: '#0a0a0b', borderColor: '#27272a' }}>
         <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Terms • DataHopper</div>
       </footer>
     </div>

@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import {
   User,
   Shield,
-  AppWindow,
   Database,
   Mail,
   Calendar,
@@ -21,7 +20,7 @@ import {
 import { logoutViaBackend } from '../lib/auth';
 import { useScrollLock } from '../lib/useScrollLock';
 
-type ProfileTab = 'account' | 'security' | 'app' | 'data';
+type ProfileTab = 'account' | 'security' | 'data';
 
 interface MeResponse {
   authenticated: boolean;
@@ -40,6 +39,14 @@ interface MeResponse {
 }
 
 export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => {
+  // #region agent log
+  try {
+    fetch('http://127.0.0.1:7242/ingest/a236fb0f-37d2-4289-acee-57e067810d07',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ProfileModal.tsx:42',message:'ProfileModal component render start',data:{isOpen},timestamp:Date.now(),sessionId:'debug-session',runId:'run4',hypothesisId:'G'})}).catch(()=>{});
+  } catch (e) {
+    fetch('http://127.0.0.1:7242/ingest/a236fb0f-37d2-4289-acee-57e067810d07',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ProfileModal.tsx:45',message:'Error in ProfileModal render start',data:{error:String(e)},timestamp:Date.now(),sessionId:'debug-session',runId:'run4',hypothesisId:'G'})}).catch(()=>{});
+  }
+  // #endregion
+  
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [meData, setMeData] = useState<MeResponse | null>(null);
@@ -52,11 +59,6 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
   
   // Copy state
   const [copiedField, setCopiedField] = useState<string | null>(null);
-  
-  // App section state
-  const [appVersion, setAppVersion] = useState<string>('');
-  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
-  const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | null>(null);
 
   // Delete account state
   const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
@@ -83,17 +85,6 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
         setMeData(null);
       } finally {
         setLoading(false);
-      }
-    })();
-  }, [isOpen]);
-
-  // Fetch app version (desktop only)
-  useEffect(() => {
-    if (!isOpen) return;
-    (async () => {
-      if (window.dh?.getAppVersion) {
-        const version = await window.dh.getAppVersion();
-        setAppVersion(version);
       }
     })();
   }, [isOpen]);
@@ -165,30 +156,9 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
     }
   }, [isChangingPassword, passwordCooldown]);
 
-  const handleCheckForUpdates = useCallback(async () => {
-    if (!window.dh?.checkForUpdates || isCheckingUpdate) return;
-    
-    setIsCheckingUpdate(true);
-    setUpdateCheckResult(null);
-    
-    try {
-      await window.dh.checkForUpdates();
-      setTimeout(() => {
-        setIsCheckingUpdate(false);
-        setUpdateCheckResult((prev) => {
-          // Only set to 'none' if no result has been set yet (still null)
-          return prev === null ? 'none' : prev;
-        });
-      }, 10000);
-    } catch {
-      setUpdateCheckResult('error');
-      setIsCheckingUpdate(false);
-    }
-  }, [isCheckingUpdate]);
-
   const handleCopySystemInfo = useCallback(async () => {
     const info = [
-      `DataHopper ${appVersion || 'web'}`,
+      `DataHopper ${window.dh?.platform === 'desktop' ? 'Desktop' : 'Web'}`,
       `Platform: ${window.dh?.platform === 'desktop' ? 'Desktop' : 'Web'}`,
       `OS: ${navigator.platform}`,
       `User Agent: ${navigator.userAgent}`,
@@ -196,7 +166,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
     ].join('\n');
     
     await copyToClipboard(info, 'systemInfo');
-  }, [appVersion, userInfo, copyToClipboard]);
+  }, [userInfo, copyToClipboard]);
 
   const handleOpenDeleteAccount = useCallback(() => {
     setDeleteAccountMessage(null);
@@ -271,16 +241,23 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
 
   if (!isOpen) return null;
 
-  const isDesktop = !!window.dh?.platform;
+  // #region agent log
+  try {
+    fetch('http://127.0.0.1:7242/ingest/a236fb0f-37d2-4289-acee-57e067810d07',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ProfileModal.tsx:243',message:'ProfileModal about to return JSX',data:{isOpen},timestamp:Date.now(),sessionId:'debug-session',runId:'run4',hypothesisId:'H'})}).catch(()=>{});
+  } catch (e) {
+    fetch('http://127.0.0.1:7242/ingest/a236fb0f-37d2-4289-acee-57e067810d07',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ProfileModal.tsx:246',message:'Error before return',data:{error:String(e)},timestamp:Date.now(),sessionId:'debug-session',runId:'run4',hypothesisId:'H'})}).catch(()=>{});
+  }
+  // #endregion
 
   return (
     <div
-      className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50"
+      data-profile-modal-backdrop
+      className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-[100]"
       onClick={onClose}
       role="presentation"
     >
       <div
-        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-4xl w-full mx-4 min-h-[50vh] max-h-[85vh] flex flex-col overflow-hidden"
+        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -339,20 +316,6 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                   <Shield className="h-4 w-4" />
                   <span>Security</span>
                 </button>
-                {isDesktop && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('app')}
-                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
-                      activeTab === 'app'
-                        ? 'bg-accent/10 text-accent border-l-2 border-accent'
-                        : 'text-fg hover:bg-accent/5'
-                    }`}
-                  >
-                    <AppWindow className="h-4 w-4" />
-                    <span>App</span>
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => setActiveTab('data')}
@@ -498,49 +461,6 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                         <span>
                           To change your password, visit your {meData?.authProviderDisplay || 'identity provider'} account settings.
                         </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* App Tab (Desktop only) */}
-              {activeTab === 'app' && isDesktop && (
-                <div className="space-y-6">
-                  <div>
-                    <h3 className="text-base font-medium text-fg mb-1">App Information</h3>
-                    <p className="text-sm text-muted">Version and update information for the desktop app.</p>
-                  </div>
-
-                  {/* Current Version */}
-                  <div className="p-4 rounded-lg border border-border bg-card space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <div className="text-lg font-semibold text-fg">DataHopper {appVersion}</div>
-                        <div className="text-xs text-muted">Desktop App</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleCheckForUpdates}
-                        disabled={isCheckingUpdate}
-                        className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md border border-border hover:bg-accent/5 disabled:opacity-50 transition-colors"
-                      >
-                        <RefreshCw className={`h-3.5 w-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
-                        {isCheckingUpdate ? 'Checking...' : 'Check for Updates'}
-                      </button>
-                    </div>
-
-                    {updateCheckResult === 'none' && (
-                      <div className="flex items-center gap-2 text-sm text-success-fg">
-                        <Check className="h-4 w-4" />
-                        <span>You're on the latest version</span>
-                      </div>
-                    )}
-
-                    {updateCheckResult === 'error' && (
-                      <div className="flex items-center gap-2 text-sm text-danger-fg">
-                        <AlertCircle className="h-4 w-4" />
-                        <span>Failed to check for updates</span>
                       </div>
                     )}
                   </div>

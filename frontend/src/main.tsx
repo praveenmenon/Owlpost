@@ -66,8 +66,8 @@ const RootRouter: React.FC = () => {
         <Route path="/app" element={<App />} />
         <Route path="/profile" element={<App />} />
         <Route path="/login" element={<LoginRedirect />} />
-        {/* Fallback to app for any unmatched routes */}
-        <Route path="*" element={<App />} />
+        {/* Fallback to home for any unmatched routes */}
+        <Route path="*" element={<Navigate to="/home" replace />} />
       </Routes>
     </BrowserRouter>
   )

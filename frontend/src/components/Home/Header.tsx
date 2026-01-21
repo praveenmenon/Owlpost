@@ -1,40 +1,80 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { loginViaBackend, signupViaBackend } from '../../lib/auth';
-import { Moon, Sun } from 'lucide-react';
-import { type ThemeMode, getStoredTheme, setTheme } from '../../lib/theme';
-import { Button } from './Button';
+
+const handleScrollTo = (id: string) => {
+  const element = document.getElementById(id);
+  if (element) {
+    element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+};
 
 export const Header: React.FC = () => {
-  const [mode, setMode] = React.useState<ThemeMode>(() => getStoredTheme() ?? 'dark');
-  const isDark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  const handleToggleTheme = () => {
-    const next: ThemeMode = isDark ? 'light' : 'dark';
-    setMode(next);
-    setTheme(next);
-    try { localStorage.setItem('heroPreviewTheme', next); } catch {}
-  };
   return (
-    <header className="bg-bg text-fg border-b border-border">
-      <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
-        <Link to="/home" className="flex items-center gap-2">
-          <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-8 w-8" />
-          <span className="text-lg font-semibold">DataHopper</span>
+    <nav
+      className="fixed top-0 left-0 right-0 z-[1000] border-b"
+      style={{
+        background: 'rgba(10, 10, 11, 0.85)',
+        backdropFilter: 'blur(20px)',
+        borderColor: '#27272a',
+      }}
+    >
+      <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
+        <Link to="/home" className="flex items-center gap-2.5 font-bold text-xl text-fg no-underline">
+          <img
+            src="/assets/datahopper_logo/datahopper_logo_32x32.png"
+            alt="DataHopper"
+            className="h-7 w-7"
+          />
+          DataHopper
         </Link>
-        <div className="flex items-center gap-3">
-          <button
-            className="p-2 rounded border border-border hover:bg-accent/10"
-            aria-label="Toggle theme"
-            title={isDark ? 'Switch to light' : 'Switch to dark'}
-            onClick={handleToggleTheme}
+        <div className="hidden md:flex items-center gap-9">
+          <a
+            href="#features"
+            onClick={(e) => {
+              e.preventDefault();
+              handleScrollTo('features');
+            }}
+            className="text-[0.95rem] font-medium text-[#a1a1aa] no-underline transition-colors hover:text-fg"
           >
-            {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-          <Button as={Link} to="/docs" variant="secondary">Docs</Button>
-          <Button variant="secondary" onClick={() => loginViaBackend('/app')}>Log in</Button>
-          <Button variant="primary" onClick={() => signupViaBackend('/app')}>Get Started</Button>
+            Features
+          </a>
+          <a
+            href="#how-it-works"
+            onClick={(e) => {
+              e.preventDefault();
+              handleScrollTo('how-it-works');
+            }}
+            className="text-[0.95rem] font-medium text-[#a1a1aa] no-underline transition-colors hover:text-fg"
+          >
+            How It Works
+          </a>
+          <a
+            href="#compare"
+            onClick={(e) => {
+              e.preventDefault();
+              handleScrollTo('compare');
+            }}
+            className="text-[0.95rem] font-medium text-[#a1a1aa] no-underline transition-colors hover:text-fg"
+          >
+            Compare
+          </a>
+          <Link
+            to="/docs"
+            className="text-[0.95rem] font-medium text-[#a1a1aa] no-underline transition-colors hover:text-fg"
+          >
+            Docs
+          </Link>
         </div>
+        <button
+          onClick={(e) => {
+            e.preventDefault();
+            handleScrollTo('download');
+          }}
+          className="bg-[#22A7F2] text-white px-6 py-2.5 rounded-lg font-semibold text-[0.95rem] transition-all hover:bg-[#1a8ed4]"
+        >
+          Download
+        </button>
       </div>
-    </header>
+    </nav>
   );
 };
