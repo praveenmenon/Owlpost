@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { CreateRequestRequest } from '../lib/types';
 import { Dropdown } from './Dropdown';
 import { useScrollLock } from '../lib/useScrollLock';
+import { trackRequestCreation } from '../analytics';
 
 interface CreateRequestModalProps {
   isOpen: boolean;
@@ -33,6 +34,15 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !url.trim() || !collectionId) return;
+
+    // Track request creation
+    trackRequestCreation(
+      collectionId,
+      method,
+      !!protoMessage.trim(),
+      !!responseType.trim(),
+      !!errorResponseType.trim()
+    );
 
     onCreate({
       collectionId,

@@ -3,18 +3,18 @@ import { useNavigate } from 'react-router-dom';
 import { Settings, Pencil, Trash2, User, HelpCircle, LogOut } from 'lucide-react';
 import { Environment } from '../lib/types';
 import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
-import { SettingsModal } from './SettingsModal';
-import { type ThemeMode, setTheme as persistTheme, getStoredTheme } from '../lib/theme';
+import { type ThemeMode, getStoredTheme, applyTheme } from '../lib/theme';
 import { EnvironmentModal } from './EnvironmentModal';
 import { useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment } from '../lib/useData';
 import { logoutViaBackend } from '../lib/auth';
 import { cn } from '../lib/cn';
 import { 
-  trackEnvironmentSelection, 
-  trackEnvironmentCreation, 
-  trackEnvironmentEdit, 
+  trackEnvironmentSelection,
+  trackEnvironmentCreation,
+  trackEnvironmentEdit,
   trackEnvironmentDeletion,
-  trackEnvironmentSwitching 
+  trackEnvironmentSwitching,
+  trackLogout
 } from '../analytics';
 
 interface UserProfile {
@@ -42,12 +42,23 @@ export const TopBar: React.FC<TopBarProps> = ({
   const navigate = useNavigate();
   const isMacDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.dh?.os === 'darwin';
   const [showRegisterModal, setShowRegisterModal] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
+  // Listen for theme changes from SettingsModal
+  useEffect(() => {
+    const handleThemeChanged = (e: CustomEvent) => {
+      const newTheme = e.detail?.theme;
+      if (newTheme) {
+        setThemeState(newTheme);
+        applyTheme(newTheme);
+      }
+    };
+    window.addEventListener('dh:theme:changed', handleThemeChanged as EventListener);
+    return () => window.removeEventListener('dh:theme:changed', handleThemeChanged as EventListener);
+  }, []);
   const [showEnvModal, setShowEnvModal] = useState(false);
   const [editingEnvironment, setEditingEnvironment] = useState<Environment | null>(null);
   const [showEnvDropdown, setShowEnvDropdown] = useState(false);
   const envButtonRef = React.useRef<HTMLButtonElement | null>(null);
-  const [theme, setThemeState] = useState<ThemeMode>(() => getStoredTheme() ?? 'system');
+  const [, setThemeState] = useState<ThemeMode>(() => getStoredTheme() ?? 'system');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
 
@@ -86,7 +97,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     const handleMenuCommand = (command: string) => {
       switch (command) {
         case 'open-settings':
-          setShowSettings(true);
+          window.dispatchEvent(new CustomEvent('dh:open:settings'));
           break;
         case 'open-help-guide':
           // Could trigger help guide modal or navigate
@@ -132,10 +143,15 @@ export const TopBar: React.FC<TopBarProps> = ({
     return () => window.removeEventListener('dh:open:manage-environments', openManageEnvs as any);
   }, []);
 
-  const applyTheme = (t: ThemeMode) => {
-    setThemeState(t);
-    persistTheme(t);
-  };
+  // Listen for modal close event to close TopBar's modal
+  React.useEffect(() => {
+    const handleModalClosed = () => {
+      setShowEnvModal(false);
+      setEditingEnvironment(null);
+    };
+    window.addEventListener('dh:modal:environment:closed', handleModalClosed as any);
+    return () => window.removeEventListener('dh:modal:environment:closed', handleModalClosed as any);
+  }, []);
 
   const headerClassName = useMemo(() => cn(
     "dh-titlebar-drag bg-card border-b border-border fixed top-0 left-0 right-0 z-50 text-fg h-[var(--header-h)]",
@@ -164,9 +180,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="dh-titlebar-no-drag flex items-center space-x-4">
             {showEnvironmentSelector && (
               <div className="flex items-center space-x-2">
-                <label htmlFor="environment" className="text-sm font-medium text-fg">
-                  Environment:
-                </label>
                 <div className="w-56 relative environment-dropdown">
                   <button
                     type="button"
@@ -316,7 +329,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                     </button>
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
-                      onClick={() => { setShowSettings(true); setShowProfileMenu(false); }}
+                      onClick={() => { 
+                        window.dispatchEvent(new CustomEvent('dh:open:settings')); 
+                        setShowProfileMenu(false); 
+                      }}
                     >
                       <Settings className="h-4 w-4" />
                       <span>Settings</span>
@@ -335,7 +351,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <div className="my-2 border-t border-border" />
                     <button
                       className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm text-danger-fg hover:bg-danger/15"
-                      onClick={async () => await logoutViaBackend('/')}
+                      onClick={async () => {
+                        trackLogout('topbar');
+                        await logoutViaBackend('/');
+                      }}
                     >
                       <LogOut className="h-4 w-4" />
                       <span>Sign Out</span>
@@ -353,12 +372,6 @@ export const TopBar: React.FC<TopBarProps> = ({
         isOpen={showRegisterModal}
         onClose={() => setShowRegisterModal(false)}
         currentCollectionId={currentCollectionId}
-      />
-      <SettingsModal
-        isOpen={showSettings}
-        onClose={() => setShowSettings(false)}
-        theme={theme}
-        onThemeChange={applyTheme}
       />
       <EnvironmentModal
         isOpen={showEnvModal}

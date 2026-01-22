@@ -12,8 +12,8 @@ export const DocsPage: React.FC = () => {
     }
   }, []);
   return (
-    <div className="min-h-screen bg-bg text-fg">
-      <header className="border-b border-border bg-bg">
+    <div className="min-h-screen" style={{ background: '#0a0a0b', color: '#fafafa' }}>
+      <header className="border-b" style={{ background: '#0a0a0b', borderColor: '#27272a' }}>
         <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
           <Link
             to={isDesktop ? '/app' : '/home'}
@@ -93,7 +93,7 @@ export const DocsPage: React.FC = () => {
         {/* Shortcuts retained; troubleshooting removed per focus on features */}
       </main>
 
-      <footer className="border-t border-border bg-bg">
+      <footer className="border-t" style={{ background: '#0a0a0b', borderColor: '#27272a' }}>
         <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Docs • DataHopper</div>
       </footer>
     </div>

@@ -5,8 +5,9 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { useScrollLock } from '../lib/useScrollLock';
+import { trackSettingsInteraction, trackThemeChange, trackUpdateCheck } from '../analytics';
 
-import { type ThemeMode } from '../lib/theme';
+import { type ThemeMode, getStoredTheme, setTheme as persistTheme } from '../lib/theme';
 type SettingsTab = 'theme' | 'update' | 'about';
 
 interface UpdateInfo {
@@ -18,16 +19,38 @@ interface UpdateInfo {
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  theme: ThemeMode;
-  onThemeChange: (t: ThemeMode) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ 
   isOpen, 
-  onClose, 
-  theme, 
-  onThemeChange 
+  onClose
 }) => {
+  const [theme, setThemeState] = useState<ThemeMode>(() => {
+    try {
+      return getStoredTheme() ?? 'system';
+    } catch {
+      return 'system';
+    }
+  });
+  
+  // Listen for theme changes from other components
+  useEffect(() => {
+    const stored = getStoredTheme();
+    if (stored) setThemeState(stored);
+  }, [isOpen]);
+
+  const handleThemeChange = (t: ThemeMode) => {
+    const previousTheme = theme;
+    setThemeState(t);
+    persistTheme(t);
+    
+    // Track theme change
+    trackThemeChange(t, previousTheme);
+    
+    // Dispatch event so TopBar can update its state
+    window.dispatchEvent(new CustomEvent('dh:theme:changed', { detail: { theme: t } }));
+  };
+  
   useScrollLock(isOpen, 'SettingsModal');
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<SettingsTab>('theme');
@@ -38,6 +61,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | null>(null);
   const [autoDownloadEnabled, setAutoDownloadEnabled] = useState(true);
   const [appUrlBase, setAppUrlBase] = useState<string>('');
+  const [allowBackdropClose, setAllowBackdropClose] = useState(false);
+
+  // Track settings modal open/close
+  useEffect(() => {
+    if (isOpen) {
+      trackSettingsInteraction('open');
+    } else {
+      trackSettingsInteraction('close');
+    }
+  }, [isOpen]);
+
+  // Prevent immediate backdrop close from event bubbling
+  useEffect(() => {
+    if (isOpen) {
+      // Allow backdrop close after a short delay to prevent immediate close from click event
+      const timer = setTimeout(() => {
+        setAllowBackdropClose(true);
+      }, 100);
+      return () => clearTimeout(timer);
+    } else {
+      setAllowBackdropClose(false);
+    }
+  }, [isOpen]);
 
   // Fetch current version and release notes on mount
   useEffect(() => {
@@ -113,6 +159,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleCheckForUpdates = async () => {
     if (!window.dh?.checkForUpdates) return;
     
+    trackUpdateCheck('check');
     setIsCheckingUpdate(true);
     setUpdateCheckResult(null);
     
@@ -155,8 +202,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const isDesktop = !!window.dh?.platform;
 
   return (
-    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] flex flex-col overflow-hidden">
+    <div 
+      data-settings-modal-backdrop 
+      className="fixed inset-0 bg-modal-backdrop-blur backdrop-blur-sm flex items-center justify-center z-[100]"
+      onClick={(e) => {
+        if (allowBackdropClose && e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+      role="presentation"
+    >
+      <div 
+        data-settings-modal-inner 
+        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+      >
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-border flex-shrink-0">
           <h2 className="text-lg font-semibold text-fg">Settings</h2>
@@ -172,7 +235,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <nav className="p-2">
               <button
                 type="button"
-                onClick={() => setActiveTab('theme')}
+                onClick={() => {
+                  setActiveTab('theme');
+                  trackSettingsInteraction('tab_change', 'theme');
+                }}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                   activeTab === 'theme' 
                     ? 'bg-accent/10 text-accent border-l-2 border-accent' 
@@ -185,7 +251,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {isDesktop && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('update')}
+                  onClick={() => {
+                    setActiveTab('update');
+                    trackSettingsInteraction('tab_change', 'update');
+                  }}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                     activeTab === 'update' 
                       ? 'bg-accent/10 text-accent border-l-2 border-accent' 
@@ -201,7 +270,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => setActiveTab('about')}
+                onClick={() => {
+                  setActiveTab('about');
+                  trackSettingsInteraction('tab_change', 'about');
+                }}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                   activeTab === 'about' 
                     ? 'bg-accent/10 text-accent border-l-2 border-accent' 
@@ -229,7 +301,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* System Theme */}
                   <button
                     type="button"
-                    onClick={() => onThemeChange('system')}
+                    onClick={() => handleThemeChange('system')}
                     className={`relative p-4 rounded-lg border-2 transition-all ${
                       theme === 'system'
                         ? 'border-accent bg-accent/5'
@@ -252,7 +324,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* Light Theme */}
                   <button
                     type="button"
-                    onClick={() => onThemeChange('light')}
+                    onClick={() => handleThemeChange('light')}
                     className={`relative p-4 rounded-lg border-2 transition-all ${
                       theme === 'light'
                         ? 'border-accent bg-accent/5'
@@ -278,7 +350,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* Dark Theme */}
                   <button
                     type="button"
-                    onClick={() => onThemeChange('dark')}
+                    onClick={() => handleThemeChange('dark')}
                     className={`relative p-4 rounded-lg border-2 transition-all ${
                       theme === 'dark'
                         ? 'border-accent bg-accent/5'
@@ -308,7 +380,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {/* Sky Sand */}
                     <button
                       type="button"
-                      onClick={() => onThemeChange('sky-sand')}
+                      onClick={() => handleThemeChange('sky-sand')}
                       className={`relative p-4 rounded-lg border-2 transition-all ${
                         theme === 'sky-sand'
                           ? 'border-accent bg-accent/5'
@@ -336,7 +408,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {/* Sky Ember */}
                     <button
                       type="button"
-                      onClick={() => onThemeChange('sky-ember')}
+                      onClick={() => handleThemeChange('sky-ember')}
                       className={`relative p-4 rounded-lg border-2 transition-all ${
                         theme === 'sky-ember'
                           ? 'border-accent bg-accent/5'
@@ -559,35 +631,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   )}
 
-                  {appUrlBase && (
-                    <div className="text-xs text-muted">
-                      Website environment: <span className="text-fg">{appUrlBase}</span>
-                    </div>
-                  )}
-
                   {/* Links Section */}
                   <div className="space-y-3">
                     <h4 className="text-sm font-medium text-fg">Resources</h4>
-                    <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/home`)}
-                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
-                        <div className="flex items-center gap-3">
-                          <span className="text-sm text-fg">Website</span>
-                        </div>
+                        <span className="text-sm text-fg">Website</span>
                         <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
                       </button>
 
                       <button
                         type="button"
                         onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/docs`)}
-                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
-                        <div className="flex items-center gap-3">
-                          <span className="text-sm text-fg">Documentation</span>
-                        </div>
+                        <span className="text-sm text-fg">Documentation</span>
                         <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
                       </button>
 
@@ -597,22 +659,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onClose();
                           navigate('/support');
                         }}
-                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
-                        <div className="flex items-center gap-3">
-                          <span className="text-sm text-fg">Help Center</span>
-                        </div>
-                        <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => openExternal('https://github.com/praveenmenon/Datahopper')}
-                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
-                      >
-                        <div className="flex items-center gap-3">
-                          <span className="text-sm text-fg">GitHub</span>
-                        </div>
+                        <span className="text-sm text-fg">Help Center</span>
                         <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
                       </button>
                     </div>
@@ -621,11 +670,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* Legal Links */}
                   <div className="pt-4 border-t border-border space-y-3">
                     <h4 className="text-sm font-medium text-fg">Legal</h4>
-                    <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/privacy`)}
-                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <span className="text-sm text-fg">Privacy Policy</span>
                         <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
@@ -634,7 +683,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/terms`)}
-                        className="flex items-center justify-between p-3 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <span className="text-sm text-fg">Terms & Conditions</span>
                         <ExternalLink className="h-4 w-4 text-muted group-hover:text-accent" />
@@ -655,14 +704,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="flex items-center gap-2 text-sm text-accent hover:underline"
                       >
                         <span>support@datahopper.app</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openExternal('https://github.com/praveenmenon/Datahopper/issues')}
-                        className="flex items-center gap-2 text-sm text-accent hover:underline"
-                      >
-                        <span>Report an issue on GitHub</span>
-                        <ExternalLink className="h-3 w-3" />
                       </button>
                     </div>
                   </div>

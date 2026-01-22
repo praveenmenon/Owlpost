@@ -126,13 +126,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       setShowEnvModal(true);
       setEditingEnv(null);
     };
+    const handleModalClosed = () => {
+      setShowEnvModal(false);
+      setEditingEnv(null);
+    };
     window.addEventListener('dh:open:create-collection', openCreateCollection as any);
     window.addEventListener('dh:open:create-request', openCreateRequest as any);
     window.addEventListener('dh:open:create-environment', openCreateEnvironment as any);
+    window.addEventListener('dh:modal:environment:closed', handleModalClosed as any);
     return () => {
       window.removeEventListener('dh:open:create-collection', openCreateCollection as any);
       window.removeEventListener('dh:open:create-request', openCreateRequest as any);
       window.removeEventListener('dh:open:create-environment', openCreateEnvironment as any);
+      window.removeEventListener('dh:modal:environment:closed', handleModalClosed as any);
     };
   }, [selectedCollection]);
 
@@ -228,20 +234,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <div className="w-full h-full bg-card flex flex-col text-fg transition-all duration-300">
+      <div className="w-full h-full bg-card flex flex-col text-fg transition-all duration-300 overflow-hidden">
         {/* Header */}
-        <div className="p-4 pb-4">
-          <div className="flex items-center justify-between mb-0">
-            <div className="flex items-center text-lg font-semibold text-fg">
+        <div className="p-4 pb-4 flex-shrink-0">
+          <div className="flex items-center justify-between mb-0 min-w-0">
+            <div className="flex items-center text-lg font-semibold text-fg min-w-0">
               <button
                 type="button"
                 onClick={() => onCollapse && onCollapse()}
-                className="p-1 mr-2 rounded hover:bg-accent/10"
+                className="p-1 mr-2 rounded hover:bg-accent/10 flex-shrink-0"
                 title="Collapse sidebar"
               >
                 <Archive className="h-5 w-5 text-muted" />
               </button>
-              Collections
+              <span className="truncate">Collections</span>
             </div>
             <Tooltip content="Create a new collection" position="bottom">
               <button
@@ -251,7 +257,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   setShowCreateCollection(true);
                   setIsFirstRunCollection(false);
                 }}
-                className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
+                className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring flex-shrink-0"
               >
                 <Plus className="h-4 w-4" />
               </button>
@@ -260,7 +266,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Collections List */}
-        <div className="flex-1 overflow-y-auto custom-scrollbar pb-4">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar pb-4 min-w-0">
           {collections.length === 0 ? (
             <div className="p-4 text-center text-muted">
               <Folder className="h-12 w-12 mx-auto mb-2 text-muted" />
@@ -316,25 +322,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         );
                       }}
                     >
-                      <div className="flex items-center space-x-2 flex-1">
+                      <div className="flex items-center space-x-2 flex-1 min-w-0 overflow-hidden">
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
                             toggleCollection(collection.id);
                           }}
-                          className="p-1 hover:bg-accent/20 rounded transition-colors focus:bg-accent/10"
+                          className="p-1 hover:bg-accent/20 rounded transition-colors focus:bg-accent/10 flex-shrink-0"
                         >
                           {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                         </button>
-                        <Folder className="h-4 w-4 text-muted" />
-                        <span className="text-sm font-medium truncate">{collection.name}</span>
+                        <Folder className="h-4 w-4 text-muted flex-shrink-0" />
+                        <span className="text-sm font-medium truncate min-w-0">{collection.name}</span>
                         {collection.isSample && (
                           <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-accent/10 text-accent border border-border">
                             Sample
                           </span>
                         )}
                         {(collection.requests?.length || 0) > 0 && (
-                          <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full">
+                          <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full flex-shrink-0">
                             {collection.requests?.length || 0}
                           </span>
                         )}
@@ -393,17 +399,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               </div>
 
                               {/* Row content */}
-                              <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2">
-                                <div className="flex items-center gap-2 min-w-0">
+                              <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2 min-w-0">
+                                <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                                   <span
                                     className={cn(
-                                      'inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide',
+                                      'inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide w-[50px] flex-shrink-0',
                                       getMethodPillClass(request.method),
                                     )}
                                   >
                                     {(request.method || 'GET').toUpperCase()}
                                   </span>
-                                  <span className="text-sm truncate">{request.name}</span>
+                                  <span className="text-sm truncate min-w-0">{request.name}</span>
                                 </div>
                                 <button
                                   onClick={(e) => {

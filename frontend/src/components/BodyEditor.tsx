@@ -1,6 +1,7 @@
 import React from 'react';
-import { Plus, Trash2, Info, Zap } from 'lucide-react';
+import { Plus, Trash2, ArrowUp, Zap } from 'lucide-react';
 import { BodyField, MessageField } from '../lib/types';
+import { trackBodyEditorInteraction } from '../analytics';
 
 interface BodyEditorProps {
   body: BodyField[];
@@ -20,6 +21,7 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
   showHeader = true,
 }) => {
   const addField = () => {
+    trackBodyEditorInteraction('add_field', body.length + 1, !!protoMessage);
     onChange([...body, { path: '', value: '' }]);
   };
 
@@ -27,30 +29,19 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
     const newBody = [...body];
     newBody[index] = { ...newBody[index], [field]: value };
     onChange(newBody);
+    trackBodyEditorInteraction('field_update', newBody.length, !!protoMessage);
   };
 
   const removeField = (index: number) => {
+    trackBodyEditorInteraction('remove_field', body.length - 1, !!protoMessage);
     const newBody = body.filter((_, i) => i !== index);
     onChange(newBody);
   };
 
   const removeEmptyFields = () => {
     const newBody = body.filter(field => field.path.trim() || field.value.trim());
+    trackBodyEditorInteraction('cleanup', newBody.length, !!protoMessage);
     onChange(newBody);
-  };
-
-  const getGuidanceText = () => {
-    if (protoMessage && messageFields && messageFields.length > 0) {
-      return "Fields are auto-generated from your selected message type";
-    }
-    return "Select a Request Message Type above to see available fields";
-  };
-
-  const getSubText = () => {
-    if (protoMessage && messageFields && messageFields.length > 0) {
-      return "Once you choose a message type, fields will be auto-generated based on your .proto definition";
-    }
-    return "Once you choose a message type, fields will be auto-generated based on your .proto definition";
   };
 
   return (
@@ -61,7 +52,12 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
           <div className="flex space-x-2">
             {protoMessage && onGenerateFromProto && (
               <button
-                onClick={() => messageFields && messageFields.length > 0 && onGenerateFromProto(messageFields)}
+                onClick={() => {
+                  if (messageFields && messageFields.length > 0) {
+                    trackBodyEditorInteraction('generate_from_proto', messageFields.length, true);
+                    onGenerateFromProto(messageFields);
+                  }
+                }}
                 disabled={!messageFields || messageFields.length === 0}
                 className={`inline-flex items-center text-xs ${(!messageFields || messageFields.length === 0) ? 'text-muted cursor-not-allowed' : 'text-accent hover:text-accent/90'} transition-colors`}
                 title={!messageFields || messageFields.length === 0 ? 'Loading proto fields…' : 'Generate fields from protobuf message'}
@@ -88,9 +84,19 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
       )}
 
       {body.length === 0 ? (
-        <div className="text-center py-4 text-muted text-sm">
-          <p>No body fields defined</p>
-          <p className="text-xs">Add fields to build your protobuf request body</p>
+        <div className="flex flex-col items-center justify-center py-12 px-4 min-h-[200px]">
+          {!protoMessage ? (
+            <div className="text-center space-y-2">
+              <ArrowUp className="h-6 w-6 text-muted mx-auto mb-2" />
+              <p className="text-sm text-muted">
+                Choose a Request Message Type above to get started
+              </p>
+            </div>
+          ) : (
+            <div className="text-center text-sm text-muted">
+              No fields available
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-2">
@@ -121,20 +127,6 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
           ))}
         </div>
       )}
-
-      {/* Guidance */}
-      <div className="bg-card/50 border border-border rounded-md p-3">
-        <div className="flex items-center space-x-2 mb-2">
-          <Info className="h-4 w-4 text-muted" />
-          <span className="text-sm font-medium text-fg">Request Body</span>
-        </div>
-        <p className="text-sm text-fg mb-1">
-          {getGuidanceText()}
-        </p>
-        <p className="text-xs text-muted">
-          {getSubText()}
-        </p>
-      </div>
     </div>
   );
 };
