@@ -22,11 +22,11 @@ export const Header: React.FC = () => {
       <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
         <Link to="/home" className="flex items-center gap-2.5 font-bold text-xl text-fg no-underline">
           <img
-            src="/assets/datahopper_logo/datahopper_logo_32x32.png"
-            alt="DataHopper"
+            src="/assets/datahopper_logo/owlpost_logo_32x32.png"
+            alt="Owlpost"
             className="h-7 w-7"
           />
-          DataHopper
+          Owlpost
         </Link>
         <div className="hidden md:flex items-center gap-9">
           <a

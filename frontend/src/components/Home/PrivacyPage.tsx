@@ -11,15 +11,15 @@ export const PrivacyPage: React.FC = () => {
       <header className="border-b" style={{ background: '#0a0a0b', borderColor: '#27272a' }}>
         <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
           <Link to="/home" className="flex items-center gap-2">
-            <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-7 w-7" />
-            <span className="text-lg font-semibold">DataHopper</span>
+            <img src="/assets/datahopper_logo/owlpost_logo_32x32.png" alt="Owlpost" className="h-7 w-7" />
+            <span className="text-lg font-semibold">Owlpost</span>
           </Link>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl px-6 py-12">
         <h1 className="text-3xl md:text-5xl font-bold mb-3">Privacy</h1>
-        <p className="text-base md:text-lg text-muted mb-8">DataHopper only collects what's needed to make the app work. We don't sell your data. Ever. We're too busy writing code. Auth0 handles login; we handle keeping your collections and protos safe and synced.</p>
+        <p className="text-base md:text-lg text-muted mb-8">Owlpost only collects what's needed to make the app work. We don't sell your data. Ever. We're too busy writing code. Auth0 handles login; we handle keeping your collections and protos safe and synced.</p>
 
         <div className="text-xs text-muted mb-8">Last updated: {new Date().toLocaleDateString()}</div>
 
@@ -39,7 +39,7 @@ export const PrivacyPage: React.FC = () => {
           <ul className="list-disc pl-5 space-y-2 text-sm">
             <li>To sign you in and keep you signed in without making you type your password every 5 minutes.</li>
             <li>To save your work across sessions, devices, and those late‑night coding binges.</li>
-            <li>To make DataHopper reliable, fast, and secure (and fix it when it's not).</li>
+            <li>To make Owlpost reliable, fast, and secure (and fix it when it's not).</li>
           </ul>
         </section>
 
@@ -66,7 +66,7 @@ export const PrivacyPage: React.FC = () => {
           <ul className="list-disc pl-5 space-y-2 text-sm">
             <li><strong>Logout</strong>: hit the Profile menu any time.</li>
             <li><strong>Delete stuff</strong>: remove collections, protos, or environments from the app—poof, gone.</li>
-            <li><strong>Delete account</strong>: email us at <a className="text-accent hover:underline" href="mailto:privacy@datahopper.app">privacy@datahopper.app</a> and we'll wipe your account + data.</li>
+            <li><strong>Delete account</strong>: email us at <a className="text-accent hover:underline" href="mailto:privacy@owlpost.dev">privacy@owlpost.dev</a> and we'll wipe your account + data.</li>
           </ul>
         </section>
 
@@ -87,7 +87,7 @@ export const PrivacyPage: React.FC = () => {
       </main>
 
       <footer className="border-t" style={{ background: '#0a0a0b', borderColor: '#27272a' }}>
-        <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Privacy • DataHopper</div>
+        <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Privacy • Owlpost</div>
       </footer>
     </div>
   );

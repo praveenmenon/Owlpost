@@ -66,7 +66,8 @@ export function getAppUrlBase(): string {
     return cachedAppUrl;
   }
 
-  cachedAppUrl = 'https://datahopper.dev';
+  // Default prod web URL (used by desktop when no VITE_APP_URL was injected).
+  cachedAppUrl = 'https://www.owlpostapp.com';
   return cachedAppUrl;
 }
 

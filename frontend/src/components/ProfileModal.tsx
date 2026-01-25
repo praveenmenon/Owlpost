@@ -171,7 +171,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
 
   const handleCopySystemInfo = useCallback(async () => {
     const info = [
-      `DataHopper ${window.dh?.platform === 'desktop' ? 'Desktop' : 'Web'}`,
+      `Owlpost ${window.dh?.platform === 'desktop' ? 'Desktop' : 'Web'}`,
       `Platform: ${window.dh?.platform === 'desktop' ? 'Desktop' : 'Web'}`,
       `OS: ${navigator.platform}`,
       `User Agent: ${navigator.userAgent}`,
@@ -557,7 +557,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                       <div>
                         <h4 className="text-sm font-medium text-fg">Delete Account</h4>
                         <p className="text-xs text-muted mt-1">
-                          Permanently delete your DataHopper data. This cannot be undone.
+                          Permanently delete your Owlpost data. This cannot be undone.
                         </p>
                       </div>
                       <button
@@ -606,7 +606,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                 <div className="p-3 rounded-md bg-danger/10 border border-danger-fg/20 text-sm">
                   <div className="font-medium text-danger-fg">This action is permanent.</div>
                   <div className="text-xs text-muted mt-1">
-                    We will delete your DataHopper data (collections, requests, environments, preferences, and uploaded protos).
+                    We will delete your Owlpost data (collections, requests, environments, preferences, and uploaded protos).
                     Your Auth0 account will not be deleted.
                   </div>
                 </div>

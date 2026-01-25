@@ -59,10 +59,28 @@ VITE_AUTH0_CALLBACK_URL=http://localhost:8080/callback
 
 ### App Endpoints
 
-- Login: `GET http://localhost:3000/login`
-- Callback: `GET http://localhost:3000/callback`
-- Logout: `GET http://localhost:3000/logout` (redirects through Auth0 to `ReturnTo`)
-- Session status: `GET http://localhost:3000/me`
+- **Local (dev)**:
+  - Login: `GET http://localhost:3000/login`
+  - Callback: `GET http://localhost:3000/callback`
+  - Logout: `GET http://localhost:3000/logout` (redirects through Auth0 to `ReturnTo`)
+  - Session status: `GET http://localhost:3000/me`
+
+- **Hosted (Firebase Hosting)**:
+  - **Prod**: `https://www.owlpostapp.com` (apex `owlpostapp.com` should redirect to `www`)
+    - Login: `GET https://www.owlpostapp.com/login`
+    - Callback: `GET https://www.owlpostapp.com/callback`
+    - Logout: `GET https://www.owlpostapp.com/logout`
+    - Session status: `GET https://www.owlpostapp.com/me`
+  - **Test**: `https://test.owlpostapp.com`
+    - Login: `GET https://test.owlpostapp.com/login`
+    - Callback: `GET https://test.owlpostapp.com/callback`
+    - Logout: `GET https://test.owlpostapp.com/logout`
+    - Session status: `GET https://test.owlpostapp.com/me`
+  - **Dev**: `https://dev.owlpostapp.com`
+    - Login: `GET https://dev.owlpostapp.com/login`
+    - Callback: `GET https://dev.owlpostapp.com/callback`
+    - Logout: `GET https://dev.owlpostapp.com/logout`
+    - Session status: `GET https://dev.owlpostapp.com/me`
 
 ### Notes
 
@@ -271,6 +289,20 @@ make build
 # Run with Docker
 make docker-run
 ```
+
+### Custom domains (prod/test/dev)
+
+Firebase Hosting is configured with 3 sites (dev/test/prod) in `firebase.json`. Custom domains are attached in the Firebase Console:
+
+- **Prod site**: `dh-web-prod`
+  - `www.owlpostapp.com`
+  - `owlpostapp.com` → redirect to `www.owlpostapp.com`
+- **Test site**: `dh-web-test`
+  - `test.owlpostapp.com`
+- **Dev site**: `dh-web-dev`
+  - `dev.owlpostapp.com`
+
+After adding each domain in Firebase Hosting, copy the DNS records Firebase provides into your DNS provider (Squarespace/Google Domains) and wait for HTTPS certificates to provision.
 
 ## 🛠️ Development Commands
 

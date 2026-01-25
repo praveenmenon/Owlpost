@@ -126,8 +126,8 @@ export function DesktopHome() {
               }}
             >
               <img
-                src="/assets/datahopper_logo/datahopper_logo_128x128.png"
-                alt="DataHopper"
+                src="/assets/datahopper_logo/owlpost_logo_128x128.png"
+                alt="Owlpost"
                 className="w-8 h-8 brightness-0 invert"
               />
             </div>
@@ -135,7 +135,7 @@ export function DesktopHome() {
             {/* Title & Subtitle */}
             <h1 className="text-2xl font-bold mb-2">Welcome Back</h1>
             <p className="text-[0.95rem] text-muted mb-9">
-              Sign in to continue to DataHopper
+              Sign in to continue to Owlpost
             </p>
 
             {/* Login Button */}
