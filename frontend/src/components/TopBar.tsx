@@ -171,8 +171,18 @@ export const TopBar: React.FC<TopBarProps> = ({
           {/* Brand */}
           <div className="flex items-center space-x-3">
             <div className="flex items-center space-x-2">
-              <img src="/assets/datahopper_logo/owlpost_logo_32x32.png" alt="Owlpost" className="h-7 w-7" />
-              <h1 className="text-lg font-semibold leading-none text-fg">Owlpost</h1>
+              <img
+                src="/assets/datahopper_logo/owlpost_logo_256x256.png"
+                srcSet={[
+                  '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
+                  '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
+                  '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
+                  '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
+                ].join(', ')}
+                sizes="36px"
+                alt="Owlpost"
+                className="h-9 w-9"
+              />
             </div>
           </div>
 
