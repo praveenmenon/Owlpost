@@ -293,7 +293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div>
                   <h3 className="text-base font-medium text-fg mb-1">Appearance</h3>
                   <p className="text-sm text-muted mb-4">
-                    Choose how DataHopper looks to you. Select a theme or use your system settings.
+                    Choose how Owlpost looks to you. Select a theme or use your system settings.
                   </p>
                 </div>
                 
@@ -444,7 +444,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div>
                     <h3 className="text-sm font-medium text-fg">Automatically download updates</h3>
                     <p className="text-xs text-muted mt-0.5">
-                      DataHopper automatically downloads minor updates and bug fixes.
+                      Owlpost automatically downloads minor updates and bug fixes.
                     </p>
                   </div>
                   <button
@@ -551,7 +551,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="p-4 rounded-lg border border-border bg-card">
                     <div className="flex items-baseline gap-3 mb-2">
                       <span className="text-lg font-semibold text-fg">
-                        DataHopper {currentVersion}
+                        Owlpost {currentVersion}
                       </span>
                       <span className="text-xs text-muted">Installed</span>
                     </div>
@@ -612,9 +612,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {activeTab === 'about' && (
               <div className="p-6 space-y-6">
                 <div>
-                  <h3 className="text-base font-medium text-fg mb-1">About DataHopper</h3>
+                  <h3 className="text-base font-medium text-fg mb-1">About Owlpost</h3>
                   <p className="text-sm text-muted mb-6">
-                    DataHopper is a powerful Protobuf API client that makes it easy to test and interact with your APIs.
+                    Owlpost is a powerful Protobuf API client that makes it easy to test and interact with your APIs.
                   </p>
                 </div>
 
@@ -624,7 +624,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="p-4 rounded-lg border border-border bg-card">
                       <div className="flex items-baseline gap-3">
                         <span className="text-lg font-semibold text-fg">
-                          DataHopper {currentVersion}
+                          Owlpost {currentVersion}
                         </span>
                         <span className="text-xs text-muted">Desktop App</span>
                       </div>
@@ -673,7 +673,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/privacy`)}
+                        onClick={() => openExternal('https://dev.owlpost.com/privacy')}
                         className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <span className="text-sm text-fg">Privacy Policy</span>
@@ -700,10 +700,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="space-y-2">
                       <button
                         type="button"
-                        onClick={() => openExternal('mailto:support@datahopper.app')}
+                        onClick={() => openExternal('mailto:support@owlpost.dev')}
                         className="flex items-center gap-2 text-sm text-accent hover:underline"
                       >
-                        <span>support@datahopper.app</span>
+                        <span>support@owlpost.dev</span>
                       </button>
                     </div>
                   </div>

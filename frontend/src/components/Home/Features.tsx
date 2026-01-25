@@ -5,7 +5,7 @@ const features = [
   {
     icon: 'folder-tree',
     title: 'Proto Registry',
-    description: 'A central home for all your .proto files. Register at the global or collection level, and DataHopper handles imports and dependencies automatically.',
+    description: 'A central home for all your .proto files. Register at the global or collection level, and Owlpost handles imports and dependencies automatically.',
     bullets: [
       'Automatic import resolution',
       'Collection-scoped protos',
@@ -187,7 +187,7 @@ export const Features: React.FC = () => {
                   <img
                     key={src}
                     src={src}
-                    alt={`DataHopper ${index === 0 ? 'Dark' : index === 1 ? 'Light' : index === 2 ? 'Sky Sand' : 'Sky Ember'} Theme`}
+                    alt={`Owlpost ${index === 0 ? 'Dark' : index === 1 ? 'Light' : index === 2 ? 'Sky Sand' : 'Sky Ember'} Theme`}
                     className={`absolute inset-0 w-full h-full object-contain rounded-lg transition-opacity duration-1000 ${
                       index === currentThemeIndex ? 'opacity-100' : 'opacity-0'
                     }`}

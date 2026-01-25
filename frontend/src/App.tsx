@@ -160,7 +160,7 @@ function App() {
     return (
       <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
         <div className="text-center space-y-4">
-          <h1 className="text-2xl font-semibold">Welcome to DataHopper</h1>
+          <h1 className="text-2xl font-semibold">Welcome to Owlpost</h1>
           <p className="text-muted">Sign in to continue</p>
           <button
             type="button"
@@ -428,7 +428,7 @@ function MainArea({ userKey }: { userKey: string }) {
       <div className="h-screen bg-bg text-fg flex items-center justify-center overflow-hidden">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
-          <p className="mt-4 text-muted">Loading DataHopper...</p>
+          <p className="mt-4 text-muted">Loading Owlpost...</p>
         </div>
       </div>
     );
@@ -618,7 +618,7 @@ function MainArea({ userKey }: { userKey: string }) {
 
       {/* Fixed footer at the viewport bottom; content reserves space via pb-[--footer-h] */}
       <footer className="fixed bottom-0 left-0 right-0 h-[var(--footer-h)] flex items-center px-4 text-xs text-muted border-t border-border bg-card z-30">
-        DataHopper — Ready
+        Owlpost — Ready
       </footer>
       
       {/* Profile Modal - rendered after TopBar to ensure proper z-index stacking */}

@@ -78,7 +78,7 @@ export const DesktopDownload: React.FC = () => {
             Ready to Simplify Protobuf Testing?
           </h2>
           <p className="text-[#a1a1aa] text-[1.2rem] mb-10 max-w-[700px] mx-auto">
-            Download DataHopper and start testing your APIs in under 2 minutes. Free forever for individuals.
+            Download Owlpost and start testing your APIs in under 2 minutes. Free forever for individuals.
           </p>
         </div>
 

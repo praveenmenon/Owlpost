@@ -33,13 +33,13 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ isOpen, onStart, onS
         <div className="flex flex-col items-center text-center">
           <div className="h-14 w-14 rounded-2xl bg-accent/10 border border-border flex items-center justify-center mb-4">
             <img
-              src="/assets/datahopper_logo/datahopper_logo_32x32.png"
-              alt="DataHopper"
+              src="/assets/datahopper_logo/owlpost_logo_32x32.png"
+              alt="Owlpost"
               className="h-9 w-9"
             />
           </div>
 
-          <h2 className="text-2xl font-semibold text-fg">Welcome to DataHopper!</h2>
+          <h2 className="text-2xl font-semibold text-fg">Welcome to Owlpost!</h2>
           <p className="mt-2 text-sm text-muted max-w-md">
             The fastest way to test and debug your Protobuf APIs. Let&apos;s get you set up in just a few steps.
           </p>

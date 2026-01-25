@@ -1,6 +1,6 @@
-# DataHopper Frontend
+# Owlpost Frontend
 
-A modern React-based frontend for DataHopper, a protobuf-enabled HTTP API client.
+A modern React-based frontend for Owlpost, a protobuf-enabled HTTP API client.
 
 ## Features
 
@@ -51,6 +51,14 @@ The built files will be in the `dist/` directory.
 ### Backend Integration
 
 The frontend expects the DataHopper backend to be running on `http://localhost:8080`. The Vite dev server is configured to proxy `/api` requests to the backend.
+
+## Hosted environments (Firebase Hosting)
+
+- **Prod**: `https://www.owlpostapp.com` (apex `https://owlpostapp.com` redirects to `www`)
+- **Test**: `https://test.owlpostapp.com`
+- **Dev**: `https://dev.owlpostapp.com`
+
+These domains map to the existing Firebase Hosting sites (`dh-web-prod`, `dh-web-test`, `dh-web-dev`) defined in the repo’s `firebase.json`.
 
 ## Project Structure
 

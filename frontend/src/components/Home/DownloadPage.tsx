@@ -119,10 +119,10 @@ export const DownloadPage: React.FC = () => {
           
           <div className="text-center">
             <h1 className="text-3xl md:text-4xl font-bold mb-4">
-              Download DataHopper for {platformTitle}
+              Download Owlpost for {platformTitle}
             </h1>
             <p className="text-lg text-muted max-w-2xl mx-auto">
-              Get the full DataHopper experience with our native desktop application. 
+              Get the full Owlpost experience with our native desktop application. 
               Fast, secure, and automatically updated.
             </p>
           </div>
@@ -133,7 +133,7 @@ export const DownloadPage: React.FC = () => {
           <div className="relative max-w-2xl mx-auto">
             <img
               src="/assets/app-hero-dark.png"
-              alt="DataHopper Desktop App"
+              alt="Owlpost Desktop App"
               className="w-full rounded-2xl shadow-2xl border border-border"
             />
             <div className="absolute inset-0 rounded-2xl bg-gradient-to-t from-black/20 to-transparent" />
@@ -238,7 +238,7 @@ export const DownloadPage: React.FC = () => {
 
         {/* Features */}
         <div className="mt-16 pt-12 border-t border-border">
-          <h2 className="text-xl font-semibold text-center mb-8">Why choose DataHopper Desktop?</h2>
+          <h2 className="text-xl font-semibold text-center mb-8">Why choose Owlpost Desktop?</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="text-center">
               <div className="h-12 w-12 rounded-lg bg-accent/10 text-accent flex items-center justify-center mx-auto mb-4">

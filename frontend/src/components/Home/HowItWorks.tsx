@@ -4,7 +4,7 @@ const steps = [
   {
     number: 1,
     title: 'Register Your Protos',
-    description: 'Upload your .proto files to the registry. DataHopper compiles and validates them automatically.',
+    description: 'Upload your .proto files to the registry. Owlpost compiles and validates them automatically.',
   },
   {
     number: 2,

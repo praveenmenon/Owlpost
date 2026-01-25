@@ -33,7 +33,7 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
     tooltipPosition: 'bottom',
     title: 'Register Your Proto Files',
     description:
-      'Upload your .proto files so DataHopper can understand your message types and services. You can drag & drop or browse to select files.',
+      'Upload your .proto files so Owlpost can understand your message types and services. You can drag & drop or browse to select files.',
     nextLabel: 'Next →',
     backLabel: '← Back',
   },

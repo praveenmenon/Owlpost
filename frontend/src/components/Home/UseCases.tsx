@@ -38,7 +38,7 @@ export const UseCases: React.FC = () => {
             className="text-[2.75rem] font-extrabold tracking-[-0.02em]"
             style={{ fontSize: 'clamp(2rem, 5vw, 2.75rem)' }}
           >
-            Who Uses DataHopper?
+            Who Uses Owlpost?
           </h2>
         </div>
 
