@@ -1,57 +1,140 @@
 import React from 'react';
-import { Check, X, Triangle } from 'lucide-react';
+
+type ComparisonValue = 'yes' | 'partial' | 'no';
+
+interface ComparisonRow {
+  feature: string;
+  datahopper: ComparisonValue | string;
+  postman: ComparisonValue | string;
+  insomnia: ComparisonValue | string;
+  highlight?: boolean;
+}
+
+const rows: ComparisonRow[] = [
+  {
+    feature: 'Native Protobuf Support',
+    datahopper: 'Built-in',
+    postman: 'partial',
+    insomnia: 'partial',
+    highlight: true,
+  },
+  {
+    feature: 'Proto Registry',
+    datahopper: 'Built-in',
+    postman: 'no',
+    insomnia: 'no',
+    highlight: true,
+  },
+  {
+    feature: 'Schema-Aware Editor',
+    datahopper: 'Auto-generated fields',
+    postman: 'no',
+    insomnia: 'no',
+    highlight: true,
+  },
+  {
+    feature: 'Environment Variables',
+    datahopper: 'yes',
+    postman: 'yes',
+    insomnia: 'yes',
+  },
+];
+
+const renderValue = (value: ComparisonValue | string) => {
+  if (value === 'yes') {
+    return <span className="text-[#22c55e] font-semibold">✓</span>;
+  }
+  if (value === 'partial') {
+    return <span className="text-[#f97316]">⚠</span>;
+  }
+  if (value === 'no') {
+    return <span className="text-[#71717a]">✗</span>;
+  }
+  return <span className="text-[#22c55e] font-semibold">✓ {value}</span>;
+};
 
 export const Comparison: React.FC = () => {
   return (
-    <section id="comparison" className="bg-bg text-fg">
-      <div className="mx-auto max-w-7xl px-6 py-12 lg:py-20">
-        <div className="mb-3 text-xs text-muted flex items-center gap-3">
-          <span className="inline-flex items-center gap-1">
-            <Check className="h-3.5 w-3.5 text-success" /> Native
-          </span>
-          <span className="inline-flex items-center gap-1" title="Partial support; may require plugins or manual steps">
-            <Triangle className="h-3.5 w-3.5 text-warning" /> Partial
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <X className="h-3.5 w-3.5 text-danger" /> Not supported
-          </span>
+    <section id="compare" className="py-24 px-8">
+      <div className="mx-auto max-w-[1000px]">
+        <div className="text-center mb-12">
+          <div
+            className="text-[0.85rem] font-semibold mb-4 uppercase tracking-[1.5px]"
+            style={{ color: '#22A7F2' }}
+          >
+            Why Owlpost
+          </div>
+          <h2
+            className="text-[2.75rem] font-extrabold mb-4 tracking-[-0.02em]"
+            style={{ fontSize: 'clamp(2rem, 5vw, 2.75rem)' }}
+          >
+            Built for Protobuf, Not Retrofitted
+          </h2>
+          <p className="text-[1.15rem] text-[#a1a1aa] max-w-[600px] mx-auto">
+            See how Owlpost compares to general-purpose API clients.
+          </p>
         </div>
 
-        <div className="overflow-x-auto rounded-2xl shadow-md">
-          <table className="min-w-full text-sm">
-            <thead className="bg-card">
-              <tr className="text-left">
-                <th className="border-b border-border px-4 py-3 font-semibold">Feature</th>
-                <th className="border-b border-border px-4 py-3">DataHopper</th>
-                <th className="border-b border-border px-4 py-3">Postman</th>
-                <th className="border-b border-border px-4 py-3">Insomnia</th>
+        <div
+          className="w-full rounded-2xl overflow-hidden border mt-12"
+          style={{
+            background: '#161618',
+            borderColor: '#27272a',
+          }}
+        >
+          <table className="w-full border-collapse">
+            <thead style={{ background: '#1c1c1f' }}>
+              <tr>
+                <th className="px-7 py-5 text-left font-semibold text-[0.9rem] text-fg border-b border-[#27272a]">
+                  Feature
+                </th>
+                <th
+                  className="px-7 py-5 text-left font-semibold text-[0.9rem] border-b border-[#27272a]"
+                  style={{ color: '#22A7F2' }}
+                >
+                  Owlpost
+                </th>
+                <th className="px-7 py-5 text-left font-semibold text-[0.9rem] text-[#a1a1aa] border-b border-[#27272a]">
+                  Postman
+                </th>
+                <th className="px-7 py-5 text-left font-semibold text-[0.9rem] text-[#a1a1aa] border-b border-[#27272a]">
+                  Insomnia
+                </th>
               </tr>
             </thead>
-            <tbody className="[&>tr>td]:py-2.5">
-              <tr className="border-b border-border">
-                <td className="px-4 font-medium">gRPC/Protobuf native</td>
-                <td className="px-4" aria-label="Native"><Check className="h-4 w-4 text-success" /></td>
-                <td className="px-4" title="Partial support" aria-label="Partial"><Triangle className="h-4 w-4 text-warning" /></td>
-                <td className="px-4" title="Partial support" aria-label="Partial"><Triangle className="h-4 w-4 text-warning" /></td>
-              </tr>
-              <tr className="border-b border-border">
-                <td className="px-4 font-medium">Proto registry</td>
-                <td className="px-4" aria-label="Native"><Check className="h-4 w-4 text-success" /></td>
-                <td className="px-4" aria-label="Not supported"><X className="h-4 w-4 text-danger" /></td>
-                <td className="px-4" aria-label="Not supported"><X className="h-4 w-4 text-danger" /></td>
-              </tr>
-              <tr className="border-b border-border">
-                <td className="px-4 font-medium">Environment variables</td>
-                <td className="px-4" aria-label="Native"><Check className="h-4 w-4 text-success" /></td>
-                <td className="px-4" aria-label="Native"><Check className="h-4 w-4 text-success" /></td>
-                <td className="px-4" aria-label="Native"><Check className="h-4 w-4 text-success" /></td>
-              </tr>
-              <tr>
-                <td className="px-4 font-medium">Lightweight & Fast</td>
-                <td className="px-4" aria-label="Native"><Check className="h-4 w-4 text-success" /></td>
-                <td className="px-4" title="Partial support" aria-label="Partial"><Triangle className="h-4 w-4 text-warning" /></td>
-                <td className="px-4" title="Partial support" aria-label="Partial"><Triangle className="h-4 w-4 text-warning" /></td>
-              </tr>
+            <tbody>
+              {rows.map((row, index) => (
+                <tr
+                  key={index}
+                  className="transition-all duration-200"
+                  style={
+                    row.highlight
+                      ? {
+                          background: 'rgba(34, 167, 242, 0.06)',
+                        }
+                      : {}
+                  }
+                  onMouseEnter={(e) => {
+                    if (row.highlight) {
+                      e.currentTarget.style.background = 'rgba(34, 167, 242, 0.1)';
+                    } else {
+                      e.currentTarget.style.background = 'rgba(34, 167, 242, 0.03)';
+                    }
+                  }}
+                  onMouseLeave={(e) => {
+                    if (row.highlight) {
+                      e.currentTarget.style.background = 'rgba(34, 167, 242, 0.06)';
+                    } else {
+                      e.currentTarget.style.background = 'transparent';
+                    }
+                  }}
+                >
+                  <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{row.feature}</td>
+                  <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{renderValue(row.datahopper)}</td>
+                  <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{renderValue(row.postman)}</td>
+                  <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{renderValue(row.insomnia)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

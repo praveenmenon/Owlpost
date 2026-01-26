@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import {
   User,
   Shield,
-  AppWindow,
   Database,
   Mail,
   Calendar,
@@ -20,8 +19,9 @@ import {
 } from 'lucide-react';
 import { logoutViaBackend } from '../lib/auth';
 import { useScrollLock } from '../lib/useScrollLock';
+import { trackProfileInteraction, trackPasswordChange, trackAccountDeletion, trackLogout } from '../analytics';
 
-type ProfileTab = 'account' | 'security' | 'app' | 'data';
+type ProfileTab = 'account' | 'security' | 'data';
 
 interface MeResponse {
   authenticated: boolean;
@@ -52,11 +52,6 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
   
   // Copy state
   const [copiedField, setCopiedField] = useState<string | null>(null);
-  
-  // App section state
-  const [appVersion, setAppVersion] = useState<string>('');
-  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
-  const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | null>(null);
 
   // Delete account state
   const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
@@ -65,6 +60,15 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
   const [deleteAccountMessage, setDeleteAccountMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
   useScrollLock(isOpen, 'ProfileModal');
+
+  // Track profile modal open/close
+  useEffect(() => {
+    if (isOpen) {
+      trackProfileInteraction('open');
+    } else {
+      trackProfileInteraction('close');
+    }
+  }, [isOpen]);
 
   // Fetch user data
   useEffect(() => {
@@ -83,17 +87,6 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
         setMeData(null);
       } finally {
         setLoading(false);
-      }
-    })();
-  }, [isOpen]);
-
-  // Fetch app version (desktop only)
-  useEffect(() => {
-    if (!isOpen) return;
-    (async () => {
-      if (window.dh?.getAppVersion) {
-        const version = await window.dh.getAppVersion();
-        setAppVersion(version);
       }
     })();
   }, [isOpen]);
@@ -153,42 +146,24 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
       const data = (await resp.json()) as { success?: boolean; message?: string; error?: string };
       
       if (resp.ok && data.success) {
+        trackPasswordChange(true);
         setPasswordMessage({ type: 'success', text: data.message || 'Password reset email sent!' });
         setPasswordCooldown(30); // 30 second cooldown
       } else {
+        trackPasswordChange(false, data.error || 'Failed to send reset email');
         setPasswordMessage({ type: 'error', text: data.message || data.error || 'Failed to send reset email' });
       }
     } catch {
+      trackPasswordChange(false, 'Network error');
       setPasswordMessage({ type: 'error', text: 'Failed to contact server' });
     } finally {
       setIsChangingPassword(false);
     }
   }, [isChangingPassword, passwordCooldown]);
 
-  const handleCheckForUpdates = useCallback(async () => {
-    if (!window.dh?.checkForUpdates || isCheckingUpdate) return;
-    
-    setIsCheckingUpdate(true);
-    setUpdateCheckResult(null);
-    
-    try {
-      await window.dh.checkForUpdates();
-      setTimeout(() => {
-        setIsCheckingUpdate(false);
-        setUpdateCheckResult((prev) => {
-          // Only set to 'none' if no result has been set yet (still null)
-          return prev === null ? 'none' : prev;
-        });
-      }, 10000);
-    } catch {
-      setUpdateCheckResult('error');
-      setIsCheckingUpdate(false);
-    }
-  }, [isCheckingUpdate]);
-
   const handleCopySystemInfo = useCallback(async () => {
     const info = [
-      `DataHopper ${appVersion || 'web'}`,
+      `Owlpost ${window.dh?.platform === 'desktop' ? 'Desktop' : 'Web'}`,
       `Platform: ${window.dh?.platform === 'desktop' ? 'Desktop' : 'Web'}`,
       `OS: ${navigator.platform}`,
       `User Agent: ${navigator.userAgent}`,
@@ -196,7 +171,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
     ].join('\n');
     
     await copyToClipboard(info, 'systemInfo');
-  }, [appVersion, userInfo, copyToClipboard]);
+  }, [userInfo, copyToClipboard]);
 
   const handleOpenDeleteAccount = useCallback(() => {
     setDeleteAccountMessage(null);
@@ -215,9 +190,11 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
     if (isDeletingAccount) return;
     if (deleteConfirmText.trim() !== 'DELETE') {
       setDeleteAccountMessage({ type: 'error', text: 'Type DELETE to confirm.' });
+      trackAccountDeletion(false);
       return;
     }
 
+    trackAccountDeletion(true);
     setIsDeletingAccount(true);
     setDeleteAccountMessage(null);
 
@@ -271,16 +248,15 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
 
   if (!isOpen) return null;
 
-  const isDesktop = !!window.dh?.platform;
-
   return (
     <div
-      className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50"
+      data-profile-modal-backdrop
+      className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-[100]"
       onClick={onClose}
       role="presentation"
     >
       <div
-        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-4xl w-full mx-4 min-h-[50vh] max-h-[85vh] flex flex-col overflow-hidden"
+        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -317,7 +293,10 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
               <nav className="p-2">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('account')}
+                  onClick={() => {
+                    setActiveTab('account');
+                    trackProfileInteraction('tab_change', 'account');
+                  }}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                     activeTab === 'account'
                       ? 'bg-accent/10 text-accent border-l-2 border-accent'
@@ -329,7 +308,10 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('security')}
+                  onClick={() => {
+                    setActiveTab('security');
+                    trackProfileInteraction('tab_change', 'security');
+                  }}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                     activeTab === 'security'
                       ? 'bg-accent/10 text-accent border-l-2 border-accent'
@@ -339,23 +321,12 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                   <Shield className="h-4 w-4" />
                   <span>Security</span>
                 </button>
-                {isDesktop && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('app')}
-                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
-                      activeTab === 'app'
-                        ? 'bg-accent/10 text-accent border-l-2 border-accent'
-                        : 'text-fg hover:bg-accent/5'
-                    }`}
-                  >
-                    <AppWindow className="h-4 w-4" />
-                    <span>App</span>
-                  </button>
-                )}
                 <button
                   type="button"
-                  onClick={() => setActiveTab('data')}
+                  onClick={() => {
+                    setActiveTab('data');
+                    trackProfileInteraction('tab_change', 'data');
+                  }}
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
                     activeTab === 'data'
                       ? 'bg-accent/10 text-accent border-l-2 border-accent'
@@ -504,49 +475,6 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                 </div>
               )}
 
-              {/* App Tab (Desktop only) */}
-              {activeTab === 'app' && isDesktop && (
-                <div className="space-y-6">
-                  <div>
-                    <h3 className="text-base font-medium text-fg mb-1">App Information</h3>
-                    <p className="text-sm text-muted">Version and update information for the desktop app.</p>
-                  </div>
-
-                  {/* Current Version */}
-                  <div className="p-4 rounded-lg border border-border bg-card space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <div className="text-lg font-semibold text-fg">DataHopper {appVersion}</div>
-                        <div className="text-xs text-muted">Desktop App</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleCheckForUpdates}
-                        disabled={isCheckingUpdate}
-                        className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md border border-border hover:bg-accent/5 disabled:opacity-50 transition-colors"
-                      >
-                        <RefreshCw className={`h-3.5 w-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
-                        {isCheckingUpdate ? 'Checking...' : 'Check for Updates'}
-                      </button>
-                    </div>
-
-                    {updateCheckResult === 'none' && (
-                      <div className="flex items-center gap-2 text-sm text-success-fg">
-                        <Check className="h-4 w-4" />
-                        <span>You're on the latest version</span>
-                      </div>
-                    )}
-
-                    {updateCheckResult === 'error' && (
-                      <div className="flex items-center gap-2 text-sm text-danger-fg">
-                        <AlertCircle className="h-4 w-4" />
-                        <span>Failed to check for updates</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
               {/* Data Tab */}
               {activeTab === 'data' && (
                 <div className="space-y-6">
@@ -595,7 +523,10 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                       </div>
                       <button
                         type="button"
-                        onClick={() => logoutViaBackend('/')}
+                        onClick={() => {
+                          trackLogout('profile');
+                          logoutViaBackend('/');
+                        }}
                         className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md border border-danger-fg/30 text-danger-fg hover:bg-danger/10 transition-colors"
                       >
                         <LogOut className="w-3.5 h-3.5" />
@@ -610,7 +541,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                       <div>
                         <h4 className="text-sm font-medium text-fg">Delete Account</h4>
                         <p className="text-xs text-muted mt-1">
-                          Permanently delete your DataHopper data. This cannot be undone.
+                          Permanently delete your Owlpost data. This cannot be undone.
                         </p>
                       </div>
                       <button
@@ -659,7 +590,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                 <div className="p-3 rounded-md bg-danger/10 border border-danger-fg/20 text-sm">
                   <div className="font-medium text-danger-fg">This action is permanent.</div>
                   <div className="text-xs text-muted mt-1">
-                    We will delete your DataHopper data (collections, requests, environments, preferences, and uploaded protos).
+                    We will delete your Owlpost data (collections, requests, environments, preferences, and uploaded protos).
                     Your Auth0 account will not be deleted.
                   </div>
                 </div>

@@ -1,28 +1,28 @@
 import React from 'react';
 import { Header } from './Header';
 import { Hero } from './Hero';
+import { ValueProps } from './ValueProps';
 import { Features } from './Features';
-import { DesktopDownload } from './DesktopDownload';
-import { Demo } from './Demo';
+import { HowItWorks } from './HowItWorks';
 import { Comparison } from './Comparison';
-import { Roadmap } from './Roadmap';
+import { UseCases } from './UseCases';
+import { DesktopDownload } from './DesktopDownload';
 import { Footer } from './Footer';
 
 export const Home: React.FC = () => {
   return (
-    <div className="min-h-screen bg-bg text-fg">
+    <div className="min-h-screen" style={{ background: '#0a0a0b', color: '#fafafa' }}>
       <Header />
-      <main>
+      <main style={{ paddingTop: '0' }}>
         <Hero />
+        <ValueProps />
         <Features />
-        <DesktopDownload />
-        <Demo />
+        <HowItWorks />
         <Comparison />
-        <Roadmap />
+        <UseCases />
+        <DesktopDownload />
       </main>
       <Footer />
     </div>
   );
 };
-
-

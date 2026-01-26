@@ -474,7 +474,23 @@ export const runnerApi = {
     const raw = bodyText || (respBase64 ? `#binary(base64) ${respBase64.length}B` : '');
     const flatHeaders: Record<string, string> = {};
     Object.entries(respHeaders).forEach(([k, v]) => { flatHeaders[k] = Array.isArray(v) ? String(v[0]) : String(v as any); });
-    return { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw };
+    const runRes: RunResponse = { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw };
+
+    // Persist last response for saved requests even when we locally execute (desktop)
+    try {
+      const collectionId = String((data as any)?.collectionId || '');
+      const requestId = String((data as any)?.requestId || '');
+      if (collectionId && requestId) {
+        await apiRequest(`/api/collections/${encodeURIComponent(collectionId)}/requests/${encodeURIComponent(requestId)}/last-response`, {
+          method: 'POST',
+          body: JSON.stringify(runRes),
+        });
+      }
+    } catch {
+      // Best-effort only; UI still shows response even if persistence fails.
+    }
+
+    return runRes;
   },
 };
 

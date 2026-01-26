@@ -600,7 +600,7 @@ func (api *API) authCallback(c *gin.Context) {
 				sess.Save()
 
 				api.renderDesktopSuccessPage(c, desktopSuccessViewData{
-					AppName:    "DataHopper",
+					AppName:    "Owlpost",
 					UserName:   displayName,
 					DeepLink:   deepLink,
 					HasSession: hasSession,
@@ -743,7 +743,7 @@ func (api *API) authCallback(c *gin.Context) {
 
 		if isDesktopFlow {
 			api.renderDesktopSuccessPage(c, desktopSuccessViewData{
-				AppName:    "DataHopper",
+				AppName:    "Owlpost",
 				UserName:   displayName,
 				DeepLink:   deepLink,
 				HasSession: hasSession,
@@ -770,7 +770,7 @@ func (api *API) authCallback(c *gin.Context) {
 		sess.Save()
 
 		api.renderDesktopSuccessPage(c, desktopSuccessViewData{
-			AppName:    "DataHopper",
+			AppName:    "Owlpost",
 			UserName:   displayName,
 			DeepLink:   deepLink,
 			HasSession: hasSession,
@@ -936,7 +936,7 @@ func (api *API) authMe(c *gin.Context) {
 	// Helper to build response with auth provider info
 	buildResponse := func(u map[string]any) gin.H {
 		sub, _ := u["sub"].(string)
-		authProvider, _ := parseProviderSubject(sub)
+		authProvider, subject := parseProviderSubject(sub)
 
 		// Database connection users can change password; social/enterprise cannot
 		// Auth0 database connections have "auth0" prefix or no pipe delimiter
@@ -957,9 +957,31 @@ func (api *API) authMe(c *gin.Context) {
 			providerDisplayName = "Azure AD"
 		}
 
+		// Query database for last login time from user_identities
+		var lastLogin *time.Time
+		if apiRunnerPool != nil && authProvider != "" && subject != "" {
+			ctx := c.Request.Context()
+			var updatedAt time.Time
+			if err := apiRunnerPool.QueryRow(ctx,
+				`SELECT updated_at FROM user_identities WHERE provider=$1 AND subject=$2 AND deleted_at IS NULL`,
+				authProvider, subject,
+			).Scan(&updatedAt); err == nil {
+				lastLogin = &updatedAt
+			}
+		}
+
+		// Add last login to user object if available
+		userCopy := make(map[string]any)
+		for k, v := range u {
+			userCopy[k] = v
+		}
+		if lastLogin != nil {
+			userCopy["updated_at"] = lastLogin.Format(time.RFC3339)
+		}
+
 		return gin.H{
 			"authenticated":       true,
-			"user":                u,
+			"user":                userCopy,
 			"authProvider":        authProvider,
 			"authProviderDisplay": providerDisplayName,
 			"canChangePassword":   canChangePassword,
@@ -1007,7 +1029,7 @@ type deleteAccountRequest struct {
 	Confirm string `json:"confirm"`
 }
 
-// authDeleteAccount permanently deletes the authenticated user's local DataHopper data (Option A).
+// authDeleteAccount permanently deletes the authenticated user's local Owlpost data (Option A).
 // The user's Auth0 account is NOT deleted. If they log in again, they will start fresh.
 func (api *API) authDeleteAccount(c *gin.Context) {
 	if apiRunnerPool == nil {

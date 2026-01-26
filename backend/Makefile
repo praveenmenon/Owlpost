@@ -1,4 +1,4 @@
-# DataHopper Backend Makefile
+# Owlpost Backend Makefile
 
 # Database migrations
 .PHONY: migrate-up migrate-down migrate-force migrate-version migrate-create migrate-reset migrate-status

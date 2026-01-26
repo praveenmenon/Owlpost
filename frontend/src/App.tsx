@@ -15,6 +15,7 @@ import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
 import { trackCollectionSelection, trackEnvironmentSelection } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
+import { SettingsModal } from './components/SettingsModal';
 import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
 import { X } from 'lucide-react';
 
@@ -69,7 +70,7 @@ function App() {
     try {
       const { getApiBase } = await import('./lib/config');
       const base = getApiBase();
-      
+
       const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
       const data = await resp.json() as { authenticated: boolean; user?: any };
       
@@ -87,7 +88,8 @@ function App() {
     if (window.dh?.platform !== 'desktop') {
       return;
     }
-    const handleSessionChanged = () => {
+    const handleSessionChanged = (_event: unknown, payload?: { authenticated?: boolean }) => {
+      void payload;
       refreshSession();
     };
     // @ts-ignore - electron IPC exposed via preload
@@ -159,7 +161,7 @@ function App() {
     return (
       <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
         <div className="text-center space-y-4">
-          <h1 className="text-2xl font-semibold">Welcome to DataHopper</h1>
+          <h1 className="text-2xl font-semibold">Welcome to Owlpost</h1>
           <p className="text-muted">Sign in to continue</p>
           <button
             type="button"
@@ -187,7 +189,14 @@ function MainArea({ userKey }: { userKey: string }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(320); // px
   const [isResizing, setIsResizing] = useState<boolean>(false);
-  const [variablesPanelCollapsed, setVariablesPanelCollapsed] = useState<boolean>(false);
+  const [variablesPanelCollapsed, setVariablesPanelCollapsed] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem(`variablesPanelCollapsed:${userKey}`);
+      return stored === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [variablesPanelWidth, setVariablesPanelWidth] = useState<number>(320);
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
@@ -219,6 +228,16 @@ function MainArea({ userKey }: { userKey: string }) {
     return hasUserProtos;
   }, [collectionsDone, selectedCollection, collectionProtoLists, globalProtoCount]);
   const isProfileOpen = location.pathname === '/profile';
+  const [showSettings, setShowSettings] = useState(false);
+  
+  // Listen for settings modal open event
+  useEffect(() => {
+    const handleOpenSettings = () => {
+      setShowSettings(true);
+    };
+    window.addEventListener('dh:open:settings', handleOpenSettings);
+    return () => window.removeEventListener('dh:open:settings', handleOpenSettings);
+  }, []);
 
   // Restore previously selected environment on first load (backend pref first, then local)
   useEffect(() => {
@@ -278,14 +297,30 @@ function MainArea({ userKey }: { userKey: string }) {
       const updated = collections.find(c => c.id === selectedCollection.id);
       if (updated && updated !== selectedCollection) {
         setSelectedCollection(updated);
+        // Check if selected request still exists in updated collection
+        if (selectedRequest && updated.requests) {
+          const requestExists = updated.requests.some(r => r.id === selectedRequest);
+          if (!requestExists) {
+            // Request was deleted, clear it and optionally select first request
+            setSelectedRequest(null);
+            try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
+            if (updated.requests.length > 0) {
+              setSelectedRequest(updated.requests[0].id);
+            }
+          }
+        }
       }
       // If the previously selected collection no longer exists (deleted), clear and allow restore logic to run
       if (!updated) {
         setSelectedCollection(null);
-        try { localStorage.removeItem(`lastCollectionId:${userKey}`); } catch {}
+        setSelectedRequest(null);
+        try { 
+          localStorage.removeItem(`lastCollectionId:${userKey}`);
+          localStorage.removeItem(`lastRequestId:${userKey}`);
+        } catch {}
       }
     }
-  }, [collections, selectedCollection, userKey]);
+  }, [collections, selectedCollection, selectedRequest, userKey]);
 
   // Persist last-opened collection id
   useEffect(() => {
@@ -294,13 +329,30 @@ function MainArea({ userKey }: { userKey: string }) {
     }
   }, [selectedCollection?.id, userKey]);
 
-  // Restore last-opened collection, or auto-select when only one exists
+  // Persist last-opened request id
+  useEffect(() => {
+    if (selectedCollection && selectedRequest) {
+      try { localStorage.setItem(`lastRequestId:${userKey}`, selectedRequest); } catch {}
+    } else if (!selectedRequest) {
+      // Clear if no request is selected
+      try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
+    }
+  }, [selectedCollection, selectedRequest, userKey]);
+
+  // Persist variables panel collapsed state
+  useEffect(() => {
+    try {
+      localStorage.setItem(`variablesPanelCollapsed:${userKey}`, String(variablesPanelCollapsed));
+    } catch {}
+  }, [variablesPanelCollapsed, userKey]);
+
+  // Restore last-opened collection and request, or auto-select when only one exists
   useEffect(() => {
     if (collectionsLoading) return;
     if (!selectedCollection) {
-      let lastId = '';
-      try { lastId = localStorage.getItem(`lastCollectionId:${userKey}`) || ''; } catch {}
-      const fromLast = lastId ? collections.find(c => c.id === lastId) : null;
+      let lastCollectionId = '';
+      try { lastCollectionId = localStorage.getItem(`lastCollectionId:${userKey}`) || ''; } catch {}
+      const fromLast = lastCollectionId ? collections.find(c => c.id === lastCollectionId) : null;
       if (fromLast) {
         setSelectedCollection(fromLast);
         // Track collection restoration
@@ -310,6 +362,21 @@ function MainArea({ userKey }: { userKey: string }) {
           fromLast.requests?.length || 0,
           'restore'
         );
+        // Restore last request if available
+        let lastRequestId = '';
+        try { lastRequestId = localStorage.getItem(`lastRequestId:${userKey}`) || ''; } catch {}
+        if (lastRequestId && fromLast.requests && fromLast.requests.length > 0) {
+          const restoredRequest = fromLast.requests.find(r => r.id === lastRequestId);
+          if (restoredRequest) {
+            setSelectedRequest(lastRequestId);
+          } else if (fromLast.requests.length > 0) {
+            // Request not found in collection, select first request
+            setSelectedRequest(fromLast.requests[0].id);
+          }
+        } else if (fromLast.requests && fromLast.requests.length > 0) {
+          // No last request stored, select first request
+          setSelectedRequest(fromLast.requests[0].id);
+        }
         return;
       }
       if (collections.length === 1) {
@@ -321,6 +388,16 @@ function MainArea({ userKey }: { userKey: string }) {
           collections[0].requests?.length || 0,
           'auto_select'
         );
+        // Select first request if collection has requests
+        if (collections[0].requests && collections[0].requests.length > 0) {
+          setSelectedRequest(collections[0].requests[0].id);
+        }
+      } else if (collections.length > 0) {
+        // No previous selection, select first collection and first request
+        setSelectedCollection(collections[0]);
+        if (collections[0].requests && collections[0].requests.length > 0) {
+          setSelectedRequest(collections[0].requests[0].id);
+        }
       }
     }
   }, [collectionsLoading, collections, selectedCollection, userKey]);
@@ -352,7 +429,7 @@ function MainArea({ userKey }: { userKey: string }) {
       <div className="h-screen bg-bg text-fg flex items-center justify-center overflow-hidden">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
-          <p className="mt-4 text-muted">Loading DataHopper...</p>
+          <p className="mt-4 text-muted">Loading Owlpost...</p>
         </div>
       </div>
     );
@@ -366,10 +443,6 @@ function MainArea({ userKey }: { userKey: string }) {
       environmentsCount={environments.length}
     >
       <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
-        <ProfileModal
-          isOpen={isProfileOpen}
-          onClose={() => navigate('/app')}
-        />
         <TopBar 
           environments={environments}
           activeEnvironment={activeEnvironment}
@@ -546,8 +619,20 @@ function MainArea({ userKey }: { userKey: string }) {
 
       {/* Fixed footer at the viewport bottom; content reserves space via pb-[--footer-h] */}
       <footer className="fixed bottom-0 left-0 right-0 h-[var(--footer-h)] flex items-center px-4 text-xs text-muted border-t border-border bg-card z-30">
-        DataHopper — Ready
+        Owlpost — Ready
       </footer>
+      
+      {/* Profile Modal - rendered after TopBar to ensure proper z-index stacking */}
+      <ProfileModal
+        isOpen={isProfileOpen}
+        onClose={() => navigate('/app')}
+      />
+      
+      {/* Settings Modal - rendered after TopBar to ensure proper z-index stacking */}
+      <SettingsModal
+        isOpen={showSettings}
+        onClose={() => setShowSettings(false)}
+      />
       </div>
     </OnboardingProvider>
   );

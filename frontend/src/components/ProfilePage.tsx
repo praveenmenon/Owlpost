@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { User, Mail, Calendar, LogOut } from 'lucide-react';
 import { logoutViaBackend } from '../lib/auth'; // ⬅️ add this
 import { useScrollLock } from '../lib/useScrollLock';
+import { trackLogout } from '../analytics';
 
 export const ProfilePage: React.FC = () => {
   const navigate = useNavigate();
@@ -127,7 +128,10 @@ export const ProfilePage: React.FC = () => {
               <h4 className="font-medium text-sm mb-2">Account Actions</h4>
               <div className="space-y-2">
                 <button
-                  onClick={async () => await logoutViaBackend('/')}
+                  onClick={async () => {
+                    trackLogout('profile_page');
+                    await logoutViaBackend('/');
+                  }}
                   className="w-full flex items-center gap-2 px-3 py-2 text-sm text-danger hover:bg-danger/10 rounded-md transition-colors"
                 >
                   <LogOut className="h-4 w-4" />

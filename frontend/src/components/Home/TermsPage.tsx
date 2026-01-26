@@ -10,23 +10,33 @@ export const TermsPage: React.FC = () => {
     <div className="min-h-screen bg-bg text-fg">
       <header className="border-b border-border bg-bg">
         <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
-          <Link to="/home" className="flex items-center gap-2">
-            <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-7 w-7" />
-            <span className="text-lg font-semibold">DataHopper</span>
+          <Link to="/home" aria-label="Owlpost" className="flex items-center">
+            <img
+              src="/assets/datahopper_logo/owlpost_logo_256x256.png"
+              srcSet={[
+                '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
+                '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
+                '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
+                '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
+              ].join(', ')}
+              sizes="40px"
+              alt=""
+              className="h-10 w-10"
+            />
           </Link>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl px-6 py-12">
         <h1 className="text-3xl md:text-5xl font-bold mb-3">📜 Terms & Conditions (a.k.a. "The Rules of the Road")</h1>
-        <p className="text-base md:text-lg text-muted mb-8">Welcome to DataHopper. By using our app, you agree to these terms. Nothing scary—just the basics to keep things smooth.</p>
+        <p className="text-base md:text-lg text-muted mb-8">Welcome to Owlpost. By using our app, you agree to these terms. Nothing scary—just the basics to keep things smooth.</p>
 
         <div className="text-xs text-muted mb-10">Last updated: {new Date().toLocaleDateString()}</div>
 
         <section className="mb-8">
           <h2 className="text-2xl font-semibold mb-3">🚀 Use of Service</h2>
           <div className="space-y-2 text-base">
-            <p>DataHopper is a tool for managing proto files, requests, and collections.</p>
+            <p>Owlpost is a tool for managing proto files, requests, and collections.</p>
             <p>Don't misuse it. That means no hacking, no spamming, no pretending you're someone else.</p>
             <p>Play nice. If you abuse the service, we may have to suspend or terminate your account (but we'd rather not).</p>
           </div>
@@ -61,7 +71,7 @@ export const TermsPage: React.FC = () => {
         <section className="mb-8">
           <h2 className="text-2xl font-semibold mb-3">⚖️ Liability (a.k.a. "Don't blame us if…") </h2>
           <div className="space-y-2 text-base">
-            <p>DataHopper is provided "as is."</p>
+            <p>Owlpost is provided "as is."</p>
             <p>We do our best to keep it reliable and secure, but we can't guarantee 100% uptime (servers get cranky sometimes).</p>
             <p>We're not liable for data loss, downtime, or damages that might come from using the app. Always back up your important stuff.</p>
           </div>
@@ -85,12 +95,12 @@ export const TermsPage: React.FC = () => {
 
         <section className="mb-8">
           <h2 className="text-2xl font-semibold mb-3">📬 Contact</h2>
-          <p className="text-base">Questions? Concerns? Want to say hi? Email us at: <a href="mailto:support@datahopper.app" className="text-accent hover:underline">support@datahopper.app</a></p>
+          <p className="text-base">Questions? Concerns? Want to say hi? Email us at: <a href="mailto:support@owlpost.dev" className="text-accent hover:underline">support@owlpost.dev</a></p>
         </section>
       </main>
 
       <footer className="border-t border-border bg-bg">
-        <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Terms • DataHopper</div>
+        <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Terms • Owlpost</div>
       </footer>
     </div>
   );

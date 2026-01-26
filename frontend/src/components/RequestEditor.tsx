@@ -15,7 +15,7 @@ import { protoApi, saveRequest as saveRequestApi } from '../lib/api';
 import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
 import { Dropdown } from './Dropdown';
-import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage } from '../analytics';
+import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage, trackRequestSave } from '../analytics';
 import { TransportPlatform } from '../platform/transport';
 import { useScrollLock } from '../lib/useScrollLock';
 
@@ -475,7 +475,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     requestAnimationFrame(() => requestAnimationFrame(measure));
   }, [hasUserResized]);
 
-  const showRequestBody = (method !== 'GET' || !!protoMessage);
+  // Hide Request Body for saved GET/DELETE/HEAD/OPTIONS requests without a Request Message Type
+  // Always show for unsaved requests (allows full configuration)
+  const shouldHideRequestBody = 
+    isSaved && 
+    (method === 'GET' || method === 'DELETE' || method === 'HEAD' || method === 'OPTIONS') &&
+    !protoMessage;
+  
+  const showRequestBody = !shouldHideRequestBody;
   const prevShowRef = useRef<boolean>(showRequestBody);
   // Keep a memory of body availability, but do not auto-collapse; default is expanded
   useEffect(() => { prevShowRef.current = showRequestBody; }, [showRequestBody]);
@@ -814,6 +821,19 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       try {
         const newReqId = String((saved as any)?.request?.id || requestId || '');
         const colId = String((saved as any)?.collection?.id || collection.id || '');
+        
+        // Track request save
+        trackRequestSave(
+          colId,
+          newReqId,
+          method,
+          !requestId, // isNewRequest
+          !!protoMessage,
+          !!responseType,
+          body.length,
+          headers.length
+        );
+        
         if (onSaved && colId && newReqId) onSaved(colId, newReqId);
       } catch {}
     } catch (e) {
@@ -914,7 +934,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <Play className="h-4 w-4 mr-2" />
-              {runRequest.isLoading ? 'Sending...' : 'Send (⌘⏎)'}
+              {runRequest.isLoading ? 'Sending...' : 'Send'}
             </button>
           </div>
           {showBodyClearedNotice && bodyBackupRef.current && (method === 'GET' || method === 'HEAD') && (
@@ -988,15 +1008,17 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           responseCollapsed ? 'flex-1 flex min-h-0 overflow-hidden' : 'flex min-h-0 overflow-hidden',
           // Default split before first drag: make both panes flex-1 for a true 50/50 split.
           // When both sections are collapsed, don't use flex-1 to allow shrinking
-          !responseCollapsed && !hasUserResized && !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && 'flex-1',
+          // Also don't use flex-1 when body is hidden (showRequestBody is false) to allow Response section to move up
+          !responseCollapsed && !hasUserResized && !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && showRequestBody && 'flex-1',
           // When both sections are collapsed, allow the container to shrink
-          !responseCollapsed && (configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && 'flex-shrink'
+          // Also allow shrinking when body is hidden
+          !responseCollapsed && ((configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) || !showRequestBody) && 'flex-shrink'
         )}
         style={
           responseCollapsed
             ? undefined
-            : hasUserResized && !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed))
-              ? { height: `${requestHeight}px` } // respect user drag, but allow shrinking when both collapsed
+            : hasUserResized && !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && showRequestBody
+              ? { height: `${requestHeight}px` } // respect user drag, but allow shrinking when both collapsed or body is hidden
               : undefined
         }
       >
@@ -1004,12 +1026,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           'flex flex-col min-w-0 min-h-0 w-full',
           // Only use flex-1 when there's content to show (not both collapsed)
           // If config is collapsed and (body is hidden or body is collapsed), don't use flex-1
-          !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && 'flex-1'
+          // Also don't use flex-1 when body is hidden (showRequestBody is false) to allow Response section to move up
+          !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && showRequestBody && 'flex-1'
         )}>
           <div className={clsx(
             'flex flex-col min-h-0 w-full',
             // Only use flex-1 when there's content to show (not both collapsed)
-            !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && 'flex-1'
+            // Also don't use flex-1 when body is hidden (showRequestBody is false) to allow Response section to move up
+            !(configSectionCollapsed && (!showRequestBody || requestBodyCollapsed)) && showRequestBody && 'flex-1'
           )}>
             {/* Tabs */}
             <div className="px-4 pt-2 mt-3 border-b border-border">
@@ -1215,21 +1239,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   </div>
                 ) : null}
               </div>
-            ) : (
-              // When body section doesn't exist (GET/HEAD), show empty placeholder
-              // Only reserve space if config section is expanded, otherwise let it shrink
-              configSectionCollapsed ? null : (
-                <div className="border-t border-border p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
-                  <div className="bg-card/50 border border-border rounded-md p-4 flex-1 min-h-0" />
-                </div>
-              )
-            )}
+            ) : null}
           </div>
         </div>
       </div>
 
-      {/* Vertical Resize Handle (hidden when response is collapsed) */}
-      {!responseCollapsed && (
+      {/* Vertical Resize Handle (hidden when response is collapsed or when Request Body is hidden) */}
+      {!responseCollapsed && showRequestBody && (
         <div
           className="relative z-40 w-full h-[1px] cursor-row-resize group bg-border hover:bg-accent transition-colors"
           onMouseDown={(e) => {

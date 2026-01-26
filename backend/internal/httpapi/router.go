@@ -8,7 +8,7 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// API provides HTTP API endpoints for DataHopper
+// API provides HTTP API endpoints for Owlpost
 type API struct {
 	registry  *registry.Service
 	workspace *workspace.Service
@@ -83,6 +83,8 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		apiGroup.GET("/collections/:id/requests/:requestId", api.getRequest)
 		apiGroup.PUT("/collections/:id/requests/:requestId", api.updateRequest)
 		apiGroup.DELETE("/collections/:id/requests/:requestId", api.deleteRequest)
+		// Persist last response (used by desktop local execution path)
+		apiGroup.POST("/collections/:id/requests/:requestId/last-response", api.saveLastResponse)
 
 		// Environments
 		apiGroup.GET("/environments", api.listEnvironments)

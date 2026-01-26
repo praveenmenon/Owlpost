@@ -9,9 +9,19 @@ export const RoadmapPage: React.FC = () => {
     <div className="min-h-screen bg-bg text-fg">
       <header className="border-b border-border bg-bg">
         <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
-          <Link to="/home" className="flex items-center gap-2">
-            <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-7 w-7" />
-            <span className="text-lg font-semibold">DataHopper</span>
+          <Link to="/home" aria-label="Owlpost" className="flex items-center">
+            <img
+              src="/assets/datahopper_logo/owlpost_logo_256x256.png"
+              srcSet={[
+                '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
+                '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
+                '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
+                '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
+              ].join(', ')}
+              sizes="40px"
+              alt=""
+              className="h-10 w-10"
+            />
           </Link>
         </div>
       </header>

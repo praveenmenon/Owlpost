@@ -1,12 +1,12 @@
 {
-  "name": "datahopper-desktop",
+  "name": "owlpost-desktop",
   "private": true,
   "version": "0.1.0-dev",
   "_comment_version": "Baseline version - GitHub Actions auto-increments from latest release tag during build. See .github/workflows/deploy-dev.yml",
   "main": "dist/main.js",
   "type": "commonjs",
-  "description": "DataHopper desktop client (Electron)",
-  "author": "DataHopper",
+  "description": "Owlpost desktop client (Electron)",
+  "author": "Owlpost",
   "repository": {
     "type": "git",
     "url": "https://github.com/praveenmenon/Datahopper.git"
@@ -35,8 +35,9 @@
     "electron-updater": "^6.6.2"
   },
   "build": {
-    "appId": "com.datahopper.desktop",
-    "productName": "DataHopper",
+    "appId": "com.owlpost.desktop",
+    "productName": "Owlpost",
+    "artifactName": "Owlpost-${version}-${arch}.${ext}",
     "publish": {
       "provider": "github",
       "owner": "praveenmenon",
@@ -67,7 +68,7 @@
         "dmg",
         "zip"
       ],
-      "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png",
+      "icon": "../frontend/public/assets/datahopper_logo/owlpost_logo_512x512.png",
       "gatekeeperAssess": true,
       "hardenedRuntime": true,
       "type": "distribution",
@@ -78,13 +79,13 @@
       "target": [
         "nsis"
       ],
-      "icon": "../frontend/public/assets/datahopper_logo/win/datahopper_logo_256x256.png"
+      "icon": "../frontend/public/assets/datahopper_logo/owlpost_logo_256x256.png"
     },
     "linux": {
       "target": [
         "AppImage"
       ],
-      "icon": "../frontend/public/assets/datahopper_logo/linux/datahopper_logo_512x512.png"
+      "icon": "../frontend/public/assets/datahopper_logo/owlpost_logo_512x512.png"
     }
   }
 }

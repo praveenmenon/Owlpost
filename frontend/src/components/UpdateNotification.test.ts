@@ -157,7 +157,7 @@ describe('isNewerVersion', () => {
     });
   });
 
-  describe('Real-world DataHopper scenarios', () => {
+  describe('Real-world Owlpost scenarios', () => {
     it('should correctly compare sequential dev builds', () => {
       expect(isNewerVersion('0.1.45-dev', '0.1.46-dev')).toBe(true);
       expect(isNewerVersion('0.1.46-dev', '0.1.47-dev')).toBe(true);

@@ -1,6 +1,19 @@
 import React from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Download, Monitor, Cpu, HardDrive } from 'lucide-react';
+import { trackDownloadClick } from '../../analytics';
+
+type LatestReleaseAsset = {
+  id: number;
+  name: string;
+  size: number;
+};
+
+type LatestReleaseResponse = {
+  version: string;
+  tag: string;
+  assets: LatestReleaseAsset[];
+};
 
 interface DownloadOption {
   id: string;
@@ -66,32 +79,55 @@ export const DownloadPage: React.FC = () => {
       const base = getApiBase();
       const response = await crossFetch(`${base}/api/releases/latest`, { credentials: 'include' });
       if (!response.ok) throw new Error('latest release fetch failed');
-      const release = await response.json() as any;
-      const version = (release.version || '').toString();
-      
-      // Construct GitHub Release URLs
-      // Download through backend which proxies private GitHub assets
-      let assetName = '';
-      
-      if (platform === 'mac') {
-        if (downloadId === 'apple-silicon') {
-          // For Apple Silicon, we need the arm64 build
-          assetName = `DataHopper-${version}-arm64.dmg`;
-        } else if (downloadId === 'intel') {
-          // For Intel, we need the x64 build  
-          assetName = `DataHopper-${version}-x64.dmg`;
+      const release = (await response.json()) as LatestReleaseResponse;
+      const version = String(release.version || '').trim();
+
+      const assets = Array.isArray(release.assets) ? release.assets : [];
+
+      const pickAssetName = (): string | undefined => {
+        if (!platform) return undefined;
+
+        if (platform === 'mac') {
+          const arch = downloadId === 'apple-silicon' ? 'arm64' : 'x64';
+          // Prefer the dmg for the selected arch.
+          return (
+            assets.find((a) => a.name.endsWith(`-${arch}.dmg`))?.name ??
+            assets.find((a) => a.name.includes(`-${arch}.`) && a.name.endsWith('.dmg'))?.name ??
+            assets.find((a) => a.name.endsWith('.dmg'))?.name
+          );
         }
-      } else if (platform === 'windows') {
-        assetName = `DataHopper-Setup-${version}.exe`;
-      } else if (platform === 'linux') {
-        assetName = `DataHopper-${version}.AppImage`;
-      }
+
+        if (platform === 'windows') {
+          // electron-builder artifactName: Owlpost-${version}-${arch}.${ext}
+          // Prefer x64 exe, then any exe.
+          return (
+            assets.find((a) => a.name.endsWith('-x64.exe'))?.name ??
+            assets.find((a) => a.name.endsWith('.exe'))?.name
+          );
+        }
+
+        if (platform === 'linux') {
+          // Prefer x64 AppImage, then any AppImage.
+          return (
+            assets.find((a) => a.name.endsWith('-x64.AppImage'))?.name ??
+            assets.find((a) => a.name.endsWith('.AppImage'))?.name
+          );
+        }
+
+        return undefined;
+      };
+
+      const assetName = pickAssetName();
       
       if (assetName) {
-        const downloadUrl = `/api/releases/download?name=${encodeURIComponent(assetName)}`;
+        // Track download click
+        const platformKey = platform === 'mac' ? 'mac' : platform === 'windows' ? 'windows' : platform === 'linux' ? 'linux' : 'unknown';
+        trackDownloadClick(platformKey as 'mac' | 'windows' | 'linux' | 'unknown', 'download_page');
+        
+        const downloadUrl = `${base}/api/releases/download?name=${encodeURIComponent(assetName)}`;
         window.open(downloadUrl, '_blank');
       } else {
-        alert(`Download not available for ${platform}/${downloadId}`);
+        alert(`Download not available for ${platform}/${downloadId}${version ? ` (v${version})` : ''}`);
       }
     } catch (error) {
       console.error('Failed to fetch release info:', error);
@@ -114,10 +150,10 @@ export const DownloadPage: React.FC = () => {
           
           <div className="text-center">
             <h1 className="text-3xl md:text-4xl font-bold mb-4">
-              Download DataHopper for {platformTitle}
+              Download Owlpost for {platformTitle}
             </h1>
             <p className="text-lg text-muted max-w-2xl mx-auto">
-              Get the full DataHopper experience with our native desktop application. 
+              Get the full Owlpost experience with our native desktop application. 
               Fast, secure, and automatically updated.
             </p>
           </div>
@@ -128,7 +164,7 @@ export const DownloadPage: React.FC = () => {
           <div className="relative max-w-2xl mx-auto">
             <img
               src="/assets/app-hero-dark.png"
-              alt="DataHopper Desktop App"
+              alt="Owlpost Desktop App"
               className="w-full rounded-2xl shadow-2xl border border-border"
             />
             <div className="absolute inset-0 rounded-2xl bg-gradient-to-t from-black/20 to-transparent" />
@@ -233,7 +269,7 @@ export const DownloadPage: React.FC = () => {
 
         {/* Features */}
         <div className="mt-16 pt-12 border-t border-border">
-          <h2 className="text-xl font-semibold text-center mb-8">Why choose DataHopper Desktop?</h2>
+          <h2 className="text-xl font-semibold text-center mb-8">Why choose Owlpost Desktop?</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="text-center">
               <div className="h-12 w-12 rounded-lg bg-accent/10 text-accent flex items-center justify-center mx-auto mb-4">

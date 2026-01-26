@@ -128,7 +128,7 @@ export const SupportPage: React.FC = () => {
         },
         {
           q: 'Why does GET/HEAD clear my request body?',
-          a: 'GET and HEAD requests typically do not have bodies. DataHopper keeps behavior consistent with common HTTP clients.',
+          a: 'GET and HEAD requests typically do not have bodies. Owlpost keeps behavior consistent with common HTTP clients.',
         },
         {
           q: 'My variables are not resolving.',
@@ -158,10 +158,21 @@ export const SupportPage: React.FC = () => {
                 navigate('/app');
               }
             }}
-            className="flex items-center gap-2"
+            aria-label="Owlpost"
+            className="flex items-center"
           >
-            <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-7 w-7" />
-            <span className="text-lg font-semibold">DataHopper</span>
+            <img
+              src="/assets/datahopper_logo/owlpost_logo_256x256.png"
+              srcSet={[
+                '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
+                '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
+                '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
+                '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
+              ].join(', ')}
+              sizes="40px"
+              alt=""
+              className="h-10 w-10"
+            />
           </Link>
 
           {window.dh?.platform === 'desktop' && (
@@ -234,7 +245,7 @@ export const SupportPage: React.FC = () => {
       </main>
 
       <footer className="border-t border-border bg-bg flex-shrink-0">
-        <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Support • DataHopper</div>
+        <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Support • Owlpost</div>
       </footer>
     </div>
   );

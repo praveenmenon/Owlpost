@@ -127,6 +127,10 @@ temp/
 *.swo
 *~
 
+# Cursor
+.cursor/rules/
+.cursor/plans/
+
 # OS generated files
 .DS_Store
 .DS_Store?

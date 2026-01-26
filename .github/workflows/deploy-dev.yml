@@ -463,7 +463,7 @@ jobs:
             echo "Creating new release $TAG..."
             
             gh release create "$TAG" \
-              --title "DataHopper $VERSION [dev]" \
+              --title "Owlpost $VERSION [dev]" \
               --prerelease \
               --notes "Desktop release $VERSION for dev channel" \
               --draft
@@ -633,7 +633,7 @@ jobs:
           set -euo pipefail
           
           # Verify .app bundles
-          for app in desktop/dist/mac*/DataHopper.app; do
+          for app in desktop/dist/mac*/Owlpost.app; do
             if [ -d "$app" ]; then
               echo "Verifying $app..."
               codesign --verify --deep --strict "$app"
@@ -663,7 +663,7 @@ jobs:
         run: |
           set -euo pipefail
           SRC_HTML="frontend/dist/index.html"
-          PKG_HTML="desktop/dist/mac-arm64/DataHopper.app/Contents/Resources/frontend/dist/index.html"
+          PKG_HTML="desktop/dist/mac-arm64/Owlpost.app/Contents/Resources/frontend/dist/index.html"
           if [ ! -f "$SRC_HTML" ] || [ ! -f "$PKG_HTML" ]; then
             echo "Could not find $SRC_HTML or $PKG_HTML"
             ls -lah desktop/dist || true
@@ -876,7 +876,7 @@ jobs:
           set -euo pipefail
           
           # Verify .app bundles
-          for app in desktop/dist/mac*/DataHopper.app; do
+          for app in desktop/dist/mac*/Owlpost.app; do
             if [ -d "$app" ]; then
               echo "Verifying $app..."
               codesign --verify --deep --strict "$app"
@@ -938,6 +938,6 @@ jobs:
           TAG="${{ env.TAG }}"
           VERSION="${{ env.VERSION }}"
           echo "Publishing release $TAG..."
-          gh release edit "$TAG" --draft=false --prerelease --title "DataHopper $VERSION [dev]"
+          gh release edit "$TAG" --draft=false --prerelease --title "Owlpost $VERSION [dev]"
       - name: Show Release URL
         run: gh release view "${{ env.TAG }}" --json url --jq .url

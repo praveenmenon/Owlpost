@@ -17,10 +17,21 @@ export const DocsPage: React.FC = () => {
         <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
           <Link
             to={isDesktop ? '/app' : '/home'}
-            className="flex items-center gap-2"
+            aria-label="Owlpost"
+            className="flex items-center"
           >
-            <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-7 w-7" />
-            <span className="text-lg font-semibold">DataHopper</span>
+            <img
+              src="/assets/datahopper_logo/owlpost_logo_256x256.png"
+              srcSet={[
+                '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
+                '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
+                '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
+                '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
+              ].join(', ')}
+              sizes="40px"
+              alt=""
+              className="h-10 w-10"
+            />
           </Link>
           {/* Open App removed per request */}
         </div>
@@ -28,7 +39,7 @@ export const DocsPage: React.FC = () => {
 
       <main className="mx-auto max-w-7xl px-6 py-12">
         <h1 className="text-3xl md:text-5xl font-bold mb-3">Docs</h1>
-        <p className="text-base md:text-lg text-muted mb-10">Feature reference and release notes for DataHopper.</p>
+        <p className="text-base md:text-lg text-muted mb-10">Feature reference and release notes for Owlpost.</p>
 
         {/* Table of contents removed per request */}
         {/* Features */}
@@ -94,7 +105,7 @@ export const DocsPage: React.FC = () => {
       </main>
 
       <footer className="border-t border-border bg-bg">
-        <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Docs • DataHopper</div>
+        <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Docs • Owlpost</div>
       </footer>
     </div>
   );

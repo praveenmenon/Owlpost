@@ -3,6 +3,7 @@ import { preferencesApi } from '../../lib/api';
 import { ONBOARDING_STEPS } from './onboardingSteps';
 import { TourOverlay } from './TourOverlay';
 import { WelcomeModal } from './WelcomeModal';
+import { trackOnboardingTour, trackOnboardingCompletion } from '../../analytics';
 
 type OnboardingPersisted = { isActive: boolean; stepIndex: number };
 
@@ -51,6 +52,7 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
   const [protoModalOpen, setProtoModalOpen] = React.useState(false);
   const protoModalCloseHandledRef = React.useRef(false);
   const envSavedHandledRef = React.useRef(false);
+  const tourStartTimeRef = React.useRef<number | null>(null);
 
   // Load preferences (backend source of truth, with backwards-compat)
   React.useEffect(() => {
@@ -142,23 +144,39 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
     setRequestSent(false);
     setProtoModalOpen(false);
     envSavedHandledRef.current = false;
+    tourStartTimeRef.current = Date.now();
+    trackOnboardingTour('start', 0, ONBOARDING_STEPS[0]?.id);
     persistTour({ isActive: true, stepIndex: 0 });
   }, [persistTour]);
 
   const skipTour = React.useCallback(async () => {
+    const currentStep = ONBOARDING_STEPS[stepIndex];
+    trackOnboardingTour('skip', stepIndex, currentStep?.id);
+    
+    const totalTime = tourStartTimeRef.current ? (Date.now() - tourStartTimeRef.current) / 1000 : undefined;
+    trackOnboardingCompletion(stepIndex, ONBOARDING_STEPS.length - stepIndex, totalTime);
+    
     setWelcomeOpen(false);
     setIsActive(false);
     setStepIndex(0);
     setRequestSent(false);
     setProtoModalOpen(false);
     envSavedHandledRef.current = false;
+    tourStartTimeRef.current = null;
     persistTour({ isActive: false, stepIndex: 0 });
     await markCompleted();
-  }, [markCompleted, persistTour]);
+  }, [markCompleted, persistTour, stepIndex]);
 
   const completeTour = React.useCallback(async () => {
+    const currentStep = ONBOARDING_STEPS[stepIndex];
+    trackOnboardingTour('complete', stepIndex, currentStep?.id);
+    
+    const totalTime = tourStartTimeRef.current ? (Date.now() - tourStartTimeRef.current) / 1000 : undefined;
+    trackOnboardingCompletion(ONBOARDING_STEPS.length, 0, totalTime);
+    
     setIsActive(false);
     setWelcomeOpen(false);
+    tourStartTimeRef.current = null;
     persistTour({ isActive: false, stepIndex: 0 });
     await markCompleted();
 
@@ -169,7 +187,7 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
         window.dispatchEvent(new CustomEvent('dh:open:create-request'));
       } catch {}
     }, 1200);
-  }, [markCompleted, persistTour]);
+  }, [markCompleted, persistTour, stepIndex]);
 
   const canGoBack = stepIndex > 0;
 
@@ -266,12 +284,16 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
       return;
     }
     const nextIndex = Math.min(ONBOARDING_STEPS.length - 1, stepIndex + 1);
+    trackOnboardingTour('next', stepIndex, step.id);
     setStepIndex(nextIndex);
   }, [stepIndex, completeTour]);
 
   const handleBack = React.useCallback(() => {
-    setStepIndex((i) => Math.max(0, i - 1));
-  }, []);
+    const step = ONBOARDING_STEPS[stepIndex];
+    const prevIndex = Math.max(0, stepIndex - 1);
+    trackOnboardingTour('back', stepIndex, step?.id);
+    setStepIndex(prevIndex);
+  }, [stepIndex]);
 
   return (
     <>

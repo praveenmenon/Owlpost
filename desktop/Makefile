@@ -1,10 +1,10 @@
-# DataHopper Desktop Makefile
+# Owlpost Desktop Makefile
 
 .PHONY: help install build dev dev-web clean package
 
 # Default target
 help:
-	@echo "DataHopper Desktop - Available targets:"
+	@echo "Owlpost Desktop - Available targets:"
 	@echo "  install    - Install dependencies"
 	@echo "  build      - Build TypeScript to JavaScript"
 	@echo "  dev        - Run Electron with existing dev server"

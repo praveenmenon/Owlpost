@@ -1,4 +1,4 @@
--- DataHopper baseline schema (seed-free)
+-- Owlpost baseline schema (seed-free)
 
 -- Generic updated_at trigger function
 CREATE OR REPLACE FUNCTION set_updated_at()
