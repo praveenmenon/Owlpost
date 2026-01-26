@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import type { MessageSchemaMeta, FieldSchemaMeta } from '../../lib/types';
 import { JsonLine } from './JsonLine';
-import { isTimestamp } from './TimestampFormatter';
+import { isTimestamp } from './timestamp';
 
 export interface JsonNode {
   key: string | null;  // null for root
@@ -240,51 +240,6 @@ function parseJsonToTree(
   }
   
   return nodes;
-}
-
-export function countPopulatedFields(json: any): number {
-  if (json === null || typeof json !== 'object') return 0;
-  
-  let count = 0;
-  const entries = Array.isArray(json) 
-    ? json.map((v, i) => [String(i), v] as [string, any])
-    : Object.entries(json);
-  
-  for (const [, value] of entries) {
-    count++;
-    if (typeof value === 'object' && value !== null) {
-      count += countPopulatedFields(value);
-    }
-  }
-  
-  return count;
-}
-
-export function searchJson(nodes: JsonNode[], query: string): string[] {
-  if (!query.trim()) return [];
-  
-  const matches: string[] = [];
-  const lowerQuery = query.toLowerCase();
-  
-  function search(nodes: JsonNode[]) {
-    for (const node of nodes) {
-      const keyMatch = node.key?.toLowerCase().includes(lowerQuery) || false;
-      const valueMatch = typeof node.value === 'string'
-        ? node.value.toLowerCase().includes(lowerQuery)
-        : String(node.value).toLowerCase().includes(lowerQuery);
-      
-      if (keyMatch || valueMatch) {
-        matches.push(node.path.join('.'));
-      }
-      
-      if (node.children) {
-        search(node.children);
-      }
-    }
-  }
-  
-  search(nodes);
-  return matches;
 }
 
 export const JsonTreeView: React.FC<JsonTreeViewProps> = ({

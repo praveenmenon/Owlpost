@@ -260,7 +260,7 @@ exports.default = async function notarizeArtifacts(context) {
     return;
   }
 
-  const appName = packager?.appInfo?.productFilename || "DataHopper";
+  const appName = packager?.appInfo?.productFilename || "Owlpost";
   const identity = findSigningIdentity(appName);
   let keychainFile = "";
   try {

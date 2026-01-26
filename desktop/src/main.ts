@@ -1156,6 +1156,7 @@ async function handleBackendSetCookieHeader(header: string, sourceUrl: string) {
     return;
   }
   const syncResult = await syncBackendSetCookie(parsed, sourceUrl);
+
   if (syncResult === "signed-in") {
     emitRendererSessionChanged(true);
   } else if (syncResult === "signed-out") {

@@ -460,7 +460,7 @@ jobs:
           else
             echo "Creating new release $TAG..."
             gh release create "$TAG" \
-              --title "DataHopper $VERSION [test]" \
+              --title "Owlpost $VERSION [test]" \
               --notes "Desktop release $VERSION for test channel" \
               --prerelease \
               --draft
@@ -644,7 +644,7 @@ jobs:
           
           echo "== Verifying .app bundles =="
           APPS_FOUND=0
-          for app in desktop/dist/mac*/DataHopper.app; do
+          for app in desktop/dist/mac*/Owlpost.app; do
             if [ -d "$app" ]; then
               APPS_FOUND=1
               echo "---- $app ----"
@@ -662,7 +662,7 @@ jobs:
             fi
           done
           if [ "$APPS_FOUND" -eq 0 ]; then
-            echo "::error::No DataHopper.app found under desktop/dist/mac*"
+            echo "::error::No Owlpost.app found under desktop/dist/mac*"
             ls -lah desktop/dist || true
             FAIL=1
           fi
@@ -729,6 +729,6 @@ jobs:
           TAG="${{ env.TAG }}"
           VERSION="${{ env.VERSION }}"
           echo "Publishing release $TAG..."
-          gh release edit "$TAG" --draft=false --prerelease --title "DataHopper $VERSION [test]"
+          gh release edit "$TAG" --draft=false --prerelease --title "Owlpost $VERSION [test]"
       - name: Show Release URL
         run: gh release view "${{ env.TAG }}" --json url --jq .url

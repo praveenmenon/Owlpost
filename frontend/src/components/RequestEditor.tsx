@@ -934,7 +934,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <Play className="h-4 w-4 mr-2" />
-              {runRequest.isLoading ? 'Sending...' : 'Send (⌘⏎)'}
+              {runRequest.isLoading ? 'Sending...' : 'Send'}
             </button>
           </div>
           {showBodyClearedNotice && bodyBackupRef.current && (method === 'GET' || method === 'HEAD') && (

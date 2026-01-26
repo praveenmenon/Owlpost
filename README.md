@@ -87,9 +87,9 @@ VITE_AUTH0_CALLBACK_URL=http://localhost:8080/callback
 - Sessions are cookie-based (HttpOnly, SameSite=Lax; Secure in prod when `APP_URL` is https).
 - Keep tokens out of localStorage. Frontend uses Universal Login; the backend stores tokens in the session. For API requests requiring Bearer tokens, configure `AUTH0_AUDIENCE` and add a JWT middleware to validate access tokens against JWKS (to be added in a subsequent step).
 
-# DataHopper 🚀
+# Owlpost 🚀
 
-DataHopper is a modern, browser-based HTTP client specifically designed for working with Protocol Buffers. Think Postman, but optimized for protobuf workflows with a clean, developer-friendly interface.
+Owlpost is a modern, browser-based HTTP client specifically designed for working with Protocol Buffers. Think Postman, but optimized for protobuf workflows with a clean, developer-friendly interface.
 
 ## ✨ Features
 
@@ -105,7 +105,7 @@ DataHopper is a modern, browser-based HTTP client specifically designed for work
 
 ## 🏗️ Architecture
 
-DataHopper consists of two main components:
+Owlpost consists of two main components:
 
 ### Backend (Go)
 - **Registry Service**: Manages protobuf file compilation and message type discovery
@@ -134,7 +134,7 @@ DataHopper consists of two main components:
 1. **Clone and navigate to the project:**
    ```bash
    git clone <repository-url>
-   cd DataHopper
+   cd Datahopper
    ```
 
 2. **Install dependencies:**
@@ -417,4 +417,4 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ---
 
-**DataHopper** - Making protobuf API development faster and more enjoyable! 🚀
+**Owlpost** - Making protobuf API development faster and more enjoyable! 🚀

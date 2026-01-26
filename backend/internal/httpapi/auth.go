@@ -1029,7 +1029,7 @@ type deleteAccountRequest struct {
 	Confirm string `json:"confirm"`
 }
 
-// authDeleteAccount permanently deletes the authenticated user's local DataHopper data (Option A).
+// authDeleteAccount permanently deletes the authenticated user's local Owlpost data (Option A).
 // The user's Auth0 account is NOT deleted. If they log in again, they will start fresh.
 func (api *API) authDeleteAccount(c *gin.Context) {
 	if apiRunnerPool == nil {

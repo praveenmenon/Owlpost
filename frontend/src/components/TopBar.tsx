@@ -40,6 +40,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   currentCollectionId,
 }) => {
   const navigate = useNavigate();
+  const isDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop';
   const isMacDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.dh?.os === 'darwin';
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   // Listen for theme changes from SettingsModal
@@ -169,22 +170,26 @@ export const TopBar: React.FC<TopBarProps> = ({
       >
         <div className="flex h-full items-center justify-between">
           {/* Brand */}
-          <div className="flex items-center space-x-3">
-            <div className="flex items-center space-x-2">
-              <img
-                src="/assets/datahopper_logo/owlpost_logo_256x256.png"
-                srcSet={[
-                  '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
-                  '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
-                  '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
-                  '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
-                ].join(', ')}
-                sizes="36px"
-                alt="Owlpost"
-                className="h-9 w-9"
-              />
+          {isDesktop ? (
+            <div className="flex-1" />
+          ) : (
+            <div className="flex items-center space-x-3">
+              <div className="flex items-center space-x-2">
+                <img
+                  src="/assets/datahopper_logo/owlpost_logo_256x256.png"
+                  srcSet={[
+                    '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
+                    '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
+                    '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
+                    '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
+                  ].join(', ')}
+                  sizes="36px"
+                  alt="Owlpost"
+                  className="h-9 w-9"
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Environment Selector */}
           <div className="dh-titlebar-no-drag flex items-center space-x-4">
