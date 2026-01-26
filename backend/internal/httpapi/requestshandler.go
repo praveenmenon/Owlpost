@@ -241,6 +241,98 @@ func (api *API) deleteRequest(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "Request deleted successfully"})
 }
 
+func (api *API) saveLastResponse(c *gin.Context) {
+	collectionID := c.Param("id")
+	requestID := c.Param("requestId")
+
+	if apiRunnerPool == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database not configured"})
+		return
+	}
+
+	type payload struct {
+		Status      int               `json:"status"`
+		Headers     map[string]string `json:"headers"`
+		Decoded     string            `json:"decoded"`
+		Raw         string            `json:"raw"`
+		DecodeError string            `json:"decodeError"`
+	}
+	var p payload
+	if err := c.ShouldBindJSON(&p); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	collectionUUID, err := uuid.Parse(collectionID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid collection ID"})
+		return
+	}
+	requestUUID, err := uuid.Parse(requestID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request ID"})
+		return
+	}
+
+	// Ownership check (same approach as other handlers)
+	ctx := context.Background()
+	uid, hasUID := api.getUserID(c)
+	var okOwner bool
+	if hasUID {
+		_ = apiRunnerPool.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1
+				FROM requests r
+				JOIN collections c ON c.id=r.collection_id
+				WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3
+			)`, requestUUID, collectionUUID, uid).Scan(&okOwner)
+	} else {
+		// legacy fallback to owner_sub
+		var ownerSub string
+		if sp, ok := c.Get("session_profile"); ok {
+			if m, ok := sp.(map[string]any); ok {
+				if s, ok := m["sub"].(string); ok {
+					ownerSub = strings.TrimSpace(s)
+				}
+			}
+		}
+		if ownerSub != "" {
+			_ = apiRunnerPool.QueryRow(ctx, `
+				SELECT EXISTS(
+					SELECT 1
+					FROM requests r
+					JOIN collections c ON c.id=r.collection_id
+					WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3
+				)`, requestUUID, collectionUUID, ownerSub).Scan(&okOwner)
+		}
+	}
+	if !okOwner {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
+		return
+	}
+
+	respObj := map[string]any{
+		"status":      p.Status,
+		"headers":     p.Headers,
+		"decoded":     p.Decoded,
+		"raw":         p.Raw,
+		"decodeError": p.DecodeError,
+	}
+	buf, err := json.Marshal(respObj)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid response payload"})
+		return
+	}
+	_, updErr := apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$3, last_response_at=NOW() WHERE id=$1 AND collection_id=$2`, requestUUID, collectionUUID, buf)
+
+	if updErr != nil {
+		api.logger.Error().Err(updErr).Str("requestId", requestID).Msg("Failed to save last response to database (local-exec)")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save last response"})
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 // Request execution
 func (api *API) runRequest(c *gin.Context) {
 	var req runner.RunReq
@@ -310,6 +402,23 @@ func (api *API) runRequest(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		// Persist demo response too (so saved requests keep their last response on refresh)
+		if apiRunnerPool != nil && strings.TrimSpace(req.RequestId) != "" {
+			respObj := map[string]any{
+				"status":      mock.Status,
+				"headers":     mock.Headers,
+				"decoded":     mock.Decoded,
+				"raw":         mock.Raw,
+				"decodeError": mock.DecodeError,
+			}
+			if buf, err := json.Marshal(respObj); err == nil {
+				ctx := context.Background()
+				_, updErr := apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$2, last_response_at=NOW() WHERE id=$1`, req.RequestId, buf)
+				if updErr != nil {
+					api.logger.Error().Err(updErr).Str("requestId", req.RequestId).Msg("Failed to save demo last response to database")
+				}
+			}
+		}
 		c.JSON(http.StatusOK, mock)
 		return
 	}
@@ -345,26 +454,19 @@ func (api *API) runRequest(c *gin.Context) {
 	}
 
 	// Persist last response if requestId provided and DB configured
-	if apiRunnerPool != nil {
-		var ids struct {
-			CollectionId *string `json:"collectionId"`
-			RequestId    *string `json:"requestId"`
+	if apiRunnerPool != nil && strings.TrimSpace(req.RequestId) != "" {
+		respObj := map[string]any{
+			"status":      result.Status,
+			"headers":     result.Headers,
+			"decoded":     result.Decoded,
+			"raw":         result.Raw,
+			"decodeError": result.DecodeError,
 		}
-		// Ignore bind error; we'll persist only if present
-		_ = c.ShouldBindJSON(&ids)
-		if ids.RequestId != nil {
-			respObj := map[string]any{
-				"status":      result.Status,
-				"headers":     result.Headers,
-				"decoded":     result.Decoded,
-				"raw":         result.Raw,
-				"decodeError": result.DecodeError,
-			}
-			if buf, err := json.Marshal(respObj); err == nil {
-				ctx := context.Background()
-				if _, err := apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$2, last_response_at=NOW() WHERE id=$1`, *ids.RequestId, buf); err != nil {
-					api.logger.Error().Err(err).Str("requestId", *ids.RequestId).Msg("Failed to save last response to database")
-				}
+		if buf, err := json.Marshal(respObj); err == nil {
+			ctx := context.Background()
+			_, updErr := apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$2, last_response_at=NOW() WHERE id=$1`, req.RequestId, buf)
+			if updErr != nil {
+				api.logger.Error().Err(updErr).Str("requestId", req.RequestId).Msg("Failed to save last response to database")
 			}
 		}
 	}
@@ -407,7 +509,7 @@ func (api *API) generateMockDemoResponse(req *runner.RunReq) (*runner.RunRes, er
 					return &runner.RunRes{
 						Status: 400,
 						Headers: map[string]string{
-							"Content-Type":    "application/x-protobuf",
+							"Content-Type":     "application/x-protobuf",
 							"X-Error-Response": "true",
 						},
 						Decoded: decoded,

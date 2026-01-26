@@ -50,7 +50,7 @@ The built files will be in the `dist/` directory.
 
 ### Backend Integration
 
-The frontend expects the DataHopper backend to be running on `http://localhost:8080`. The Vite dev server is configured to proxy `/api` requests to the backend.
+The frontend expects the Owlpost backend to be running on `http://localhost:8080`. The Vite dev server is configured to proxy `/api` requests to the backend.
 
 ## Hosted environments (Firebase Hosting)
 

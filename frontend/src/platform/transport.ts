@@ -1,4 +1,4 @@
-/* A tiny cross-platform transport for DataHopper.
+/* A tiny cross-platform transport for Owlpost.
  *
  * - In the browser (web build), this delegates to window.fetch().
  * - In Electron (desktop build), it uses window.dh.request() exposed by preload.ts.

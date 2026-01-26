@@ -55,7 +55,7 @@ exports.default = async function cleanXattrs(context) {
   if (process.platform !== "darwin") return;
 
   const { appOutDir, packager } = context || {};
-  const appName = packager?.appInfo?.productFilename || "DataHopper";
+  const appName = packager?.appInfo?.productFilename || "Owlpost";
   const appPath = appOutDir ? path.join(appOutDir, `${appName}.app`) : "";
   const gpuHelperApp = appPath ? path.join(appPath, "Contents", "Frameworks", `${appName} Helper (GPU).app`) : "";
   const gpuHelperBin = appPath

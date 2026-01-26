@@ -70,7 +70,7 @@ function App() {
     try {
       const { getApiBase } = await import('./lib/config');
       const base = getApiBase();
-      
+
       const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
       const data = await resp.json() as { authenticated: boolean; user?: any };
       
@@ -88,7 +88,8 @@ function App() {
     if (window.dh?.platform !== 'desktop') {
       return;
     }
-    const handleSessionChanged = () => {
+    const handleSessionChanged = (_event: unknown, payload?: { authenticated?: boolean }) => {
+      void payload;
       refreshSession();
     };
     // @ts-ignore - electron IPC exposed via preload

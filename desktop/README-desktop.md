@@ -1,4 +1,4 @@
-# DataHopper Desktop (Electron)
+# Owlpost Desktop (Electron)
 
 ## Dev (with an already running web dev server)
 1) Start web dev server in `frontend/` (Vite) on port 5173.

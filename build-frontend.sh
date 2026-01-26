@@ -9,15 +9,15 @@ ENV=${1:-dev}
 case $ENV in
   dev)
     GA4_ID=${GA4_DEV_ID:-}
-    echo "Building DataHopper frontend for development..."
+    echo "Building Owlpost frontend for development..."
     ;;
   test)
     GA4_ID=${GA4_TEST_ID:-}
-    echo "Building DataHopper frontend for test..."
+    echo "Building Owlpost frontend for test..."
     ;;
   prod)
     GA4_ID=${GA4_PROD_ID:-}
-    echo "Building DataHopper frontend for production..."
+    echo "Building Owlpost frontend for production..."
     ;;
   *)
     echo "Usage: $0 [dev|test|prod]"

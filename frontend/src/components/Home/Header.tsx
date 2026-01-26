@@ -28,9 +28,9 @@ export const Header: React.FC = () => {
               '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
               '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
             ].join(', ')}
-            sizes="44px"
+            sizes="48px"
             alt=""
-            className="h-11 w-11"
+            className="h-12 w-12"
           />
         </Link>
         <div className="hidden md:flex items-center gap-9">

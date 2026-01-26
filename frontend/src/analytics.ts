@@ -1,4 +1,4 @@
-// Google Analytics 4 (GA4) integration for DataHopper
+// Google Analytics 4 (GA4) integration for Owlpost
 // This module provides GA4 tracking functionality for the React SPA
 
 declare global {
@@ -67,7 +67,7 @@ export const trackEvent = (eventName: string, parameters?: Record<string, any>):
 
   window.gtag('event', eventName, {
     ...parameters,
-    event_category: 'DataHopper',
+    event_category: 'Owlpost',
   });
 
   gaDebug(`GA4: Event tracked - ${eventName}`, parameters);
