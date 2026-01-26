@@ -341,6 +341,93 @@ func (api *API) runRequest(c *gin.Context) {
 		return
 	}
 
+	// Persist last response only when we can validate request ownership.
+	// This prevents cross-tenant writes when /api/run is used without auth (e.g., when collectionId is empty).
+	persistLastResponse := func(respObj map[string]any) {
+		if apiRunnerPool == nil {
+			return
+		}
+
+		requestID := strings.TrimSpace(req.RequestId)
+		if requestID == "" {
+			return
+		}
+		collectionID := strings.TrimSpace(req.CollectionId)
+		if collectionID == "" {
+			// Without collectionId we can't safely validate ownership; skip persistence.
+			api.logger.Warn().Str("requestId", requestID).Msg("Skipping last response persistence: missing collectionId")
+			return
+		}
+
+		requestUUID, err := uuid.Parse(requestID)
+		if err != nil {
+			api.logger.Warn().Str("requestId", requestID).Msg("Skipping last response persistence: invalid requestId")
+			return
+		}
+		collectionUUID, err := uuid.Parse(collectionID)
+		if err != nil {
+			api.logger.Warn().Str("collectionId", collectionID).Str("requestId", requestID).Msg("Skipping last response persistence: invalid collectionId")
+			return
+		}
+
+		buf, err := json.Marshal(respObj)
+		if err != nil {
+			api.logger.Warn().Err(err).Str("requestId", requestID).Msg("Skipping last response persistence: failed to marshal response")
+			return
+		}
+
+		ctx := c.Request.Context()
+
+		uid, hasUID := api.getUserID(c)
+		if hasUID {
+			// Update only if the request belongs to a collection owned by this user.
+			tag, updErr := apiRunnerPool.Exec(ctx, `
+				UPDATE requests r
+				SET last_response=$1, last_response_at=NOW()
+				FROM collections c
+				WHERE r.id=$2 AND r.collection_id=$3 AND c.id=r.collection_id AND c.owner_id=$4`,
+				buf, requestUUID, collectionUUID, uid,
+			)
+			if updErr != nil {
+				api.logger.Error().Err(updErr).Str("requestId", requestID).Str("collectionId", collectionID).Msg("Failed to save last response to database")
+				return
+			}
+			if tag.RowsAffected() == 0 {
+				api.logger.Warn().Str("requestId", requestID).Str("collectionId", collectionID).Msg("Skipping last response persistence: request not found or not owned by user")
+			}
+			return
+		}
+
+		// Legacy fallback to owner_sub when no internal user_id is available.
+		var ownerSub string
+		if sp, ok := c.Get("session_profile"); ok {
+			if m, ok := sp.(map[string]any); ok {
+				if s, ok := m["sub"].(string); ok {
+					ownerSub = strings.TrimSpace(s)
+				}
+			}
+		}
+		if ownerSub == "" {
+			api.logger.Warn().Str("requestId", requestID).Str("collectionId", collectionID).Msg("Skipping last response persistence: user not authenticated")
+			return
+		}
+
+		tag, updErr := apiRunnerPool.Exec(ctx, `
+			UPDATE requests r
+			SET last_response=$1, last_response_at=NOW()
+			FROM collections c
+			WHERE r.id=$2 AND r.collection_id=$3 AND c.id=r.collection_id AND c.owner_sub=$4`,
+			buf, requestUUID, collectionUUID, ownerSub,
+		)
+		if updErr != nil {
+			api.logger.Error().Err(updErr).Str("requestId", requestID).Str("collectionId", collectionID).Msg("Failed to save last response to database")
+			return
+		}
+		if tag.RowsAffected() == 0 {
+			api.logger.Warn().Str("requestId", requestID).Str("collectionId", collectionID).Msg("Skipping last response persistence: request not found or not owned by user")
+		}
+	}
+
 	// Load proto files for the collection so we can encode/decode properly
 	if req.CollectionId != "" {
 		// Get user ID for filtering global protobufs
@@ -402,23 +489,15 @@ func (api *API) runRequest(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		// Persist demo response too (so saved requests keep their last response on refresh)
-		if apiRunnerPool != nil && strings.TrimSpace(req.RequestId) != "" {
-			respObj := map[string]any{
-				"status":      mock.Status,
-				"headers":     mock.Headers,
-				"decoded":     mock.Decoded,
-				"raw":         mock.Raw,
-				"decodeError": mock.DecodeError,
-			}
-			if buf, err := json.Marshal(respObj); err == nil {
-				ctx := context.Background()
-				_, updErr := apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$2, last_response_at=NOW() WHERE id=$1`, req.RequestId, buf)
-				if updErr != nil {
-					api.logger.Error().Err(updErr).Str("requestId", req.RequestId).Msg("Failed to save demo last response to database")
-				}
-			}
-		}
+		// Persist demo response too (so saved requests keep their last response on refresh),
+		// but only after validating ownership.
+		persistLastResponse(map[string]any{
+			"status":      mock.Status,
+			"headers":     mock.Headers,
+			"decoded":     mock.Decoded,
+			"raw":         mock.Raw,
+			"decodeError": mock.DecodeError,
+		})
 		c.JSON(http.StatusOK, mock)
 		return
 	}
@@ -453,23 +532,14 @@ func (api *API) runRequest(c *gin.Context) {
 		return
 	}
 
-	// Persist last response if requestId provided and DB configured
-	if apiRunnerPool != nil && strings.TrimSpace(req.RequestId) != "" {
-		respObj := map[string]any{
-			"status":      result.Status,
-			"headers":     result.Headers,
-			"decoded":     result.Decoded,
-			"raw":         result.Raw,
-			"decodeError": result.DecodeError,
-		}
-		if buf, err := json.Marshal(respObj); err == nil {
-			ctx := context.Background()
-			_, updErr := apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$2, last_response_at=NOW() WHERE id=$1`, req.RequestId, buf)
-			if updErr != nil {
-				api.logger.Error().Err(updErr).Str("requestId", req.RequestId).Msg("Failed to save last response to database")
-			}
-		}
-	}
+	// Persist last response only after validating ownership.
+	persistLastResponse(map[string]any{
+		"status":      result.Status,
+		"headers":     result.Headers,
+		"decoded":     result.Decoded,
+		"raw":         result.Raw,
+		"decodeError": result.DecodeError,
+	})
 
 	c.JSON(http.StatusOK, result)
 }
