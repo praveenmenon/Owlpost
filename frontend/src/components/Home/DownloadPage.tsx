@@ -77,15 +77,15 @@ export const DownloadPage: React.FC = () => {
       if (platform === 'mac') {
         if (downloadId === 'apple-silicon') {
           // For Apple Silicon, we need the arm64 build
-          assetName = `DataHopper-${version}-arm64.dmg`;
+          assetName = `Owlpost-${version}-arm64.dmg`;
         } else if (downloadId === 'intel') {
           // For Intel, we need the x64 build  
-          assetName = `DataHopper-${version}-x64.dmg`;
+          assetName = `Owlpost-${version}-x64.dmg`;
         }
       } else if (platform === 'windows') {
-        assetName = `DataHopper-Setup-${version}.exe`;
+        assetName = `Owlpost-Setup-${version}.exe`;
       } else if (platform === 'linux') {
-        assetName = `DataHopper-${version}.AppImage`;
+        assetName = `Owlpost-${version}.AppImage`;
       }
       
       if (assetName) {

@@ -40,14 +40,6 @@ interface MeResponse {
 }
 
 export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => {
-  // #region agent log
-  try {
-    fetch('http://127.0.0.1:7242/ingest/a236fb0f-37d2-4289-acee-57e067810d07',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ProfileModal.tsx:42',message:'ProfileModal component render start',data:{isOpen},timestamp:Date.now(),sessionId:'debug-session',runId:'run4',hypothesisId:'G'})}).catch(()=>{});
-  } catch (e) {
-    fetch('http://127.0.0.1:7242/ingest/a236fb0f-37d2-4289-acee-57e067810d07',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ProfileModal.tsx:45',message:'Error in ProfileModal render start',data:{error:String(e)},timestamp:Date.now(),sessionId:'debug-session',runId:'run4',hypothesisId:'G'})}).catch(()=>{});
-  }
-  // #endregion
-  
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [meData, setMeData] = useState<MeResponse | null>(null);
@@ -255,14 +247,6 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
   }, [deleteConfirmText, isDeletingAccount, meData]);
 
   if (!isOpen) return null;
-
-  // #region agent log
-  try {
-    fetch('http://127.0.0.1:7242/ingest/a236fb0f-37d2-4289-acee-57e067810d07',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ProfileModal.tsx:243',message:'ProfileModal about to return JSX',data:{isOpen},timestamp:Date.now(),sessionId:'debug-session',runId:'run4',hypothesisId:'H'})}).catch(()=>{});
-  } catch (e) {
-    fetch('http://127.0.0.1:7242/ingest/a236fb0f-37d2-4289-acee-57e067810d07',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ProfileModal.tsx:246',message:'Error before return',data:{error:String(e)},timestamp:Date.now(),sessionId:'debug-session',runId:'run4',hypothesisId:'H'})}).catch(()=>{});
-  }
-  // #endregion
 
   return (
     <div

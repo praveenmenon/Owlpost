@@ -37,8 +37,8 @@ Tests unusual but valid version formats:
 - ✅ **Multiple dashes**: 0.1.0-dev-1 → 0.1.0-dev-2 (properly joins remaining parts)
 - ✅ Prerelease comparison without base version change (0.1.42-dev vs 0.1.42-test)
 
-### 5. Real-World DataHopper Scenarios (6 tests)
-Tests actual version progression patterns used in DataHopper:
+### 5. Real-World Owlpost Scenarios (6 tests)
+Tests actual version progression patterns used in Owlpost:
 - ✅ Sequential dev builds (0.1.45-dev → 0.1.46-dev → 0.1.47-dev → 0.1.48-dev)
 - ✅ Skip update when current version is newer (0.1.53-dev vs 0.1.52-dev)
 - ✅ Detect when update is available (0.1.45-dev → 0.1.48-dev)
@@ -73,7 +73,7 @@ npm run test:ui
 
 3. **Prerelease Precedence**: Stable releases are always considered newer than prerelease versions with the same base version (semver standard).
 
-4. **Real-World Coverage**: The test suite includes actual version sequences from DataHopper's development history to prevent regression.
+4. **Real-World Coverage**: The test suite includes actual version sequences from Owlpost's development history to prevent regression.
 
 ## Coverage Statistics
 

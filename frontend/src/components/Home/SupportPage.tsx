@@ -158,10 +158,21 @@ export const SupportPage: React.FC = () => {
                 navigate('/app');
               }
             }}
-            className="flex items-center gap-2"
+            aria-label="Owlpost"
+            className="flex items-center"
           >
-            <img src="/assets/datahopper_logo/owlpost_logo_32x32.png" alt="Owlpost" className="h-7 w-7" />
-            <span className="text-lg font-semibold">Owlpost</span>
+            <img
+              src="/assets/datahopper_logo/owlpost_logo_256x256.png"
+              srcSet={[
+                '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
+                '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
+                '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
+                '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
+              ].join(', ')}
+              sizes="40px"
+              alt=""
+              className="h-10 w-10"
+            />
           </Link>
 
           {window.dh?.platform === 'desktop' && (

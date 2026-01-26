@@ -12,15 +12,26 @@ export const DocsPage: React.FC = () => {
     }
   }, []);
   return (
-    <div className="min-h-screen" style={{ background: '#0a0a0b', color: '#fafafa' }}>
-      <header className="border-b" style={{ background: '#0a0a0b', borderColor: '#27272a' }}>
+    <div className="min-h-screen bg-bg text-fg">
+      <header className="border-b border-border bg-bg">
         <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
           <Link
             to={isDesktop ? '/app' : '/home'}
-            className="flex items-center gap-2"
+            aria-label="Owlpost"
+            className="flex items-center"
           >
-            <img src="/assets/datahopper_logo/owlpost_logo_32x32.png" alt="Owlpost" className="h-7 w-7" />
-            <span className="text-lg font-semibold">Owlpost</span>
+            <img
+              src="/assets/datahopper_logo/owlpost_logo_256x256.png"
+              srcSet={[
+                '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
+                '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
+                '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
+                '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
+              ].join(', ')}
+              sizes="40px"
+              alt=""
+              className="h-10 w-10"
+            />
           </Link>
           {/* Open App removed per request */}
         </div>
@@ -93,7 +104,7 @@ export const DocsPage: React.FC = () => {
         {/* Shortcuts retained; troubleshooting removed per focus on features */}
       </main>
 
-      <footer className="border-t" style={{ background: '#0a0a0b', borderColor: '#27272a' }}>
+      <footer className="border-t border-border bg-bg">
         <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Docs • Owlpost</div>
       </footer>
     </div>

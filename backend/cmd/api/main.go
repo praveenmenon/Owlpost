@@ -19,7 +19,7 @@ func main() {
 
 	// Initialize logger
 	logger := obs.NewLogger()
-	logger.Info().Msg("Starting DataHopper backend...")
+	logger.Info().Msg("Starting Owlpost backend...")
 
 	// Create and start server
 	srv := server.New(cfg, logger)

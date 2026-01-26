@@ -2,7 +2,7 @@
 
 # Default target
 help:
-	@echo "DataHopper - Available commands:"
+	@echo "Owlpost - Available commands:"
 	@echo ""
 	@echo "Development:"
 	@echo "  dev          - Start both backend and frontend in development mode"
@@ -40,20 +40,20 @@ help:
 
 # Development
 dev:
-	@echo "Starting DataHopper backend and frontend..."
+	@echo "Starting Owlpost backend and frontend..."
 	@cd backend && go run ./cmd/api & \
 	cd frontend && npm run dev
 
 backend:
-	@echo "Starting DataHopper backend..."
+	@echo "Starting Owlpost backend..."
 	@cd backend && go run ./cmd/api
 
 frontend:
-	@echo "Starting DataHopper frontend..."
+	@echo "Starting Owlpost frontend..."
 	@cd frontend && npm run dev
 
 desktop:
-	@echo "Starting DataHopper backend, frontend, and desktop app..."
+	@echo "Starting Owlpost backend, frontend, and desktop app..."
 	@echo "Backend will run on port 8080"
 	@echo "Frontend dev server will run on port 3000"
 	@echo ""
@@ -72,18 +72,18 @@ GA4_PROD_ID ?= G-DRZ476XS3N
 build: build-backend build-frontend
 
 build-backend:
-	@echo "Building DataHopper backend..."
+	@echo "Building Owlpost backend..."
 	@mkdir -p dist
 	@cd backend && go build -o ../dist/datahopper ./cmd/api
 	@echo "Backend binary built: dist/datahopper"
 
 build-frontend:
-	@echo "Building DataHopper frontend..."
+	@echo "Building Owlpost frontend..."
 	@cd frontend && npm run build
 	@echo "Frontend built: frontend/dist/"
 
 build-frontend-dev:
-	@echo "Building DataHopper frontend for development..."
+	@echo "Building Owlpost frontend for development..."
 	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_DEV_ID) npm run build
 	@if [ -n "$(GA4_DEV_ID)" ] && [ "$(GA4_DEV_ID)" != "G-XXXXXXXXXX" ]; then \
 		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%/$(GA4_DEV_ID)/g' frontend/dist/index.html && \
@@ -97,7 +97,7 @@ build-frontend-dev:
 	@echo "Frontend built: frontend/dist/"
 
 build-frontend-test:
-	@echo "Building DataHopper frontend for test..."
+	@echo "Building Owlpost frontend for test..."
 	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_TEST_ID) npm run build
 	@if [ -n "$(GA4_TEST_ID)" ] && [ "$(GA4_TEST_ID)" != "G-XXXXXXXXXX" ]; then \
 		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%/$(GA4_TEST_ID)/g' frontend/dist/index.html && \
@@ -111,7 +111,7 @@ build-frontend-test:
 	@echo "Frontend built: frontend/dist/"
 
 build-frontend-prod:
-	@echo "Building DataHopper frontend for production..."
+	@echo "Building Owlpost frontend for production..."
 	@cd frontend && VITE_GA4_MEASUREMENT_ID=$(GA4_PROD_ID) npm run build
 	@if [ -n "$(GA4_PROD_ID)" ] && [ "$(GA4_PROD_ID)" != "G-XXXXXXXXXX" ]; then \
 		sed -i.bak 's/%VITE_GA4_MEASUREMENT_ID%/$(GA4_PROD_ID)/g' frontend/dist/index.html && \
@@ -169,7 +169,7 @@ docker-build:
 	@docker build -t datahopper .
 
 docker-run:
-	@echo "Running DataHopper in Docker..."
+	@echo "Running Owlpost in Docker..."
 	@docker run -p 8080:8080 datahopper
 
 # Install development tools

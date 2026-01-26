@@ -24,9 +24,9 @@ func TestString(t *testing.T) {
 			variables: map[string]string{
 				"greeting": "Hello",
 				"name":     "Alice",
-				"place":    "DataHopper",
+				"place":    "Owlpost",
 			},
-			expected: "Hello Alice, welcome to DataHopper!",
+			expected: "Hello Alice, welcome to Owlpost!",
 		},
 		{
 			name:      "no variables",

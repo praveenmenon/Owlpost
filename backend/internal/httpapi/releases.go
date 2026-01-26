@@ -361,7 +361,7 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 	// If nothing was selected, fallback to dmg naming convention (shouldn't happen with valid manifest)
 	downloadBasename := path.Base(selURL)
 	if downloadBasename == "" {
-		downloadBasename = fmt.Sprintf("DataHopper-%s-arm64.dmg", version)
+		downloadBasename = fmt.Sprintf("Owlpost-%s-arm64.dmg", version)
 	}
 	downloadPath := fmt.Sprintf("/api/desktop-updates/%s/download/%s", channel, downloadBasename)
 
@@ -500,7 +500,7 @@ func (api *API) downloadDesktopAsset(c *gin.Context) {
 		Str("raw_url", c.Request.URL.String()).
 		Msg("downloadDesktopAsset function entered")
 
-	// Extract filepath (includes leading slash, e.g., "/DataHopper-0.1.25-dev.dmg")
+	// Extract filepath (includes leading slash, e.g., "/Owlpost-0.1.25-dev-arm64.dmg")
 	filepath := c.Param("filepath")
 
 	// Extract channel from URL path since we can't use :channel with *filepath in Gin

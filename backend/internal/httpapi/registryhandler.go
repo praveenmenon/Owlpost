@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -206,18 +205,6 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 		}
 		if msgType != "" {
 			entry["messageType"] = msgType
-			// #region agent log - Log Timestamp fields specifically
-			if strings.Contains(path, "deletedAt") || strings.Contains(path, "createdAt") || strings.Contains(path, "updatedAt") {
-				api.logger.Info().
-					Str("path", path).
-					Str("name", name).
-					Str("type", typ).
-					Str("messageType", msgType).
-					Bool("isMsg", isMsg).
-					Interface("rawMessageType", raw["messageType"]).
-					Msg("Timestamp field messageType check")
-			}
-			// #endregion
 		} else if isMsg {
 			// Log when message field doesn't have messageType set (potential bug)
 			api.logger.Warn().

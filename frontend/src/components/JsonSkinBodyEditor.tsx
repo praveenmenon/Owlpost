@@ -1803,22 +1803,6 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
             <span className="text-fg font-semibold">{focused ? cursorCol : 0}</span>
           </div>
         </div>
-        <div className="flex items-center gap-3 shrink-0 text-muted">
-          <div className="flex items-center gap-1">
-            <span className="px-1.5 py-0.5 rounded border border-json-input-border/50 bg-json-input-bg font-mono text-[11px]">Tab</span>
-            <span>Next</span>
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="px-1.5 py-0.5 rounded border border-json-input-border/50 bg-json-input-bg font-mono text-[11px]">⌘</span>
-            <span className="px-1.5 py-0.5 rounded border border-json-input-border/50 bg-json-input-bg font-mono text-[11px]">↵</span>
-            <span>Send</span>
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="px-1.5 py-0.5 rounded border border-json-input-border/50 bg-json-input-bg font-mono text-[11px]">⌘</span>
-            <span className="px-1.5 py-0.5 rounded border border-json-input-border/50 bg-json-input-bg font-mono text-[11px]">K</span>
-            <span>Commands</span>
-          </div>
-        </div>
       </div>
     </div>
   );
