@@ -890,10 +890,10 @@ function setupApplicationMenu(): void {
   const template: Electron.MenuItemConstructorOptions[] = [
     // App menu (macOS only)
     ...(isMac ? [{
-      label: "DataHopper",
+      label: "Owlpost",
       submenu: [
         { 
-          label: "About DataHopper",
+          label: "About Owlpost",
           role: "about" as const
         },
         {
@@ -999,7 +999,7 @@ function setupApplicationMenu(): void {
         {
           label: "Help Center",
           click: async () => {
-            await shell.openExternal("https://datahopper.dev/help");
+            await shell.openExternal("https://dev.owlpost.com/help");
           }
         },
         { type: "separator" as const },
@@ -1254,8 +1254,8 @@ async function createWindow(pathSuffix: string = '/') {
   win = new BrowserWindow({
     width: 1280,
     height: 800,
-    title: "DataHopper",
-    icon: path.join(__dirname, "../../frontend/public/assets/datahopper_logo/datahopper_logo_256x256.png"),
+    title: "Owlpost",
+    icon: path.join(__dirname, "../../frontend/public/assets/datahopper_logo/owlpost_logo_256x256.png"),
     // Prevent white flash: don't show until content is ready
     show: false,
     // Match user's theme preference as fallback color
@@ -1490,7 +1490,7 @@ async function registerProtocolHandler() {
     
     if (!fs.existsSync(distDir)) {
       log.error("distDir does not exist!", { distDir, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath });
-      const html = renderFatalHtml("DataHopper failed to load", {
+      const html = renderFatalHtml("Owlpost failed to load", {
         distDir,
         isPackaged: app.isPackaged,
         resourcesPath: process.resourcesPath,
@@ -1505,7 +1505,7 @@ async function registerProtocolHandler() {
     
     if (!fs.existsSync(filePath)) {
       log.error("File does not exist", { filePath });
-      const html = renderFatalHtml("DataHopper UI file missing", {
+      const html = renderFatalHtml("Owlpost UI file missing", {
         filePath,
         distDir,
       });

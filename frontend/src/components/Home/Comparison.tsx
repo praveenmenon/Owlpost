@@ -62,7 +62,7 @@ export const Comparison: React.FC = () => {
             className="text-[0.85rem] font-semibold mb-4 uppercase tracking-[1.5px]"
             style={{ color: '#22A7F2' }}
           >
-            Why DataHopper
+            Why Owlpost
           </div>
           <h2
             className="text-[2.75rem] font-extrabold mb-4 tracking-[-0.02em]"
@@ -71,7 +71,7 @@ export const Comparison: React.FC = () => {
             Built for Protobuf, Not Retrofitted
           </h2>
           <p className="text-[1.15rem] text-[#a1a1aa] max-w-[600px] mx-auto">
-            See how DataHopper compares to general-purpose API clients.
+            See how Owlpost compares to general-purpose API clients.
           </p>
         </div>
 
@@ -92,7 +92,7 @@ export const Comparison: React.FC = () => {
                   className="px-7 py-5 text-left font-semibold text-[0.9rem] border-b border-[#27272a]"
                   style={{ color: '#22A7F2' }}
                 >
-                  DataHopper
+                  Owlpost
                 </th>
                 <th className="px-7 py-5 text-left font-semibold text-[0.9rem] text-[#a1a1aa] border-b border-[#27272a]">
                   Postman

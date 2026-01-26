@@ -600,7 +600,7 @@ func (api *API) authCallback(c *gin.Context) {
 				sess.Save()
 
 				api.renderDesktopSuccessPage(c, desktopSuccessViewData{
-					AppName:    "DataHopper",
+					AppName:    "Owlpost",
 					UserName:   displayName,
 					DeepLink:   deepLink,
 					HasSession: hasSession,
@@ -743,7 +743,7 @@ func (api *API) authCallback(c *gin.Context) {
 
 		if isDesktopFlow {
 			api.renderDesktopSuccessPage(c, desktopSuccessViewData{
-				AppName:    "DataHopper",
+				AppName:    "Owlpost",
 				UserName:   displayName,
 				DeepLink:   deepLink,
 				HasSession: hasSession,
@@ -770,7 +770,7 @@ func (api *API) authCallback(c *gin.Context) {
 		sess.Save()
 
 		api.renderDesktopSuccessPage(c, desktopSuccessViewData{
-			AppName:    "DataHopper",
+			AppName:    "Owlpost",
 			UserName:   displayName,
 			DeepLink:   deepLink,
 			HasSession: hasSession,

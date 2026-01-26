@@ -118,24 +118,23 @@ export function DesktopHome() {
         <div className="flex items-center justify-center bg-bg px-10 py-12 md:px-14 md:py-16">
           <div className="w-full max-w-[340px] text-center">
             {/* Logo Icon */}
-            <div
-              className="w-16 h-16 mx-auto mb-7 rounded-2xl flex items-center justify-center"
-              style={{
-                background: 'linear-gradient(135deg, #22A7F2, #0d7377)',
-                boxShadow: '0 8px 32px rgba(34, 167, 242, 0.25)',
-              }}
-            >
-              <img
-                src="/assets/datahopper_logo/datahopper_logo_128x128.png"
-                alt="DataHopper"
-                className="w-8 h-8 brightness-0 invert"
-              />
-            </div>
+            <img
+              src="/assets/datahopper_logo/owlpost_logo_256x256.png"
+              srcSet={[
+                '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
+                '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
+                '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
+                '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
+              ].join(', ')}
+              sizes="64px"
+              alt="Owlpost"
+              className="mx-auto mb-7 h-16 w-16"
+            />
 
             {/* Title & Subtitle */}
             <h1 className="text-2xl font-bold mb-2">Welcome Back</h1>
             <p className="text-[0.95rem] text-muted mb-9">
-              Sign in to continue to DataHopper
+              Sign in to continue to Owlpost
             </p>
 
             {/* Login Button */}

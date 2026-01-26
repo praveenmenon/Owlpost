@@ -144,7 +144,7 @@ export const Hero: React.FC = () => {
           >
             <img
               src="/assets/app-hero-dark.png"
-              alt="DataHopper - Visual Protobuf Editor"
+              alt="Owlpost - Visual Protobuf Editor"
               className="w-full block"
             />
           </div>

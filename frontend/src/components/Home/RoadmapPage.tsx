@@ -10,8 +10,8 @@ export const RoadmapPage: React.FC = () => {
       <header className="border-b border-border bg-bg">
         <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
           <Link to="/home" className="flex items-center gap-2">
-            <img src="/assets/datahopper_logo/datahopper_logo_32x32.png" alt="DataHopper" className="h-7 w-7" />
-            <span className="text-lg font-semibold">DataHopper</span>
+            <img src="/assets/datahopper_logo/owlpost_logo_32x32.png" alt="Owlpost" className="h-7 w-7" />
+            <span className="text-lg font-semibold">Owlpost</span>
           </Link>
         </div>
       </header>

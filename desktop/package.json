@@ -67,7 +67,7 @@
         "dmg",
         "zip"
       ],
-      "icon": "../frontend/public/assets/datahopper_logo/mac/datahopper_512x512.png",
+      "icon": "../frontend/public/assets/datahopper_logo/owlpost_logo_512x512.png",
       "gatekeeperAssess": true,
       "hardenedRuntime": true,
       "type": "distribution",
@@ -78,13 +78,13 @@
       "target": [
         "nsis"
       ],
-      "icon": "../frontend/public/assets/datahopper_logo/win/datahopper_logo_256x256.png"
+      "icon": "../frontend/public/assets/datahopper_logo/owlpost_logo_256x256.png"
     },
     "linux": {
       "target": [
         "AppImage"
       ],
-      "icon": "../frontend/public/assets/datahopper_logo/linux/datahopper_logo_512x512.png"
+      "icon": "../frontend/public/assets/datahopper_logo/owlpost_logo_512x512.png"
     }
   }
 }

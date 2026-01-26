@@ -14,11 +14,11 @@ export const Footer: React.FC = () => {
         <div className="flex flex-col md:flex-row items-center gap-12">
           <Link to="/home" className="flex items-center gap-2.5 font-bold text-xl text-fg no-underline">
             <img
-              src="/assets/datahopper_logo/datahopper_logo_32x32.png"
-              alt="DataHopper"
+              src="/assets/datahopper_logo/owlpost_logo_32x32.png"
+              alt="Owlpost"
               className="h-7 w-7"
             />
-            DataHopper
+            Owlpost
           </Link>
           <div className="flex gap-8">
             <Link to="/docs" className="text-[#71717a] no-underline text-[0.9rem] transition-colors hover:text-fg">

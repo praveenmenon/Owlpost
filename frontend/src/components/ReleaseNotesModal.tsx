@@ -110,7 +110,7 @@ export const ReleaseNotesModal: React.FC = () => {
                 Updated to v{releaseInfo.targetVersion}
               </h2>
               <p className="text-sm text-muted mt-0.5">
-                DataHopper has been updated successfully
+                Owlpost has been updated successfully
               </p>
             </div>
           </div>
