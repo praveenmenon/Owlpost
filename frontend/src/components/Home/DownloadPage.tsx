@@ -3,6 +3,18 @@ import { useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Download, Monitor, Cpu, HardDrive } from 'lucide-react';
 import { trackDownloadClick } from '../../analytics';
 
+type LatestReleaseAsset = {
+  id: number;
+  name: string;
+  size: number;
+};
+
+type LatestReleaseResponse = {
+  version: string;
+  tag: string;
+  assets: LatestReleaseAsset[];
+};
+
 interface DownloadOption {
   id: string;
   name: string;
@@ -67,36 +79,55 @@ export const DownloadPage: React.FC = () => {
       const base = getApiBase();
       const response = await crossFetch(`${base}/api/releases/latest`, { credentials: 'include' });
       if (!response.ok) throw new Error('latest release fetch failed');
-      const release = await response.json() as any;
-      const version = (release.version || '').toString();
-      
-      // Construct GitHub Release URLs
-      // Download through backend which proxies private GitHub assets
-      let assetName = '';
-      
-      if (platform === 'mac') {
-        if (downloadId === 'apple-silicon') {
-          // For Apple Silicon, we need the arm64 build
-          assetName = `Owlpost-${version}-arm64.dmg`;
-        } else if (downloadId === 'intel') {
-          // For Intel, we need the x64 build  
-          assetName = `Owlpost-${version}-x64.dmg`;
+      const release = (await response.json()) as LatestReleaseResponse;
+      const version = String(release.version || '').trim();
+
+      const assets = Array.isArray(release.assets) ? release.assets : [];
+
+      const pickAssetName = (): string | undefined => {
+        if (!platform) return undefined;
+
+        if (platform === 'mac') {
+          const arch = downloadId === 'apple-silicon' ? 'arm64' : 'x64';
+          // Prefer the dmg for the selected arch.
+          return (
+            assets.find((a) => a.name.endsWith(`-${arch}.dmg`))?.name ??
+            assets.find((a) => a.name.includes(`-${arch}.`) && a.name.endsWith('.dmg'))?.name ??
+            assets.find((a) => a.name.endsWith('.dmg'))?.name
+          );
         }
-      } else if (platform === 'windows') {
-        assetName = `Owlpost-Setup-${version}.exe`;
-      } else if (platform === 'linux') {
-        assetName = `Owlpost-${version}.AppImage`;
-      }
+
+        if (platform === 'windows') {
+          // electron-builder artifactName: Owlpost-${version}-${arch}.${ext}
+          // Prefer x64 exe, then any exe.
+          return (
+            assets.find((a) => a.name.endsWith('-x64.exe'))?.name ??
+            assets.find((a) => a.name.endsWith('.exe'))?.name
+          );
+        }
+
+        if (platform === 'linux') {
+          // Prefer x64 AppImage, then any AppImage.
+          return (
+            assets.find((a) => a.name.endsWith('-x64.AppImage'))?.name ??
+            assets.find((a) => a.name.endsWith('.AppImage'))?.name
+          );
+        }
+
+        return undefined;
+      };
+
+      const assetName = pickAssetName();
       
       if (assetName) {
         // Track download click
         const platformKey = platform === 'mac' ? 'mac' : platform === 'windows' ? 'windows' : platform === 'linux' ? 'linux' : 'unknown';
         trackDownloadClick(platformKey as 'mac' | 'windows' | 'linux' | 'unknown', 'download_page');
         
-        const downloadUrl = `/api/releases/download?name=${encodeURIComponent(assetName)}`;
+        const downloadUrl = `${base}/api/releases/download?name=${encodeURIComponent(assetName)}`;
         window.open(downloadUrl, '_blank');
       } else {
-        alert(`Download not available for ${platform}/${downloadId}`);
+        alert(`Download not available for ${platform}/${downloadId}${version ? ` (v${version})` : ''}`);
       }
     } catch (error) {
       console.error('Failed to fetch release info:', error);
