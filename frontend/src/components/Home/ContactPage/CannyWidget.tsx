@@ -31,9 +31,11 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
   const lastPropsRef = useRef<{ boardToken: string; basePath: string | null; theme: 'light' | 'dark'; ssoToken?: string } | null>(null);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelledRef = useRef(false);
+  const effectRunIdRef = useRef(0);
 
   useEffect(() => {
     cancelledRef.current = false;
+    const runId = ++effectRunIdRef.current;
 
     // Check if props actually changed
     const currentProps = { boardToken, basePath, theme, ssoToken };
@@ -86,22 +88,21 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
       })(window, document, "canny-jssdk", "script");
     };
 
-    // Initialize widget
-    const initWidget = async () => {
+    // Initialize widget; runId ensures only the latest effect run calls Canny('render')
+    const initWidget = async (runId: number) => {
       if (cancelledRef.current) return;
-
-      // Prevent concurrent initializations
-      if (isInitializing.current) {
+      if (effectRunIdRef.current !== runId) {
+        isInitializing.current = false;
         return;
       }
-      
+
       isInitializing.current = true;
-      
+
       // Wait for container to be mounted
       if (!containerRef.current) {
         isInitializing.current = false;
         if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
-        retryTimeoutRef.current = setTimeout(() => initWidget(), 100);
+        retryTimeoutRef.current = setTimeout(() => initWidget(runId), 100);
         return;
       }
 
@@ -128,12 +129,20 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
         
         // Small delay to ensure cleanup is complete and DOM is updated
         await new Promise(resolve => setTimeout(resolve, 100));
-        
+        if (cancelledRef.current || effectRunIdRef.current !== runId) {
+          isInitializing.current = false;
+          return;
+        }
+
         // Double-check no iframe exists right before calling Canny
         const checkBeforeRender = document.querySelector('#canny-iframe');
         if (checkBeforeRender) {
           checkBeforeRender.remove();
           await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        if (cancelledRef.current || effectRunIdRef.current !== runId) {
+          isInitializing.current = false;
+          return;
         }
 
         // Reset initialization flag when board token changes
@@ -153,7 +162,12 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
         if (ssoToken) {
           options.ssoToken = ssoToken;
         }
-        
+
+        if (cancelledRef.current || effectRunIdRef.current !== runId) {
+          isInitializing.current = false;
+          return;
+        }
+
         window.Canny('render', options);
         
         widgetInitialized.current = true;
@@ -165,7 +179,7 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
       }
     };
 
-    initWidget();
+    initWidget(runId);
 
     // Cleanup function - remove iframe when component unmounts or props change
     return () => {
