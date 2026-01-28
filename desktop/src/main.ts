@@ -998,15 +998,27 @@ function setupApplicationMenu(): void {
         },
         {
           label: "Help Center",
-          click: async () => {
-            await shell.openExternal("https://dev.owlpost.com/help");
+          click: () => {
+            const url = getFrontendUrl("/support");
+            if (win && !win.isDestroyed()) {
+              win.loadURL(url);
+              win.focus();
+            } else {
+              createWindow("/support");
+            }
           }
         },
         { type: "separator" as const },
         {
           label: "Report an Issue",
-          click: async () => {
-            await shell.openExternal("https://github.com/praveenmenon/Datahopper/issues");
+          click: () => {
+            const url = getFrontendUrl("/contact");
+            if (win && !win.isDestroyed()) {
+              win.loadURL(url);
+              win.focus();
+            } else {
+              createWindow("/contact");
+            }
           }
         }
       ]

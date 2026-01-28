@@ -30,9 +30,9 @@ export const Footer: React.FC = () => {
             <Link to="/terms" className="text-[#71717a] no-underline text-[0.9rem] transition-colors hover:text-fg">
               Terms
             </Link>
-            <a href="#" className="text-[#71717a] no-underline text-[0.9rem] transition-colors hover:text-fg">
+            <Link to="/contact" className="text-[#71717a] no-underline text-[0.9rem] transition-colors hover:text-fg">
               Contact
-            </a>
+            </Link>
           </div>
         </div>
         <div className="text-[#71717a] text-[0.85rem]">

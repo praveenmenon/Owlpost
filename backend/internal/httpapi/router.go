@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"github.com/datahopper/backend/internal/config"
 	"github.com/datahopper/backend/internal/registry"
 	"github.com/datahopper/backend/internal/runner"
 	"github.com/datahopper/backend/internal/workspace"
@@ -14,16 +15,18 @@ type API struct {
 	workspace *workspace.Service
 	runner    *runner.Service
 	logger    zerolog.Logger
+	config    *config.Config
 }
 
 // RegisterRoutes sets up all the API routes
-func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger) {
+func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config) {
 	// Create API instance
 	api := &API{
 		registry:  registry,
 		workspace: workspace,
 		runner:    runner,
 		logger:    logger,
+		config:    cfg,
 	}
 
 	// Set loggers for services
@@ -126,6 +129,9 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		apiGroup.GET("/desktop-updates/:channel/release-notes", api.getDesktopReleaseNotes)
 
 		api.logger.Info().Msg("Desktop update routes registered")
+
+		// Canny SSO token endpoint
+		apiGroup.GET("/canny/sso-token", api.cannySSOToken)
 	}
 
 	api.logger.Info().Msg("All API routes registered")

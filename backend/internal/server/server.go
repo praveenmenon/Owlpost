@@ -150,7 +150,7 @@ func (s *Server) setupHTTPServer(services *Services) {
 	router.Use(gin.Recovery())
 
 	// Setup routes
-	httpapi.RegisterRoutes(router, services.Registry, services.Workspace, services.Runner, s.logger)
+	httpapi.RegisterRoutes(router, services.Registry, services.Workspace, services.Runner, s.logger, s.config)
 
 	// Create HTTP server with defensive timeouts
 	s.server = &http.Server{

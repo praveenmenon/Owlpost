@@ -87,3 +87,17 @@ export function setLocalExecPrivateHosts(enabled: boolean): void {
     localStorage.setItem('dh.localExecPrivateHosts', enabled ? '1' : '0');
   } catch {}
 }
+
+// Canny configuration
+export function getCannyBoardToken(type: 'bugs' | 'features' | 'contact'): string {
+  const envKey = `VITE_CANNY_BOARD_${type.toUpperCase()}`;
+  const token = (import.meta as any).env?.[envKey] || '';
+  if (!token) {
+    console.warn(`Canny board token for ${type} is not configured. Set ${envKey} environment variable.`);
+  }
+  return token;
+}
+
+export function getCannyBasePath(): string {
+  return '/contact';
+}
