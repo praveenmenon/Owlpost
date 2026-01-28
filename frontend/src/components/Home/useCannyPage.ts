@@ -37,8 +37,11 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
   const [loading, setLoading] = useState(true);
   const [widgetTheme, setWidgetTheme] = useState<'light' | 'dark'>('light');
   const currentUserIdRef = useRef<string | null>(null);
+  const ssoTokenRef = useRef<string | undefined>(undefined);
+  ssoTokenRef.current = ssoToken;
 
-  // Check authentication status and track user changes for Canny SSO
+  // Check authentication status and track user changes for Canny SSO.
+  // Effect runs once on mount so the interval is not cleared when ssoToken state updates.
   useEffect(() => {
     let mounted = true;
     let interval: ReturnType<typeof setInterval> | null = null;
@@ -53,14 +56,16 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
 
         const userId = data.authenticated && data.user?.sub ? data.user.sub : null;
         const userChanged = userId !== currentUserIdRef.current;
+        const currentToken = ssoTokenRef.current;
 
         if (userChanged && mounted) {
           setSsoToken(undefined);
+          ssoTokenRef.current = undefined;
           currentUserIdRef.current = userId;
         }
 
         if (data.authenticated && userId && mounted) {
-          if (!ssoToken || userChanged) {
+          if (!currentToken || userChanged) {
             try {
               const token = await getCannySSOToken();
               if (mounted) {
@@ -71,6 +76,7 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
                 const userIdCheck = dataCheck.authenticated && dataCheck.user?.sub ? dataCheck.user.sub : null;
                 if (userIdCheck === userId) {
                   setSsoToken(token);
+                  ssoTokenRef.current = token;
                   currentUserIdRef.current = userId;
                 }
               }
@@ -87,6 +93,7 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
             interval = null;
           }
           setSsoToken(undefined);
+          ssoTokenRef.current = undefined;
           currentUserIdRef.current = null;
         }
       } catch {
@@ -103,7 +110,7 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
       mounted = false;
       if (interval) clearInterval(interval);
     };
-  }, [ssoToken]);
+  }, []);
 
   // Determine theme for Canny widget
   useEffect(() => {

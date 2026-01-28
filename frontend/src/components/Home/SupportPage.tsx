@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CannyWidget } from './ContactPage/CannyWidget';
 import { useCannyPage } from './useCannyPage';
@@ -6,7 +6,6 @@ import { cn } from '../../lib/cn';
 
 export const SupportPage: React.FC = () => {
   const navigate = useNavigate();
-  const mainRef = useRef<HTMLElement | null>(null);
   const {
     loading,
     ssoToken,
@@ -95,7 +94,7 @@ export const SupportPage: React.FC = () => {
         </div>
       </header>
 
-      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto">
+      <main className="flex-1 min-h-0 overflow-y-auto">
         <div className="mx-auto max-w-[1200px] px-8 py-12">
           <h1 className="text-3xl md:text-5xl font-bold mb-3">Support</h1>
           <p className="text-base md:text-lg text-muted mb-10">

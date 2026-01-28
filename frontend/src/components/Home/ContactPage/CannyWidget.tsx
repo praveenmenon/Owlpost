@@ -112,6 +112,7 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
         // The IIFE sets up a queue, so Canny should exist even if SDK is still loading
         if (!window.Canny) {
           console.error('Canny SDK not available');
+          isInitializing.current = false;
           return;
         }
 
