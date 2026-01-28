@@ -97,7 +97,3 @@ export function getCannyBoardToken(type: 'bugs' | 'features' | 'contact'): strin
   }
   return token;
 }
-
-export function getCannyBasePath(): string {
-  return '/contact';
-}

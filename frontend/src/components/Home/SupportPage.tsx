@@ -1,23 +1,21 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import React, { useEffect, useRef } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { CannyWidget } from './ContactPage/CannyWidget';
-import { getCannyBoardToken } from '../../lib/config';
-import { getCannySSOToken } from '../../lib/api';
-import { getStoredTheme } from '../../lib/theme';
+import { useCannyPage } from './useCannyPage';
 import { cn } from '../../lib/cn';
-import { crossFetch } from '../../platform/transport';
-
-type TabType = 'bug' | 'feature' | 'contact';
 
 export const SupportPage: React.FC = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const mainRef = useRef<HTMLElement | null>(null);
-  const [activeTab, setActiveTab] = useState<TabType>('bug');
-  const [ssoToken, setSsoToken] = useState<string | undefined>(undefined);
-  const [loading, setLoading] = useState(true);
-  const [widgetTheme, setWidgetTheme] = useState<'light' | 'dark'>('light');
-  const currentUserIdRef = useRef<string | null>(null);
+  const {
+    loading,
+    ssoToken,
+    widgetTheme,
+    activeTab,
+    handleTabChange,
+    boardToken,
+    tabs,
+  } = useCannyPage('/support');
 
   useEffect(() => {
     try {
@@ -27,170 +25,32 @@ export const SupportPage: React.FC = () => {
     }
   }, []);
 
-
-  // Check authentication status and track user changes for Canny SSO
-  useEffect(() => {
-    let mounted = true;
-    const checkAuth = async () => {
-      try {
-        const { getApiBase } = await import('../../lib/config');
-        const base = getApiBase();
-        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
-        const data = await resp.json() as { authenticated: boolean; user?: any };
-        
-        if (!mounted) return;
-        
-        const userId = data.authenticated && data.user?.sub ? data.user.sub : null;
-        const userChanged = userId !== currentUserIdRef.current;
-        
-        if (userChanged && mounted) {
-          setSsoToken(undefined);
-          currentUserIdRef.current = userId;
-        }
-        
-        if (data.authenticated && userId && mounted) {
-          if (!ssoToken || userChanged) {
-            try {
-              const token = await getCannySSOToken();
-              if (mounted) {
-                const { getApiBase: getApiBaseCheck } = await import('../../lib/config');
-                const baseCheck = getApiBaseCheck();
-                const respCheck = await crossFetch(`${baseCheck}/me`, { credentials: 'include' });
-                const dataCheck = await respCheck.json() as { authenticated: boolean; user?: any };
-                const userIdCheck = dataCheck.authenticated && dataCheck.user?.sub ? dataCheck.user.sub : null;
-                
-                if (userIdCheck === userId) {
-                  setSsoToken(token);
-                  currentUserIdRef.current = userId;
-                }
-              }
-            } catch (error) {
-              console.error('Failed to fetch Canny SSO token:', error);
-            }
-          }
-        } else if (!data.authenticated && mounted) {
-          setSsoToken(undefined);
-          currentUserIdRef.current = null;
-        }
-      } catch (error) {
-        // Continue without authentication
-      } finally {
-        if (mounted) {
-          setLoading(false);
-        }
-      }
-    };
-    
-    checkAuth();
-    
-    let interval: ReturnType<typeof setInterval> | null = null;
-    if (currentUserIdRef.current !== null) {
-      interval = setInterval(checkAuth, 10000);
-    }
-    
-    return () => {
-      mounted = false;
-      if (interval) {
-        clearInterval(interval);
-      }
-    };
-  }, [ssoToken]);
-
-  // Determine theme for Canny widget
-  useEffect(() => {
-    const updateTheme = () => {
-      const stored = getStoredTheme();
-      const theme = stored ?? 'dark';
-      
-      const isDark = theme === 'dark' || theme === 'sky-ember' || 
-                     (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      
-      setWidgetTheme(isDark ? 'dark' : 'light');
-    };
-    
-    updateTheme();
-    
-    const observer = new MutationObserver(updateTheme);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'class']
-    });
-    
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    const handleSystemThemeChange = () => updateTheme();
-    mediaQuery.addEventListener('change', handleSystemThemeChange);
-    
-    return () => {
-      observer.disconnect();
-      mediaQuery.removeEventListener('change', handleSystemThemeChange);
-    };
-  }, []);
-
-  // Parse URL parameters to set active tab
-  useEffect(() => {
-    const typeParam = searchParams.get('type');
-    if (typeParam === 'bug' || typeParam === 'feature' || typeParam === 'contact') {
-      setActiveTab(typeParam);
-    }
-  }, [searchParams]);
-
-  // Get board token for active tab
-  const boardToken = useMemo(() => {
-    switch (activeTab) {
-      case 'bug':
-        return getCannyBoardToken('bugs');
-      case 'feature':
-        return getCannyBoardToken('features');
-      case 'contact':
-        return getCannyBoardToken('contact') || getCannyBoardToken('bugs');
-      default:
-        return getCannyBoardToken('bugs');
-    }
-  }, [activeTab]);
-
-  const handleTabChange = (tab: TabType) => {
-    setActiveTab(tab);
-    const newSearchParams = new URLSearchParams(searchParams);
-    newSearchParams.set('type', tab);
-    navigate(`/support?${newSearchParams.toString()}`, { replace: true });
-  };
-
-  const tabs: Array<{ id: TabType; label: string }> = [
-    { id: 'bug', label: 'Report Bug' },
-    { id: 'feature', label: 'Feature Request' },
-    { id: 'contact', label: 'General Contact' },
-  ];
-
-  const faqs = useMemo(
-    () =>
-      [
-        {
-          q: "I can't log in / I'm stuck on the login screen.",
-          a: 'Try restarting the app. If you are on Desktop, ensure you are online and your system clock is correct. If the problem persists, report an issue and include what you see on the login screen.',
-        },
-        {
-          q: 'My .proto upload fails or imports are missing.',
-          a: 'Make sure you upload all dependent .proto files together (or register them globally first). Use the dependency check panel in the Proto Registry to see missing imports.',
-        },
-        {
-          q: "I don't see message types in dropdowns.",
-          a: 'Confirm your protos are registered in the correct scope (Global vs Collection). Then reopen the request or reselect the collection to refresh message types.',
-        },
-        {
-          q: 'Why does GET/HEAD clear my request body?',
-          a: 'GET and HEAD requests typically do not have bodies. Owlpost keeps behavior consistent with common HTTP clients.',
-        },
-        {
-          q: 'My variables are not resolving.',
-          a: 'Check the Variables Preview panel. Variables resolve in this order: Environment variables, then Collection variables, then fallbacks.',
-        },
-        {
-          q: 'The desktop app says it is up to date, but I expected an update.',
-          a: 'Updates can take a few minutes to propagate. Try again later. If it continues, report an issue and include your current version.',
-        },
-      ] as const,
-    []
-  );
+  const faqs = [
+    {
+      q: "I can't log in / I'm stuck on the login screen.",
+      a: 'Try restarting the app. If you are on Desktop, ensure you are online and your system clock is correct. If the problem persists, report an issue and include what you see on the login screen.',
+    },
+    {
+      q: 'My .proto upload fails or imports are missing.',
+      a: 'Make sure you upload all dependent .proto files together (or register them globally first). Use the dependency check panel in the Proto Registry to see missing imports.',
+    },
+    {
+      q: "I don't see message types in dropdowns.",
+      a: 'Confirm your protos are registered in the correct scope (Global vs Collection). Then reopen the request or reselect the collection to refresh message types.',
+    },
+    {
+      q: 'Why does GET/HEAD clear my request body?',
+      a: 'GET and HEAD requests typically do not have bodies. Owlpost keeps behavior consistent with common HTTP clients.',
+    },
+    {
+      q: 'My variables are not resolving.',
+      a: 'Check the Variables Preview panel. Variables resolve in this order: Environment variables, then Collection variables, then fallbacks.',
+    },
+    {
+      q: 'The desktop app says it is up to date, but I expected an update.',
+      a: 'Updates can take a few minutes to propagate. Try again later. If it continues, report an issue and include your current version.',
+    },
+  ] as const;
 
   return (
     <div className="h-screen min-h-0 bg-bg text-fg flex flex-col">
@@ -260,7 +120,6 @@ export const SupportPage: React.FC = () => {
               Share your feedback, report bugs, or request new features. Your input helps us make OwlPost better.
             </p>
 
-            {/* Tab Navigation */}
             <div className="mb-6 flex flex-wrap gap-2 border-b border-border">
               {tabs.map((tab) => (
                 <button
@@ -281,7 +140,6 @@ export const SupportPage: React.FC = () => {
               ))}
             </div>
 
-            {/* Canny Widget Container */}
             <div className="card p-0 overflow-hidden min-h-[600px]">
               {loading ? (
                 <div className="flex items-center justify-center min-h-[600px]">
@@ -291,10 +149,10 @@ export const SupportPage: React.FC = () => {
                   </div>
                 </div>
               ) : boardToken ? (
-                <div className="pt-6" style={{ backgroundColor: widgetTheme === 'dark' ? '#121212' : '#ffffff' }}>
+                <div className="pt-6 bg-bg">
                   <CannyWidget
                     boardToken={boardToken}
-                    basePath={null as any}
+                    basePath={null}
                     theme={widgetTheme}
                     ssoToken={ssoToken}
                   />
@@ -319,5 +177,3 @@ export const SupportPage: React.FC = () => {
     </div>
   );
 };
-
-

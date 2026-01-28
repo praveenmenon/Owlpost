@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 
 interface CannyWidgetProps {
   boardToken: string;
-  basePath?: string;
+  basePath?: string | null;
   theme?: 'light' | 'dark';
   ssoToken?: string;
 }
@@ -29,8 +29,12 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
   const widgetInitialized = useRef(false);
   const isInitializing = useRef(false);
   const lastPropsRef = useRef<{ boardToken: string; basePath: string | null; theme: 'light' | 'dark'; ssoToken?: string } | null>(null);
+  const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelledRef = useRef(false);
 
   useEffect(() => {
+    cancelledRef.current = false;
+
     // Check if props actually changed
     const currentProps = { boardToken, basePath, theme, ssoToken };
     const propsChanged = !lastPropsRef.current || 
@@ -84,6 +88,8 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
 
     // Initialize widget
     const initWidget = async () => {
+      if (cancelledRef.current) return;
+
       // Prevent concurrent initializations
       if (isInitializing.current) {
         return;
@@ -93,9 +99,9 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
       
       // Wait for container to be mounted
       if (!containerRef.current) {
-        // Retry after a short delay
         isInitializing.current = false;
-        setTimeout(() => initWidget(), 100);
+        if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
+        retryTimeoutRef.current = setTimeout(() => initWidget(), 100);
         return;
       }
 
@@ -162,6 +168,11 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
 
     // Cleanup function - remove iframe when component unmounts or props change
     return () => {
+      cancelledRef.current = true;
+      if (retryTimeoutRef.current) {
+        clearTimeout(retryTimeoutRef.current);
+        retryTimeoutRef.current = null;
+      }
       widgetInitialized.current = false;
       isInitializing.current = false;
       const allExistingIframes = document.querySelectorAll('#canny-iframe');
@@ -178,7 +189,7 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
   return (
     <div 
       ref={containerRef}
-      className="w-full h-full min-h-[600px]"
+      className="w-full h-full min-h-[600px] bg-canny-embed-bg"
       data-canny
     />
   );
