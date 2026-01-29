@@ -27,7 +27,6 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const widgetInitialized = useRef(false);
-  const isInitializing = useRef(false);
   const lastPropsRef = useRef<{ boardToken: string; basePath: string | null; theme: 'light' | 'dark'; ssoToken?: string } | null>(null);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelledRef = useRef(false);
@@ -92,15 +91,11 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
     const initWidget = async (runId: number) => {
       if (cancelledRef.current) return;
       if (effectRunIdRef.current !== runId) {
-        isInitializing.current = false;
         return;
       }
 
-      isInitializing.current = true;
-
       // Wait for container to be mounted
       if (!containerRef.current) {
-        isInitializing.current = false;
         if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
         retryTimeoutRef.current = setTimeout(() => initWidget(runId), 100);
         return;
@@ -113,7 +108,6 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
         // The IIFE sets up a queue, so Canny should exist even if SDK is still loading
         if (!window.Canny) {
           console.error('Canny SDK not available');
-          isInitializing.current = false;
           return;
         }
 
@@ -130,7 +124,6 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
         // Small delay to ensure cleanup is complete and DOM is updated
         await new Promise(resolve => setTimeout(resolve, 100));
         if (cancelledRef.current || effectRunIdRef.current !== runId) {
-          isInitializing.current = false;
           return;
         }
 
@@ -141,7 +134,6 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
           await new Promise(resolve => setTimeout(resolve, 50));
         }
         if (cancelledRef.current || effectRunIdRef.current !== runId) {
-          isInitializing.current = false;
           return;
         }
 
@@ -164,18 +156,15 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
         }
 
         if (cancelledRef.current || effectRunIdRef.current !== runId) {
-          isInitializing.current = false;
           return;
         }
 
         window.Canny('render', options);
         
         widgetInitialized.current = true;
-        isInitializing.current = false;
       } catch (error) {
         console.error('Failed to initialize Canny widget:', error);
         widgetInitialized.current = false;
-        isInitializing.current = false;
       }
     };
 
@@ -189,7 +178,6 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
         retryTimeoutRef.current = null;
       }
       widgetInitialized.current = false;
-      isInitializing.current = false;
       const allExistingIframes = document.querySelectorAll('#canny-iframe');
       if (allExistingIframes.length > 0) {
         allExistingIframes.forEach(iframe => iframe.remove());
