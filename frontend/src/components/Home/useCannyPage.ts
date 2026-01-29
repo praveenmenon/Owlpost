@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { getCannyBoardToken } from '../../lib/config';
+import { getApiBase, getCannyBoardToken } from '../../lib/config';
 import { getCannySSOToken } from '../../lib/api';
 import { getStoredTheme, isDarkLikeTheme, resolveTheme } from '../../lib/theme';
 import { crossFetch } from '../../platform/transport';
@@ -48,7 +48,6 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
 
     const checkAuth = async () => {
       try {
-        const { getApiBase } = await import('../../lib/config');
         const base = getApiBase();
         const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
         const data = await resp.json() as { authenticated: boolean; user?: { sub?: string } };
