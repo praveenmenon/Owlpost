@@ -32,6 +32,9 @@ type Config struct {
 
 	// App configuration
 	AppURL string
+
+	// Canny SSO configuration
+	CannySSOSecret string
 }
 
 // Load loads configuration from environment variables and config files
@@ -53,6 +56,7 @@ func Load() (*Config, error) {
 		SessionSecret:      getEnv("SESSION_SECRET", ""),
 		CORSAllowedOrigins: getStringSliceEnv("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000"}),
 		AppURL:             getEnv("APP_URL", "http://localhost:3000"),
+		CannySSOSecret:     getEnv("CANNY_SSO_SECRET", ""),
 	}
 
 	// Validate required configuration

@@ -16,12 +16,12 @@ export function getSystemPrefersDark(): boolean {
 
 type ResolvedTheme = 'light' | 'dark' | 'sky-sand' | 'sky-ember';
 
-function resolveTheme(mode: ThemeMode): ResolvedTheme {
+export function resolveTheme(mode: ThemeMode): ResolvedTheme {
   if (mode === 'system') return getSystemPrefersDark() ? 'dark' : 'light';
   return mode;
 }
 
-function isDarkLikeTheme(resolved: ResolvedTheme): boolean {
+export function isDarkLikeTheme(resolved: ResolvedTheme): boolean {
   return resolved === 'dark' || resolved === 'sky-ember';
 }
 

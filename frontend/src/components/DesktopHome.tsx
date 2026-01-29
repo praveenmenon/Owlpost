@@ -4,6 +4,7 @@ import { Package, FileEdit, RefreshCw, Code, LogIn, Lock } from 'lucide-react';
 import { loginViaBackend, signupViaBackend } from '../lib/auth';
 import { crossFetch } from '../platform/transport';
 import { getApiBase } from '../lib/config';
+import { LOGO_SRC, LOGO_SRCSET } from '../lib/logo';
 
 const features = [
   {
@@ -119,13 +120,8 @@ export function DesktopHome() {
           <div className="w-full max-w-[340px] text-center">
             {/* Logo Icon */}
             <img
-              src="/assets/datahopper_logo/owlpost_logo_256x256.png"
-              srcSet={[
-                '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
-                '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
-                '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
-                '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
-              ].join(', ')}
+              src={LOGO_SRC}
+              srcSet={LOGO_SRCSET}
               sizes="64px"
               alt="Owlpost"
               className="mx-auto mb-7 h-16 w-16"
