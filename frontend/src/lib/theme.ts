@@ -14,14 +14,14 @@ export function getSystemPrefersDark(): boolean {
   return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
-type ResolvedTheme = 'light' | 'dark' | 'sky-sand' | 'sky-ember';
+export type ResolvedTheme = 'light' | 'dark' | 'sky-sand' | 'sky-ember';
 
-function resolveTheme(mode: ThemeMode): ResolvedTheme {
+export function resolveTheme(mode: ThemeMode): ResolvedTheme {
   if (mode === 'system') return getSystemPrefersDark() ? 'dark' : 'light';
   return mode;
 }
 
-function isDarkLikeTheme(resolved: ResolvedTheme): boolean {
+export function isDarkLikeTheme(resolved: ResolvedTheme): boolean {
   return resolved === 'dark' || resolved === 'sky-ember';
 }
 

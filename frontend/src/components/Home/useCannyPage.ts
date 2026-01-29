@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getCannyBoardToken } from '../../lib/config';
 import { getCannySSOToken } from '../../lib/api';
-import { getStoredTheme } from '../../lib/theme';
+import { getStoredTheme, isDarkLikeTheme, resolveTheme } from '../../lib/theme';
 import { crossFetch } from '../../platform/transport';
 
 export type CannyTabType = 'bug' | 'feature' | 'contact';
@@ -69,14 +69,9 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
             try {
               const token = await getCannySSOToken();
               if (mounted) {
-                const respCheck = await crossFetch(`${base}/me`, { credentials: 'include' });
-                const dataCheck = await respCheck.json() as { authenticated: boolean; user?: { sub?: string } };
-                const userIdCheck = dataCheck.authenticated && dataCheck.user?.sub ? dataCheck.user.sub : null;
-                if (userIdCheck === userId) {
-                  setSsoToken(token);
-                  ssoTokenRef.current = token;
-                  currentUserIdRef.current = userId;
-                }
+                setSsoToken(token);
+                ssoTokenRef.current = token;
+                currentUserIdRef.current = userId;
               }
             } catch (error) {
               console.error('Failed to fetch Canny SSO token:', error);
@@ -110,16 +105,12 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
     };
   }, []);
 
-  // Determine theme for Canny widget
+  // Determine theme for Canny widget using shared theme utilities
   useEffect(() => {
     const updateTheme = () => {
       const stored = getStoredTheme();
-      const theme = stored ?? 'dark';
-      const isDark =
-        theme === 'dark' ||
-        theme === 'sky-ember' ||
-        (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      setWidgetTheme(isDark ? 'dark' : 'light');
+      const resolved = resolveTheme(stored ?? 'dark');
+      setWidgetTheme(isDarkLikeTheme(resolved) ? 'dark' : 'light');
     };
     updateTheme();
     const observer = new MutationObserver(updateTheme);
