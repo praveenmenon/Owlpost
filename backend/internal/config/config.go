@@ -38,9 +38,12 @@ type Config struct {
 	CannySSOSecret string
 
 	// Rate limiting (Redis + limits)
-	RedisURL          string // e.g. redis://host:6379 or redis://:password@host:6379/0; empty = in-memory store
-	RateLimitGlobal   string // e.g. 250-M (250 per minute); default 250-M
-	RateLimitAuth     string // e.g. 20-M; default 20-M
+	RedisURL           string // e.g. redis://host:6379 or rediss://host:6379; empty = in-memory store
+	RedisIAMAuth       bool   // use GCP IAM access token as Redis AUTH (Memorystore IAM auth); requires TLS
+	RedisCACert        string // PEM-encoded CA cert for Redis TLS (optional; e.g. from Secret Manager)
+	RedisCACertPath    string // path to CA cert file (optional; overridden by RedisCACert if both set)
+	RateLimitGlobal    string // e.g. 250-M (250 per minute); default 250-M
+	RateLimitAuth      string // e.g. 20-M; default 20-M
 	RateLimitExpensive string // e.g. 50-M; default 50-M
 }
 
@@ -65,6 +68,9 @@ func Load() (*Config, error) {
 		AppURL:              getEnv("APP_URL", "http://localhost:3000"),
 		CannySSOSecret:      getEnv("CANNY_SSO_SECRET", ""),
 		RedisURL:            getEnv("REDIS_URL", ""),
+		RedisIAMAuth:        getBoolEnv("REDIS_IAM_AUTH", false),
+		RedisCACert:         getEnv("REDIS_CA_CERT", ""),
+		RedisCACertPath:     getEnv("REDIS_CA_CERT_PATH", ""),
 		RateLimitGlobal:     getEnv("RATE_LIMIT_GLOBAL", "250-M"),
 		RateLimitAuth:       getEnv("RATE_LIMIT_AUTH", "20-M"),
 		RateLimitExpensive:  getEnv("RATE_LIMIT_EXPENSIVE", "50-M"),
@@ -104,6 +110,14 @@ func (c *Config) Validate() error {
 	}
 	if _, err := limiter.NewRateFromFormatted(c.RateLimitExpensive); err != nil {
 		return fmt.Errorf("invalid RATE_LIMIT_EXPENSIVE %q: %w", c.RateLimitExpensive, err)
+	}
+	if strings.TrimSpace(c.RedisURL) != "" && c.RedisIAMAuth {
+		if c.RedisCACert == "" && c.RedisCACertPath == "" {
+			return fmt.Errorf("REDIS_IAM_AUTH requires REDIS_CA_CERT or REDIS_CA_CERT_PATH for TLS")
+		}
+		if !strings.HasPrefix(strings.TrimSpace(c.RedisURL), "rediss://") {
+			return fmt.Errorf("REDIS_IAM_AUTH requires rediss:// URL scheme")
+		}
 	}
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/datahopper/backend/internal/config"
 	"github.com/datahopper/backend/internal/httpapi"
+	"github.com/datahopper/backend/internal/redisclient"
 	"github.com/datahopper/backend/internal/registry"
 	"github.com/datahopper/backend/internal/runner"
 	"github.com/datahopper/backend/internal/store"
@@ -119,6 +120,7 @@ func (s *Server) initDatabase() (*pgxpool.Pool, error) {
 
 // initRateLimitStore returns a limiter store (Redis or in-memory) and a cleanup function.
 // If RedisURL is empty, uses in-memory store and no-op cleanup.
+// Supports IAM auth + TLS via REDIS_IAM_AUTH, REDIS_CA_CERT / REDIS_CA_CERT_PATH (e.g. GCP Memorystore).
 func (s *Server) initRateLimitStore() (limiter.Store, func(), error) {
 	redisURL := strings.TrimSpace(s.config.RedisURL)
 	if redisURL == "" {
@@ -128,25 +130,31 @@ func (s *Server) initRateLimitStore() (limiter.Store, func(), error) {
 		return memory.NewStore(), func() {}, nil
 	}
 
-	opt, err := redis.ParseURL(redisURL)
+	opts, cleanup, err := redisclient.Options(s.ctx, s.config, s.logger)
 	if err != nil {
 		return nil, nil, err
 	}
-	client := redis.NewClient(opt)
+	client := redis.NewClient(opts)
 	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
 	defer cancel()
 	if err := client.Ping(ctx).Err(); err != nil {
 		client.Close()
+		cleanup()
 		return nil, nil, err
 	}
-	s.logger.Info().Msg("Connected to Redis for rate limiting")
+	if s.config.RedisIAMAuth {
+		s.logger.Info().Msg("Connected to Redis for rate limiting (IAM auth + TLS)")
+	} else {
+		s.logger.Info().Msg("Connected to Redis for rate limiting")
+	}
 
 	limiterStore, err := redisstore.NewStoreWithOptions(client, limiter.StoreOptions{Prefix: "limiter"})
 	if err != nil {
 		client.Close()
+		cleanup()
 		return nil, nil, err
 	}
-	return limiterStore, func() { client.Close() }, nil
+	return limiterStore, func() { client.Close(); cleanup() }, nil
 }
 
 // Services holds all application services
