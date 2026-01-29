@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from 'react';
 
 interface CannyWidgetProps {
   boardToken: string;
-  basePath?: string | null;
   theme?: 'light' | 'dark';
   ssoToken?: string;
 }
@@ -11,7 +10,6 @@ declare global {
   interface Window {
     Canny?: (action: string, options: {
       boardToken: string;
-      basePath?: string | null;
       theme?: 'light' | 'dark';
       ssoToken?: string;
       onLoadCallback?: () => void;
@@ -21,13 +19,12 @@ declare global {
 
 export const CannyWidget: React.FC<CannyWidgetProps> = ({
   boardToken,
-  basePath = null, // Set to null per Canny docs if not using URL syncing
   theme = 'light',
   ssoToken
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const widgetInitialized = useRef(false);
-  const lastPropsRef = useRef<{ boardToken: string; basePath: string | null; theme: 'light' | 'dark'; ssoToken?: string } | null>(null);
+  const lastPropsRef = useRef<{ boardToken: string; theme: 'light' | 'dark'; ssoToken?: string } | null>(null);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelledRef = useRef(false);
   const effectRunIdRef = useRef(0);
@@ -37,10 +34,9 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
     const runId = ++effectRunIdRef.current;
 
     // Check if props actually changed
-    const currentProps = { boardToken, basePath, theme, ssoToken };
-    const propsChanged = !lastPropsRef.current || 
+    const currentProps = { boardToken, theme, ssoToken };
+    const propsChanged = !lastPropsRef.current ||
       lastPropsRef.current.boardToken !== currentProps.boardToken ||
-      lastPropsRef.current.basePath !== currentProps.basePath ||
       lastPropsRef.current.theme !== currentProps.theme ||
       lastPropsRef.current.ssoToken !== currentProps.ssoToken;
     
@@ -63,6 +59,7 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
           if (!d.getElementById(i)) {
             const f = d.getElementsByTagName(s)[0];
             const e = d.createElement('script') as HTMLScriptElement;
+            e.id = i;
             e.type = "text/javascript";
             e.async = true;
             e.src = "https://sdk.canny.io/sdk.js";
@@ -111,28 +108,12 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
           return;
         }
 
-        // Clean up any existing iframe before rendering (prevents "already exists" error)
-        const allExistingIframes = document.querySelectorAll('#canny-iframe');
-        if (allExistingIframes.length > 0) {
-          allExistingIframes.forEach(iframe => iframe.remove());
-        }
-        
+        // Clean up any existing Canny iframe and container before rendering (prevents "already exists" error)
+        document.querySelectorAll('#canny-iframe').forEach(iframe => iframe.remove());
         if (containerRef.current) {
           containerRef.current.innerHTML = '';
         }
-        
-        // Small delay to ensure cleanup is complete and DOM is updated
-        await new Promise(resolve => setTimeout(resolve, 100));
-        if (cancelledRef.current || effectRunIdRef.current !== runId) {
-          return;
-        }
-
-        // Double-check no iframe exists right before calling Canny
-        const checkBeforeRender = document.querySelector('#canny-iframe');
-        if (checkBeforeRender) {
-          checkBeforeRender.remove();
-          await new Promise(resolve => setTimeout(resolve, 50));
-        }
+        await new Promise(resolve => setTimeout(resolve, 50));
         if (cancelledRef.current || effectRunIdRef.current !== runId) {
           return;
         }
@@ -142,12 +123,10 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
 
         const options: {
           boardToken: string;
-          basePath: string | null;
           theme: 'light' | 'dark';
           ssoToken?: string;
         } = {
           boardToken,
-          basePath: basePath,
           theme
         };
 
@@ -187,7 +166,7 @@ export const CannyWidget: React.FC<CannyWidgetProps> = ({
         containerRef.current.innerHTML = '';
       }
     };
-  }, [boardToken, basePath, theme, ssoToken]);
+  }, [boardToken, theme, ssoToken]);
 
   return (
     <div 
