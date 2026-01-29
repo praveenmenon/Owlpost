@@ -170,10 +170,11 @@ jobs:
           DATABASE_SECRET_NAME:      ${{ vars.DATABASE_SECRET_NAME }}
           CORS_SECRET_NAME:          ${{ vars.CORS_SECRET_NAME }}
           SESSION_SECRET_NAME:       ${{ vars.SESSION_SECRET_NAME }}
+          CANNY_SSO_SECRET_NAME:     ${{ vars.CANNY_SSO_SECRET_NAME }}
           SESSION_COOKIE_DOMAIN:     ${{ vars.SESSION_COOKIE_DOMAIN }}
           FIREBASE_SITE:             ${{ vars.FIREBASE_SITE }}
         run: |
-          for v in CLOUD_RUN_SERVICE RUNTIME_SA CLOUDSQL_CONNECTION_NAME AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET_NAME APP_URL DATABASE_SECRET_NAME CORS_SECRET_NAME SESSION_SECRET_NAME; do
+          for v in CLOUD_RUN_SERVICE RUNTIME_SA CLOUDSQL_CONNECTION_NAME AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET_NAME APP_URL DATABASE_SECRET_NAME CORS_SECRET_NAME SESSION_SECRET_NAME CANNY_SSO_SECRET_NAME; do
             if [ -z "${!v}" ]; then
               echo "$v is not set (Settings → Environments → prod → Variables)."
               exit 1
@@ -259,6 +260,7 @@ jobs:
           CORS_SECRET:              ${{ vars.CORS_SECRET_NAME }}
           SESSION_SECRET:           ${{ vars.SESSION_SECRET_NAME }}
           SESSION_COOKIE_DOMAIN:    ${{ vars.SESSION_COOKIE_DOMAIN }}
+          CANNY_SSO_SECRET_NAME:    ${{ vars.CANNY_SSO_SECRET_NAME }}
         run: |
           CALLBACK="${APP_URL%/}/callback"
           ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=$CALLBACK,SESSION_COOKIE_DOMAIN=$SESSION_COOKIE_DOMAIN,DEPLOY_ENV=prod,GITHUB_OWNER=praveenmenon,GITHUB_REPO=Datahopper"
@@ -270,7 +272,7 @@ jobs:
             --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
             --concurrency=160 --cpu=2 --memory=1Gi --min-instances=1 --max-instances=8 \
             --set-env-vars="$ENV_VARS" \
-            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest,GH_TOKEN=GH_TOKEN:latest"
+            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest,CANNY_SSO_SECRET=${CANNY_SSO_SECRET_NAME}:latest,GH_TOKEN=GH_TOKEN:latest"
 
       - name: Shift traffic to latest
         env:
@@ -306,6 +308,9 @@ jobs:
           GA4_PROD_ID: G-DRZ476XS3N
           VITE_API_BASE: ${{ steps.apiurl.outputs.url }}
           VITE_API_URL:  ${{ steps.apiurl.outputs.url }}
+          VITE_CANNY_BOARD_BUGS: ${{ secrets.VITE_CANNY_BOARD_BUGS }}
+          VITE_CANNY_BOARD_FEATURES: ${{ secrets.VITE_CANNY_BOARD_FEATURES }}
+          VITE_CANNY_BOARD_CONTACT: ${{ secrets.VITE_CANNY_BOARD_CONTACT }}
         run: |
           if [ -z "$VITE_API_BASE" ]; then echo "VITE_API_BASE is empty"; exit 1; fi
           npm ci -C frontend

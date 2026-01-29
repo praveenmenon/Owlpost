@@ -26,6 +26,7 @@ module.exports = {
         'danger-fg': 'rgb(var(--danger-fg) / <alpha-value>)',
         info: 'rgb(var(--info) / <alpha-value>)',
         'info-fg': 'rgb(var(--info-fg) / <alpha-value>)',
+        'canny-embed-bg': 'rgb(var(--canny-embed-bg) / <alpha-value>)',
         
         // JSON Skin editor tokens (derived from semantic tokens in index.css)
         'json-key': 'rgb(var(--json-key) / <alpha-value>)',

@@ -597,4 +597,12 @@ export const collectionProtobufApi = {
     apiRequest(`/api/collections/${collectionId}/protobufs/${protoId}`, { method: 'DELETE' }),
 };
 
+// Canny SSO token
+export const getCannySSOToken = async (): Promise<string> => {
+  const response = await apiRequest<{ token: string }>('/api/canny/sso-token', {
+    method: 'GET',
+  });
+  return response.token;
+};
+
 export { ApiError };

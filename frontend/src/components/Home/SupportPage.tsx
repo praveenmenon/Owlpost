@@ -1,22 +1,20 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ExternalLink, Copy, Check } from 'lucide-react';
-
-type SupportDiag = {
-  appVersion: string;
-  platform: 'desktop' | 'web';
-  os: string;
-  userAgent: string;
-  route: string;
-};
-
-const GITHUB_ISSUE_CHOOSER = 'https://github.com/praveenmenon/Datahopper/issues/new/choose';
+import { CannyWidget } from './ContactPage/CannyWidget';
+import { useCannyPage } from './useCannyPage';
+import { cn } from '../../lib/cn';
 
 export const SupportPage: React.FC = () => {
   const navigate = useNavigate();
-  const mainRef = useRef<HTMLElement | null>(null);
-  const [appVersion, setAppVersion] = useState<string>('');
-  const [copied, setCopied] = useState(false);
+  const {
+    loading,
+    ssoToken,
+    widgetTheme,
+    activeTab,
+    handleTabChange,
+    boardToken,
+    tabs,
+  } = useCannyPage('/support');
 
   useEffect(() => {
     try {
@@ -26,130 +24,37 @@ export const SupportPage: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
-    let mounted = true;
-    (async () => {
-      if (!window.dh?.getAppVersion) return;
-      try {
-        const v = await window.dh.getAppVersion();
-        if (mounted) setAppVersion(v);
-      } catch {
-        // ignore
-      }
-    })();
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  const diag: SupportDiag = useMemo(() => {
-    const platform: 'desktop' | 'web' = window.dh?.platform === 'desktop' ? 'desktop' : 'web';
-    const route = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    return {
-      appVersion: appVersion || (platform === 'desktop' ? 'unknown' : 'web'),
-      platform,
-      os: navigator.platform,
-      userAgent: navigator.userAgent,
-      route,
-    };
-  }, [appVersion]);
-
-  const diagnosticMarkdown = useMemo(() => {
-    const title = 'Diagnostics';
-    return [
-      `## ${title}`,
-      '',
-      `- Version: ${diag.appVersion}`,
-      `- Platform: ${diag.platform}`,
-      `- OS: ${diag.os}`,
-      `- User Agent: ${diag.userAgent}`,
-      `- Route: ${diag.route}`,
-      '',
-      '## What happened?',
-      '',
-      '<Describe what you expected vs what happened. Include steps to reproduce.>',
-    ].join('\n');
-  }, [diag]);
-
-  const openExternal = useCallback(async (url: string) => {
-    try {
-      if (window.dh?.openExternal) {
-        await window.dh.openExternal(url);
-        return;
-      }
-    } catch {
-      // fall through
-    }
-    try {
-      window.open(url, '_blank', 'noreferrer');
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const handleCopyDiagnostics = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(diagnosticMarkdown);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-      return;
-    } catch {
-      // ignore and fall back
-    }
-
-    try {
-      const textArea = document.createElement('textarea');
-      textArea.value = diagnosticMarkdown;
-      document.body.appendChild(textArea);
-      textArea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textArea);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore
-    }
-  }, [diagnosticMarkdown]);
-
-  const faqs = useMemo(
-    () =>
-      [
-        {
-          q: "I can't log in / I'm stuck on the login screen.",
-          a: 'Try restarting the app. If you are on Desktop, ensure you are online and your system clock is correct. If the problem persists, report an issue and include what you see on the login screen.',
-        },
-        {
-          q: 'My .proto upload fails or imports are missing.',
-          a: 'Make sure you upload all dependent .proto files together (or register them globally first). Use the dependency check panel in the Proto Registry to see missing imports.',
-        },
-        {
-          q: "I don't see message types in dropdowns.",
-          a: 'Confirm your protos are registered in the correct scope (Global vs Collection). Then reopen the request or reselect the collection to refresh message types.',
-        },
-        {
-          q: 'Why does GET/HEAD clear my request body?',
-          a: 'GET and HEAD requests typically do not have bodies. Owlpost keeps behavior consistent with common HTTP clients.',
-        },
-        {
-          q: 'My variables are not resolving.',
-          a: 'Check the Variables Preview panel. Variables resolve in this order: Environment variables, then Collection variables, then fallbacks.',
-        },
-        {
-          q: 'The desktop app says it is up to date, but I expected an update.',
-          a: 'Updates can take a few minutes to propagate. Try again later. If it continues, report an issue and include your current version.',
-        },
-        {
-          q: 'I found a bug or have a feature request.',
-          a: 'Use “Open GitHub issue” below. Please include steps to reproduce and paste diagnostics.',
-        },
-      ] as const,
-    []
-  );
+  const faqs = [
+    {
+      q: "I can't log in / I'm stuck on the login screen.",
+      a: 'Try restarting the app. If you are on Desktop, ensure you are online and your system clock is correct. If the problem persists, report an issue and include what you see on the login screen.',
+    },
+    {
+      q: 'My .proto upload fails or imports are missing.',
+      a: 'Make sure you upload all dependent .proto files together (or register them globally first). Use the dependency check panel in the Proto Registry to see missing imports.',
+    },
+    {
+      q: "I don't see message types in dropdowns.",
+      a: 'Confirm your protos are registered in the correct scope (Global vs Collection). Then reopen the request or reselect the collection to refresh message types.',
+    },
+    {
+      q: 'Why does GET/HEAD clear my request body?',
+      a: 'GET and HEAD requests typically do not have bodies. Owlpost keeps behavior consistent with common HTTP clients.',
+    },
+    {
+      q: 'My variables are not resolving.',
+      a: 'Check the Variables Preview panel. Variables resolve in this order: Environment variables, then Collection variables, then fallbacks.',
+    },
+    {
+      q: 'The desktop app says it is up to date, but I expected an update.',
+      a: 'Updates can take a few minutes to propagate. Try again later. If it continues, report an issue and include your current version.',
+    },
+  ] as const;
 
   return (
     <div className="h-screen min-h-0 bg-bg text-fg flex flex-col">
       <header data-support-header="1" className="border-b border-border bg-bg flex-shrink-0">
-        <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
+        <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
           <Link
             to="/home"
             onClick={(e) => {
@@ -169,9 +74,9 @@ export const SupportPage: React.FC = () => {
                 '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
                 '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
               ].join(', ')}
-              sizes="40px"
+              sizes="48px"
               alt=""
-              className="h-10 w-10"
+              className="h-12 w-12"
             />
           </Link>
 
@@ -189,8 +94,8 @@ export const SupportPage: React.FC = () => {
         </div>
       </header>
 
-      <main ref={mainRef} className="flex-1 min-h-0 overflow-y-auto">
-        <div className="mx-auto max-w-7xl px-6 py-12">
+      <main className="flex-1 min-h-0 overflow-y-auto">
+        <div className="mx-auto max-w-[1200px] px-8 py-12">
           <h1 className="text-3xl md:text-5xl font-bold mb-3">Support</h1>
           <p className="text-base md:text-lg text-muted mb-10">
             Quick answers, troubleshooting tips, and a fast path to report issues.
@@ -209,46 +114,65 @@ export const SupportPage: React.FC = () => {
           </section>
 
           <section className="mb-14">
-            <h2 className="text-2xl font-semibold mb-4">Report an issue</h2>
-            <div className="card p-5 space-y-4">
-              <p className="text-sm text-muted">
-                For bugs and feature requests, we use GitHub Issues. Please paste diagnostics and avoid including secrets
-                (tokens, passwords, private URLs).
-              </p>
+            <h2 className="text-2xl font-semibold mb-4">Contact & Feedback</h2>
+            <p className="text-base md:text-lg text-muted mb-6">
+              Share your feedback, report bugs, or request new features. Your input helps us make OwlPost better.
+            </p>
 
-              <div className="flex flex-wrap gap-2">
+            <div className="mb-6 flex flex-wrap gap-2 border-b border-border">
+              {tabs.map((tab) => (
                 <button
+                  key={tab.id}
                   type="button"
-                  onClick={() => openExternal(GITHUB_ISSUE_CHOOSER)}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+                  onClick={() => handleTabChange(tab.id)}
+                  className={cn(
+                    'px-4 py-2 text-sm font-medium rounded-t-md transition-colors focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:outline-none',
+                    activeTab === tab.id
+                      ? 'bg-card text-fg border-b-2 border-accent'
+                      : 'text-muted hover:text-fg hover:bg-card/50'
+                  )}
+                  aria-selected={activeTab === tab.id}
+                  role="tab"
                 >
-                  <ExternalLink className="h-4 w-4" />
-                  Open GitHub issue
+                  {tab.label}
                 </button>
+              ))}
+            </div>
 
-                <button
-                  type="button"
-                  onClick={handleCopyDiagnostics}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md border border-border hover:bg-accent/5 transition-colors"
-                >
-                  {copied ? <Check className="h-4 w-4 text-success-fg" /> : <Copy className="h-4 w-4" />}
-                  {copied ? 'Copied' : 'Copy diagnostic info'}
-                </button>
-              </div>
-
-              <div className="text-xs text-muted">
-                Current: <span className="text-fg">{diag.platform === 'desktop' ? `Desktop ${diag.appVersion}` : 'Web'}</span>
-              </div>
+            <div className="card p-0 overflow-hidden min-h-[600px]">
+              {loading ? (
+                <div className="flex items-center justify-center min-h-[600px]">
+                  <div className="text-center">
+                    <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto mb-4"></div>
+                    <p className="text-muted">Loading feedback board...</p>
+                  </div>
+                </div>
+              ) : boardToken ? (
+                <div className="pt-6 bg-bg">
+                  <CannyWidget
+                    boardToken={boardToken}
+                    basePath={null}
+                    theme={widgetTheme}
+                    ssoToken={ssoToken}
+                  />
+                </div>
+              ) : (
+                <div className="flex items-center justify-center min-h-[600px] p-8">
+                  <div className="text-center">
+                    <p className="text-muted mb-4">
+                      Feedback board is not configured. Please contact support.
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
           </section>
         </div>
       </main>
 
       <footer className="border-t border-border bg-bg flex-shrink-0">
-        <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Support • Owlpost</div>
+        <div className="mx-auto max-w-[1200px] px-8 py-6 text-xs text-muted">Support • Owlpost</div>
       </footer>
     </div>
   );
 };
-
-

@@ -46,6 +46,9 @@
     --info:             59 130 246;
     --info-fg:          30 64 175;
 
+    /* Canny embed area (matches app bg in light; #121212 in dark) */
+    --canny-embed-bg:   255 255 255;
+
     /* JSON Skin editor tokens (derived from semantic tokens) */
     --json-key:         13 115 119;   /* Deep Teal #0d7377 */
     --json-string:      var(--warning);
@@ -163,6 +166,9 @@
     --info:             59 130 246;
     --info-fg:          59 130 246;
 
+    /* Canny embed area (#121212 to match iframe header) */
+    --canny-embed-bg:   18 18 18;
+
     /* JSON Skin editor tokens (derived from semantic tokens) */
     --json-key:         var(--info);
     --json-string:      var(--warning);
@@ -262,6 +268,9 @@
     --info:             34 167 242;
     --info-fg:          2 132 199;
 
+    /* Canny embed area */
+    --canny-embed-bg:   255 255 255;
+
     /* JSON Skin editor tokens (derived from semantic tokens) */
     --json-key:         13 115 119;   /* Deep Teal #0d7377 */
     --json-string:      var(--warning);
@@ -356,6 +365,9 @@
     --danger-fg:        248 113 113;
     --info:             34 167 242;
     --info-fg:          34 167 242;
+
+    /* Canny embed area (#121212) */
+    --canny-embed-bg:   18 18 18;
 
     /* JSON Skin editor tokens (derived from semantic tokens) */
     --json-key:         var(--info);

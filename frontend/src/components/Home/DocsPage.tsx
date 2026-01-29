@@ -14,7 +14,7 @@ export const DocsPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-bg text-fg">
       <header className="border-b border-border bg-bg">
-        <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
+        <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
           <Link
             to={isDesktop ? '/app' : '/home'}
             aria-label="Owlpost"
@@ -28,16 +28,16 @@ export const DocsPage: React.FC = () => {
                 '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
                 '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
               ].join(', ')}
-              sizes="40px"
+              sizes="48px"
               alt=""
-              className="h-10 w-10"
+              className="h-12 w-12"
             />
           </Link>
           {/* Open App removed per request */}
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-6 py-12">
+      <main className="mx-auto max-w-[1200px] px-8 py-12">
         <h1 className="text-3xl md:text-5xl font-bold mb-3">Docs</h1>
         <p className="text-base md:text-lg text-muted mb-10">Feature reference and release notes for Owlpost.</p>
 
@@ -89,23 +89,10 @@ export const DocsPage: React.FC = () => {
             </div>
           </div>
         </section>
-
-        {/* Shortcuts */}
-        <section id="shortcuts" className="mb-14">
-          <h2 className="text-2xl font-semibold mb-4">Keyboard Shortcuts</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-base">
-            <div className="card p-3"><span className="font-mono">⌘/Ctrl + Enter</span> — Send request</div>
-            <div className="card p-3"><span className="font-mono">⌘/Ctrl + S</span> — Save changes</div>
-            <div className="card p-3"><span className="font-mono">/</span> — Focus search/filter</div>
-            <div className="card p-3"><span className="font-mono">Esc</span> — Dismiss dialogs/dropdowns</div>
-          </div>
-        </section>
-
-        {/* Shortcuts retained; troubleshooting removed per focus on features */}
       </main>
 
       <footer className="border-t border-border bg-bg">
-        <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Docs • Owlpost</div>
+        <div className="mx-auto max-w-[1200px] px-8 py-6 text-xs text-muted">Docs • Owlpost</div>
       </footer>
     </div>
   );
