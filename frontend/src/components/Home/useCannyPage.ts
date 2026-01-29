@@ -69,9 +69,7 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
             try {
               const token = await getCannySSOToken();
               if (mounted) {
-                const { getApiBase: getApiBaseCheck } = await import('../../lib/config');
-                const baseCheck = getApiBaseCheck();
-                const respCheck = await crossFetch(`${baseCheck}/me`, { credentials: 'include' });
+                const respCheck = await crossFetch(`${base}/me`, { credentials: 'include' });
                 const dataCheck = await respCheck.json() as { authenticated: boolean; user?: { sub?: string } };
                 const userIdCheck = dataCheck.authenticated && dataCheck.user?.sub ? dataCheck.user.sub : null;
                 if (userIdCheck === userId) {
