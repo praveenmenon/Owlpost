@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
 
 export const DocsPage: React.FC = () => {
   const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
@@ -21,13 +22,8 @@ export const DocsPage: React.FC = () => {
             className="flex items-center"
           >
             <img
-              src="/assets/datahopper_logo/owlpost_logo_256x256.png"
-              srcSet={[
-                '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
-                '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
-                '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
-                '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
-              ].join(', ')}
+              src={LOGO_SRC}
+              srcSet={LOGO_SRCSET}
               sizes="48px"
               alt=""
               className="h-12 w-12"

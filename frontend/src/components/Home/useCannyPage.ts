@@ -5,7 +5,7 @@ import { getCannySSOToken } from '../../lib/api';
 import { getStoredTheme, isDarkLikeTheme, resolveTheme } from '../../lib/theme';
 import { crossFetch } from '../../platform/transport';
 
-export type CannyTabType = 'bug' | 'feature' | 'contact';
+type CannyTabType = 'bug' | 'feature' | 'contact';
 
 const CANNY_TABS: Array<{ id: CannyTabType; label: string }> = [
   { id: 'bug', label: 'Report Bug' },
@@ -13,7 +13,7 @@ const CANNY_TABS: Array<{ id: CannyTabType; label: string }> = [
   { id: 'contact', label: 'General Contact' },
 ];
 
-export type CannyPageBasePath = '/contact' | '/support';
+type CannyPageBasePath = '/contact' | '/support';
 
 export interface UseCannyPageResult {
   loading: boolean;

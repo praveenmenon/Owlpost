@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"os"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -52,14 +51,11 @@ func (api *API) cannySSOToken(c *gin.Context) {
 		avatarURL, _ = userProfile["avatar_url"].(string)
 	}
 
-	// Get Canny SSO secret from config
+	// Canny SSO secret comes from config (CANNY_SSO_SECRET via config.Load).
+	// api.config is non-nil in normal runtime; nil only indicates misconfigured wiring (e.g. tests).
 	var ssoSecret string
 	if api.config != nil {
 		ssoSecret = api.config.CannySSOSecret
-	}
-	if ssoSecret == "" {
-		// Fallback to environment variable if config not available
-		ssoSecret = os.Getenv("CANNY_SSO_SECRET")
 	}
 	if ssoSecret == "" {
 		api.logger.Error().Msg("CANNY_SSO_SECRET not configured")

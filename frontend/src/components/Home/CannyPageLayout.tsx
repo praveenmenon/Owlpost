@@ -1,13 +1,6 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-
-const LOGO_SRC = '/assets/datahopper_logo/owlpost_logo_256x256.png';
-const LOGO_SRCSET = [
-  '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
-  '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
-  '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
-  '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
-].join(', ');
+import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
 
 export interface CannyPageLayoutProps {
   /** Footer label, e.g. "Contact • Owlpost" or "Support • Owlpost" */
