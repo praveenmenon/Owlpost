@@ -192,6 +192,26 @@ export const trackRequestError = (
   });
 };
 
+// Track rate limit exceeded (429) for tuning limits and understanding which tier/endpoint is hit
+export const trackRateLimitExceeded = (
+  limitKind: string,
+  endpoint: string,
+  retryAfterSeconds?: number,
+  method?: string
+): void => {
+  if (!isGA4Enabled() || !window.gtag) {
+    return;
+  }
+  window.gtag('event', 'rate_limit_exceeded', {
+    limit_kind: limitKind,
+    endpoint: endpoint.substring(0, 100),
+    retry_after_seconds: retryAfterSeconds,
+    method: method || 'GET',
+    event_category: 'RateLimit',
+  });
+  gaDebug(`GA4: Rate limit exceeded - ${limitKind}`, { endpoint, retryAfterSeconds, method });
+};
+
 // ===== COLLECTION USAGE TRACKING =====
 
 // Track collection selection/opening

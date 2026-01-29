@@ -42,7 +42,7 @@ migrate-status:
 	migrate -path migrations -database "$(DATABASE_URL)" version
 
 # Build and run commands
-.PHONY: build run test clean
+.PHONY: build run run-with-redis test clean redis redis-stop
 
 build:
 	@echo "Building backend..."
@@ -51,6 +51,21 @@ build:
 run:
 	@echo "Running backend..."
 	go run ./cmd/api
+
+# Redis (for rate limiting) - optional for local dev
+redis:
+	@echo "Starting Redis on port 6379..."
+	@docker run -d --name datahopper-redis -p 6379:6379 redis:7-alpine 2>/dev/null || (docker start datahopper-redis 2>/dev/null && echo "Started existing container") || true
+
+redis-stop:
+	@docker stop datahopper-redis 2>/dev/null || true
+	@docker rm datahopper-redis 2>/dev/null || true
+	@echo "Redis stopped."
+
+# Run backend with local Redis (start Redis first: make redis; set REDIS_URL in config.dev.env or here)
+run-with-redis:
+	@echo "Running backend with REDIS_URL=redis://localhost:6379..."
+	REDIS_URL=redis://localhost:6379 go run ./cmd/api
 
 test:
 	@echo "Running tests..."
@@ -86,8 +101,11 @@ help:
 	@echo "  migrate-reset    - Reset database (down all, then up all)"
 	@echo "  migrate-status   - Show migration status"
 	@echo "  install-migrate  - Install golang-migrate tool"
-	@echo "  setup           - Setup development environment"
-	@echo "  build           - Build backend binary"
-	@echo "  run             - Run backend"
-	@echo "  test            - Run tests"
-	@echo "  clean           - Clean build artifacts"
+	@echo "  setup            - Setup development environment"
+	@echo "  build            - Build backend binary"
+	@echo "  run              - Run backend"
+	@echo "  run-with-redis   - Run backend with REDIS_URL=redis://localhost:6379 (start Redis first: make redis)"
+	@echo "  redis            - Start Redis in Docker for rate limiting"
+	@echo "  redis-stop       - Stop and remove Redis container"
+	@echo "  test             - Run tests"
+	@echo "  clean            - Clean build artifacts"

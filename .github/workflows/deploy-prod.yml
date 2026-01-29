@@ -171,15 +171,24 @@ jobs:
           CORS_SECRET_NAME:          ${{ vars.CORS_SECRET_NAME }}
           SESSION_SECRET_NAME:       ${{ vars.SESSION_SECRET_NAME }}
           CANNY_SSO_SECRET_NAME:     ${{ vars.CANNY_SSO_SECRET_NAME }}
+          REDIS_URL_SECRET_NAME:     ${{ vars.REDIS_URL_SECRET_NAME }}
+          REDIS_IAM_AUTH:            ${{ vars.REDIS_IAM_AUTH }}
+          REDIS_CA_CERT_SECRET_NAME: ${{ vars.REDIS_CA_CERT_SECRET_NAME }}
           SESSION_COOKIE_DOMAIN:     ${{ vars.SESSION_COOKIE_DOMAIN }}
           FIREBASE_SITE:             ${{ vars.FIREBASE_SITE }}
         run: |
-          for v in CLOUD_RUN_SERVICE RUNTIME_SA CLOUDSQL_CONNECTION_NAME AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET_NAME APP_URL DATABASE_SECRET_NAME CORS_SECRET_NAME SESSION_SECRET_NAME CANNY_SSO_SECRET_NAME; do
+          for v in CLOUD_RUN_SERVICE RUNTIME_SA CLOUDSQL_CONNECTION_NAME AUTH0_DOMAIN AUTH0_CLIENT_ID AUTH0_CLIENT_SECRET_NAME APP_URL DATABASE_SECRET_NAME CORS_SECRET_NAME SESSION_SECRET_NAME CANNY_SSO_SECRET_NAME REDIS_URL_SECRET_NAME; do
             if [ -z "${!v}" ]; then
               echo "$v is not set (Settings → Environments → prod → Variables)."
               exit 1
             fi
           done
+          if [ "${REDIS_IAM_AUTH:-}" = "true" ] || [ "${REDIS_IAM_AUTH:-}" = "1" ]; then
+            if [ -z "${REDIS_CA_CERT_SECRET_NAME:-}" ]; then
+              echo "REDIS_CA_CERT_SECRET_NAME is required when REDIS_IAM_AUTH is true."
+              exit 1
+            fi
+          fi
           echo "Deploying: $CLOUD_RUN_SERVICE"
           echo "Runtime SA: $RUNTIME_SA"
           echo "Cloud SQL:  $CLOUDSQL_CONNECTION_NAME"
@@ -261,9 +270,18 @@ jobs:
           SESSION_SECRET:           ${{ vars.SESSION_SECRET_NAME }}
           SESSION_COOKIE_DOMAIN:    ${{ vars.SESSION_COOKIE_DOMAIN }}
           CANNY_SSO_SECRET_NAME:    ${{ vars.CANNY_SSO_SECRET_NAME }}
+          REDIS_URL_SECRET_NAME:    ${{ vars.REDIS_URL_SECRET_NAME }}
+          REDIS_IAM_AUTH:           ${{ vars.REDIS_IAM_AUTH }}
+          REDIS_CA_CERT_SECRET_NAME: ${{ vars.REDIS_CA_CERT_SECRET_NAME }}
+          VPC_CONNECTOR:            ${{ vars.VPC_CONNECTOR }}
         run: |
           CALLBACK="${APP_URL%/}/callback"
           ENV_VARS="GIN_MODE=release,APP_URL=$APP_URL,AUTH0_DOMAIN=$AUTH0_DOMAIN,AUTH0_CLIENT_ID=$AUTH0_CLIENT_ID,AUTH0_CALLBACK_URL=$CALLBACK,SESSION_COOKIE_DOMAIN=$SESSION_COOKIE_DOMAIN,DEPLOY_ENV=prod,GITHUB_OWNER=praveenmenon,GITHUB_REPO=Datahopper"
+          [ -n "${REDIS_IAM_AUTH:-}" ] && ENV_VARS="$ENV_VARS,REDIS_IAM_AUTH=$REDIS_IAM_AUTH"
+          SECRETS="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest,CANNY_SSO_SECRET=${CANNY_SSO_SECRET_NAME}:latest,REDIS_URL=${REDIS_URL_SECRET_NAME}:latest,GH_TOKEN=GH_TOKEN:latest"
+          [ -n "${REDIS_CA_CERT_SECRET_NAME:-}" ] && SECRETS="$SECRETS,REDIS_CA_CERT=${REDIS_CA_CERT_SECRET_NAME}:latest"
+          EXTRA_OPTS=()
+          [ -n "${VPC_CONNECTOR:-}" ] && EXTRA_OPTS=(--vpc-connector "$VPC_CONNECTOR" --vpc-egress=private-ranges-only)
           gcloud run deploy "$CLOUD_RUN_SERVICE" \
             --image "$IMAGE" \
             --region "$GCP_REGION" --project "$GCP_PROJECT" \
@@ -272,7 +290,8 @@ jobs:
             --add-cloudsql-instances "$CLOUDSQL_CONNECTION_NAME" \
             --concurrency=160 --cpu=2 --memory=1Gi --min-instances=1 --max-instances=8 \
             --set-env-vars="$ENV_VARS" \
-            --set-secrets="DB_DSN=${DB_SECRET}:latest,SESSION_SECRET=${SESSION_SECRET}:latest,CORS_ALLOWED_ORIGINS=${CORS_SECRET}:latest,AUTH0_CLIENT_SECRET=${AUTH0_CLIENT_SECRET_NAME}:latest,CANNY_SSO_SECRET=${CANNY_SSO_SECRET_NAME}:latest,GH_TOKEN=GH_TOKEN:latest"
+            --set-secrets="$SECRETS" \
+            "${EXTRA_OPTS[@]}"
 
       - name: Shift traffic to latest
         env:
