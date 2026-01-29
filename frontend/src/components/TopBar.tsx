@@ -8,6 +8,7 @@ import { EnvironmentModal } from './EnvironmentModal';
 import { useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment } from '../lib/useData';
 import { logoutViaBackend } from '../lib/auth';
 import { cn } from '../lib/cn';
+import { LOGO_SRC, LOGO_SRCSET } from '../lib/logo';
 import { 
   trackEnvironmentSelection,
   trackEnvironmentCreation,
@@ -176,13 +177,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             <div className="flex items-center space-x-3">
               <div className="flex items-center space-x-2">
                 <img
-                  src="/assets/datahopper_logo/owlpost_logo_256x256.png"
-                  srcSet={[
-                    '/assets/datahopper_logo/owlpost_logo_128x128.png 128w',
-                    '/assets/datahopper_logo/owlpost_logo_256x256.png 256w',
-                    '/assets/datahopper_logo/owlpost_logo_512x512.png 512w',
-                    '/assets/datahopper_logo/owlpost_logo_1024x1024.png 1024w',
-                  ].join(', ')}
+                  src={LOGO_SRC}
+                  srcSet={LOGO_SRCSET}
                   sizes="36px"
                   alt="Owlpost"
                   className="h-9 w-9"
