@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
+	"github.com/ulule/limiter/v3"
 )
 
 // Config holds all configuration for the application
@@ -35,6 +36,12 @@ type Config struct {
 
 	// Canny SSO configuration
 	CannySSOSecret string
+
+	// Rate limiting (Redis + limits)
+	RedisURL          string // e.g. redis://host:6379 or redis://:password@host:6379/0; empty = in-memory store
+	RateLimitGlobal   string // e.g. 250-M (250 per minute); default 250-M
+	RateLimitAuth     string // e.g. 20-M; default 20-M
+	RateLimitExpensive string // e.g. 50-M; default 50-M
 }
 
 // Load loads configuration from environment variables and config files
@@ -55,8 +62,12 @@ func Load() (*Config, error) {
 		// Auth0CallbackURL:   getEnv("AUTH0_CALLBACK_URL", ""),
 		SessionSecret:      getEnv("SESSION_SECRET", ""),
 		CORSAllowedOrigins: getStringSliceEnv("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000"}),
-		AppURL:             getEnv("APP_URL", "http://localhost:3000"),
-		CannySSOSecret:     getEnv("CANNY_SSO_SECRET", ""),
+		AppURL:              getEnv("APP_URL", "http://localhost:3000"),
+		CannySSOSecret:      getEnv("CANNY_SSO_SECRET", ""),
+		RedisURL:            getEnv("REDIS_URL", ""),
+		RateLimitGlobal:     getEnv("RATE_LIMIT_GLOBAL", "250-M"),
+		RateLimitAuth:       getEnv("RATE_LIMIT_AUTH", "20-M"),
+		RateLimitExpensive:  getEnv("RATE_LIMIT_EXPENSIVE", "50-M"),
 	}
 
 	// Validate required configuration
@@ -84,6 +95,16 @@ func (c *Config) Validate() error {
 	if c.SessionSecret == "" {
 		return fmt.Errorf("SESSION_SECRET is required")
 	}
+	// Validate rate limit format (limit-period, e.g. 250-M)
+	if _, err := limiter.NewRateFromFormatted(c.RateLimitGlobal); err != nil {
+		return fmt.Errorf("invalid RATE_LIMIT_GLOBAL %q: %w", c.RateLimitGlobal, err)
+	}
+	if _, err := limiter.NewRateFromFormatted(c.RateLimitAuth); err != nil {
+		return fmt.Errorf("invalid RATE_LIMIT_AUTH %q: %w", c.RateLimitAuth, err)
+	}
+	if _, err := limiter.NewRateFromFormatted(c.RateLimitExpensive); err != nil {
+		return fmt.Errorf("invalid RATE_LIMIT_EXPENSIVE %q: %w", c.RateLimitExpensive, err)
+	}
 	return nil
 }
 
@@ -95,6 +116,24 @@ func (c *Config) IsProduction() bool {
 // IsDevelopment returns true if running in development mode
 func (c *Config) IsDevelopment() bool {
 	return c.Mode == "debug"
+}
+
+// ParseRateLimitRates returns parsed limiter.Rate values for global, auth, and expensive limiters.
+// Config must have been validated (Validate() already ensures these parse).
+func (c *Config) ParseRateLimitRates() (global, auth, expensive limiter.Rate, err error) {
+	global, err = limiter.NewRateFromFormatted(c.RateLimitGlobal)
+	if err != nil {
+		return limiter.Rate{}, limiter.Rate{}, limiter.Rate{}, fmt.Errorf("RATE_LIMIT_GLOBAL: %w", err)
+	}
+	auth, err = limiter.NewRateFromFormatted(c.RateLimitAuth)
+	if err != nil {
+		return limiter.Rate{}, limiter.Rate{}, limiter.Rate{}, fmt.Errorf("RATE_LIMIT_AUTH: %w", err)
+	}
+	expensive, err = limiter.NewRateFromFormatted(c.RateLimitExpensive)
+	if err != nil {
+		return limiter.Rate{}, limiter.Rate{}, limiter.Rate{}, fmt.Errorf("RATE_LIMIT_EXPENSIVE: %w", err)
+	}
+	return global, auth, expensive, nil
 }
 
 // GetDatabaseDSN returns the database DSN, preferring DATABASE_URL over DB_DSN

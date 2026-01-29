@@ -15,7 +15,7 @@ import {
 } from './types';
 import { getApiBase } from './config';
 import { crossFetch } from '../platform/transport';
-import { trackAPIRequestExecution, trackRequestError, trackProtobufError } from '../analytics';
+import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, trackProtobufError } from '../analytics';
 
 
 class ApiError extends Error {
@@ -23,6 +23,27 @@ class ApiError extends Error {
     super(message);
     this.name = 'ApiError';
   }
+}
+
+const EXPENSIVE_ENDPOINTS = [
+  '/api/run',
+  '/api/encode',
+  '/api/decode',
+  '/api/protobufs/register',
+  '/api/protobufs/register/upload',
+  '/api/protobufs/register/collection',
+  '/api/protobufs/validate',
+];
+
+function inferRateLimitKind(endpoint: string): 'global' | 'auth' | 'expensive' {
+  const pathNorm = endpoint.replace(/\/$/, '');
+  if (pathNorm.includes('/login') || pathNorm.includes('/callback') || pathNorm === '/me' || pathNorm.endsWith('/me')) {
+    return 'auth';
+  }
+  if (EXPENSIVE_ENDPOINTS.includes(pathNorm)) {
+    return 'expensive';
+  }
+  return 'global';
 }
 
 async function apiRequest<T = any>(
@@ -64,6 +85,7 @@ async function apiRequest<T = any>(
         // Not JSON, treat as plain text error
       }
       
+      const errorType = response.status === 429 ? 'RATE_LIMIT' : 'HTTP_ERROR';
       // Track failed API request
       trackAPIRequestExecution(
         options.method || 'GET',
@@ -71,14 +93,14 @@ async function apiRequest<T = any>(
         false, // success = false
         duration,
         response.status,
-        'HTTP_ERROR'
+        errorType
       );
       
       // Track detailed error information
       trackRequestError(
         options.method || 'GET',
         url,
-        'HTTP_ERROR',
+        errorType,
         `HTTP ${response.status}: ${errorText}`,
         duration,
         response.status
@@ -91,6 +113,24 @@ async function apiRequest<T = any>(
         (apiError as any).isErrorResponse = true;
         (apiError as any).decodedError = errorData.decoded;
         (apiError as any).errorBodyBase64 = errorData.bodyBase64;
+      }
+      // Rate limit (429): user-friendly message, retry_after, and dedicated analytics
+      if (response.status === 429 && errorData) {
+        const retryAfter = typeof errorData.retry_after_seconds === 'number' ? errorData.retry_after_seconds : undefined;
+        (apiError as any).retryAfterSeconds = retryAfter;
+        const retryMsg = retryAfter != null && retryAfter > 0
+          ? `Too many requests; please try again in ${retryAfter} second${retryAfter === 1 ? '' : 's'}.`
+          : 'Too many requests; please try again later.';
+        apiError.message = retryMsg;
+        const limitKind = typeof errorData.limit_kind === 'string' && errorData.limit_kind
+          ? errorData.limit_kind
+          : inferRateLimitKind(endpoint);
+        trackRateLimitExceeded(
+          limitKind,
+          endpoint,
+          retryAfter,
+          options.method || 'GET'
+        );
       }
       throw apiError;
     }

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,7 +17,11 @@ import (
 	"github.com/datahopper/backend/internal/workspace"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog"
+	"github.com/ulule/limiter/v3"
+	"github.com/ulule/limiter/v3/drivers/store/memory"
+	redisstore "github.com/ulule/limiter/v3/drivers/store/redis"
 )
 
 // Server represents the HTTP server
@@ -26,6 +31,9 @@ type Server struct {
 
 	server *http.Server
 	pool   *pgxpool.Pool
+
+	// rateLimitCleanup closes Redis client when using Redis store; no-op when using memory store
+	rateLimitCleanup func()
 
 	// root ctx for the process; cancelled on shutdown
 	ctx    context.Context
@@ -52,11 +60,18 @@ func (s *Server) Start() error {
 	}
 	s.pool = pool
 
+	// Initialize rate limit store (Redis or in-memory)
+	rateLimitStore, cleanup, err := s.initRateLimitStore()
+	if err != nil {
+		return err
+	}
+	s.rateLimitCleanup = cleanup
+
 	// Initialize services (DI container)
 	services := s.initServices(s.pool)
 
 	// Setup HTTP server (router + timeouts)
-	s.setupHTTPServer(services)
+	s.setupHTTPServer(services, rateLimitStore)
 
 	// Start server in goroutine
 	go func() {
@@ -102,6 +117,38 @@ func (s *Server) initDatabase() (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+// initRateLimitStore returns a limiter store (Redis or in-memory) and a cleanup function.
+// If RedisURL is empty, uses in-memory store and no-op cleanup.
+func (s *Server) initRateLimitStore() (limiter.Store, func(), error) {
+	redisURL := strings.TrimSpace(s.config.RedisURL)
+	if redisURL == "" {
+		if s.config.IsProduction() {
+			s.logger.Warn().Msg("REDIS_URL not set in production; rate limits are per instance (in-memory)")
+		}
+		return memory.NewStore(), func() {}, nil
+	}
+
+	opt, err := redis.ParseURL(redisURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	client := redis.NewClient(opt)
+	ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+	defer cancel()
+	if err := client.Ping(ctx).Err(); err != nil {
+		client.Close()
+		return nil, nil, err
+	}
+	s.logger.Info().Msg("Connected to Redis for rate limiting")
+
+	limiterStore, err := redisstore.NewStoreWithOptions(client, limiter.StoreOptions{Prefix: "limiter"})
+	if err != nil {
+		client.Close()
+		return nil, nil, err
+	}
+	return limiterStore, func() { client.Close() }, nil
+}
+
 // Services holds all application services
 type Services struct {
 	Registry  *registry.Service
@@ -141,7 +188,7 @@ func (s *Server) initServices(pool *pgxpool.Pool) *Services {
 }
 
 // setupHTTPServer configures and sets up the HTTP server
-func (s *Server) setupHTTPServer(services *Services) {
+func (s *Server) setupHTTPServer(services *Services, rateLimitStore limiter.Store) {
 	// Set Gin mode
 	gin.SetMode(s.config.Mode)
 
@@ -149,8 +196,8 @@ func (s *Server) setupHTTPServer(services *Services) {
 	router := gin.New()
 	router.Use(gin.Recovery())
 
-	// Setup routes
-	httpapi.RegisterRoutes(router, services.Registry, services.Workspace, services.Runner, s.logger, s.config)
+	// Setup routes (rate limit middleware attached inside httpapi when store is non-nil)
+	httpapi.RegisterRoutes(router, services.Registry, services.Workspace, services.Runner, s.logger, s.config, rateLimitStore)
 
 	// Create HTTP server with defensive timeouts
 	s.server = &http.Server{
@@ -192,6 +239,12 @@ func (s *Server) waitForShutdown() {
 	if s.pool != nil {
 		s.pool.Close()
 		s.logger.Info().Msg("Closed PostgreSQL pool")
+	}
+
+	// Close rate limit Redis client if used
+	if s.rateLimitCleanup != nil {
+		s.rateLimitCleanup()
+		s.logger.Info().Msg("Closed rate limit store connection")
 	}
 
 	// Cancel root context last

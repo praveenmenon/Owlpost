@@ -7,6 +7,7 @@ import (
 	"github.com/datahopper/backend/internal/workspace"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
+	"github.com/ulule/limiter/v3"
 )
 
 // API provides HTTP API endpoints for Owlpost
@@ -18,8 +19,9 @@ type API struct {
 	config    *config.Config
 }
 
-// RegisterRoutes sets up all the API routes
-func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config) {
+// RegisterRoutes sets up all the API routes.
+// rateLimitStore may be nil to disable rate limiting (e.g. tests or no Redis).
+func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config, rateLimitStore limiter.Store) {
 	// Create API instance
 	api := &API{
 		registry:  registry,
@@ -44,14 +46,25 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 	r.Use(loggingMiddleware(api))
 	r.Use(errorHandler(api))
 
-	// Sessions + Auth routes (Auth0 Universal Login)
-	api.setupAuth(r)
-
-	// Test endpoint for multipart debugging
-	r.POST("/api/test/multipart", api.testMultipart)
-
-	// API routes
-	apiGroup := r.Group("/api")
+	// Global rate limit (all requests); auth and expensive use stricter limits
+	var apiGroup *gin.RouterGroup
+	if rateLimitStore != nil {
+		rl, err := NewRateLimitMiddlewares(rateLimitStore, cfg, logger)
+		if err != nil {
+			api.logger.Fatal().Err(err).Msg("failed to build rate limit middlewares")
+		}
+		r.Use(rl.Global)
+		// Auth routes with stricter rate limit (login, callback, me, etc.)
+		authGroup := r.Group("")
+		authGroup.Use(rl.Auth)
+		api.setupAuth(authGroup)
+		// API routes (expensive endpoints get stricter limit via Expensive middleware)
+		apiGroup = r.Group("/api")
+		apiGroup.Use(rl.Expensive)
+	} else {
+		api.setupAuth(r)
+		apiGroup = r.Group("/api")
+	}
 	{
 		// Protobuf registration
 		apiGroup.POST("/protobufs/register", api.registerProtos)

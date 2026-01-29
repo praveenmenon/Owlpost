@@ -34,7 +34,8 @@ const (
 
 // setupAuth registers all authentication-related routes.
 // Session middleware must be attached globally (see session.go).
-func (api *API) setupAuth(router *gin.Engine) {
+// router may be *gin.Engine or a group (e.g. auth rate limit group).
+func (api *API) setupAuth(router gin.IRouter) {
 	router.GET("/login", api.authLogin)
 	router.POST("/login", api.authLogin) // Desktop app sends POST due to Electron/Chromium behavior
 	router.GET("/callback", api.authCallback)
@@ -43,31 +44,6 @@ func (api *API) setupAuth(router *gin.Engine) {
 	router.GET("/me", api.authMe)
 	router.POST("/me/change-password", api.authChangePassword)
 	router.DELETE("/me", api.authDeleteAccount)
-
-	// Enable only for local debugging (uncomment the guard if desired).
-	// if strings.TrimSpace(os.Getenv("DEBUG_AUTH")) == "1" {
-	router.GET("/debug/session", api.debugSession)
-	// }
-}
-
-// debugSession returns the raw cookie and a minimal set of session keys.
-// Useful for diagnosing cookie domain/path/secure/SameSite issues in different deploys.
-func (api *API) debugSession(c *gin.Context) {
-	sess := sessions.Default(c)
-	payload := gin.H{
-		"host":   c.Request.Host,
-		"proto":  c.Request.Header.Get("X-Forwarded-Proto"),
-		"cookie": c.Request.Header.Get("Cookie"),
-		"session": gin.H{
-			"oauth_state": sess.Get(sessKeyOAuthState),
-			"nonce":       sess.Get(sessKeyNonce),
-			"returnTo":    sess.Get(sessKeyReturnTo),
-			"user_id":     sess.Get(sessKeyUserID),
-			"uj_present":  sess.Get(sessKeyUserJSON) != nil,
-		},
-	}
-	api.logger.Info().Interface("debug_session", payload).Msg("DEBUG /debug/session")
-	c.JSON(http.StatusOK, payload)
 }
 
 // computeCallbackURL determines the redirect_uri used with the IdP callback.

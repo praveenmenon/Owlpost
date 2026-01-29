@@ -67,7 +67,7 @@ export const SupportPage: React.FC = () => {
         <h2 className="text-2xl font-semibold mb-4">Contact & Feedback</h2>
         <p className="text-base md:text-lg text-muted mb-6">
           Share your feedback, report bugs, or request new features. Your input
-          helps us make OwlPost better.
+          helps us make Owlpost better.
         </p>
 
         <CannyFeedbackSection {...canny} widgetWrapperClassName="bg-bg" />
