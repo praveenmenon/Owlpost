@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"database/sql"
 	"net/http"
 	"strings"
@@ -70,7 +69,7 @@ func (api *API) saveRequest(c *gin.Context) {
 	if payload.Request.Headers == nil { payload.Request.Headers = map[string]any{} }
 	if payload.Request.BodyModel == nil { payload.Request.BodyModel = map[string]any{} }
 
-	ctx := context.Background()
+	ctx := c.Request.Context()
 	tx, err := pool.Begin(ctx)
 	if err != nil { c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to begin tx"}); return }
 	defer func() { _ = tx.Rollback(ctx) }()
@@ -204,29 +203,8 @@ func isValidHTTPVerb(v string) bool {
 	}
 }
 
-// getDBPool fetches the pgx pool from the registry repo (temporary wiring)
+// getDBPool returns the database pool for handlers that need direct DB access.
 func (api *API) getDBPool() *pgxpool.Pool {
-	// We wired DB through registry repository; expose its pool here
-	// to avoid adding a new DB service layer in this iteration.
-	// If no repo or no pool, return nil.
-	if api.registry == nil {
-		return nil
-	}
-	// Unsafe: use package-level knowledge; adding a small helper on repo would be ideal.
-	if api.registry != nil && api.registry.GetSchemaService() != nil { /* no-op to avoid unused import */
-	}
-	// Use type assertion against our concrete type
-	// We know api.registry.WithRepository uses *registry.Repository
-	// So we reflect via an unexported accessor shim below.
-	return repoPoolAccessor(api)
-}
-
-// repoPoolAccessor is a small shim to access pool via the API struct without exporting internals.
-func repoPoolAccessor(api *API) *pgxpool.Pool {
-	// We keep this minimal and safe: relying on a method on Repository would be better long-term.
-	// For now, keep it nil-safe.
-	// Since fields are unexported, we can't access directly; so we store pool reference on API via context if needed.
-	// Simpler: stash pool in gin.Engine context? For this iteration, reuse main wiring by adding a helper.
-	return apiRunnerPool
+	return api.pool
 }
 

@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -28,8 +27,8 @@ func (api *API) createRequest(c *gin.Context) {
 		return
 	}
 
-	if apiRunnerPool != nil {
-		ctx := context.Background()
+	if api.pool != nil {
+		ctx := c.Request.Context()
 		collectionUUID, err := uuid.Parse(collectionID)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid collection ID"})
@@ -39,7 +38,7 @@ func (api *API) createRequest(c *gin.Context) {
 		uid, hasUID := api.getUserID(c)
 		var okOwner bool
 		if hasUID {
-			_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_id=$2)`, collectionUUID, uid).Scan(&okOwner)
+			_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_id=$2)`, collectionUUID, uid).Scan(&okOwner)
 		} else {
 			var ownerSub string
 			if sp, ok := c.Get("session_profile"); ok {
@@ -50,7 +49,7 @@ func (api *API) createRequest(c *gin.Context) {
 				}
 			}
 			if ownerSub != "" {
-				_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_sub=$2)`, collectionUUID, ownerSub).Scan(&okOwner)
+				_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_sub=$2)`, collectionUUID, ownerSub).Scan(&okOwner)
 			}
 		}
 		if !okOwner {
@@ -63,7 +62,7 @@ func (api *API) createRequest(c *gin.Context) {
 		if strings.TrimSpace(req.URL) != "" {
 			url = sql.NullString{String: req.URL, Valid: true}
 		}
-		_, err = apiRunnerPool.Exec(ctx, `INSERT INTO requests (id, collection_id, name, verb, url) VALUES ($1,$2,$3,$4,$5)`, id, collectionUUID, req.Name, req.Method, url)
+		_, err = api.pool.Exec(ctx, `INSERT INTO requests (id, collection_id, name, verb, url) VALUES ($1,$2,$3,$4,$5)`, id, collectionUUID, req.Name, req.Method, url)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to insert request")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create request"})
@@ -91,14 +90,14 @@ func (api *API) createRequest(c *gin.Context) {
 func (api *API) getRequest(c *gin.Context) {
 	collectionID := c.Param("id")
 	requestID := c.Param("requestId")
-	if apiRunnerPool != nil {
-		ctx := context.Background()
+	if api.pool != nil {
+		ctx := c.Request.Context()
 		var uuidID uuid.UUID
 		var rname, verb, url string
 		uid, hasUID := api.getUserID(c)
 		var row pgx.Row
 		if hasUID {
-			row = apiRunnerPool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3`, requestID, collectionID, uid)
+			row = api.pool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3`, requestID, collectionID, uid)
 		} else {
 			var ownerSub string
 			if sp, ok := c.Get("session_profile"); ok {
@@ -109,9 +108,9 @@ func (api *API) getRequest(c *gin.Context) {
 				}
 			}
 			if ownerSub != "" {
-				row = apiRunnerPool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3`, requestID, collectionID, ownerSub)
+				row = api.pool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3`, requestID, collectionID, ownerSub)
 			} else {
-				row = apiRunnerPool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r WHERE r.id=$1 AND r.collection_id=$2`, requestID, collectionID)
+				row = api.pool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r WHERE r.id=$1 AND r.collection_id=$2`, requestID, collectionID)
 			}
 		}
 		if err := row.Scan(&uuidID, &rname, &verb, &url); err != nil {
@@ -139,13 +138,13 @@ func (api *API) updateRequest(c *gin.Context) {
 		return
 	}
 
-	if apiRunnerPool != nil {
-		ctx := context.Background()
+	if api.pool != nil {
+		ctx := c.Request.Context()
 		// Ownership pre-check
 		uid, hasUID := api.getUserID(c)
 		var allowed bool
 		if hasUID {
-			_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3)`, requestID, collectionID, uid).Scan(&allowed)
+			_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3)`, requestID, collectionID, uid).Scan(&allowed)
 		} else {
 			var ownerSub string
 			if sp, ok := c.Get("session_profile"); ok {
@@ -156,7 +155,7 @@ func (api *API) updateRequest(c *gin.Context) {
 				}
 			}
 			if ownerSub != "" {
-				_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3)`, requestID, collectionID, ownerSub).Scan(&allowed)
+				_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3)`, requestID, collectionID, ownerSub).Scan(&allowed)
 			}
 		}
 		if !allowed {
@@ -168,7 +167,7 @@ func (api *API) updateRequest(c *gin.Context) {
 		if strings.TrimSpace(req.URL) != "" {
 			url = sql.NullString{String: req.URL, Valid: true}
 		}
-		ct, err := apiRunnerPool.Exec(ctx, `UPDATE requests SET name=$2, verb=$3, url=$4 WHERE id=$1 AND collection_id=$5`, requestID, req.Name, req.Method, url, collectionID)
+		ct, err := api.pool.Exec(ctx, `UPDATE requests SET name=$2, verb=$3, url=$4 WHERE id=$1 AND collection_id=$5`, requestID, req.Name, req.Method, url, collectionID)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to update request")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update request"})
@@ -194,13 +193,13 @@ func (api *API) updateRequest(c *gin.Context) {
 func (api *API) deleteRequest(c *gin.Context) {
 	collectionID := c.Param("id")
 	requestID := c.Param("requestId")
-	if apiRunnerPool != nil {
-		ctx := context.Background()
+	if api.pool != nil {
+		ctx := c.Request.Context()
 		// Ownership pre-check
 		uid, hasUID := api.getUserID(c)
 		var allowed bool
 		if hasUID {
-			_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3)`, requestID, collectionID, uid).Scan(&allowed)
+			_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3)`, requestID, collectionID, uid).Scan(&allowed)
 		} else {
 			var ownerSub string
 			if sp, ok := c.Get("session_profile"); ok {
@@ -211,7 +210,7 @@ func (api *API) deleteRequest(c *gin.Context) {
 				}
 			}
 			if ownerSub != "" {
-				_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3)`, requestID, collectionID, ownerSub).Scan(&allowed)
+				_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3)`, requestID, collectionID, ownerSub).Scan(&allowed)
 			}
 		}
 		if !allowed {
@@ -219,7 +218,7 @@ func (api *API) deleteRequest(c *gin.Context) {
 			return
 		}
 
-		ct, err := apiRunnerPool.Exec(ctx, `DELETE FROM requests WHERE id=$1 AND collection_id=$2`, requestID, collectionID)
+		ct, err := api.pool.Exec(ctx, `DELETE FROM requests WHERE id=$1 AND collection_id=$2`, requestID, collectionID)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to delete request")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete request"})
@@ -245,7 +244,7 @@ func (api *API) saveLastResponse(c *gin.Context) {
 	collectionID := c.Param("id")
 	requestID := c.Param("requestId")
 
-	if apiRunnerPool == nil {
+	if api.pool == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database not configured"})
 		return
 	}
@@ -275,11 +274,11 @@ func (api *API) saveLastResponse(c *gin.Context) {
 	}
 
 	// Ownership check (same approach as other handlers)
-	ctx := context.Background()
+	ctx := c.Request.Context()
 	uid, hasUID := api.getUserID(c)
 	var okOwner bool
 	if hasUID {
-		_ = apiRunnerPool.QueryRow(ctx, `
+		_ = api.pool.QueryRow(ctx, `
 			SELECT EXISTS(
 				SELECT 1
 				FROM requests r
@@ -297,7 +296,7 @@ func (api *API) saveLastResponse(c *gin.Context) {
 			}
 		}
 		if ownerSub != "" {
-			_ = apiRunnerPool.QueryRow(ctx, `
+			_ = api.pool.QueryRow(ctx, `
 				SELECT EXISTS(
 					SELECT 1
 					FROM requests r
@@ -323,7 +322,7 @@ func (api *API) saveLastResponse(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid response payload"})
 		return
 	}
-	_, updErr := apiRunnerPool.Exec(ctx, `UPDATE requests SET last_response=$3, last_response_at=NOW() WHERE id=$1 AND collection_id=$2`, requestUUID, collectionUUID, buf)
+	_, updErr := api.pool.Exec(ctx, `UPDATE requests SET last_response=$3, last_response_at=NOW() WHERE id=$1 AND collection_id=$2`, requestUUID, collectionUUID, buf)
 
 	if updErr != nil {
 		api.logger.Error().Err(updErr).Str("requestId", requestID).Msg("Failed to save last response to database (local-exec)")
@@ -344,7 +343,7 @@ func (api *API) runRequest(c *gin.Context) {
 	// Persist last response only when we can validate request ownership.
 	// This prevents cross-tenant writes when /api/run is used without auth (e.g., when collectionId is empty).
 	persistLastResponse := func(respObj map[string]any) {
-		if apiRunnerPool == nil {
+		if api.pool == nil {
 			return
 		}
 
@@ -381,7 +380,7 @@ func (api *API) runRequest(c *gin.Context) {
 		uid, hasUID := api.getUserID(c)
 		if hasUID {
 			// Update only if the request belongs to a collection owned by this user.
-			tag, updErr := apiRunnerPool.Exec(ctx, `
+			tag, updErr := api.pool.Exec(ctx, `
 				UPDATE requests r
 				SET last_response=$1, last_response_at=NOW()
 				FROM collections c
@@ -412,7 +411,7 @@ func (api *API) runRequest(c *gin.Context) {
 			return
 		}
 
-		tag, updErr := apiRunnerPool.Exec(ctx, `
+		tag, updErr := api.pool.Exec(ctx, `
 			UPDATE requests r
 			SET last_response=$1, last_response_at=NOW()
 			FROM collections c
@@ -439,7 +438,7 @@ func (api *API) runRequest(c *gin.Context) {
 
 		// Load collection protobufs
 		collectionProtos := []struct{ Name, Content string }{}
-		if rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, req.CollectionId); err == nil {
+		if rows, err := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, req.CollectionId); err == nil {
 			defer rows.Close()
 			for rows.Next() {
 				var name, content string
@@ -451,7 +450,7 @@ func (api *API) runRequest(c *gin.Context) {
 
 		// Load global protobufs (user-scoped)
 		globalProtos := []struct{ Name, Content string }{}
-		if rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); err == nil {
+		if rows, err := api.pool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); err == nil {
 			defer rows.Close()
 			for rows.Next() {
 				var name, content string
