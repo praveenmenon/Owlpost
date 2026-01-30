@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -33,8 +34,11 @@ type Server struct {
 	server *http.Server
 	pool   *pgxpool.Pool
 
-	// rateLimitCleanup closes Redis client when using Redis store; no-op when using memory store
+	// rateLimitCleanup closes Redis client when using Redis store; no-op when using memory store.
+	// Wrapped in rateLimitOnce so cleanup runs exactly once (avoids double-close panic if both
+	// waitForShutdown and Stop run, or Stop is called multiple times).
 	rateLimitCleanup func()
+	rateLimitOnce    sync.Once
 
 	// root ctx for the process; cancelled on shutdown
 	ctx    context.Context
@@ -254,11 +258,13 @@ func (s *Server) waitForShutdown() {
 		s.logger.Info().Msg("Closed PostgreSQL pool")
 	}
 
-	// Close rate limit Redis client if used
-	if s.rateLimitCleanup != nil {
-		s.rateLimitCleanup()
-		s.logger.Info().Msg("Closed rate limit store connection")
-	}
+	// Close rate limit Redis client if used (idempotent via sync.Once)
+	s.rateLimitOnce.Do(func() {
+		if s.rateLimitCleanup != nil {
+			s.rateLimitCleanup()
+			s.logger.Info().Msg("Closed rate limit store connection")
+		}
+	})
 
 	// Cancel root context last
 	if s.cancel != nil {
@@ -279,11 +285,13 @@ func (s *Server) Stop(ctx context.Context) error {
 	if s.pool != nil {
 		s.pool.Close()
 	}
-	// Close rate limit Redis client / IAM refresher if used (mirrors waitForShutdown)
-	if s.rateLimitCleanup != nil {
-		s.rateLimitCleanup()
-		s.logger.Info().Msg("Closed rate limit store connection")
-	}
+	// Close rate limit Redis client / IAM refresher if used (idempotent via sync.Once)
+	s.rateLimitOnce.Do(func() {
+		if s.rateLimitCleanup != nil {
+			s.rateLimitCleanup()
+			s.logger.Info().Msg("Closed rate limit store connection")
+		}
+	})
 	// Cancel root context
 	if s.cancel != nil {
 		s.cancel()
