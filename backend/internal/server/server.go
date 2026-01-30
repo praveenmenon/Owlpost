@@ -72,7 +72,9 @@ func (s *Server) Start() error {
 	services := s.initServices(s.pool)
 
 	// Setup HTTP server (router + timeouts)
-	s.setupHTTPServer(services, rateLimitStore)
+	if err := s.setupHTTPServer(services, rateLimitStore); err != nil {
+		return err
+	}
 
 	// Start server in goroutine
 	go func() {
@@ -196,7 +198,7 @@ func (s *Server) initServices(pool *pgxpool.Pool) *Services {
 }
 
 // setupHTTPServer configures and sets up the HTTP server
-func (s *Server) setupHTTPServer(services *Services, rateLimitStore limiter.Store) {
+func (s *Server) setupHTTPServer(services *Services, rateLimitStore limiter.Store) error {
 	// Set Gin mode
 	gin.SetMode(s.config.Mode)
 
@@ -205,7 +207,9 @@ func (s *Server) setupHTTPServer(services *Services, rateLimitStore limiter.Stor
 	router.Use(gin.Recovery())
 
 	// Setup routes (rate limit middleware attached inside httpapi when store is non-nil)
-	httpapi.RegisterRoutes(router, services.Registry, services.Workspace, services.Runner, s.logger, s.config, rateLimitStore)
+	if err := httpapi.RegisterRoutes(router, services.Registry, services.Workspace, services.Runner, s.logger, s.config, rateLimitStore); err != nil {
+		return err
+	}
 
 	// Create HTTP server with defensive timeouts
 	s.server = &http.Server{
@@ -216,6 +220,7 @@ func (s *Server) setupHTTPServer(services *Services, rateLimitStore limiter.Stor
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	return nil
 }
 
 // waitForShutdown waits for interrupt signal and gracefully shuts down the server
@@ -273,6 +278,11 @@ func (s *Server) Stop(ctx context.Context) error {
 	// Close DB pool
 	if s.pool != nil {
 		s.pool.Close()
+	}
+	// Close rate limit Redis client / IAM refresher if used (mirrors waitForShutdown)
+	if s.rateLimitCleanup != nil {
+		s.rateLimitCleanup()
+		s.logger.Info().Msg("Closed rate limit store connection")
 	}
 	// Cancel root context
 	if s.cancel != nil {

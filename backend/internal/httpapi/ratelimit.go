@@ -82,6 +82,9 @@ func NewRateLimitMiddlewares(store limiter.Store, cfg *config.Config, logger zer
 	authMiddleware := ginmiddleware.NewMiddleware(authLimiter,
 		ginmiddleware.WithLimitReachedHandler(limitReached(authLimiter, "auth")),
 	)
+	expensiveMiddlewareInstance := ginmiddleware.NewMiddleware(expensiveLimiter,
+		ginmiddleware.WithLimitReachedHandler(limitReached(expensiveLimiter, "expensive")),
+	)
 
 	expensiveMiddleware := func(c *gin.Context) {
 		if c.Request.Method != http.MethodPost {
@@ -93,10 +96,7 @@ func NewRateLimitMiddlewares(store limiter.Store, cfg *config.Config, logger zer
 			c.Next()
 			return
 		}
-		mw := ginmiddleware.NewMiddleware(expensiveLimiter,
-			ginmiddleware.WithLimitReachedHandler(limitReached(expensiveLimiter, "expensive")),
-		)
-		mw(c)
+		expensiveMiddlewareInstance(c)
 	}
 
 	return &RateLimitMiddlewares{
