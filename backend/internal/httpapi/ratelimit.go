@@ -69,7 +69,6 @@ func NewRateLimitMiddlewares(store limiter.Store, cfg *config.Config, logger zer
 			logger.Info().
 				Str("kind", kind).
 				Str("path", c.Request.URL.Path).
-				Str("ip", c.ClientIP()).
 				Int64("retry_after", retryAfter).
 				Msg("rate_limit_exceeded")
 			c.Header("Retry-After", strconv.FormatInt(retryAfter, 10))

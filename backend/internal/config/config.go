@@ -111,7 +111,10 @@ func (c *Config) Validate() error {
 	if _, err := limiter.NewRateFromFormatted(c.RateLimitExpensive); err != nil {
 		return fmt.Errorf("invalid RATE_LIMIT_EXPENSIVE %q: %w", c.RateLimitExpensive, err)
 	}
-	if strings.TrimSpace(c.RedisURL) != "" && c.RedisIAMAuth {
+	if c.RedisIAMAuth {
+		if strings.TrimSpace(c.RedisURL) == "" {
+			return fmt.Errorf("REDIS_IAM_AUTH requires REDIS_URL to be set")
+		}
 		if c.RedisCACert == "" && c.RedisCACertPath == "" {
 			return fmt.Errorf("REDIS_IAM_AUTH requires REDIS_CA_CERT or REDIS_CA_CERT_PATH for TLS")
 		}
