@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -158,11 +157,9 @@ func parseRedisHostPort(redisURL string) (host, port string, useTLS bool, err er
 	default:
 		return "", "", false, &errRedisConfig{msg: "REDIS_URL must use redis:// or rediss://"}
 	}
-	host, port, err = net.SplitHostPort(u.Host)
-	if err != nil {
-		host = u.Host
-		port = "6379"
-	}
+	host = u.Hostname()
+	port = u.Port()
+
 	if host == "" {
 		host = "localhost"
 	}
@@ -180,51 +177,52 @@ func Options(ctx context.Context, cfg *config.Config, logger zerolog.Logger) (op
 		return nil, func() {}, nil
 	}
 
-	host, port, useTLS, err := parseRedisHostPort(redisURL)
+	// Parse URL first to capture DB, timeouts, and other options consistently for both IAM and non-IAM.
+	parsed, err := redis.ParseURL(redisURL)
 	if err != nil {
 		return nil, nil, err
 	}
-	addr := net.JoinHostPort(host, port)
 
-	opts = &redis.Options{
-		Addr:         addr,
-		Network:      "tcp",
-		DialTimeout:  5 * time.Second,
-		ReadTimeout:  3 * time.Second,
-		WriteTimeout: 3 * time.Second,
-		PoolSize:     10,
+	// Extract host for TLS ServerName (needed for custom CA cert).
+	host, _, useTLS, err := parseRedisHostPort(redisURL)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// Start with parsed options and apply our defaults where not specified.
+	opts = parsed
+	if opts.DialTimeout == 0 {
+		opts.DialTimeout = 5 * time.Second
+	}
+	if opts.ReadTimeout == 0 {
+		opts.ReadTimeout = 3 * time.Second
+	}
+	if opts.WriteTimeout == 0 {
+		opts.WriteTimeout = 3 * time.Second
+	}
+	if opts.PoolSize == 0 {
+		opts.PoolSize = 10
 	}
 
 	if cfg.RedisIAMAuth {
+		// IAM auth: override TLSConfig with custom CA and set CredentialsProvider.
 		tlsConfig, err := buildTLSConfig(cfg, host)
 		if err != nil {
 			return nil, nil, err
 		}
 		opts.TLSConfig = tlsConfig
+		// Clear static credentials; IAM uses dynamic token via CredentialsProvider.
+		opts.Username = ""
+		opts.Password = ""
 		refresher, err := NewIAMTokenRefresher(ctx, logger)
 		if err != nil {
 			return nil, nil, err
 		}
 		opts.CredentialsProvider = refresher.CredentialsProvider()
-		cleanup = func() { refresher.Stop() }
-		return opts, cleanup, nil
+		return opts, func() { refresher.Stop() }, nil
 	}
 
-	// Non-IAM: use redis.ParseURL for auth (username/password in URL) and default TLS for rediss.
-	parsed, err := redis.ParseURL(redisURL)
-	if err != nil {
-		return nil, nil, err
-	}
-	opts.Addr = parsed.Addr
-	opts.Network = parsed.Network
-	opts.Username = parsed.Username
-	opts.Password = parsed.Password
-	opts.DB = parsed.DB
-	opts.TLSConfig = parsed.TLSConfig
-	if parsed.DialTimeout > 0 {
-		opts.DialTimeout = parsed.DialTimeout
-	}
-	// Override TLS with custom CA when rediss and REDIS_CA_CERT / REDIS_CA_CERT_PATH set
+	// Non-IAM: use parsed credentials; optionally override TLS with custom CA.
 	if useTLS && (cfg.RedisCACert != "" || cfg.RedisCACertPath != "") {
 		tlsConfig, err := buildTLSConfig(cfg, host)
 		if err != nil {
