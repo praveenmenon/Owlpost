@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"fmt"
+
 	"github.com/datahopper/backend/internal/config"
 	"github.com/datahopper/backend/internal/registry"
 	"github.com/datahopper/backend/internal/runner"
@@ -21,7 +23,7 @@ type API struct {
 
 // RegisterRoutes sets up all the API routes.
 // rateLimitStore may be nil to disable rate limiting (e.g. tests or no Redis).
-func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config, rateLimitStore limiter.Store) {
+func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config, rateLimitStore limiter.Store) error {
 	// Create API instance
 	api := &API{
 		registry:  registry,
@@ -51,7 +53,7 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 	if rateLimitStore != nil {
 		rl, err := NewRateLimitMiddlewares(rateLimitStore, cfg, logger)
 		if err != nil {
-			api.logger.Fatal().Err(err).Msg("failed to build rate limit middlewares")
+			return fmt.Errorf("build rate limit middlewares: %w", err)
 		}
 		r.Use(rl.Global)
 		// Auth routes with stricter rate limit (login, callback, me, etc.)
@@ -148,4 +150,5 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 	}
 
 	api.logger.Info().Msg("All API routes registered")
+	return nil
 }
