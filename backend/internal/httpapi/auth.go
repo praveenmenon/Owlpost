@@ -638,7 +638,7 @@ func (api *API) authCallback(c *gin.Context) {
 
 	// Best-effort local user resolution/creation (do not break login on DB hiccups).
 	var userID uuid.UUID
-	if api.pool != nil { // replace with api.db if you have a field on API
+	if api.pool != nil { // only perform DB-backed user resolution when a pool is configured
 		rawSub, _ := user["sub"].(string)
 		prov, subj := parseProviderSubject(rawSub)
 
