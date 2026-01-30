@@ -47,7 +47,12 @@ func NewRateLimitMiddlewares(store limiter.Store, cfg *config.Config, logger zer
 		return nil, err
 	}
 
-	opts := []limiter.Option{limiter.WithTrustForwardHeader(true)}
+	// Only trust X-Forwarded-For/X-Real-IP when behind a trusted proxy (e.g. Cloud Run in production).
+	// Otherwise clients could spoof headers and bypass IP-based rate limits.
+	opts := []limiter.Option{}
+	if cfg.IsProduction() {
+		opts = append(opts, limiter.WithTrustForwardHeader(true))
+	}
 
 	globalLimiter := limiter.New(store, globalRate, opts...)
 	authLimiter := limiter.New(store, authRate, opts...)
