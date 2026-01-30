@@ -31,7 +31,10 @@ type API struct {
 func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config, rateLimitStore limiter.Store, pool *pgxpool.Pool) error {
 	// In production we are behind a trusted proxy (e.g. Cloud Run); trust X-Forwarded-* for ClientIP etc.
 	if cfg.IsProduction() {
-		_ = r.SetTrustedProxies(nil)
+		if err := r.SetTrustedProxies(nil); err != nil {
+			logger.Error().Err(err).Msg("failed to set trusted proxies")
+			return fmt.Errorf("failed to set trusted proxies: %w", err)
+		}
 	}
 
 	// Create API instance

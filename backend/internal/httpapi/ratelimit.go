@@ -58,13 +58,23 @@ func NewRateLimitMiddlewares(store limiter.Store, cfg *config.Config, logger zer
 	authLimiter := limiter.New(store, authRate, opts...)
 	expensiveLimiter := limiter.New(store, expensiveRate, opts...)
 
-	limitReached := func(instance *limiter.Limiter, kind string) ginmiddleware.LimitReachedHandler {
+	limitReached := func(instance *limiter.Limiter, kind string, rate limiter.Rate) ginmiddleware.LimitReachedHandler {
+		fallbackRetryAfter := int64(rate.Period.Seconds())
+		if fallbackRetryAfter <= 0 {
+			fallbackRetryAfter = 60
+		}
 		return func(c *gin.Context) {
 			key := instance.GetIPKey(c.Request)
-			ctx, _ := instance.Peek(c.Request.Context(), key)
-			retryAfter := ctx.Reset - time.Now().Unix()
-			if retryAfter < 0 {
-				retryAfter = 0
+			ctx, err := instance.Peek(c.Request.Context(), key)
+			var retryAfter int64
+			if err != nil {
+				logger.Warn().Err(err).Str("kind", kind).Msg("rate limiter peek failed; using conservative retry-after")
+				retryAfter = fallbackRetryAfter
+			} else {
+				retryAfter = ctx.Reset - time.Now().Unix()
+				if retryAfter < 0 {
+					retryAfter = 0
+				}
 			}
 			logger.Info().
 				Str("kind", kind).
@@ -81,13 +91,13 @@ func NewRateLimitMiddlewares(store limiter.Store, cfg *config.Config, logger zer
 	}
 
 	globalMiddleware := ginmiddleware.NewMiddleware(globalLimiter,
-		ginmiddleware.WithLimitReachedHandler(limitReached(globalLimiter, "global")),
+		ginmiddleware.WithLimitReachedHandler(limitReached(globalLimiter, "global", globalRate)),
 	)
 	authMiddleware := ginmiddleware.NewMiddleware(authLimiter,
-		ginmiddleware.WithLimitReachedHandler(limitReached(authLimiter, "auth")),
+		ginmiddleware.WithLimitReachedHandler(limitReached(authLimiter, "auth", authRate)),
 	)
 	expensiveMiddlewareInstance := ginmiddleware.NewMiddleware(expensiveLimiter,
-		ginmiddleware.WithLimitReachedHandler(limitReached(expensiveLimiter, "expensive")),
+		ginmiddleware.WithLimitReachedHandler(limitReached(expensiveLimiter, "expensive", expensiveRate)),
 	)
 
 	expensiveMiddleware := func(c *gin.Context) {
