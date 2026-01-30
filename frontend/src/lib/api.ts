@@ -25,6 +25,10 @@ class ApiError extends Error {
   }
 }
 
+// Fallback list for inferring rate-limit kind when the backend response doesn't include `limit_kind`
+// (e.g., 429s from CDNs, proxies, or third-party services). For first-party 429s, we prefer
+// the backend's `limit_kind` field (see rate-limit handling in apiRequest). Keep this in sync
+// with backend/internal/httpapi/ratelimit.go if you need the fallback to be accurate.
 const EXPENSIVE_ENDPOINTS = [
   '/api/run',
   '/api/encode',
@@ -35,6 +39,7 @@ const EXPENSIVE_ENDPOINTS = [
   '/api/protobufs/validate',
 ];
 
+// Fallback inference for unstructured 429 responses; prefer errorData.limit_kind when available.
 function inferRateLimitKind(endpoint: string): 'global' | 'auth' | 'expensive' {
   const pathNorm = endpoint.replace(/\/$/, '');
   if (pathNorm.includes('/login') || pathNorm.includes('/callback') || pathNorm === '/me' || pathNorm.endsWith('/me')) {
