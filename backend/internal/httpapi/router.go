@@ -26,6 +26,11 @@ type API struct {
 // When REDIS_URL is empty, the server passes an in-memory limiter.Store, so rate
 // limiting remains enabled on a per-instance basis even without Redis.
 func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config, rateLimitStore limiter.Store) error {
+	// In production we are behind a trusted proxy (e.g. Cloud Run); trust X-Forwarded-* for ClientIP etc.
+	if cfg.IsProduction() {
+		_ = r.SetTrustedProxies(nil)
+	}
+
 	// Create API instance
 	api := &API{
 		registry:  registry,

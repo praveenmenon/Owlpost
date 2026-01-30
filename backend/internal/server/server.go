@@ -77,6 +77,9 @@ func (s *Server) Start() error {
 
 	// Setup HTTP server (router + timeouts)
 	if err := s.setupHTTPServer(services, rateLimitStore); err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
 		return err
 	}
 
