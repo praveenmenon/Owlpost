@@ -22,7 +22,9 @@ type API struct {
 }
 
 // RegisterRoutes sets up all the API routes.
-// rateLimitStore may be nil to disable rate limiting (e.g. tests or no Redis).
+// rateLimitStore may be nil to completely disable rate limiting (e.g. in tests).
+// When REDIS_URL is empty, the server passes an in-memory limiter.Store, so rate
+// limiting remains enabled on a per-instance basis even without Redis.
 func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config, rateLimitStore limiter.Store) error {
 	// Create API instance
 	api := &API{

@@ -28,6 +28,7 @@ type IAMTokenRefresher struct {
 	lastErr  error
 	stop     chan struct{}
 	stopped  chan struct{}
+	stopOnce sync.Once
 	logger   zerolog.Logger
 	interval time.Duration
 }
@@ -95,10 +96,12 @@ func (r *IAMTokenRefresher) Token() (accessToken string) {
 	return ""
 }
 
-// Stop stops the background refresh goroutine.
+// Stop stops the background refresh goroutine. Idempotent; safe to call multiple times.
 func (r *IAMTokenRefresher) Stop() {
-	close(r.stop)
-	<-r.stopped
+	r.stopOnce.Do(func() {
+		close(r.stop)
+		<-r.stopped
+	})
 }
 
 // CredentialsProvider returns a go-redis CredentialsProvider that uses the refresher.
