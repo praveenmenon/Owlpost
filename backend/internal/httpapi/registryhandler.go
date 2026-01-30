@@ -38,10 +38,10 @@ func (api *API) getMessageFields(c *gin.Context) {
 
 	// If collectionId is provided as query param, load collection protos first
 	collectionID := c.Query("collectionId")
-	if collectionID != "" && apiRunnerPool != nil {
+	if collectionID != "" && api.pool != nil {
 		// Load collection protos into registry before looking up fields
 		collectionProtos := []struct{ Name, Content string }{}
-		if rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); err == nil {
+		if rows, err := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); err == nil {
 			defer rows.Close()
 			for rows.Next() {
 				var name, content string
@@ -53,7 +53,7 @@ func (api *API) getMessageFields(c *gin.Context) {
 
 		// Load global protos for completeness
 		globalProtos := []struct{ Name, Content string }{}
-		if rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL`); err == nil {
+		if rows, err := api.pool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL`); err == nil {
 			defer rows.Close()
 			for rows.Next() {
 				var name, content string

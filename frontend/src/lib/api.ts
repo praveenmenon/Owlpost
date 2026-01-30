@@ -41,7 +41,8 @@ const EXPENSIVE_ENDPOINTS = [
 
 // Fallback inference for unstructured 429 responses; prefer errorData.limit_kind when available.
 function inferRateLimitKind(endpoint: string): 'global' | 'auth' | 'expensive' {
-  const pathNorm = endpoint.replace(/\/$/, '');
+  // Strip query string and hash, then trailing slash
+  const pathNorm = endpoint.split(/[?#]/)[0].replace(/\/$/, '');
   if (pathNorm.includes('/login') || pathNorm.includes('/callback') || pathNorm === '/me' || pathNorm.endsWith('/me')) {
     return 'auth';
   }
@@ -119,15 +120,28 @@ async function apiRequest<T = any>(
         (apiError as any).decodedError = errorData.decoded;
         (apiError as any).errorBodyBase64 = errorData.bodyBase64;
       }
-      // Rate limit (429): user-friendly message, retry_after, and dedicated analytics
-      if (response.status === 429 && errorData) {
-        const retryAfter = typeof errorData.retry_after_seconds === 'number' ? errorData.retry_after_seconds : undefined;
+      // Rate limit (429): user-friendly message, retry_after, and dedicated analytics.
+      // Handle both structured (JSON with limit_kind) and unstructured (CDN/proxy) 429 responses.
+      if (response.status === 429) {
+        let retryAfter: number | undefined;
+        // Prefer structured response, fall back to Retry-After header
+        if (errorData && typeof errorData.retry_after_seconds === 'number') {
+          retryAfter = errorData.retry_after_seconds;
+        } else {
+          const headerVal = response.headers.get('Retry-After');
+          if (headerVal) {
+            const parsed = parseInt(headerVal, 10);
+            if (!isNaN(parsed)) {
+              retryAfter = parsed;
+            }
+          }
+        }
         (apiError as any).retryAfterSeconds = retryAfter;
         const retryMsg = retryAfter != null && retryAfter > 0
           ? `Too many requests; please try again in ${retryAfter} second${retryAfter === 1 ? '' : 's'}.`
           : 'Too many requests; please try again later.';
         apiError.message = retryMsg;
-        const limitKind = typeof errorData.limit_kind === 'string' && errorData.limit_kind
+        const limitKind = (errorData && typeof errorData.limit_kind === 'string' && errorData.limit_kind)
           ? errorData.limit_kind
           : inferRateLimitKind(endpoint);
         trackRateLimitExceeded(

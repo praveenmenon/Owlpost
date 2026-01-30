@@ -12,7 +12,7 @@ export const Demo: React.FC = () => {
               <img src="/assets/app-hero.png" alt="App screenshot" className="w-full rounded-lg border border-border" />
             </picture>
           ) : (
-            <div className="w-full aspect-[16/9] rounded-lg border border-border bg-gradient-to-br from-[oklch(var(--accent)_/_0.15)] to-transparent grid place-items-center text-muted">
+            <div className="w-full aspect-[16/9] rounded-lg border border-border bg-gradient-to-br from-accent/15 to-transparent grid place-items-center text-muted">
               App Screenshot Placeholder
             </div>
           )}

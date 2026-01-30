@@ -77,9 +77,12 @@ func (s *Server) Start() error {
 
 	// Setup HTTP server (router + timeouts)
 	if err := s.setupHTTPServer(services, rateLimitStore); err != nil {
-		if cleanup != nil {
-			cleanup()
-		}
+		// Use rateLimitOnce so cleanup is idempotent if caller also calls Stop() after failed Start()
+		s.rateLimitOnce.Do(func() {
+			if s.rateLimitCleanup != nil {
+				s.rateLimitCleanup()
+			}
+		})
 		return err
 	}
 
@@ -191,11 +194,6 @@ func (s *Server) initServices(pool *pgxpool.Pool) *Services {
 	// Initialize runner service
 	run := runner.NewService(regSvc)
 
-	// TEMP: stashing pool for save-request handler shim (remove when DI is done)
-	if pool != nil {
-		httpapi.ApiRunnerPoolSet(pool)
-	}
-
 	return &Services{
 		Registry:  regSvc,
 		Workspace: wk,
@@ -214,7 +212,7 @@ func (s *Server) setupHTTPServer(services *Services, rateLimitStore limiter.Stor
 	router.Use(gin.Recovery())
 
 	// Setup routes (rate limit middleware attached inside httpapi when store is non-nil)
-	if err := httpapi.RegisterRoutes(router, services.Registry, services.Workspace, services.Runner, s.logger, s.config, rateLimitStore); err != nil {
+	if err := httpapi.RegisterRoutes(router, services.Registry, services.Workspace, services.Runner, s.logger, s.config, rateLimitStore, services.Pool); err != nil {
 		return err
 	}
 

@@ -366,7 +366,7 @@ func sampleRequests() []sampleRequestSpec {
 }
 
 func (api *API) ensureSampleSeeded(ctx context.Context, uid uuid.UUID, ownerSub string) error {
-	if apiRunnerPool == nil {
+	if api.pool == nil {
 		return nil
 	}
 
@@ -378,20 +378,20 @@ func (api *API) ensureSampleSeeded(ctx context.Context, uid uuid.UUID, ownerSub 
 
 	// Check if migration was applied BEFORE starting transaction (to avoid transaction errors).
 	var colExists bool
-	_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='is_sample')`).Scan(&colExists)
+	_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='is_sample')`).Scan(&colExists)
 
 	// If already seeded (preference), do nothing.
 	{
 		var seeded sql.NullBool
 		if hasUID {
-			_ = apiRunnerPool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE owner_id=$1 AND key=$2`, uid, sampleSeedPreferenceKey).Scan(&seeded)
+			_ = api.pool.QueryRow(ctx, `SELECT bool_value FROM preferences WHERE owner_id=$1 AND key=$2`, uid, sampleSeedPreferenceKey).Scan(&seeded)
 		}
 		if seeded.Valid && seeded.Bool {
 			return nil
 		}
 	}
 
-	tx, err := apiRunnerPool.Begin(ctx)
+	tx, err := api.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}

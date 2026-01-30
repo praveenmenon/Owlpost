@@ -7,11 +7,7 @@ import (
 	"github.com/datahopper/backend/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// Global database pool for the httpapi package
-var apiRunnerPool *pgxpool.Pool
 
 // getUserID extracts UUID from session_profile.user_id if available
 func (api *API) getUserID(c *gin.Context) (uuid.UUID, bool) {
@@ -49,9 +45,4 @@ func parseHeadersJSON(b []byte) []types.HeaderKV {
 		return []types.HeaderKV{}
 	}
 	return toHeaderKV(m)
-}
-
-// ApiRunnerPoolSet sets the global database pool for the httpapi package
-func ApiRunnerPoolSet(pool *pgxpool.Pool) {
-	apiRunnerPool = pool
 }

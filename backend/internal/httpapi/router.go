@@ -8,6 +8,7 @@ import (
 	"github.com/datahopper/backend/internal/runner"
 	"github.com/datahopper/backend/internal/workspace"
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog"
 	"github.com/ulule/limiter/v3"
 )
@@ -19,13 +20,15 @@ type API struct {
 	runner    *runner.Service
 	logger    zerolog.Logger
 	config    *config.Config
+	pool      *pgxpool.Pool
 }
 
 // RegisterRoutes sets up all the API routes.
 // rateLimitStore may be nil to completely disable rate limiting (e.g. in tests).
 // When REDIS_URL is empty, the server passes an in-memory limiter.Store, so rate
 // limiting remains enabled on a per-instance basis even without Redis.
-func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config, rateLimitStore limiter.Store) error {
+// pool may be nil when running without PostgreSQL persistence.
+func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config, rateLimitStore limiter.Store, pool *pgxpool.Pool) error {
 	// In production we are behind a trusted proxy (e.g. Cloud Run); trust X-Forwarded-* for ClientIP etc.
 	if cfg.IsProduction() {
 		_ = r.SetTrustedProxies(nil)
@@ -38,6 +41,7 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		runner:    runner,
 		logger:    logger,
 		config:    cfg,
+		pool:      pool,
 	}
 
 	// Set loggers for services
