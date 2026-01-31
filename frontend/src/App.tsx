@@ -25,8 +25,12 @@ function App() {
   // Handle desktop logout redirect (after Auth0 redirects to web URL with ?desktop_logout=1)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('desktop_logout') === '1') {
-      // Redirect back to desktop app; don't rely on window.dh (not set when loaded from https://)
+    if (params.get('desktop_logout') !== '1') return;
+    // Only redirect when in desktop app; avoid sending web users to app:// (fails in browser)
+    const isDesktop =
+      (typeof window !== 'undefined' && (window as any).dh?.platform === 'desktop') ||
+      (typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' && /Electron/i.test(navigator.userAgent));
+    if (isDesktop) {
       window.location.href = 'app://index.html/';
     }
   }, []);

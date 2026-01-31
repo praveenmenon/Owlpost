@@ -76,6 +76,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
     setLoading(true);
     setPasswordMessage(null);
     let cancelled = false;
+    let retryTimeoutId: ReturnType<typeof setTimeout> | undefined;
     const fetchMe = async (retry = false) => {
       if (retry) setLoading(true);
       try {
@@ -88,9 +89,10 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
         if (resp.status === 429) {
           if (!retry) {
             const retryAfter = Math.min(parseInt(resp.headers.get('Retry-After') || '2', 10) * 1000, 5000);
-            setTimeout(() => { if (!cancelled) fetchMe(true); }, retryAfter);
+            retryTimeoutId = setTimeout(() => { if (!cancelled) fetchMe(true); }, retryAfter);
             return;
           }
+          // Intentional no-op: keep previous meData so UI doesn't clear when still rate-limited after retry
           setMeData((prev) => prev);
           setLoading(false);
           return;
@@ -104,7 +106,10 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
       }
     };
     fetchMe();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (retryTimeoutId !== undefined) clearTimeout(retryTimeoutId);
+    };
   }, [isOpen]);
 
   // Password cooldown timer

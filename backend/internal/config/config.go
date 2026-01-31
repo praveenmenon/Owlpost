@@ -84,9 +84,9 @@ func Load() (*Config, error) {
 		RedisIAMAuth:        getBoolEnv("REDIS_IAM_AUTH", false),
 		RedisCACert:         getEnv("REDIS_CA_CERT", ""),
 		RedisCACertPath:     getEnv("REDIS_CA_CERT_PATH", ""),
-		RateLimitGlobal:     preferEnv(preRateLimitGlobal, getEnv("RATE_LIMIT_GLOBAL", "250-M")),
+		RateLimitGlobal:     preferEnv(preRateLimitGlobal, getEnv("RATE_LIMIT_GLOBAL", "500-M")),
 		RateLimitAuth:       preferEnv(preRateLimitAuth, getEnv("RATE_LIMIT_AUTH", "20-M")),
-		RateLimitExpensive:  preferEnv(preRateLimitExpensive, getEnv("RATE_LIMIT_EXPENSIVE", "10-M")),
+		RateLimitExpensive:  preferEnv(preRateLimitExpensive, getEnv("RATE_LIMIT_EXPENSIVE", "200-M")),
 	}
 
 	// Validate required configuration
@@ -155,7 +155,7 @@ func (c *Config) ParseRateLimitRates() (global, auth, expensive limiter.Rate, er
 	if err != nil {
 		return limiter.Rate{}, limiter.Rate{}, limiter.Rate{}, fmt.Errorf("RATE_LIMIT_GLOBAL: %w", err)
 	}
-	// Ensure global limit is at least 500/min so registry/schema + run/decode traffic doesn't throttle normal use
+	// Ensure global limit has a reasonable floor (500/min) for normal non-exempt traffic.
 	const minGlobalLimit = 500
 	if global.Limit < minGlobalLimit {
 		global.Limit = minGlobalLimit
@@ -168,7 +168,7 @@ func (c *Config) ParseRateLimitRates() (global, auth, expensive limiter.Rate, er
 	if err != nil {
 		return limiter.Rate{}, limiter.Rate{}, limiter.Rate{}, fmt.Errorf("RATE_LIMIT_EXPENSIVE: %w", err)
 	}
-	// Ensure expensive limit is at least 10/min (run + proto only; encode/decode are global)
+	// Ensure expensive limit is at least 10/min for expensive endpoints (run, encode, decode, proto register/validate).
 	const minExpensiveLimit = 10
 	if expensive.Limit < minExpensiveLimit {
 		expensive.Limit = minExpensiveLimit

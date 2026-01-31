@@ -21,11 +21,7 @@ var supportPathPrefixes = []struct {
 	{http.MethodGet, "/health"},
 	{http.MethodGet, "/ready"},
 	{http.MethodGet, "/me"},
-	{http.MethodGet, "/login"},
-	{http.MethodPost, "/login"},
-	{http.MethodGet, "/callback"},
-	{http.MethodPost, "/callback"},
-	{http.MethodGet, "/logout"},
+	// /login, /callback, /logout are NOT support paths; they use the global rate limit to prevent brute-force and abuse.
 	{http.MethodGet, "/api/registry/"},
 	{http.MethodGet, "/api/collections"},
 	{http.MethodGet, "/api/protobufs"},
