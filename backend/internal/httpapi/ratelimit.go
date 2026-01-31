@@ -18,6 +18,8 @@ var supportPathPrefixes = []struct {
 	method string
 	prefix string
 }{
+	{http.MethodGet, "/health"},
+	{http.MethodGet, "/ready"},
 	{http.MethodGet, "/me"},
 	{http.MethodGet, "/login"},
 	{http.MethodPost, "/login"},

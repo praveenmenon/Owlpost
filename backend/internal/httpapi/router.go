@@ -73,11 +73,16 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		r.Use(rl.Global)
 		// Auth routes use only global rate limit (no stricter auth limit)
 		api.setupAuth(r)
+		// Health (liveness/readiness) — no auth, excluded from rate limit via support paths
+		r.GET("/health", api.healthLiveness)
+		r.GET("/ready", api.healthReadiness)
 		// API routes (expensive endpoints get stricter limit via Expensive middleware)
 		apiGroup = r.Group("/api")
 		apiGroup.Use(rl.Expensive)
 	} else {
 		api.setupAuth(r)
+		r.GET("/health", api.healthLiveness)
+		r.GET("/ready", api.healthReadiness)
 		apiGroup = r.Group("/api")
 	}
 	{
