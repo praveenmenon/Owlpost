@@ -128,8 +128,7 @@ temp/
 *~
 
 # Cursor
-.cursor/rules/
-.cursor/plans/
+.cursor/
 
 # OS generated files
 .DS_Store

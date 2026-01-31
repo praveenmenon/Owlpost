@@ -13,7 +13,52 @@ import (
 	ginmiddleware "github.com/ulule/limiter/v3/drivers/middleware/gin"
 )
 
-// Paths that use the expensive rate limit (POST only).
+// supportPathPrefixes defines (method, path prefix) pairs that skip the global rate limit (read-only or app-initiated).
+var supportPathPrefixes = []struct {
+	method string
+	prefix string
+}{
+	{http.MethodGet, "/health"},
+	{http.MethodGet, "/ready"},
+	{http.MethodGet, "/me"},
+	// /login, /callback, /logout are NOT support paths; they use the global rate limit to prevent brute-force and abuse.
+	{http.MethodGet, "/api/registry/"},
+	{http.MethodGet, "/api/collections"},
+	{http.MethodGet, "/api/protobufs"},
+	{http.MethodGet, "/api/environments"},
+	{http.MethodGet, "/api/preferences"},
+	{http.MethodGet, "/api/releases/"},
+	{http.MethodGet, "/api/desktop-updates/"},
+	{http.MethodHead, "/api/desktop-updates/"},
+	{http.MethodGet, "/api/canny/"},
+}
+
+// isSupportPath returns true when the request should skip the global rate limit (support path).
+func isSupportPath(method, path string) bool {
+	path = strings.TrimSuffix(path, "/")
+	if path == "" {
+		path = "/"
+	} else if path != "/" && !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	for _, p := range supportPathPrefixes {
+		if p.method != method {
+			continue
+		}
+		if strings.HasSuffix(p.prefix, "/") {
+			if path == strings.TrimSuffix(p.prefix, "/") || strings.HasPrefix(path, p.prefix) {
+				return true
+			}
+		} else {
+			if path == p.prefix || strings.HasPrefix(path, p.prefix+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Paths that use the expensive rate limit (POST only). Run, encode/decode, and proto management.
 var expensivePaths = map[string]struct{}{
 	"/api/run":                          {},
 	"/api/encode":                       {},
@@ -90,9 +135,16 @@ func NewRateLimitMiddlewares(store limiter.Store, cfg *config.Config, logger zer
 		}
 	}
 
-	globalMiddleware := ginmiddleware.NewMiddleware(globalLimiter,
+	globalMiddlewareInstance := ginmiddleware.NewMiddleware(globalLimiter,
 		ginmiddleware.WithLimitReachedHandler(limitReached(globalLimiter, "global", globalRate)),
 	)
+	globalMiddleware := func(c *gin.Context) {
+		if isSupportPath(c.Request.Method, c.Request.URL.Path) {
+			c.Next()
+			return
+		}
+		globalMiddlewareInstance(c)
+	}
 	authMiddleware := ginmiddleware.NewMiddleware(authLimiter,
 		ginmiddleware.WithLimitReachedHandler(limitReached(authLimiter, "auth", authRate)),
 	)

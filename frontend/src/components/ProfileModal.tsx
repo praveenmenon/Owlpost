@@ -70,25 +70,45 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
     }
   }, [isOpen]);
 
-  // Fetch user data
+  // Fetch user data (on 429 rate limit: preserve previous meData or retry once after Retry-After)
   useEffect(() => {
     if (!isOpen) return;
     setLoading(true);
     setPasswordMessage(null);
-    (async () => {
+    let cancelled = false;
+    let retryTimeoutId: ReturnType<typeof setTimeout> | undefined;
+    const fetchMe = async (retry = false) => {
+      if (retry) setLoading(true);
       try {
         const { crossFetch } = await import('../platform/transport');
         const { getApiBase } = await import('../lib/config');
         const base = getApiBase();
         const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
+        if (cancelled) return;
+        if (resp.status === 429) {
+          if (!retry) {
+            const retryAfter = Math.min(parseInt(resp.headers.get('Retry-After') || '2', 10) * 1000, 5000);
+            retryTimeoutId = setTimeout(() => { if (!cancelled) fetchMe(true); }, retryAfter);
+            return;
+          }
+          // Keep previous meData so UI doesn't clear when still rate-limited after retry
+          setLoading(false);
+          return;
+        }
         const data = (await resp.json()) as MeResponse;
         setMeData(data);
       } catch {
+        if (cancelled) return;
         setMeData(null);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
-    })();
+    };
+    fetchMe();
+    return () => {
+      cancelled = true;
+      if (retryTimeoutId !== undefined) clearTimeout(retryTimeoutId);
+    };
   }, [isOpen]);
 
   // Password cooldown timer
