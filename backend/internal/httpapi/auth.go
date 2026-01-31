@@ -902,13 +902,6 @@ func sessionDisplayName(sess sessions.Session) string {
 func (api *API) authMe(c *gin.Context) {
 	sess := sessions.Default(c)
 
-	api.logger.Info().
-		Str("cookie", c.Request.Header.Get("Cookie")).
-		Interface("uj", sess.Get(sessKeyUserJSON)).
-		Interface("user", sess.Get("user")).
-		Interface("user_id", sess.Get(sessKeyUserID)).
-		Msg("DEBUG /me session check")
-
 	// Helper to build response with auth provider info
 	buildResponse := func(u map[string]any) gin.H {
 		sub, _ := u["sub"].(string)

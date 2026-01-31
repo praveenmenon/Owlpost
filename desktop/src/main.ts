@@ -1569,7 +1569,6 @@ app.on('open-url', async (event, url) => {
       const urlObj = new URL(url);
       const hasCodeParam = urlObj.searchParams.has('code');
       const sessionParam = urlObj.searchParams.get('session');
-      
       log.info('[PROTOCOL] Parsed deep-link params:', {
         hasCodeParam,
         hasSessionParam: Boolean(sessionParam),

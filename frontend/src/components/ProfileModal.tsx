@@ -70,25 +70,41 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
     }
   }, [isOpen]);
 
-  // Fetch user data
+  // Fetch user data (on 429 rate limit: preserve previous meData or retry once after Retry-After)
   useEffect(() => {
     if (!isOpen) return;
     setLoading(true);
     setPasswordMessage(null);
-    (async () => {
+    let cancelled = false;
+    const fetchMe = async (retry = false) => {
+      if (retry) setLoading(true);
       try {
         const { crossFetch } = await import('../platform/transport');
         const { getApiBase } = await import('../lib/config');
         const base = getApiBase();
         const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
         const data = (await resp.json()) as MeResponse;
+        if (cancelled) return;
+        if (resp.status === 429) {
+          if (!retry) {
+            const retryAfter = Math.min(parseInt(resp.headers.get('Retry-After') || '2', 10) * 1000, 5000);
+            setTimeout(() => { if (!cancelled) fetchMe(true); }, retryAfter);
+            return;
+          }
+          setMeData((prev) => prev);
+          setLoading(false);
+          return;
+        }
         setMeData(data);
       } catch {
+        if (cancelled) return;
         setMeData(null);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
-    })();
+    };
+    fetchMe();
+    return () => { cancelled = true; };
   }, [isOpen]);
 
   // Password cooldown timer

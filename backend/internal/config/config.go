@@ -47,8 +47,21 @@ type Config struct {
 	RateLimitExpensive string // e.g. 50-M; default 50-M
 }
 
+// preferEnv returns a if non-empty, otherwise b (so explicit shell env wins over file/default).
+func preferEnv(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
+
 // Load loads configuration from environment variables and config files
 func Load() (*Config, error) {
+	// Preserve rate limit env vars set by shell before Overload overwrites them
+	preRateLimitGlobal := os.Getenv("RATE_LIMIT_GLOBAL")
+	preRateLimitAuth := os.Getenv("RATE_LIMIT_AUTH")
+	preRateLimitExpensive := os.Getenv("RATE_LIMIT_EXPENSIVE")
+
 	// Load environment from config files (dev convenience) - only in development
 	if os.Getenv("GIN_MODE") != "release" {
 		_ = godotenv.Overload("etc/config/config.dev.env")
@@ -71,9 +84,9 @@ func Load() (*Config, error) {
 		RedisIAMAuth:        getBoolEnv("REDIS_IAM_AUTH", false),
 		RedisCACert:         getEnv("REDIS_CA_CERT", ""),
 		RedisCACertPath:     getEnv("REDIS_CA_CERT_PATH", ""),
-		RateLimitGlobal:     getEnv("RATE_LIMIT_GLOBAL", "250-M"),
-		RateLimitAuth:       getEnv("RATE_LIMIT_AUTH", "20-M"),
-		RateLimitExpensive:  getEnv("RATE_LIMIT_EXPENSIVE", "50-M"),
+		RateLimitGlobal:     preferEnv(preRateLimitGlobal, getEnv("RATE_LIMIT_GLOBAL", "250-M")),
+		RateLimitAuth:       preferEnv(preRateLimitAuth, getEnv("RATE_LIMIT_AUTH", "20-M")),
+		RateLimitExpensive:  preferEnv(preRateLimitExpensive, getEnv("RATE_LIMIT_EXPENSIVE", "10-M")),
 	}
 
 	// Validate required configuration
@@ -142,6 +155,11 @@ func (c *Config) ParseRateLimitRates() (global, auth, expensive limiter.Rate, er
 	if err != nil {
 		return limiter.Rate{}, limiter.Rate{}, limiter.Rate{}, fmt.Errorf("RATE_LIMIT_GLOBAL: %w", err)
 	}
+	// Ensure global limit is at least 500/min so registry/schema + run/decode traffic doesn't throttle normal use
+	const minGlobalLimit = 500
+	if global.Limit < minGlobalLimit {
+		global.Limit = minGlobalLimit
+	}
 	auth, err = limiter.NewRateFromFormatted(c.RateLimitAuth)
 	if err != nil {
 		return limiter.Rate{}, limiter.Rate{}, limiter.Rate{}, fmt.Errorf("RATE_LIMIT_AUTH: %w", err)
@@ -149,6 +167,11 @@ func (c *Config) ParseRateLimitRates() (global, auth, expensive limiter.Rate, er
 	expensive, err = limiter.NewRateFromFormatted(c.RateLimitExpensive)
 	if err != nil {
 		return limiter.Rate{}, limiter.Rate{}, limiter.Rate{}, fmt.Errorf("RATE_LIMIT_EXPENSIVE: %w", err)
+	}
+	// Ensure expensive limit is at least 10/min (run + proto only; encode/decode are global)
+	const minExpensiveLimit = 10
+	if expensive.Limit < minExpensiveLimit {
+		expensive.Limit = minExpensiveLimit
 	}
 	return global, auth, expensive, nil
 }

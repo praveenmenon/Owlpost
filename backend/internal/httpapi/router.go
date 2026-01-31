@@ -63,7 +63,7 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 	r.Use(loggingMiddleware(api))
 	r.Use(errorHandler(api))
 
-	// Global rate limit (all requests); auth and expensive use stricter limits
+	// Global rate limit (all requests); expensive endpoints get stricter limit
 	var apiGroup *gin.RouterGroup
 	if rateLimitStore != nil {
 		rl, err := NewRateLimitMiddlewares(rateLimitStore, cfg, logger)
@@ -71,10 +71,8 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 			return fmt.Errorf("build rate limit middlewares: %w", err)
 		}
 		r.Use(rl.Global)
-		// Auth routes with stricter rate limit (login, callback, me, etc.)
-		authGroup := r.Group("")
-		authGroup.Use(rl.Auth)
-		api.setupAuth(authGroup)
+		// Auth routes use only global rate limit (no stricter auth limit)
+		api.setupAuth(r)
 		// API routes (expensive endpoints get stricter limit via Expensive middleware)
 		apiGroup = r.Group("/api")
 		apiGroup.Use(rl.Expensive)
