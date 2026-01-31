@@ -84,7 +84,6 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
         const { getApiBase } = await import('../lib/config');
         const base = getApiBase();
         const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
-        const data = (await resp.json()) as MeResponse;
         if (cancelled) return;
         if (resp.status === 429) {
           if (!retry) {
@@ -92,11 +91,11 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
             retryTimeoutId = setTimeout(() => { if (!cancelled) fetchMe(true); }, retryAfter);
             return;
           }
-          // Intentional no-op: keep previous meData so UI doesn't clear when still rate-limited after retry
-          setMeData((prev) => prev);
+          // Keep previous meData so UI doesn't clear when still rate-limited after retry
           setLoading(false);
           return;
         }
+        const data = (await resp.json()) as MeResponse;
         setMeData(data);
       } catch {
         if (cancelled) return;

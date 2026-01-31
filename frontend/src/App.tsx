@@ -74,10 +74,8 @@ function App() {
       const base = getApiBase();
 
       const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
+      if (resp.status === 429) return;
       const data = await resp.json() as { authenticated: boolean; user?: any };
-      if (resp.status === 429) {
-        return;
-      }
       setSession(data);
     } catch (err) {
       setSession({ authenticated: false });
