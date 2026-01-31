@@ -34,7 +34,8 @@ const (
 
 // setupAuth registers all authentication-related routes.
 // Session middleware must be attached globally (see session.go).
-func (api *API) setupAuth(router *gin.Engine) {
+// router may be *gin.Engine or a group (e.g. auth rate limit group).
+func (api *API) setupAuth(router gin.IRouter) {
 	router.GET("/login", api.authLogin)
 	router.POST("/login", api.authLogin) // Desktop app sends POST due to Electron/Chromium behavior
 	router.GET("/callback", api.authCallback)
@@ -43,31 +44,6 @@ func (api *API) setupAuth(router *gin.Engine) {
 	router.GET("/me", api.authMe)
 	router.POST("/me/change-password", api.authChangePassword)
 	router.DELETE("/me", api.authDeleteAccount)
-
-	// Enable only for local debugging (uncomment the guard if desired).
-	// if strings.TrimSpace(os.Getenv("DEBUG_AUTH")) == "1" {
-	router.GET("/debug/session", api.debugSession)
-	// }
-}
-
-// debugSession returns the raw cookie and a minimal set of session keys.
-// Useful for diagnosing cookie domain/path/secure/SameSite issues in different deploys.
-func (api *API) debugSession(c *gin.Context) {
-	sess := sessions.Default(c)
-	payload := gin.H{
-		"host":   c.Request.Host,
-		"proto":  c.Request.Header.Get("X-Forwarded-Proto"),
-		"cookie": c.Request.Header.Get("Cookie"),
-		"session": gin.H{
-			"oauth_state": sess.Get(sessKeyOAuthState),
-			"nonce":       sess.Get(sessKeyNonce),
-			"returnTo":    sess.Get(sessKeyReturnTo),
-			"user_id":     sess.Get(sessKeyUserID),
-			"uj_present":  sess.Get(sessKeyUserJSON) != nil,
-		},
-	}
-	api.logger.Info().Interface("debug_session", payload).Msg("DEBUG /debug/session")
-	c.JSON(http.StatusOK, payload)
 }
 
 // computeCallbackURL determines the redirect_uri used with the IdP callback.
@@ -662,11 +638,11 @@ func (api *API) authCallback(c *gin.Context) {
 
 	// Best-effort local user resolution/creation (do not break login on DB hiccups).
 	var userID uuid.UUID
-	if apiRunnerPool != nil { // replace with api.db if you have a field on API
+	if api.pool != nil { // only perform DB-backed user resolution when a pool is configured
 		rawSub, _ := user["sub"].(string)
 		prov, subj := parseProviderSubject(rawSub)
 
-		uid, err := ensureUserWithIdentity(ctx, apiRunnerPool, &api.logger, prov, subj, profile{
+		uid, err := ensureUserWithIdentity(ctx, api.pool, &api.logger, prov, subj, profile{
 			DisplayName: optString(user, "name"),
 			Email:       optString(user, "email"),
 			AvatarURL:   optString(user, "picture"),
@@ -959,10 +935,10 @@ func (api *API) authMe(c *gin.Context) {
 
 		// Query database for last login time from user_identities
 		var lastLogin *time.Time
-		if apiRunnerPool != nil && authProvider != "" && subject != "" {
+		if api.pool != nil && authProvider != "" && subject != "" {
 			ctx := c.Request.Context()
 			var updatedAt time.Time
-			if err := apiRunnerPool.QueryRow(ctx,
+			if err := api.pool.QueryRow(ctx,
 				`SELECT updated_at FROM user_identities WHERE provider=$1 AND subject=$2 AND deleted_at IS NULL`,
 				authProvider, subject,
 			).Scan(&updatedAt); err == nil {
@@ -1032,7 +1008,7 @@ type deleteAccountRequest struct {
 // authDeleteAccount permanently deletes the authenticated user's local Owlpost data (Option A).
 // The user's Auth0 account is NOT deleted. If they log in again, they will start fresh.
 func (api *API) authDeleteAccount(c *gin.Context) {
-	if apiRunnerPool == nil {
+	if api.pool == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database not configured"})
 		return
 	}
@@ -1082,10 +1058,10 @@ func (api *API) authDeleteAccount(c *gin.Context) {
 	}
 	if uid == uuid.Nil {
 		provider, subject := parseProviderSubject(ownerSub)
-		_ = apiRunnerPool.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE provider=$1 AND subject=$2`, provider, subject).Scan(&uid)
+		_ = api.pool.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE provider=$1 AND subject=$2`, provider, subject).Scan(&uid)
 	}
 
-	tx, err := apiRunnerPool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	tx, err := api.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		api.logger.Error().Err(err).Msg("delete account: begin tx failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_failed"})
@@ -1244,7 +1220,7 @@ func (api *API) authChangePassword(c *gin.Context) {
 		return
 	}
 
-	api.logger.Info().Str("email", email).Msg("password reset email triggered successfully")
+	api.logger.Info().Msg("password reset email triggered successfully")
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "Password reset email sent. Please check your inbox.",

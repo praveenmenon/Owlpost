@@ -12,7 +12,7 @@ export const ContactPage: React.FC = () => {
         <h1 className="text-3xl md:text-5xl font-bold mb-3">Contact & Feedback</h1>
         <p className="text-base md:text-lg text-muted mb-6">
           Share your feedback, report bugs, or request new features. Your input
-          helps us make OwlPost better.
+          helps us make Owlpost better.
         </p>
       </div>
 

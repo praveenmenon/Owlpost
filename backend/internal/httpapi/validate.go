@@ -99,9 +99,9 @@ func (api *API) validateProtos(c *gin.Context) {
 
 
 	// If DB available, seed validation workspace with globals and optional collection protos
-	if apiRunnerPool != nil {
+	if api.pool != nil {
 		// Merge global protos (only active, non-deleted)
-		rows, err := apiRunnerPool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL AND active=TRUE ORDER BY name`)
+		rows, err := api.pool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL AND active=TRUE ORDER BY name`)
 		if err == nil {
 			for rows.Next() {
 				var name string
@@ -117,7 +117,7 @@ func (api *API) validateProtos(c *gin.Context) {
 		// Merge collection-scoped protos if collectionId provided
 		if vals, ok := form.Value["collectionId"]; ok && len(vals) > 0 && strings.TrimSpace(vals[0]) != "" {
 			collectionID := strings.TrimSpace(vals[0])
-			crows, err := apiRunnerPool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID)
+			crows, err := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID)
 			if err == nil {
 				for crows.Next() {
 					var name string

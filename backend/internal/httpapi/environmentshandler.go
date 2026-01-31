@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -14,13 +13,13 @@ import (
 
 // Environments
 func (api *API) listEnvironments(c *gin.Context) {
-	if apiRunnerPool != nil {
-		ctx := context.Background()
+	if api.pool != nil {
+		ctx := c.Request.Context()
 		uid, ok := api.getUserID(c)
 		var rows pgx.Rows
 		var err error
 		if ok {
-			rows, err = apiRunnerPool.Query(ctx, `SELECT name, variables FROM environments WHERE owner_id=$1 ORDER BY name`, uid)
+			rows, err = api.pool.Query(ctx, `SELECT name, variables FROM environments WHERE owner_id=$1 ORDER BY name`, uid)
 		} else {
 			var ownerSub string
 			if sp, ok := c.Get("session_profile"); ok {
@@ -31,9 +30,9 @@ func (api *API) listEnvironments(c *gin.Context) {
 				}
 			}
 			if ownerSub != "" {
-				rows, err = apiRunnerPool.Query(ctx, `SELECT name, variables FROM environments WHERE owner_sub=$1 ORDER BY name`, ownerSub)
+				rows, err = api.pool.Query(ctx, `SELECT name, variables FROM environments WHERE owner_sub=$1 ORDER BY name`, ownerSub)
 			} else {
-				rows, err = apiRunnerPool.Query(ctx, `SELECT name, variables FROM environments ORDER BY name`)
+				rows, err = api.pool.Query(ctx, `SELECT name, variables FROM environments ORDER BY name`)
 			}
 		}
 		if err != nil {
@@ -73,8 +72,8 @@ func (api *API) createEnvironment(c *gin.Context) {
 		return
 	}
 
-	if apiRunnerPool != nil {
-		ctx := context.Background()
+	if api.pool != nil {
+		ctx := c.Request.Context()
 		if env.Variables == nil {
 			env.Variables = map[string]string{}
 		}
@@ -82,7 +81,7 @@ func (api *API) createEnvironment(c *gin.Context) {
 		uid, has := api.getUserID(c)
 		var err error
 		if has {
-			_, err = apiRunnerPool.Exec(ctx, `INSERT INTO environments(name, variables, owner_id) VALUES ($1,$2,$3) ON CONFLICT (owner_id, name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf, uid)
+			_, err = api.pool.Exec(ctx, `INSERT INTO environments(name, variables, owner_id) VALUES ($1,$2,$3) ON CONFLICT (owner_id, name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf, uid)
 		} else {
 			var ownerSub string
 			if sp, ok := c.Get("session_profile"); ok {
@@ -93,9 +92,9 @@ func (api *API) createEnvironment(c *gin.Context) {
 				}
 			}
 			if ownerSub != "" {
-				_, err = apiRunnerPool.Exec(ctx, `INSERT INTO environments(name, variables, owner_sub) VALUES ($1,$2,$3) ON CONFLICT (owner_sub, name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf, ownerSub)
+				_, err = api.pool.Exec(ctx, `INSERT INTO environments(name, variables, owner_sub) VALUES ($1,$2,$3) ON CONFLICT (owner_sub, name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf, ownerSub)
 			} else {
-				_, err = apiRunnerPool.Exec(ctx, `INSERT INTO environments(name, variables) VALUES ($1,$2) ON CONFLICT (name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf)
+				_, err = api.pool.Exec(ctx, `INSERT INTO environments(name, variables) VALUES ($1,$2) ON CONFLICT (name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf)
 			}
 		}
 		if err != nil {
@@ -125,8 +124,8 @@ func (api *API) updateEnvironment(c *gin.Context) {
 	}
 
 	env.Name = name
-	if apiRunnerPool != nil {
-		ctx := context.Background()
+	if api.pool != nil {
+		ctx := c.Request.Context()
 		if env.Variables == nil {
 			env.Variables = map[string]string{}
 		}
@@ -135,7 +134,7 @@ func (api *API) updateEnvironment(c *gin.Context) {
 		var ct pgconn.CommandTag
 		var err error
 		if has {
-			ct, err = apiRunnerPool.Exec(ctx, `UPDATE environments SET variables=$3, updated_at=NOW() WHERE name=$1 AND owner_id=$2`, name, uid, buf)
+			ct, err = api.pool.Exec(ctx, `UPDATE environments SET variables=$3, updated_at=NOW() WHERE name=$1 AND owner_id=$2`, name, uid, buf)
 		} else {
 			var ownerSub string
 			if sp, ok := c.Get("session_profile"); ok {
@@ -146,9 +145,9 @@ func (api *API) updateEnvironment(c *gin.Context) {
 				}
 			}
 			if ownerSub != "" {
-				ct, err = apiRunnerPool.Exec(ctx, `UPDATE environments SET variables=$3, updated_at=NOW() WHERE name=$1 AND owner_sub=$2`, name, ownerSub, buf)
+				ct, err = api.pool.Exec(ctx, `UPDATE environments SET variables=$3, updated_at=NOW() WHERE name=$1 AND owner_sub=$2`, name, ownerSub, buf)
 			} else {
-				ct, err = apiRunnerPool.Exec(ctx, `UPDATE environments SET variables=$2, updated_at=NOW() WHERE name=$1`, name, buf)
+				ct, err = api.pool.Exec(ctx, `UPDATE environments SET variables=$2, updated_at=NOW() WHERE name=$1`, name, buf)
 			}
 		}
 		if err != nil {
@@ -174,9 +173,9 @@ func (api *API) updateEnvironment(c *gin.Context) {
 
 func (api *API) deleteEnvironment(c *gin.Context) {
 	name := c.Param("name")
-	if apiRunnerPool != nil {
-		ctx := context.Background()
-		ct, err := apiRunnerPool.Exec(ctx, `DELETE FROM environments WHERE name=$1`, name)
+	if api.pool != nil {
+		ctx := c.Request.Context()
+		ct, err := api.pool.Exec(ctx, `DELETE FROM environments WHERE name=$1`, name)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to delete environment")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete environment"})
