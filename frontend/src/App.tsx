@@ -22,14 +22,16 @@ import { X } from 'lucide-react';
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
 
-  // Handle desktop logout redirect
+  // Handle desktop logout redirect (after Auth0 redirects to web URL with ?desktop_logout=1)
   useEffect(() => {
-    if (window.dh?.platform === 'desktop') {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('desktop_logout') === '1') {
-        // Auth0 logout completed, redirect back to app://
-        window.location.href = 'app://index.html/';
-      }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('desktop_logout') !== '1') return;
+    // Only redirect when in desktop app; avoid sending web users to app:// (fails in browser)
+    const isDesktop =
+      (typeof window !== 'undefined' && (window as any).dh?.platform === 'desktop') ||
+      (typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' && /Electron/i.test(navigator.userAgent));
+    if (isDesktop) {
+      window.location.href = 'app://index.html/';
     }
   }, []);
 
@@ -72,8 +74,8 @@ function App() {
       const base = getApiBase();
 
       const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
+      if (resp.status === 429) return;
       const data = await resp.json() as { authenticated: boolean; user?: any };
-      
       setSession(data);
     } catch (err) {
       setSession({ authenticated: false });
