@@ -22,14 +22,12 @@ import { X } from 'lucide-react';
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
 
-  // Handle desktop logout redirect
+  // Handle desktop logout redirect (after Auth0 redirects to web URL with ?desktop_logout=1)
   useEffect(() => {
-    if (window.dh?.platform === 'desktop') {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('desktop_logout') === '1') {
-        // Auth0 logout completed, redirect back to app://
-        window.location.href = 'app://index.html/';
-      }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('desktop_logout') === '1') {
+      // Redirect back to desktop app; don't rely on window.dh (not set when loaded from https://)
+      window.location.href = 'app://index.html/';
     }
   }, []);
 
