@@ -2,36 +2,12 @@ package httpapi
 
 import (
 	"encoding/json"
-	"net/http"
 	"strings"
 
 	"github.com/datahopper/backend/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-// Global database pool for the httpapi package
-var apiRunnerPool *pgxpool.Pool
-
-// testMultipart is a simple test endpoint for debugging multipart form handling
-func (api *API) testMultipart(c *gin.Context) {
-	// Try to get multipart form
-	form, err := c.MultipartForm()
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Multipart form error: " + err.Error()})
-		return
-	}
-
-	// Log what we received
-	api.logger.Info().Interface("form", form).Msg("Received multipart form")
-
-	c.JSON(http.StatusOK, gin.H{
-		"message": "Multipart form received successfully",
-		"files":   len(form.File),
-		"values":  len(form.Value),
-	})
-}
 
 // getUserID extracts UUID from session_profile.user_id if available
 func (api *API) getUserID(c *gin.Context) (uuid.UUID, bool) {
@@ -69,9 +45,4 @@ func parseHeadersJSON(b []byte) []types.HeaderKV {
 		return []types.HeaderKV{}
 	}
 	return toHeaderKV(m)
-}
-
-// ApiRunnerPoolSet sets the global database pool for the httpapi package
-func ApiRunnerPoolSet(pool *pgxpool.Pool) {
-	apiRunnerPool = pool
 }

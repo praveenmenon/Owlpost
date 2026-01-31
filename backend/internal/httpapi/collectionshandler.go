@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -20,11 +19,11 @@ import (
 
 // Collections
 func (api *API) listCollections(c *gin.Context) {
-	if apiRunnerPool != nil {
-		ctx := context.Background()
+	if api.pool != nil {
+		ctx := c.Request.Context()
 		// Check if migration was applied (is_sample column exists)
 		var colExists bool
-		_ = apiRunnerPool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='is_sample')`).Scan(&colExists)
+		_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='is_sample')`).Scan(&colExists)
 		// Filter by owner_id if present; fall back to owner_sub for legacy
 		uid, ok := api.getUserID(c)
 		var ownerSub string
@@ -40,24 +39,24 @@ func (api *API) listCollections(c *gin.Context) {
 		// Use conditional SELECT based on migration status
 		if colExists {
 			if ok {
-				rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
+				rows, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
 			} else {
 				if ownerSub != "" {
-					rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
+					rows, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
 				} else {
-					rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections ORDER BY created_at ASC`)
+					rows, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections ORDER BY created_at ASC`)
 				}
 			}
 		} else {
 			// Migration not applied - use old query without is_sample
 			api.logger.Warn().Msg("[DEBUG] Migration not applied - using old query")
 			if ok {
-				rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
+				rows, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
 			} else {
 				if ownerSub != "" {
-					rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
+					rows, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
 				} else {
-					rows, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
+					rows, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
 				}
 			}
 		}
@@ -85,7 +84,7 @@ func (api *API) listCollections(c *gin.Context) {
 				continue
 			}
 			// Load requests
-			reqRows, _ := apiRunnerPool.Query(ctx, `
+			reqRows, _ := api.pool.Query(ctx, `
 				SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at
 				FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, id)
 			requests := make([]*types.Request, 0)
@@ -158,19 +157,19 @@ func (api *API) listCollections(c *gin.Context) {
 				var rows2 pgx.Rows
 				if colExists {
 					if ok {
-						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
+						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
 					} else if ownerSub != "" {
-						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
+						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
 					} else {
-						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections ORDER BY created_at ASC`)
+						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections ORDER BY created_at ASC`)
 					}
 				} else {
 					if ok {
-						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
+						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
 					} else if ownerSub != "" {
-						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
+						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
 					} else {
-						rows2, err = apiRunnerPool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
+						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
 					}
 				}
 				if err == nil {
@@ -192,7 +191,7 @@ func (api *API) listCollections(c *gin.Context) {
 						if scanErr != nil {
 							continue
 						}
-						reqRows, _ := apiRunnerPool.Query(ctx, `
+						reqRows, _ := api.pool.Query(ctx, `
 							SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at
 							FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, id)
 						requests := make([]*types.Request, 0)
@@ -267,8 +266,8 @@ func (api *API) createCollection(c *gin.Context) {
 		return
 	}
 
-	if apiRunnerPool != nil {
-		ctx := context.Background()
+	if api.pool != nil {
+		ctx := c.Request.Context()
 		id := uuid.New()
 		var desc sql.NullString
 		if strings.TrimSpace(req.Description) != "" {
@@ -277,7 +276,7 @@ func (api *API) createCollection(c *gin.Context) {
 		uid, has := api.getUserID(c)
 		var err error
 		if has {
-			_, err = apiRunnerPool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id) VALUES ($1,$2,$3,$4)`, id, req.Name, desc, uid)
+			_, err = api.pool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id) VALUES ($1,$2,$3,$4)`, id, req.Name, desc, uid)
 		} else {
 			// legacy fallback to owner_sub
 			var ownerSub string
@@ -289,9 +288,9 @@ func (api *API) createCollection(c *gin.Context) {
 				}
 			}
 			if ownerSub != "" {
-				_, err = apiRunnerPool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_sub) VALUES ($1,$2,$3,$4)`, id, req.Name, desc, ownerSub)
+				_, err = api.pool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_sub) VALUES ($1,$2,$3,$4)`, id, req.Name, desc, ownerSub)
 			} else {
-				_, err = apiRunnerPool.Exec(ctx, `INSERT INTO collections (id, name, description) VALUES ($1,$2,$3)`, id, req.Name, desc)
+				_, err = api.pool.Exec(ctx, `INSERT INTO collections (id, name, description) VALUES ($1,$2,$3)`, id, req.Name, desc)
 			}
 		}
 		if err != nil {
@@ -323,20 +322,20 @@ func (api *API) createCollection(c *gin.Context) {
 
 func (api *API) getCollection(c *gin.Context) {
 	id := c.Param("id")
-	if apiRunnerPool != nil {
-		ctx := context.Background()
+	if api.pool != nil {
+		ctx := c.Request.Context()
 		var uuidID uuid.UUID
 		var name string
 		var desc sql.NullString
 		var isSample bool
 		var createdAt time.Time
-		row := apiRunnerPool.QueryRow(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE id=$1`, id)
+		row := api.pool.QueryRow(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE id=$1`, id)
 		if err := row.Scan(&uuidID, &name, &desc, &isSample, &createdAt); err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
 			return
 		}
 		// Load requests
-		reqRows, _ := apiRunnerPool.Query(ctx, `
+		reqRows, _ := api.pool.Query(ctx, `
 			SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at
 			FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, uuidID)
 		requests := make([]*types.Request, 0)
@@ -405,13 +404,13 @@ func (api *API) updateCollection(c *gin.Context) {
 		return
 	}
 
-	if apiRunnerPool != nil {
-		ctx := context.Background()
+	if api.pool != nil {
+		ctx := c.Request.Context()
 		var desc sql.NullString
 		if strings.TrimSpace(collection.Description) != "" {
 			desc = sql.NullString{String: collection.Description, Valid: true}
 		}
-		ct, err := apiRunnerPool.Exec(ctx, `UPDATE collections SET name=$2, description=$3 WHERE id=$1`, id, collection.Name, desc)
+		ct, err := api.pool.Exec(ctx, `UPDATE collections SET name=$2, description=$3 WHERE id=$1`, id, collection.Name, desc)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to update collection")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection"})
@@ -437,9 +436,9 @@ func (api *API) updateCollection(c *gin.Context) {
 
 func (api *API) deleteCollection(c *gin.Context) {
 	id := c.Param("id")
-	if apiRunnerPool != nil {
-		ctx := context.Background()
-		ct, err := apiRunnerPool.Exec(ctx, `DELETE FROM collections WHERE id=$1`, id)
+	if api.pool != nil {
+		ctx := c.Request.Context()
+		ct, err := api.pool.Exec(ctx, `DELETE FROM collections WHERE id=$1`, id)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to delete collection")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete collection"})
@@ -486,7 +485,7 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 	collectionID := c.Param("id")
 	protoID := c.Param("protoId")
 
-	result, err := apiRunnerPool.Exec(c,
+	result, err := api.pool.Exec(c,
 		"DELETE FROM collection_protobufs WHERE id = $1 AND collection_id = $2",
 		protoID, collectionID)
 	if err != nil {
@@ -508,7 +507,7 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 
 	fileContents := map[string][]byte{}
 	// Remaining collection files
-	if rows, qerr := apiRunnerPool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); qerr == nil {
+	if rows, qerr := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); qerr == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var name, content string
@@ -518,7 +517,7 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 		}
 	}
 	// Global files (prefer import_path as key)
-	if grows, gerr := apiRunnerPool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL`); gerr == nil {
+	if grows, gerr := api.pool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL`); gerr == nil {
 		defer grows.Close()
 		for grows.Next() {
 			var name, content string
@@ -601,7 +600,7 @@ func (api *API) checkCollectionProtobufs(c *gin.Context) {
 	collectionPaths := map[string]bool{}
 	collectionBases := map[string]bool{}
 	// Collection files
-	if rows, qerr := apiRunnerPool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); qerr == nil {
+	if rows, qerr := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); qerr == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var name, content string
@@ -626,7 +625,7 @@ func (api *API) checkCollectionProtobufs(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
 		return
 	}
-	if grows, gerr := apiRunnerPool.Query(c, `SELECT name, content, import_path, version FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); gerr == nil {
+	if grows, gerr := api.pool.Query(c, `SELECT name, content, import_path, version FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); gerr == nil {
 		defer grows.Close()
 		for grows.Next() {
 			var name, content string
@@ -819,14 +818,14 @@ func (api *API) listCollectionProtobufs(c *gin.Context) {
 	var colRows pgx.Rows
 	var err error
 	if !lastUpdated.IsZero() || lastName != "" {
-		colRows, err = apiRunnerPool.Query(c,
+		colRows, err = api.pool.Query(c,
 			`SELECT id, name, content, import_path, created_at, updated_at
 			 FROM collection_protobufs
 			 WHERE collection_id = $1 AND (updated_at, name) < ($2, $3)
 			 ORDER BY updated_at DESC, name ASC
 			 LIMIT $4`, collectionID, lastUpdated, lastName, limit+1)
 	} else {
-		colRows, err = apiRunnerPool.Query(c,
+		colRows, err = api.pool.Query(c,
 			`SELECT id, name, content, import_path, created_at, updated_at
 			 FROM collection_protobufs
 			 WHERE collection_id = $1
@@ -862,7 +861,7 @@ func (api *API) listCollectionProtobufs(c *gin.Context) {
 	}
 
 	// Get global protobufs (unchanged, not paginated here)
-	globalRows, err := apiRunnerPool.Query(c,
+	globalRows, err := api.pool.Query(c,
 		"SELECT id, name, content, version, import_path, created_at, updated_at FROM protobufs WHERE deleted_at IS NULL ORDER BY updated_at DESC, name ASC")
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to query global protobufs")

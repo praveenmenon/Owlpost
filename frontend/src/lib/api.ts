@@ -15,7 +15,7 @@ import {
 } from './types';
 import { getApiBase } from './config';
 import { crossFetch } from '../platform/transport';
-import { trackAPIRequestExecution, trackRequestError, trackProtobufError } from '../analytics';
+import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, trackProtobufError } from '../analytics';
 
 
 class ApiError extends Error {
@@ -23,6 +23,33 @@ class ApiError extends Error {
     super(message);
     this.name = 'ApiError';
   }
+}
+
+// Fallback list for inferring rate-limit kind when the backend response doesn't include `limit_kind`
+// (e.g., 429s from CDNs, proxies, or third-party services). For first-party 429s, we prefer
+// the backend's `limit_kind` field (see rate-limit handling in apiRequest). Keep this in sync
+// with backend/internal/httpapi/ratelimit.go if you need the fallback to be accurate.
+const EXPENSIVE_ENDPOINTS = [
+  '/api/run',
+  '/api/encode',
+  '/api/decode',
+  '/api/protobufs/register',
+  '/api/protobufs/register/upload',
+  '/api/protobufs/register/collection',
+  '/api/protobufs/validate',
+];
+
+// Fallback inference for unstructured 429 responses; prefer errorData.limit_kind when available.
+function inferRateLimitKind(endpoint: string): 'global' | 'auth' | 'expensive' {
+  // Strip query string and hash, then trailing slash
+  const pathNorm = endpoint.split(/[?#]/)[0].replace(/\/$/, '');
+  if (pathNorm.includes('/login') || pathNorm.includes('/callback') || pathNorm === '/me' || pathNorm.endsWith('/me')) {
+    return 'auth';
+  }
+  if (EXPENSIVE_ENDPOINTS.includes(pathNorm)) {
+    return 'expensive';
+  }
+  return 'global';
 }
 
 async function apiRequest<T = any>(
@@ -64,6 +91,7 @@ async function apiRequest<T = any>(
         // Not JSON, treat as plain text error
       }
       
+      const errorType = response.status === 429 ? 'RATE_LIMIT' : 'HTTP_ERROR';
       // Track failed API request
       trackAPIRequestExecution(
         options.method || 'GET',
@@ -71,14 +99,14 @@ async function apiRequest<T = any>(
         false, // success = false
         duration,
         response.status,
-        'HTTP_ERROR'
+        errorType
       );
       
       // Track detailed error information
       trackRequestError(
         options.method || 'GET',
         url,
-        'HTTP_ERROR',
+        errorType,
         `HTTP ${response.status}: ${errorText}`,
         duration,
         response.status
@@ -91,6 +119,37 @@ async function apiRequest<T = any>(
         (apiError as any).isErrorResponse = true;
         (apiError as any).decodedError = errorData.decoded;
         (apiError as any).errorBodyBase64 = errorData.bodyBase64;
+      }
+      // Rate limit (429): user-friendly message, retry_after, and dedicated analytics.
+      // Handle both structured (JSON with limit_kind) and unstructured (CDN/proxy) 429 responses.
+      if (response.status === 429) {
+        let retryAfter: number | undefined;
+        // Prefer structured response, fall back to Retry-After header
+        if (errorData && typeof errorData.retry_after_seconds === 'number') {
+          retryAfter = errorData.retry_after_seconds;
+        } else {
+          const headerVal = response.headers.get('Retry-After');
+          if (headerVal) {
+            const parsed = parseInt(headerVal, 10);
+            if (!isNaN(parsed)) {
+              retryAfter = parsed;
+            }
+          }
+        }
+        (apiError as any).retryAfterSeconds = retryAfter;
+        const retryMsg = retryAfter != null && retryAfter > 0
+          ? `Too many requests; please try again in ${retryAfter} second${retryAfter === 1 ? '' : 's'}.`
+          : 'Too many requests; please try again later.';
+        apiError.message = retryMsg;
+        const limitKind = (errorData && typeof errorData.limit_kind === 'string' && errorData.limit_kind)
+          ? errorData.limit_kind
+          : inferRateLimitKind(endpoint);
+        trackRateLimitExceeded(
+          limitKind,
+          endpoint,
+          retryAfter,
+          options.method || 'GET'
+        );
       }
       throw apiError;
     }

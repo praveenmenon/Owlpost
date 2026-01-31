@@ -1,12 +1,16 @@
 package httpapi
 
 import (
+	"fmt"
+
 	"github.com/datahopper/backend/internal/config"
 	"github.com/datahopper/backend/internal/registry"
 	"github.com/datahopper/backend/internal/runner"
 	"github.com/datahopper/backend/internal/workspace"
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog"
+	"github.com/ulule/limiter/v3"
 )
 
 // API provides HTTP API endpoints for Owlpost
@@ -16,10 +20,23 @@ type API struct {
 	runner    *runner.Service
 	logger    zerolog.Logger
 	config    *config.Config
+	pool      *pgxpool.Pool
 }
 
-// RegisterRoutes sets up all the API routes
-func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config) {
+// RegisterRoutes sets up all the API routes.
+// rateLimitStore may be nil to completely disable rate limiting (e.g. in tests).
+// When REDIS_URL is empty, the server passes an in-memory limiter.Store, so rate
+// limiting remains enabled on a per-instance basis even without Redis.
+// pool may be nil when running without PostgreSQL persistence.
+func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config, rateLimitStore limiter.Store, pool *pgxpool.Pool) error {
+	// In production we are behind a trusted proxy (e.g. Cloud Run); trust X-Forwarded-* for ClientIP etc.
+	if cfg.IsProduction() {
+		if err := r.SetTrustedProxies(nil); err != nil {
+			logger.Error().Err(err).Msg("failed to set trusted proxies")
+			return fmt.Errorf("failed to set trusted proxies: %w", err)
+		}
+	}
+
 	// Create API instance
 	api := &API{
 		registry:  registry,
@@ -27,6 +44,7 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		runner:    runner,
 		logger:    logger,
 		config:    cfg,
+		pool:      pool,
 	}
 
 	// Set loggers for services
@@ -44,14 +62,25 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 	r.Use(loggingMiddleware(api))
 	r.Use(errorHandler(api))
 
-	// Sessions + Auth routes (Auth0 Universal Login)
-	api.setupAuth(r)
-
-	// Test endpoint for multipart debugging
-	r.POST("/api/test/multipart", api.testMultipart)
-
-	// API routes
-	apiGroup := r.Group("/api")
+	// Global rate limit (all requests); auth and expensive use stricter limits
+	var apiGroup *gin.RouterGroup
+	if rateLimitStore != nil {
+		rl, err := NewRateLimitMiddlewares(rateLimitStore, cfg, logger)
+		if err != nil {
+			return fmt.Errorf("build rate limit middlewares: %w", err)
+		}
+		r.Use(rl.Global)
+		// Auth routes with stricter rate limit (login, callback, me, etc.)
+		authGroup := r.Group("")
+		authGroup.Use(rl.Auth)
+		api.setupAuth(authGroup)
+		// API routes (expensive endpoints get stricter limit via Expensive middleware)
+		apiGroup = r.Group("/api")
+		apiGroup.Use(rl.Expensive)
+	} else {
+		api.setupAuth(r)
+		apiGroup = r.Group("/api")
+	}
 	{
 		// Protobuf registration
 		apiGroup.POST("/protobufs/register", api.registerProtos)
@@ -135,4 +164,5 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 	}
 
 	api.logger.Info().Msg("All API routes registered")
+	return nil
 }
