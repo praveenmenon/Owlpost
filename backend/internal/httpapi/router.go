@@ -29,11 +29,12 @@ type API struct {
 // limiting remains enabled on a per-instance basis even without Redis.
 // pool may be nil when running without PostgreSQL persistence.
 func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *workspace.Service, runner *runner.Service, logger zerolog.Logger, cfg *config.Config, rateLimitStore limiter.Store, pool *pgxpool.Pool) error {
-	// In production we are behind a trusted proxy (e.g. Cloud Run); trust X-Forwarded-* for ClientIP etc.
+	// In production we are behind a trusted proxy (e.g. Cloud Run); trust X-Forwarded-* for ClientIP.
+	// Use explicit trust-all list; SetTrustedProxies(nil) disables trust. Log but do not fail on error
+	// so startup is not blocked (avoids Cloud Run "container failed to start" on proxy config edge cases).
 	if cfg.IsProduction() {
-		if err := r.SetTrustedProxies(nil); err != nil {
-			logger.Error().Err(err).Msg("failed to set trusted proxies")
-			return fmt.Errorf("failed to set trusted proxies: %w", err)
+		if err := r.SetTrustedProxies([]string{"0.0.0.0/0", "::/0"}); err != nil {
+			logger.Warn().Err(err).Msg("failed to set trusted proxies; ClientIP may be incorrect")
 		}
 	}
 
