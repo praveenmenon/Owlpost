@@ -569,7 +569,7 @@ jobs:
           
           if grep -q "${{ vars.DESKTOP_API_URL }}" dist/preload.js; then
             echo "✓ preload.js contains the API URL"
-            grep -n "dh-api-prod" dist/preload.js | head -3
+            grep -n "${{ vars.DESKTOP_API_URL }}" dist/preload.js | head -3 || true
           else
             echo "✗ ERROR: preload.js does NOT contain the API URL"
             echo "Contents of preload.js (first 50 lines):"
@@ -857,7 +857,7 @@ jobs:
           
           if grep -q "${{ vars.DESKTOP_API_URL }}" dist/preload.js; then
             echo "✓ preload.js contains the API URL"
-            grep -n "dh-api-prod" dist/preload.js | head -3
+            grep -n "${{ vars.DESKTOP_API_URL }}" dist/preload.js | head -3 || true
           else
             echo "✗ ERROR: preload.js does NOT contain the API URL"
             echo "Contents of preload.js (first 50 lines):"
