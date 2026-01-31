@@ -49,7 +49,7 @@ func (api *API) listCollections(c *gin.Context) {
 			}
 		} else {
 			// Migration not applied - use old query without is_sample
-			api.logger.Warn().Msg("[DEBUG] Migration not applied - using old query")
+			api.logger.Warn().Msg("Migration not applied - using old query")
 			if ok {
 				rows, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
 			} else {
@@ -153,7 +153,7 @@ func (api *API) listCollections(c *gin.Context) {
 			// Only re-query if sample wasn't in the list (it was just created).
 			if !hasSampleInList {
 				// Re-query to include the seeded sample.
-				api.logger.Info().Msg("[DEBUG] Re-querying after successful seed")
+				api.logger.Info().Msg("Re-querying collections after seeding sample")
 				var rows2 pgx.Rows
 				if colExists {
 					if ok {
