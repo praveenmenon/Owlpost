@@ -94,6 +94,7 @@ export const ProfilePage: React.FC = () => {
                   src={userInfo.picture}
                   alt={userInfo.name}
                   className="w-12 h-12 rounded-full"
+                  referrerPolicy="no-referrer"
                 />
               ) : (
                 <div className="w-12 h-12 rounded-full bg-accent/20 flex items-center justify-center">

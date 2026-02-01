@@ -58,6 +58,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [deleteAccountMessage, setDeleteAccountMessage] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const [pictureLoadError, setPictureLoadError] = useState(false);
 
   useScrollLock(isOpen, 'ProfileModal');
 
@@ -130,6 +131,11 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
       emailVerified: user.email_verified ?? false,
     };
   }, [meData]);
+
+  // Reset picture load error when modal opens or user data changes so we retry img load
+  useEffect(() => {
+    if (isOpen) setPictureLoadError(false);
+  }, [isOpen, meData?.user?.picture]);
 
   const copyToClipboard = useCallback(async (text: string, fieldName: string) => {
     try {
@@ -372,8 +378,14 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                   {/* User Card */}
                   <div className="p-4 rounded-lg border border-border bg-card">
                     <div className="flex items-start gap-4">
-                      {userInfo.picture ? (
-                        <img src={userInfo.picture} alt={userInfo.name} className="w-16 h-16 rounded-full" />
+                      {userInfo.picture && !pictureLoadError ? (
+                        <img
+                          src={userInfo.picture}
+                          alt={userInfo.name}
+                          className="w-16 h-16 rounded-full"
+                          referrerPolicy="no-referrer"
+                          onError={() => setPictureLoadError(true)}
+                        />
                       ) : (
                         <div className="w-16 h-16 rounded-full bg-accent/20 flex items-center justify-center">
                           <User className="w-8 h-8 text-accent" />

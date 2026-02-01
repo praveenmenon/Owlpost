@@ -5,6 +5,7 @@ import { loginViaBackend, signupViaBackend } from '../lib/auth';
 import { crossFetch } from '../platform/transport';
 import { getApiBase } from '../lib/config';
 import { LOGO_SRC, LOGO_SRCSET } from '../lib/logo';
+import { cn } from '../lib/cn';
 
 const features = [
   {
@@ -51,30 +52,24 @@ export function DesktopHome() {
     return () => { cancelled = true; };
   }, [navigate]);
 
+  const isMacDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.dh?.os === 'darwin';
+
   return (
-    <div className="min-h-screen bg-bg text-fg">
-      <div className="grid grid-cols-1 md:grid-cols-[1.1fr_1fr] min-h-screen">
+    <div className="min-h-screen bg-bg text-fg flex flex-col">
+      <header
+        className={cn(
+          'dh-titlebar-drag border-b border-border bg-bg flex-shrink-0 h-[var(--header-h)]',
+          isMacDesktop ? 'pl-36' : 'pl-6',
+          'pr-6'
+        )}
+        aria-hidden
+      />
+      <div className="grid flex-1 min-h-0 grid-cols-1 md:grid-cols-[1.1fr_1fr]">
         {/* Left Panel - Features Showcase */}
-        <div
-          className="relative flex flex-col justify-center px-10 py-12 md:px-14 md:py-16 overflow-hidden"
-          style={{
-            background: 'linear-gradient(160deg, #0a1628 0%, #0f1118 100%)',
-          }}
-        >
-          {/* Radial gradient overlays for glow effect */}
-          <div
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              background: `
-                radial-gradient(circle at 20% 30%, rgba(34, 167, 242, 0.12) 0%, transparent 50%),
-                radial-gradient(circle at 80% 70%, rgba(13, 115, 119, 0.08) 0%, transparent 40%)
-              `,
-            }}
-          />
-          
+        <div className="relative flex flex-col justify-center px-10 py-12 md:px-14 md:py-16 overflow-hidden bg-card">
           <div className="relative z-10">
             <h2 className="text-3xl md:text-4xl font-bold mb-4 leading-tight tracking-tight">
-              Test <span className="text-[#22A7F2]">Protobuf APIs</span> Without the Hassle
+              Test <span className="text-accent">Protobuf APIs</span> Without the Hassle
             </h2>
             <p className="text-lg text-muted mb-12 leading-relaxed">
               Register your .proto files once, build requests visually, and start testing in minutes—not hours.
@@ -85,19 +80,10 @@ export function DesktopHome() {
                 const Icon = feature.icon;
                 return (
                   <li key={index} className="flex items-start gap-4">
-                    <div
-                      className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0"
-                      style={{
-                        background: 'rgba(34, 167, 242, 0.1)',
-                        border: '1px solid rgba(34, 167, 242, 0.15)',
-                      }}
-                    >
+                    <div className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 bg-accent/10 border border-accent/20">
                       <Icon
-                        className="w-[22px] h-[22px]"
-                        style={{
-                          color: '#22A7F2',
-                          strokeWidth: 1.75,
-                        }}
+                        className="w-[22px] h-[22px] text-accent"
+                        strokeWidth={1.75}
                       />
                     </div>
                     <div>
