@@ -41,10 +41,9 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
   ssoTokenRef.current = ssoToken;
 
   // Check authentication status and track user changes for Canny SSO.
-  // Effect runs once on mount so the interval is not cleared when ssoToken state updates.
+  // Runs once on mount, on dh:session-changed (desktop), and when tab becomes visible (visibilitychange).
   useEffect(() => {
     let mounted = true;
-    let interval: ReturnType<typeof setInterval> | null = null;
 
     const checkAuth = async () => {
       try {
@@ -76,14 +75,7 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
               console.error('Failed to fetch Canny SSO token:', error);
             }
           }
-          if (mounted && !interval) {
-            interval = setInterval(checkAuth, 10000);
-          }
         } else if (!data.authenticated && mounted) {
-          if (interval) {
-            clearInterval(interval);
-            interval = null;
-          }
           setSsoToken(undefined);
           ssoTokenRef.current = undefined;
           currentUserIdRef.current = null;
@@ -98,9 +90,29 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
     };
 
     checkAuth();
+
+    // Desktop: react to session changes (e.g. OAuth callback or cookie sync)
+    if (typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.electron?.ipcRenderer) {
+      // @ts-ignore - electron IPC not in DOM types
+      window.electron.ipcRenderer.on('dh:session-changed', () => {
+        checkAuth();
+      });
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkAuth();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
       mounted = false;
-      if (interval) clearInterval(interval);
+      if (typeof window !== 'undefined' && window.electron?.ipcRenderer) {
+        // @ts-ignore - electron IPC not in DOM types
+        window.electron.ipcRenderer.removeAllListeners('dh:session-changed');
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
+import { cn } from '../../lib/cn';
 
 export interface CannyPageLayoutProps {
   /** Footer label, e.g. "Contact • Owlpost" or "Support • Owlpost" */
@@ -16,6 +17,7 @@ export const CannyPageLayout: React.FC<CannyPageLayoutProps> = ({
   headerDataAttr,
 }) => {
   const navigate = useNavigate();
+  const isMacDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.dh?.os === 'darwin';
 
   const handleLogoClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (window.dh?.platform === 'desktop') {
@@ -27,15 +29,19 @@ export const CannyPageLayout: React.FC<CannyPageLayoutProps> = ({
   return (
     <div className="h-screen min-h-0 bg-bg text-fg flex flex-col">
       <header
-        className="border-b border-border bg-bg flex-shrink-0"
+        className={cn(
+          'dh-titlebar-drag border-b border-border bg-bg flex-shrink-0 h-[var(--header-h)] flex items-center',
+          isMacDesktop ? 'pl-36' : 'pl-6',
+          'pr-6'
+        )}
         {...headerDataAttr}
       >
-        <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
+        <div className="mx-auto w-full max-w-[1200px] flex items-center justify-between">
           <Link
             to="/home"
             onClick={handleLogoClick}
             aria-label="Owlpost"
-            className="flex items-center"
+            className="dh-titlebar-no-drag flex items-center"
           >
             <img
               src={LOGO_SRC}
@@ -50,7 +56,7 @@ export const CannyPageLayout: React.FC<CannyPageLayoutProps> = ({
             <button
               type="button"
               onClick={() => navigate('/app')}
-              className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+              className="dh-titlebar-no-drag inline-flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
             >
               Back to app
             </button>

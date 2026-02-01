@@ -25,10 +25,15 @@ case $ENV in
     ;;
 esac
 
-# Build the frontend
+# Build the frontend (pass Canny board tokens from env so CI/local can set them)
 cd frontend
 npm ci
-VITE_DEPLOY_ENV="$ENV" VITE_GA4_MEASUREMENT_ID="$GA4_ID" npm run build
+VITE_DEPLOY_ENV="$ENV" \
+VITE_GA4_MEASUREMENT_ID="$GA4_ID" \
+VITE_CANNY_BOARD_BUGS="${VITE_CANNY_BOARD_BUGS:-}" \
+VITE_CANNY_BOARD_FEATURES="${VITE_CANNY_BOARD_FEATURES:-}" \
+VITE_CANNY_BOARD_CONTACT="${VITE_CANNY_BOARD_CONTACT:-}" \
+npm run build
 
 # Replace placeholder in built HTML
 if [ -n "$GA4_ID" ] && [ "$GA4_ID" != "G-XXXXXXXXXX" ]; then

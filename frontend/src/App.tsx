@@ -129,19 +129,6 @@ function App() {
     };
   }, [refreshSession, session?.authenticated]);
 
-  useEffect(() => {
-    if (window.dh?.platform !== 'desktop') {
-      return;
-    }
-    if (session?.authenticated) {
-      return;
-    }
-    const interval = window.setInterval(() => {
-      refreshSession();
-    }, 4000);
-    return () => window.clearInterval(interval);
-  }, [refreshSession, session?.authenticated]);
-
   // Auth gate for homepage (App itself must not call data hooks)
   if (!session) {
     return (
