@@ -92,11 +92,15 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
     checkAuth();
 
     // Desktop: react to session changes (e.g. OAuth callback or cookie sync)
+    const handleSessionChanged = () => {
+      checkAuth();
+    };
+    let didRegisterIpc = false;
     if (typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.electron?.ipcRenderer) {
+      const ipc = window.electron.ipcRenderer;
       // @ts-ignore - electron IPC not in DOM types
-      window.electron.ipcRenderer.on('dh:session-changed', () => {
-        checkAuth();
-      });
+      ipc.on('dh:session-changed', handleSessionChanged);
+      didRegisterIpc = true;
     }
 
     const handleVisibilityChange = () => {
@@ -108,9 +112,10 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
 
     return () => {
       mounted = false;
-      if (typeof window !== 'undefined' && window.electron?.ipcRenderer) {
+      if (didRegisterIpc && typeof window !== 'undefined' && window.electron?.ipcRenderer) {
+        const ipc = window.electron.ipcRenderer;
         // @ts-ignore - electron IPC not in DOM types
-        window.electron.ipcRenderer.removeAllListeners('dh:session-changed');
+        ipc.removeListener('dh:session-changed', handleSessionChanged);
       }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
