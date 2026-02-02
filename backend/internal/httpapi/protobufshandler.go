@@ -237,7 +237,6 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 		}
 
 		api.logger.Info().Int("persistedCount", persisted).Msg("Persisted uploaded global protobufs to database (versioned, hash-deduped, paths, owner scoped)")
-
 		if err := api.registry.ReloadDescriptors(); err != nil {
 			api.logger.Warn().Err(err).Msg("ReloadDescriptors after upload failed")
 		}
@@ -385,7 +384,6 @@ func (api *API) listGlobalProtobufs(c *gin.Context) {
 	} else {
 		api.logger.Info().Int("totalProtobufs", totalCount).Msg("listGlobalProtobufs: total protobufs in database")
 	}
-
 	defer rows.Close()
 
 	// Initialize as empty slice to avoid JSON null (nil slice serializes as null)

@@ -61,6 +61,9 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
   const [selectedCollectionId, setSelectedCollectionId] = React.useState<string>('');
   const collectionDropdownRef = React.useRef<HTMLDivElement>(null);
   const didAutoSelectOnOpenRef = React.useRef(false);
+  const modalContentRef = React.useRef<HTMLDivElement>(null);
+  const tabBarWrapperRef = React.useRef<HTMLDivElement>(null);
+  const workspaceGridRef = React.useRef<HTMLDivElement>(null);
 
   const [registeredProtos, setRegisteredProtos] = React.useState<
     Array<{ id: number; name: string; version?: string; updated_at?: string; updatedAt?: string }>
@@ -493,9 +496,12 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
 
   return (
     <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] flex flex-col min-h-0 overflow-hidden">
+      <div
+        ref={modalContentRef}
+        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] min-h-0 overflow-hidden grid grid-cols-1 grid-rows-[auto_1fr]"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-border flex-shrink-0">
+        <div className="flex w-full min-w-0 items-center justify-between p-6 border-b border-border">
           <h2 className="text-lg font-semibold text-fg">Protobuf Registry</h2>
           <button
             onClick={() => {
@@ -508,36 +514,146 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
           </button>
         </div>
 
-        {/* Workspace */}
-        <div className="flex-1 min-h-0 grid grid-cols-12">
-          {/* Sidebar */}
+        {/* Workspace grid: when sidebar shown, row 1 = tabs | panel header; row 2 = sidebar content | panel body */}
+        <div
+          ref={workspaceGridRef}
+          className={`min-h-0 min-w-0 grid grid-cols-12 overflow-hidden ${showScopeSidebar && !fixedScope ? 'grid-rows-[auto_1fr]' : ''}`}
+        >
+          {/* Row 1 left: Tab bar outside container, no padding (only when sidebar shown) */}
           {showScopeSidebar && !fixedScope && (
-            <aside className="col-span-4 lg:col-span-3 border-r border-border p-4 space-y-4">
-              <div className="flex items-center space-x-2">
+            <div className="col-span-4 lg:col-span-3 border-r border-border flex flex-col min-w-0">
+              <div
+                ref={tabBarWrapperRef}
+                className="flex flex-shrink-0 border-b border-border bg-card/80"
+                role="tablist"
+                aria-label="Registry scope"
+              >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={scope === 'global'}
+                  aria-controls="protobuf-registry-panel"
+                  id="protobuf-tab-global"
                   onClick={() => {
                     setScope('global');
                     setDepStatus(null);
                   }}
-                  className={`px-3 py-1.5 rounded-md text-sm border ${
-                    scope === 'global' ? 'bg-accent text-accent-contrast border-accent' : 'bg-card text-fg border-border'
+                  className={`flex-1 min-w-0 px-3 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset ${
+                    scope === 'global'
+                      ? 'text-accent border-accent bg-accent/10'
+                      : 'text-muted border-transparent hover:text-fg'
                   }`}
                 >
                   Global
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setScope('collection');
-                  }}
-                  className={`px-3 py-1.5 rounded-md text-sm border ${
-                    scope === 'collection' ? 'bg-accent text-accent-contrast border-accent' : 'bg-card text-fg border-border'
+                  role="tab"
+                  aria-selected={scope === 'collection'}
+                  aria-controls="protobuf-registry-panel"
+                  id="protobuf-tab-collections"
+                  onClick={() => setScope('collection')}
+                  className={`flex-1 min-w-0 px-3 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset ${
+                    scope === 'collection'
+                      ? 'text-accent border-accent bg-accent/10'
+                      : 'text-muted border-transparent hover:text-fg'
                   }`}
                 >
                   Collections
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* Row 1 right: Panel header (only when sidebar shown) */}
+          {showScopeSidebar && !fixedScope && (
+            <div className="col-span-8 lg:col-span-9 border-b border-border p-4 flex items-center justify-between flex-shrink-0 min-w-0">
+              <div className="flex items-center space-x-3 min-w-0 flex-1">
+                <span
+                  className={`flex-shrink-0 px-2 py-0.5 rounded-full text-xs font-medium border ${
+                    scope === 'global' ? 'bg-accent/10 text-accent border-accent/20' : 'bg-success/15 text-success-fg border-success/30'
+                  }`}
+                >
+                  {scope === 'global' ? '🌐 Global' : `📁 Collection`}
+                </span>
+                {scope === 'collection' && selectedCollectionId && (() => {
+                  const name = collections.find(c => c.id === selectedCollectionId)?.name ?? '';
+                  return (
+                    <span className="text-sm text-muted truncate block min-w-0" title={name}>
+                      {name}
+                    </span>
+                  );
+                })()}
+              </div>
+              <div className="flex items-center space-x-2 flex-shrink-0">
+                <input
+                  type="text"
+                  placeholder="Search files…"
+                  value={searchTerm}
+                  onChange={e => setSearchTerm(e.target.value)}
+                  className="px-2 py-1 text-sm border border-border rounded bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                />
+                {allowUploads && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={openFilePicker}
+                      className="flex items-center space-x-2 px-3 py-1.5 bg-accent hover:bg-accent/90 text-accent-contrast rounded-md focus:outline-none focus:ring-2 focus:ring-accent/50"
+                    >
+                      <FileText className="h-4 w-4" />
+                      <span className="text-sm">Add files</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openDirectoryPicker}
+                      className="flex items-center space-x-2 px-3 py-1.5 border border-border text-fg rounded-md hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50"
+                    >
+                      <FolderOpen className="h-4 w-4" />
+                      <span className="text-sm">Add directory</span>
+                    </button>
+                  </>
+                )}
+                {allowUploads && (
+                  <>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept=".proto"
+                      onChange={async e => {
+                        const rawFiles = Array.from(e.target.files || []).filter(f => f.name.endsWith('.proto'));
+                        await handleRegisterFiles(rawFiles);
+                      }}
+                      style={{ position: 'absolute', left: '-9999px', opacity: 0 }}
+                    />
+                    <input
+                      ref={directoryInputRef}
+                      type="file"
+                      multiple
+                      onChange={async e => {
+                        const rawFiles = Array.from(e.target.files || [])
+                          .filter(f => f.name.endsWith('.proto'))
+                          .map(f => {
+                            if ((f as any).webkitRelativePath) {
+                              (f as any)._relativePath = (f as any).webkitRelativePath;
+                            }
+                            return f;
+                          });
+                        await handleRegisterFiles(rawFiles);
+                      }}
+                      style={{ position: 'absolute', left: '-9999px', opacity: 0 }}
+                      {...({ webkitdirectory: '', directory: '' } as any)}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Row 2 left: Sidebar content only (no tabs) */}
+          {showScopeSidebar && !fixedScope && (
+            <aside className="col-span-4 lg:col-span-3 border-r border-border p-4 flex flex-col min-h-0 min-w-0">
+              <div className="flex-1 min-h-0 overflow-auto space-y-4">
               {scope === 'global' ? (
                 <div className="bg-card border border-border rounded-lg p-3">
                   <div className="text-sm font-medium text-fg mb-1">Global Registry</div>
@@ -583,13 +699,13 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                             }
                           }}
                         >
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1 truncate" title={collection.name}>
                             <div className="text-fg truncate">{collection.name}</div>
                             {selectedCollectionId === collection.id && (
-                              <div className="text-xs text-muted">{registeredProtos.length} files</div>
+                              <div className="text-xs text-muted truncate">{registeredProtos.length} files</div>
                             )}
                           </div>
-                          {selectedCollectionId === collection.id && <span className="text-xs text-muted">Selected</span>}
+                          {selectedCollectionId === collection.id && <span className="flex-shrink-0 text-xs text-muted">Selected</span>}
                         </button>
                       ))}
                     {collections.filter(c => c.name.toLowerCase().includes(collectionSearch.toLowerCase())).length === 0 && (
@@ -599,11 +715,15 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                   {collections.length === 0 && <div className="text-sm text-muted">No collections available. Create a collection first.</div>}
                 </div>
               )}
+              </div>
             </aside>
           )}
 
           {/* Right Pane */}
           <section
+            id="protobuf-registry-panel"
+            role="tabpanel"
+            aria-labelledby={scope === 'global' ? 'protobuf-tab-global' : 'protobuf-tab-collections'}
             className={`${showScopeSidebar && !fixedScope ? 'col-span-8 lg:col-span-9' : 'col-span-12'} flex flex-col min-h-0 overflow-hidden`}
             onDragOver={e => {
               e.preventDefault();
@@ -630,21 +750,27 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
               }
             }}
           >
-            {/* Section Header */}
+            {/* Section Header: only when sidebar hidden (when shown, header is in grid row 1) */}
+            {(!showScopeSidebar || fixedScope) && (
             <div className="p-4 border-b border-border flex items-center justify-between flex-shrink-0 relative">
-              <div className="flex items-center space-x-3">
+              <div className="flex items-center space-x-3 min-w-0 flex-1">
                 <span
-                  className={`px-2 py-0.5 rounded-full text-xs font-medium border ${
+                  className={`flex-shrink-0 px-2 py-0.5 rounded-full text-xs font-medium border ${
                     scope === 'global' ? 'bg-accent/10 text-accent border-accent/20' : 'bg-success/15 text-success-fg border-success/30'
                   }`}
                 >
                   {scope === 'global' ? '🌐 Global' : `📁 Collection`}
                 </span>
-                {scope === 'collection' && selectedCollectionId && (
-                  <span className="text-sm text-muted">{collections.find(c => c.id === selectedCollectionId)?.name}</span>
-                )}
+                {scope === 'collection' && selectedCollectionId && (() => {
+                  const name = collections.find(c => c.id === selectedCollectionId)?.name ?? '';
+                  return (
+                    <span className="text-sm text-muted truncate block min-w-0" title={name}>
+                      {name}
+                    </span>
+                  );
+                })()}
               </div>
-              <div className="flex items-center space-x-2">
+              <div className="flex items-center space-x-2 flex-shrink-0">
                 <input
                   type="text"
                   placeholder="Search files…"
@@ -711,6 +837,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                 )}
               </div>
             </div>
+            )}
 
             {/* ===== BANNER (moved under section header; no absolute positioning) ===== */}
             {banner && (
@@ -839,39 +966,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                               <td className="py-2 pr-4 text-fg">{fromNow(p.updatedAt || p.updated_at)}</td>
                               <td className="py-2 pr-4">
                                 <div className="flex items-center gap-2">
-                                  {(depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) && (
-                                    <button
-                                      type="button"
-                                      className="text-xs px-2 py-1 border border-border rounded hover:bg-accent/10"
-                                      onClick={() => setExpandedIssueRows(prev => ({ ...prev, [p.name]: !prev[p.name] }))}
-                                      title="Show dependency issues"
-                                    >
-                                      Details
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    className="text-xs px-2 py-1 border border-border rounded hover:bg-accent/10"
-                                    onClick={async () => {
-                                      const input = document.createElement('input');
-                                      input.type = 'file';
-                                      input.accept = '.proto';
-                                      input.onchange = async () => {
-                                        const f = (input.files && input.files[0]) || null;
-                                        if (!f) return;
-                                        if (f.name !== p.name) {
-                                          const msg = `Selected file "${f.name}" does not match row filename "${p.name}". Use a file with the same name to replace.`;
-                                          pushActivity('error', msg);
-                                          showBanner('error', msg);
-                                          return;
-                                        }
-                                        await handleRegisterFiles([f]);
-                                      };
-                                      input.click();
-                                    }}
-                                  >
-                                    Replace
-                                  </button>
                                   <button
                                     type="button"
                                     className="text-xs px-2 py-1 border border-border rounded hover:bg-danger/10 text-danger"

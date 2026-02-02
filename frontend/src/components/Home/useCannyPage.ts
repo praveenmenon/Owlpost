@@ -83,24 +83,19 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
       } catch {
         // Continue without authentication
       } finally {
-        if (mounted) {
-          setLoading(false);
-        }
+        if (mounted) setLoading(false);
       }
     };
 
     checkAuth();
 
-    // Desktop: react to session changes (e.g. OAuth callback or cookie sync)
     const handleSessionChanged = () => {
       checkAuth();
     };
-    let didRegisterIpc = false;
+    let unsubscribeSessionChanged: (() => void) | null = null;
     if (typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.electron?.ipcRenderer) {
       const ipc = window.electron.ipcRenderer;
-      // @ts-ignore - electron IPC not in DOM types
-      ipc.on('dh:session-changed', handleSessionChanged);
-      didRegisterIpc = true;
+      unsubscribeSessionChanged = ipc.on('dh:session-changed', handleSessionChanged);
     }
 
     const handleVisibilityChange = () => {
@@ -112,11 +107,7 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
 
     return () => {
       mounted = false;
-      if (didRegisterIpc && typeof window !== 'undefined' && window.electron?.ipcRenderer) {
-        const ipc = window.electron.ipcRenderer;
-        // @ts-ignore - electron IPC not in DOM types
-        ipc.removeListener('dh:session-changed', handleSessionChanged);
-      }
+      unsubscribeSessionChanged?.();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
@@ -152,15 +143,19 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
   }, [searchParams]);
 
   const boardToken = useMemo(() => {
-    switch (activeTab) {
-      case 'bug':
-        return getCannyBoardToken('bugs');
-      case 'feature':
-        return getCannyBoardToken('features');
-      case 'contact':
-        return getCannyBoardToken('contact') || getCannyBoardToken('bugs');
-      default:
-        return getCannyBoardToken('bugs');
+    try {
+      switch (activeTab) {
+        case 'bug':
+          return getCannyBoardToken('bugs');
+        case 'feature':
+          return getCannyBoardToken('features');
+        case 'contact':
+          return getCannyBoardToken('contact') || getCannyBoardToken('bugs');
+        default:
+          return getCannyBoardToken('bugs');
+      }
+    } catch {
+      return '';
     }
   }, [activeTab]);
 

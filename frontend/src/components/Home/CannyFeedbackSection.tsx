@@ -8,6 +8,8 @@ export interface CannyFeedbackSectionProps extends UseCannyPageResult {
   widgetWrapperClassName?: string;
 }
 
+const DEFAULT_TABS: Array<{ id: string; label: string }> = [];
+
 export const CannyFeedbackSection: React.FC<CannyFeedbackSectionProps> = ({
   loading,
   ssoToken,
@@ -15,16 +17,16 @@ export const CannyFeedbackSection: React.FC<CannyFeedbackSectionProps> = ({
   activeTab,
   handleTabChange,
   boardToken,
-  tabs,
+  tabs = DEFAULT_TABS,
   widgetWrapperClassName = 'bg-canny-embed-bg',
 }) => (
   <>
     <div className="mb-6 flex flex-wrap gap-2 border-b border-border">
-      {tabs.map((tab) => (
+      {(tabs ?? DEFAULT_TABS).map((tab) => (
         <button
           key={tab.id}
           type="button"
-          onClick={() => handleTabChange(tab.id)}
+          onClick={() => handleTabChange?.(tab.id)}
           className={cn(
             'px-4 py-2 text-sm font-medium rounded-t-md transition-colors focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:outline-none',
             activeTab === tab.id

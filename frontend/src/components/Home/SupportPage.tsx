@@ -1,7 +1,30 @@
-import React, { useEffect } from 'react';
+import React, { Component, useEffect, type ReactNode } from 'react';
 import { CannyPageLayout } from './CannyPageLayout';
 import { CannyFeedbackSection } from './CannyFeedbackSection';
 import { useCannyPage } from './useCannyPage';
+
+/** Catches errors in the Canny section so FAQ and header still render */
+class CannySectionErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  state: { hasError: boolean } = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="rounded-lg border border-border bg-card p-6 text-center">
+          <p className="text-sm text-muted mb-4">
+            Feedback board is temporarily unavailable. You can still browse the FAQ above or email support@owlpost.dev.
+          </p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const FAQ_ITEMS = [
   {
@@ -30,9 +53,13 @@ const FAQ_ITEMS = [
   },
 ] as const;
 
-export const SupportPage: React.FC = () => {
+/** Isolated so any throw in useCannyPage or Canny widget is caught by CannySectionErrorBoundary */
+function SupportCannySection(): React.ReactElement {
   const canny = useCannyPage('/support');
+  return <CannyFeedbackSection {...canny} widgetWrapperClassName="bg-bg" />;
+}
 
+export const SupportPage: React.FC = () => {
   useEffect(() => {
     try {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -70,7 +97,9 @@ export const SupportPage: React.FC = () => {
           helps us make Owlpost better.
         </p>
 
-        <CannyFeedbackSection {...canny} widgetWrapperClassName="bg-bg" />
+        <CannySectionErrorBoundary>
+          <SupportCannySection />
+        </CannySectionErrorBoundary>
       </section>
     </CannyPageLayout>
   );
