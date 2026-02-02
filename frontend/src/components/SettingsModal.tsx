@@ -77,6 +77,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [releasesError, setReleasesError] = useState<string | null>(null);
   const [expandedTag, setExpandedTag] = useState<string | null>(null);
   const expandedTagRef = useRef<string | null>(null);
+  const releasesCancelledRef = useRef(false);
   const [releaseNotesByTag, setReleaseNotesByTag] = useState<Record<string, string>>({});
   const [releaseNotesLoadingTag, setReleaseNotesLoadingTag] = useState<string | null>(null);
 
@@ -91,9 +92,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [isOpen]);
 
-  // Reset previous-releases state when modal closes
+  // Reset previous-releases state when modal closes; mark in-flight fetches as cancelled
   useEffect(() => {
     if (!isOpen) {
+      releasesCancelledRef.current = true;
       setReleases([]);
       setReleasesPage(1);
       setReleasesHasMore(false);
@@ -101,6 +103,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setExpandedTag(null);
       setReleaseNotesByTag({});
       setReleaseNotesLoadingTag(null);
+    } else {
+      releasesCancelledRef.current = false;
     }
   }, [isOpen]);
 
@@ -276,22 +280,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       );
       if (!res.ok) throw new Error(res.statusText || 'Failed to load releases');
       const data = (await res.json()) as { releases?: ReleaseItem[]; hasMore?: boolean };
+      if (releasesCancelledRef.current) return;
       setReleases((prev) => [...prev, ...(Array.isArray(data.releases) ? data.releases : [])]);
       setReleasesHasMore(Boolean(data.hasMore));
       setReleasesPage((p) => p + 1);
     } catch (e) {
-      setReleasesError(e instanceof Error ? e.message : 'Failed to load releases');
+      if (!releasesCancelledRef.current) {
+        setReleasesError(e instanceof Error ? e.message : 'Failed to load releases');
+      }
     } finally {
-      setReleasesLoading(false);
+      if (!releasesCancelledRef.current) {
+        setReleasesLoading(false);
+      }
     }
   };
 
   // Fetch release notes when a row is expanded and notes are not cached.
-  // Use ref when applying result so updates still apply after Strict Mode cleanup (which would set cancelled=true).
   useEffect(() => {
     if (!expandedTag || releaseNotesByTag[expandedTag] !== undefined || !currentVersion) return;
     if (releaseNotesLoadingTag === expandedTag) return;
 
+    let cancelled = false;
     const tagToFetch = expandedTag;
     setReleaseNotesLoadingTag(expandedTag);
     (async () => {
@@ -305,17 +314,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         );
         if (!res.ok) throw new Error('Failed to load release notes');
         const data = (await res.json()) as { releaseNotes?: string };
-        if (expandedTagRef.current === tagToFetch) {
+        if (!cancelled && expandedTagRef.current === tagToFetch) {
           setReleaseNotesByTag((prev) => ({ ...prev, [tagToFetch]: data.releaseNotes ?? '' }));
           setReleaseNotesLoadingTag(null);
         }
       } catch {
-        if (expandedTagRef.current === tagToFetch) {
+        if (!cancelled && expandedTagRef.current === tagToFetch) {
           setReleaseNotesByTag((prev) => ({ ...prev, [tagToFetch]: '' }));
           setReleaseNotesLoadingTag(null);
         }
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [expandedTag, currentVersion, releaseNotesByTag, releaseNotesLoadingTag]);
 
   if (!isOpen) return null;

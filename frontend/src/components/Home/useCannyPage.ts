@@ -143,19 +143,15 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
   }, [searchParams]);
 
   const boardToken = useMemo(() => {
-    try {
-      switch (activeTab) {
-        case 'bug':
-          return getCannyBoardToken('bugs');
-        case 'feature':
-          return getCannyBoardToken('features');
-        case 'contact':
-          return getCannyBoardToken('contact') || getCannyBoardToken('bugs');
-        default:
-          return getCannyBoardToken('bugs');
-      }
-    } catch {
-      return '';
+    switch (activeTab) {
+      case 'bug':
+        return getCannyBoardToken('bugs');
+      case 'feature':
+        return getCannyBoardToken('features');
+      case 'contact':
+        return getCannyBoardToken('contact') || getCannyBoardToken('bugs');
+      default:
+        return getCannyBoardToken('bugs');
     }
   }, [activeTab]);
 

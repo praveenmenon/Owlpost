@@ -498,7 +498,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
     <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
       <div
         ref={modalContentRef}
-        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] min-h-0 overflow-hidden grid grid-cols-1 grid-rows-[auto_1fr]"
+        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] overflow-hidden grid grid-cols-1 grid-rows-[auto_1fr]"
       >
         {/* Header */}
         <div className="flex w-full min-w-0 items-center justify-between p-6 border-b border-border">

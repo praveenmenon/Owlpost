@@ -464,7 +464,12 @@ func (api *API) getDesktopReleaseNotes(c *gin.Context) {
 		}
 	} else {
 		// No tag: list first page and pick latest release matching channel
-		req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
+		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("failed to build releases list request")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to build request"})
+			return
+		}
 		if token != "" {
 			req.Header.Set("Authorization", "token "+token)
 		}
