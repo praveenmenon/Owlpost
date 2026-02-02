@@ -132,10 +132,10 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
     };
   }, [meData]);
 
-  // Reset picture load error when modal opens or user data changes so we retry img load
+  // Reset picture load error when modal opens so we retry img load
   useEffect(() => {
     if (isOpen) setPictureLoadError(false);
-  }, [isOpen, meData?.user?.picture]);
+  }, [isOpen]);
 
   const copyToClipboard = useCallback(async (text: string, fieldName: string) => {
     try {

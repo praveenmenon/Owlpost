@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from 'react';
+import React, { Component, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 interface Props {
@@ -25,6 +25,10 @@ export class PageErrorBoundary extends Component<Props, State> {
 
   static getDerivedStateFromError(): State {
     return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
+    console.error('[PageErrorBoundary] Caught error:', error, errorInfo.componentStack);
   }
 
   render(): ReactNode {

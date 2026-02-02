@@ -22,7 +22,7 @@ export const CannyFeedbackSection: React.FC<CannyFeedbackSectionProps> = ({
 }) => (
   <>
     <div className="mb-6 flex flex-wrap gap-2 border-b border-border">
-      {(tabs ?? DEFAULT_TABS).map((tab) => (
+      {tabs.map((tab) => (
         <button
           key={tab.id}
           type="button"

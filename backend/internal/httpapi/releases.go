@@ -618,7 +618,9 @@ func (api *API) getDesktopReleasesList(c *gin.Context) {
 		}
 	}
 
-	hasMore := len(ghReleases) == perPage
+	// Use GitHub Link header for accurate pagination (avoids incorrect hasMore when filtered results are fewer than perPage)
+	linkHeader := resp.Header.Get("Link")
+	hasMore := linkHeader != "" && strings.Contains(linkHeader, `rel="next"`)
 
 	c.JSON(http.StatusOK, gin.H{
 		"releases": matched,
