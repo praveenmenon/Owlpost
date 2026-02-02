@@ -379,6 +379,9 @@ jobs:
           BUILD_TARGET: desktop
           # Prefer explicit version to decouple from package.json read order
           APP_VERSION: ${{ steps.version.outputs.VERSION }}-dev
+          VITE_CANNY_BOARD_BUGS: ${{ secrets.VITE_CANNY_BOARD_BUGS }}
+          VITE_CANNY_BOARD_FEATURES: ${{ secrets.VITE_CANNY_BOARD_FEATURES }}
+          VITE_CANNY_BOARD_CONTACT: ${{ secrets.VITE_CANNY_BOARD_CONTACT }}
         run: |
           npm ci
           npm run build:desktop
@@ -791,6 +794,9 @@ jobs:
           GA4_DEV_ID: ""
           BUILD_TARGET: desktop
           VITE_CHANNEL: ${{ env.DH_CHANNEL }}
+          VITE_CANNY_BOARD_BUGS: ${{ secrets.VITE_CANNY_BOARD_BUGS }}
+          VITE_CANNY_BOARD_FEATURES: ${{ secrets.VITE_CANNY_BOARD_FEATURES }}
+          VITE_CANNY_BOARD_CONTACT: ${{ secrets.VITE_CANNY_BOARD_CONTACT }}
         run: npm run build:desktop
 
       - name: Assert frontend artifacts exist

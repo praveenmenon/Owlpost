@@ -4,7 +4,11 @@ import { contextBridge, ipcRenderer } from "electron";
 contextBridge.exposeInMainWorld("electron", {
   ipcRenderer: {
     on: (channel: string, callback: (...args: any[]) => void) => {
-      ipcRenderer.on(channel, (event, ...args) => callback(...args));
+      const wrapper = (event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...args);
+      ipcRenderer.on(channel, wrapper);
+      return () => {
+        ipcRenderer.removeListener(channel, wrapper);
+      };
     },
     removeAllListeners: (channel: string) => {
       ipcRenderer.removeAllListeners(channel);

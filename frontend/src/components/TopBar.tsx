@@ -323,6 +323,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     src={userProfile.picture}
                     alt={userProfile.name || 'Profile'}
                     className="block h-9 w-9 rounded-full object-cover"
+                    referrerPolicy="no-referrer"
                   />
                 ) : (
                   <User className="h-6 w-6" />

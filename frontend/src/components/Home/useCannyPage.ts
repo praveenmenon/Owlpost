@@ -5,7 +5,7 @@ import { getCannySSOToken } from '../../lib/api';
 import { getStoredTheme, isDarkLikeTheme, resolveTheme } from '../../lib/theme';
 import { crossFetch } from '../../platform/transport';
 
-type CannyTabType = 'bug' | 'feature' | 'contact';
+export type CannyTabType = 'bug' | 'feature' | 'contact';
 
 const CANNY_TABS: Array<{ id: CannyTabType; label: string }> = [
   { id: 'bug', label: 'Report Bug' },
@@ -41,10 +41,9 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
   ssoTokenRef.current = ssoToken;
 
   // Check authentication status and track user changes for Canny SSO.
-  // Effect runs once on mount so the interval is not cleared when ssoToken state updates.
+  // Runs once on mount, on dh:session-changed (desktop), and when tab becomes visible (visibilitychange).
   useEffect(() => {
     let mounted = true;
-    let interval: ReturnType<typeof setInterval> | null = null;
 
     const checkAuth = async () => {
       try {
@@ -76,14 +75,7 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
               console.error('Failed to fetch Canny SSO token:', error);
             }
           }
-          if (mounted && !interval) {
-            interval = setInterval(checkAuth, 10000);
-          }
         } else if (!data.authenticated && mounted) {
-          if (interval) {
-            clearInterval(interval);
-            interval = null;
-          }
           setSsoToken(undefined);
           ssoTokenRef.current = undefined;
           currentUserIdRef.current = null;
@@ -91,16 +83,32 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
       } catch {
         // Continue without authentication
       } finally {
-        if (mounted) {
-          setLoading(false);
-        }
+        if (mounted) setLoading(false);
       }
     };
 
     checkAuth();
+
+    const handleSessionChanged = () => {
+      checkAuth();
+    };
+    let unsubscribeSessionChanged: (() => void) | null = null;
+    if (typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.electron?.ipcRenderer) {
+      const ipc = window.electron.ipcRenderer;
+      unsubscribeSessionChanged = ipc.on('dh:session-changed', handleSessionChanged);
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkAuth();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
       mounted = false;
-      if (interval) clearInterval(interval);
+      unsubscribeSessionChanged?.();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
@@ -135,15 +143,19 @@ export function useCannyPage(basePath: CannyPageBasePath): UseCannyPageResult {
   }, [searchParams]);
 
   const boardToken = useMemo(() => {
-    switch (activeTab) {
-      case 'bug':
-        return getCannyBoardToken('bugs');
-      case 'feature':
-        return getCannyBoardToken('features');
-      case 'contact':
-        return getCannyBoardToken('contact') || getCannyBoardToken('bugs');
-      default:
-        return getCannyBoardToken('bugs');
+    try {
+      switch (activeTab) {
+        case 'bug':
+          return getCannyBoardToken('bugs');
+        case 'feature':
+          return getCannyBoardToken('features');
+        case 'contact':
+          return getCannyBoardToken('contact') || getCannyBoardToken('bugs');
+        default:
+          return getCannyBoardToken('bugs');
+      }
+    } catch {
+      return '';
     }
   }, [activeTab]);
 

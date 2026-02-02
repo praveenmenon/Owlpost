@@ -56,7 +56,7 @@ declare global {
     };
     electron?: {
       ipcRenderer: {
-        on(channel: string, callback: (...args: any[]) => void): void;
+        on(channel: string, callback: (...args: any[]) => void): () => void;
         removeAllListeners(channel: string): void;
         send(channel: string, ...args: any[]): void;
       };
