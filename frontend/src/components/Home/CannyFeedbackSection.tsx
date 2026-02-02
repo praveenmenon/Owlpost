@@ -26,7 +26,7 @@ export const CannyFeedbackSection: React.FC<CannyFeedbackSectionProps> = ({
         <button
           key={tab.id}
           type="button"
-          onClick={() => handleTabChange?.(tab.id)}
+          onClick={() => handleTabChange(tab.id)}
           className={cn(
             'px-4 py-2 text-sm font-medium rounded-t-md transition-colors focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:outline-none',
             activeTab === tab.id
