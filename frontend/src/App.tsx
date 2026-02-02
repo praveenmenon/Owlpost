@@ -36,38 +36,14 @@ function App() {
   }, []);
 
   useEffect(() => {
-    // Listen for logs from main process
-    if (window.dh?.platform === 'desktop') {
-      const handleLog = (logData: { level: string; message: string; data?: any }) => {
-        const level = logData?.level || 'info';
-        // Logs from main process are now silent to reduce console noise
-        // Only log errors in development
-        if (level === 'error' && import.meta.env.DEV) {
-          const message = logData?.message || '';
-          const data = logData?.data;
-          console.error('[Main]', message, data);
-        }
-      };
-      
-      // @ts-ignore - electron IPC exposed via preload
-      if (window.electron?.ipcRenderer) {
-        // @ts-ignore
-        window.electron.ipcRenderer.on('log', handleLog);
-        // Notify main process that renderer is ready to receive logs
-        // @ts-ignore
-        window.electron.ipcRenderer.send('dh:renderer-ready');
-      }
-      
+    if (window.dh?.platform === 'desktop' && window.electron?.ipcRenderer) {
+      window.electron.ipcRenderer.send('dh:renderer-ready');
       return () => {
-        // @ts-ignore
-        if (window.electron?.ipcRenderer) {
-          // @ts-ignore
-          window.electron.ipcRenderer.removeAllListeners('log');
-        }
+        window.electron?.ipcRenderer?.removeAllListeners('log');
       };
     }
   }, []);
-  
+
   const refreshSession = useCallback(async () => {
     try {
       const { getApiBase } = await import('./lib/config');
@@ -127,19 +103,6 @@ function App() {
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [refreshSession, session?.authenticated]);
-
-  useEffect(() => {
-    if (window.dh?.platform !== 'desktop') {
-      return;
-    }
-    if (session?.authenticated) {
-      return;
-    }
-    const interval = window.setInterval(() => {
-      refreshSession();
-    }, 4000);
-    return () => window.clearInterval(interval);
   }, [refreshSession, session?.authenticated]);
 
   // Auth gate for homepage (App itself must not call data hooks)

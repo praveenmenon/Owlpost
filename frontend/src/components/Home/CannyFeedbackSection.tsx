@@ -1,12 +1,14 @@
 import React from 'react';
 import { CannyWidget } from './ContactPage/CannyWidget';
-import type { UseCannyPageResult } from './useCannyPage';
+import type { CannyTabType, UseCannyPageResult } from './useCannyPage';
 import { cn } from '../../lib/cn';
 
 export interface CannyFeedbackSectionProps extends UseCannyPageResult {
   /** Class for the widget wrapper div (e.g. bg-canny-embed-bg or bg-bg). Default: bg-canny-embed-bg */
   widgetWrapperClassName?: string;
 }
+
+const DEFAULT_TABS: Array<{ id: CannyTabType; label: string }> = [];
 
 export const CannyFeedbackSection: React.FC<CannyFeedbackSectionProps> = ({
   loading,
@@ -15,7 +17,7 @@ export const CannyFeedbackSection: React.FC<CannyFeedbackSectionProps> = ({
   activeTab,
   handleTabChange,
   boardToken,
-  tabs,
+  tabs = DEFAULT_TABS,
   widgetWrapperClassName = 'bg-canny-embed-bg',
 }) => (
   <>

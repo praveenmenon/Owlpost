@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -422,46 +424,78 @@ func (api *API) getDesktopReleaseNotes(c *gin.Context) {
 	// Optional explicit tag (preferred when provided)
 	explicitTag := strings.TrimSpace(c.Query("tag"))
 
-	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
-	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		api.logger.Error().Err(err).Msg("github request failed")
-		c.JSON(http.StatusBadGateway, gin.H{"error": "github request failed"})
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		api.logger.Error().Int("status", resp.StatusCode).Msg("github responded with error")
-		c.JSON(resp.StatusCode, gin.H{"error": "github responded with error"})
-		return
-	}
-
-	var releases []ghRelease
-	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-		api.logger.Error().Err(err).Msg("invalid github response")
-		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid github response"})
-		return
-	}
-
 	var picked ghRelease
 	if explicitTag != "" {
-		for _, r := range releases {
-			if r.Draft {
-				continue
-			}
-			if r.TagName == explicitTag {
-				picked = r
-				break
-			}
+		// Fetch single release by tag so we find it regardless of list pagination
+		tagPath := url.PathEscape(explicitTag)
+		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/%s", owner, repo, tagPath), nil)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("failed to build release-by-tag request")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to build request"})
+			return
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "token "+token)
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("github request failed")
+			c.JSON(http.StatusBadGateway, gin.H{"error": "github request failed"})
+			return
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode == http.StatusNotFound {
+			c.JSON(http.StatusNotFound, gin.H{"error": "release not found"})
+			return
+		}
+		if resp.StatusCode != http.StatusOK {
+			api.logger.Error().Int("status", resp.StatusCode).Msg("github responded with error")
+			c.JSON(resp.StatusCode, gin.H{"error": "github responded with error"})
+			return
+		}
+
+		if err := json.NewDecoder(resp.Body).Decode(&picked); err != nil {
+			api.logger.Error().Err(err).Msg("invalid github response")
+			c.JSON(http.StatusBadGateway, gin.H{"error": "invalid github response"})
+			return
 		}
 	} else {
-		// Find latest published release matching channel
+		// No tag: list first page and pick latest release matching channel
+		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo), nil)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("failed to build releases list request")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to build request"})
+			return
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "token "+token)
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("github request failed")
+			c.JSON(http.StatusBadGateway, gin.H{"error": "github request failed"})
+			return
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			api.logger.Error().Int("status", resp.StatusCode).Msg("github responded with error")
+			c.JSON(resp.StatusCode, gin.H{"error": "github responded with error"})
+			return
+		}
+
+		var releases []ghRelease
+		if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
+			api.logger.Error().Err(err).Msg("invalid github response")
+			c.JSON(http.StatusBadGateway, gin.H{"error": "invalid github response"})
+			return
+		}
+
 		for _, r := range releases {
 			if r.Draft {
 				continue
@@ -488,6 +522,114 @@ func (api *API) getDesktopReleaseNotes(c *gin.Context) {
 		"tag":          picked.TagName,
 		"version":      strings.TrimPrefix(picked.TagName, "v"),
 		"releaseNotes": picked.Body,
+	})
+}
+
+// GET /api/desktop-updates/:channel/releases?page=1&per_page=20
+// Returns a paginated list of releases for the channel (dev/test/prod), filtered by tag pattern.
+func (api *API) getDesktopReleasesList(c *gin.Context) {
+	channel := c.Param("channel")
+	if channel == "" {
+		channel = "prod"
+	}
+
+	// Validate channel
+	var envSuffix string
+	switch channel {
+	case "dev":
+		envSuffix = "-dev"
+	case "test":
+		envSuffix = "-test"
+	case "prod":
+		envSuffix = ""
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid channel; use dev, test, or prod"})
+		return
+	}
+
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if page < 1 {
+		page = 1
+	}
+	perPage, _ := strconv.Atoi(c.DefaultQuery("per_page", "20"))
+	if perPage < 1 {
+		perPage = 20
+	}
+	if perPage > 50 {
+		perPage = 50
+	}
+
+	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
+	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
+	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
+	}
+	if owner == "" || repo == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing GITHUB_OWNER or GITHUB_REPO"})
+		return
+	}
+
+	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases?page=%d&per_page=%d", owner, repo, page, perPage)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to build request"})
+		return
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "token "+token)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("github request failed")
+		c.JSON(http.StatusBadGateway, gin.H{"error": "github request failed"})
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		api.logger.Error().Int("status", resp.StatusCode).Msg("github responded with error")
+		c.JSON(resp.StatusCode, gin.H{"error": "github responded with error"})
+		return
+	}
+
+	var ghReleases []ghRelease
+	if err := json.NewDecoder(resp.Body).Decode(&ghReleases); err != nil {
+		api.logger.Error().Err(err).Msg("invalid github response")
+		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid github response"})
+		return
+	}
+
+	// Filter by channel
+	matched := make([]gin.H, 0, len(ghReleases))
+	for _, r := range ghReleases {
+		if r.Draft {
+			continue
+		}
+		ok := false
+		if envSuffix == "" {
+			ok = !strings.Contains(r.TagName, "-dev") && !strings.Contains(r.TagName, "-test")
+		} else {
+			ok = strings.Contains(r.TagName, envSuffix)
+		}
+		if ok {
+			matched = append(matched, gin.H{
+				"tag":         r.TagName,
+				"version":     strings.TrimPrefix(r.TagName, "v"),
+				"publishedAt": r.PublishedAt,
+			})
+		}
+	}
+
+	// Use GitHub Link header for accurate pagination (avoids incorrect hasMore when filtered results are fewer than perPage)
+	linkHeader := resp.Header.Get("Link")
+	hasMore := linkHeader != "" && strings.Contains(linkHeader, `rel="next"`)
+
+	c.JSON(http.StatusOK, gin.H{
+		"releases": matched,
+		"hasMore":  hasMore,
 	})
 }
 

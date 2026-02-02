@@ -14,6 +14,7 @@ import { TermsPage } from './components/Home/TermsPage'
 import { RoadmapPage } from './components/Home/RoadmapPage'
 import { DownloadPage } from './components/Home/DownloadPage'
 import { SupportPage } from './components/Home/SupportPage'
+import { PageErrorBoundary } from './components/PageErrorBoundary'
 import { ContactPage } from './components/Home/ContactPage'
 import LoginRedirect from './components/LoginRedirect'
 import { createRoot as createRootBadge } from "react-dom/client";
@@ -58,7 +59,7 @@ const RootRouter: React.FC = () => {
         <Route path="/home" element={isDesktop ? <DesktopHome /> : <Home />} />
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/docs" element={<DocsPage />} />
-        <Route path="/support" element={<SupportPage />} />
+        <Route path="/support" element={<PageErrorBoundary backLabel="Back to app" backPath="/app"><SupportPage /></PageErrorBoundary>} />
         <Route path="/contact" element={<ContactPage />} />
         <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/terms" element={<TermsPage />} />

@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink } from 'lucide-react';
+import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink, ChevronDown } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
@@ -14,6 +14,12 @@ interface UpdateInfo {
   version: string;
   releaseNotes?: string;
   releaseDate?: string;
+}
+
+interface ReleaseItem {
+  tag: string;
+  version: string;
+  publishedAt: string;
 }
 
 interface SettingsModalProps {
@@ -63,12 +69,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [appUrlBase, setAppUrlBase] = useState<string>('');
   const [allowBackdropClose, setAllowBackdropClose] = useState(false);
 
+  // Previous releases (desktop only, channel-filtered)
+  const [releases, setReleases] = useState<ReleaseItem[]>([]);
+  const [releasesPage, setReleasesPage] = useState(1);
+  const [releasesHasMore, setReleasesHasMore] = useState(false);
+  const [releasesLoading, setReleasesLoading] = useState(false);
+  const [releasesError, setReleasesError] = useState<string | null>(null);
+  const [expandedTag, setExpandedTag] = useState<string | null>(null);
+  const expandedTagRef = useRef<string | null>(null);
+  const releasesCancelledRef = useRef(false);
+  const [releaseNotesByTag, setReleaseNotesByTag] = useState<Record<string, string>>({});
+  const [releaseNotesLoadingTag, setReleaseNotesLoadingTag] = useState<string | null>(null);
+
+  expandedTagRef.current = expandedTag;
+
   // Track settings modal open/close
   useEffect(() => {
     if (isOpen) {
       trackSettingsInteraction('open');
     } else {
       trackSettingsInteraction('close');
+    }
+  }, [isOpen]);
+
+  // Reset previous-releases state when modal closes; mark in-flight fetches as cancelled
+  useEffect(() => {
+    if (!isOpen) {
+      releasesCancelledRef.current = true;
+      setReleases([]);
+      setReleasesPage(1);
+      setReleasesHasMore(false);
+      setReleasesError(null);
+      setExpandedTag(null);
+      setReleaseNotesByTag({});
+      setReleaseNotesLoadingTag(null);
+    } else {
+      releasesCancelledRef.current = false;
     }
   }, [isOpen]);
 
@@ -126,6 +162,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     
     fetchVersionInfo();
   }, [isOpen]);
+
+  // Fetch previous releases when Update tab is open (desktop only).
+  // Do not include releasesLoading in deps: when we set it false after fetch, re-running the effect would set it true again and restart fetch (infinite loop).
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'update' || !window.dh?.getAppVersion || !currentVersion) return;
+    if (releases.length > 0) return;
+
+    let cancelled = false;
+    setReleasesLoading(true);
+    setReleasesError(null);
+    (async () => {
+      const { getApiBase } = await import('../lib/config');
+      const base = getApiBase();
+      const channel = currentVersion.includes('-dev') ? 'dev' : currentVersion.includes('-test') ? 'test' : 'prod';
+      try {
+        const res = await fetch(`${base}/api/desktop-updates/${channel}/releases?page=1&per_page=20`, { credentials: 'include' });
+        if (!res.ok) throw new Error(res.statusText || 'Failed to load releases');
+        const data = (await res.json()) as { releases?: ReleaseItem[]; hasMore?: boolean };
+        if (!cancelled) {
+          setReleases(Array.isArray(data.releases) ? data.releases : []);
+          setReleasesHasMore(Boolean(data.hasMore));
+          setReleasesPage(2);
+        }
+      } catch (e) {
+        if (!cancelled) setReleasesError(e instanceof Error ? e.message : 'Failed to load releases');
+      } finally {
+        if (!cancelled) setReleasesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeTab, currentVersion, releases.length]);
 
   // Listen for update events
   useEffect(() => {
@@ -196,6 +265,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
     window.open(url, '_blank', 'noreferrer');
   };
+
+  // Load more previous releases
+  const handleLoadMoreReleases = async () => {
+    if (!currentVersion || releasesLoading || !releasesHasMore) return;
+    const channel = currentVersion.includes('-dev') ? 'dev' : currentVersion.includes('-test') ? 'test' : 'prod';
+    const { getApiBase } = await import('../lib/config');
+    const base = getApiBase();
+    setReleasesLoading(true);
+    try {
+      const res = await fetch(
+        `${base}/api/desktop-updates/${channel}/releases?page=${releasesPage}&per_page=20`,
+        { credentials: 'include' }
+      );
+      if (!res.ok) throw new Error(res.statusText || 'Failed to load releases');
+      const data = (await res.json()) as { releases?: ReleaseItem[]; hasMore?: boolean };
+      if (releasesCancelledRef.current) return;
+      setReleases((prev) => [...prev, ...(Array.isArray(data.releases) ? data.releases : [])]);
+      setReleasesHasMore(Boolean(data.hasMore));
+      setReleasesPage((p) => p + 1);
+    } catch (e) {
+      if (!releasesCancelledRef.current) {
+        setReleasesError(e instanceof Error ? e.message : 'Failed to load releases');
+      }
+    } finally {
+      if (!releasesCancelledRef.current) {
+        setReleasesLoading(false);
+      }
+    }
+  };
+
+  // Fetch release notes when a row is expanded and notes are not cached.
+  useEffect(() => {
+    if (!expandedTag || releaseNotesByTag[expandedTag] !== undefined || !currentVersion) return;
+    if (releaseNotesLoadingTag === expandedTag) return;
+
+    let cancelled = false;
+    const tagToFetch = expandedTag;
+    setReleaseNotesLoadingTag(expandedTag);
+    (async () => {
+      const { getApiBase } = await import('../lib/config');
+      const base = getApiBase();
+      const channel = currentVersion.includes('-dev') ? 'dev' : currentVersion.includes('-test') ? 'test' : 'prod';
+      try {
+        const res = await fetch(
+          `${base}/api/desktop-updates/${channel}/release-notes?tag=${encodeURIComponent(tagToFetch)}`,
+          { credentials: 'include' }
+        );
+        if (!res.ok) throw new Error('Failed to load release notes');
+        const data = (await res.json()) as { releaseNotes?: string };
+        if (!cancelled && expandedTagRef.current === tagToFetch) {
+          setReleaseNotesByTag((prev) => ({ ...prev, [tagToFetch]: data.releaseNotes ?? '' }));
+          setReleaseNotesLoadingTag(null);
+        }
+      } catch {
+        if (!cancelled && expandedTagRef.current === tagToFetch) {
+          setReleaseNotesByTag((prev) => ({ ...prev, [tagToFetch]: '' }));
+          setReleaseNotesLoadingTag(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [expandedTag, currentVersion, releaseNotesByTag, releaseNotesLoadingTag]);
 
   if (!isOpen) return null;
 
@@ -287,9 +420,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </aside>
 
           {/* Main Content */}
-          <main className="col-span-9 overflow-y-auto">
+          <main className="col-span-9 min-h-0 flex flex-col overflow-hidden">
             {activeTab === 'theme' && (
-              <div className="p-6 space-y-6">
+              <div className="flex-1 min-h-0 overflow-y-auto">
+                <div className="p-6 space-y-6">
                 <div>
                   <h3 className="text-base font-medium text-fg mb-1">Appearance</h3>
                   <p className="text-sm text-muted mb-4">
@@ -435,12 +569,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
             )}
 
             {activeTab === 'update' && isDesktop && (
-              <div className="p-6 space-y-6">
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="p-6 flex flex-col min-h-0 space-y-6 flex-1">
                 {/* Auto-download toggle */}
-                <div className="flex items-center justify-between pb-4 border-b border-border">
+                <div className="flex items-center justify-between pb-4 border-b border-border flex-shrink-0">
                   <div>
                     <h3 className="text-sm font-medium text-fg">Automatically download updates</h3>
                     <p className="text-xs text-muted mt-0.5">
@@ -464,7 +600,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 {/* Pending Update */}
                 {pendingUpdate && (
-                  <div className="p-4 rounded-lg border border-accent/30 bg-accent/5">
+                  <div className="p-4 rounded-lg border border-accent/30 bg-accent/5 flex-shrink-0">
                     <div className="flex items-start justify-between mb-3">
                       <div>
                         <div className="flex items-center gap-2">
@@ -520,7 +656,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
 
                 {/* Current Version */}
-                <div className="space-y-3">
+                <div className="space-y-3 flex-shrink-0">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-medium text-fg">Current Version</h3>
                     <button
@@ -595,22 +731,111 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* Version History Link */}
-                <div className="pt-4 border-t border-border">
-                  <a
-                    href="https://github.com/praveenmenon/Datahopper/releases"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-sm text-accent hover:underline"
-                  >
-                    View all releases on GitHub →
-                  </a>
-                </div>
+                {/* Previous releases (desktop only) - only this section scrolls */}
+                {window.dh?.getAppVersion && (
+                  <div className="space-y-3 flex flex-col flex-1 min-h-0">
+                    <h3 className="text-sm font-medium text-fg flex-shrink-0">Previous releases</h3>
+                    {releasesError && (
+                      <p className="text-xs text-danger-fg flex-shrink-0">{releasesError}</p>
+                    )}
+                    {releasesLoading && releases.length === 0 && (
+                      <p className="text-xs text-muted flex-shrink-0">Loading releases…</p>
+                    )}
+                    {!releasesLoading && releases.length === 0 && !releasesError && (
+                      <p className="text-xs text-muted flex-shrink-0">No other releases for this channel.</p>
+                    )}
+                    {releases.length > 0 && (
+                      <div className="rounded-lg border border-border bg-card divide-y divide-border min-h-0 flex-1 overflow-y-auto">
+                        {releases.map((r) => {
+                          const isExpanded = expandedTag === r.tag;
+                          const notes = releaseNotesByTag[r.tag];
+                          const notesLoading = releaseNotesLoadingTag === r.tag;
+                          const published = r.publishedAt
+                            ? new Date(r.publishedAt).toLocaleDateString(undefined, {
+                                year: 'numeric',
+                                month: 'short',
+                                day: 'numeric',
+                              })
+                            : '—';
+                          return (
+                            <div key={r.tag} className="min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedTag(isExpanded ? null : r.tag)}
+                                className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-accent/5 transition-colors"
+                                aria-expanded={isExpanded}
+                              >
+                                <ChevronDown
+                                  className={`h-4 w-4 shrink-0 text-muted transition-transform ${isExpanded ? 'rotate-0' : '-rotate-90'}`}
+                                  aria-hidden
+                                />
+                                <span className="text-sm font-medium text-fg truncate">
+                                  {r.version || r.tag}
+                                </span>
+                                <span className="text-xs text-muted shrink-0 ml-auto">{published}</span>
+                              </button>
+                              {isExpanded && (
+                                <div className="px-3 pb-3 pt-0 border-t border-border">
+                                  {notesLoading && (
+                                    <p className="text-xs text-muted py-2">Loading release notes…</p>
+                                  )}
+                                  {!notesLoading && notes !== undefined && notes.trim() === '' && (
+                                    <p className="text-xs text-muted py-2">No release notes for this version.</p>
+                                  )}
+                                  {!notesLoading && notes !== undefined && notes.trim() !== '' && (
+                                    <div className="prose prose-sm prose-invert max-w-none pt-2">
+                                      <ReactMarkdown
+                                        remarkPlugins={[remarkGfm]}
+                                        rehypePlugins={[rehypeSanitize]}
+                                        skipHtml
+                                        components={{
+                                          h1: ({ children }) => <h1 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h1>,
+                                          h2: ({ children }) => <h2 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h2>,
+                                          h3: ({ children }) => <h3 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h3>,
+                                          p: ({ children }) => <p className="text-sm text-muted leading-relaxed mt-1 first:mt-0">{children}</p>,
+                                          ul: ({ children }) => <ul className="mt-1 pl-4 list-disc text-muted space-y-0.5">{children}</ul>,
+                                          li: ({ children }) => <li className="text-sm leading-relaxed">{children}</li>,
+                                          a: ({ href, children }) => (
+                                            <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2 hover:text-accent/80">
+                                              {children}
+                                            </a>
+                                          ),
+                                          code: ({ children }) => (
+                                            <code className="px-1 py-0.5 rounded bg-accent/10 text-[11px] font-mono text-fg">{children}</code>
+                                          ),
+                                        }}
+                                      >
+                                        {notes}
+                                      </ReactMarkdown>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {releasesHasMore && (
+                      <button
+                        type="button"
+                        onClick={handleLoadMoreReleases}
+                        disabled={releasesLoading}
+                        className="text-sm text-accent hover:underline disabled:opacity-50 flex-shrink-0"
+                      >
+                        {releasesLoading ? 'Loading…' : 'Load more'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+              </div>
               </div>
             )}
 
             {activeTab === 'about' && (
-              <div className="p-6 space-y-6">
+              <div className="flex-1 min-h-0 overflow-y-auto">
+                <div className="p-6 space-y-6">
                 <div>
                   <h3 className="text-base font-medium text-fg mb-1">About Owlpost</h3>
                   <p className="text-sm text-muted mb-6">
@@ -709,6 +934,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
             )}
           </main>
         </div>
