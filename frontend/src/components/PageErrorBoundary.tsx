@@ -1,4 +1,4 @@
-import React, { Component, type ReactNode } from 'react';
+import { Component, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 interface Props {

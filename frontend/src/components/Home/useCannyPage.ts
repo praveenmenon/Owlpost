@@ -5,7 +5,7 @@ import { getCannySSOToken } from '../../lib/api';
 import { getStoredTheme, isDarkLikeTheme, resolveTheme } from '../../lib/theme';
 import { crossFetch } from '../../platform/transport';
 
-type CannyTabType = 'bug' | 'feature' | 'contact';
+export type CannyTabType = 'bug' | 'feature' | 'contact';
 
 const CANNY_TABS: Array<{ id: CannyTabType; label: string }> = [
   { id: 'bug', label: 'Report Bug' },

@@ -1,6 +1,6 @@
 import React from 'react';
 import { CannyWidget } from './ContactPage/CannyWidget';
-import type { UseCannyPageResult } from './useCannyPage';
+import type { CannyTabType, UseCannyPageResult } from './useCannyPage';
 import { cn } from '../../lib/cn';
 
 export interface CannyFeedbackSectionProps extends UseCannyPageResult {
@@ -8,7 +8,7 @@ export interface CannyFeedbackSectionProps extends UseCannyPageResult {
   widgetWrapperClassName?: string;
 }
 
-const DEFAULT_TABS: Array<{ id: string; label: string }> = [];
+const DEFAULT_TABS: Array<{ id: CannyTabType; label: string }> = [];
 
 export const CannyFeedbackSection: React.FC<CannyFeedbackSectionProps> = ({
   loading,
