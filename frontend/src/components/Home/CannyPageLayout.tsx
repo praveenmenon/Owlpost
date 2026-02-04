@@ -27,21 +27,20 @@ export const CannyPageLayout: React.FC<CannyPageLayoutProps> = ({
   };
 
   return (
-    <div className="h-screen min-h-0 bg-bg text-fg flex flex-col">
+    <div className="h-screen min-h-0 bg-[#0a0a0b] text-fg flex flex-col">
       <header
         className={cn(
-          'dh-titlebar-drag border-b border-border bg-bg flex-shrink-0 h-[var(--header-h)] flex items-center',
-          isMacDesktop ? 'pl-36' : 'pl-6',
-          'pr-6'
+          'dh-titlebar-drag border-b border-border bg-[#0a0a0b] flex-shrink-0 flex items-center py-4',
+          isMacDesktop && 'pl-36'
         )}
         {...headerDataAttr}
       >
-        <div className="mx-auto w-full max-w-[1200px] flex items-center justify-between">
+        <div className="mx-auto max-w-[1200px] px-8 flex items-center justify-between w-full">
           <Link
             to="/home"
             onClick={handleLogoClick}
             aria-label="Owlpost"
-            className="dh-titlebar-no-drag flex items-center"
+            className="dh-titlebar-no-drag flex items-center font-bold text-xl text-fg no-underline"
           >
             <img
               src={LOGO_SRC}
@@ -68,7 +67,7 @@ export const CannyPageLayout: React.FC<CannyPageLayoutProps> = ({
         <div className="mx-auto max-w-[1200px] px-8 py-12">{children}</div>
       </main>
 
-      <footer className="border-t border-border bg-bg flex-shrink-0">
+      <footer className="border-t border-border bg-[#0a0a0b] flex-shrink-0">
         <div className="mx-auto max-w-[1200px] px-8 py-6 text-xs text-muted">
           {footerLabel}
         </div>
