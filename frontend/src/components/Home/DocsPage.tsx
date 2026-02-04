@@ -13,13 +13,13 @@ export const DocsPage: React.FC = () => {
     }
   }, []);
   return (
-    <div className="min-h-screen bg-bg text-fg">
-      <header className="border-b border-border bg-bg">
+    <div className="min-h-screen bg-[#0a0a0b] text-fg">
+      <header className="border-b border-border bg-[#0a0a0b]">
         <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
           <Link
             to={isDesktop ? '/app' : '/home'}
             aria-label="Owlpost"
-            className="flex items-center"
+            className="flex items-center font-bold text-xl text-fg no-underline"
           >
             <img
               src={LOGO_SRC}
@@ -87,7 +87,7 @@ export const DocsPage: React.FC = () => {
         </section>
       </main>
 
-      <footer className="border-t border-border bg-bg">
+      <footer className="border-t border-border bg-[#0a0a0b]">
         <div className="mx-auto max-w-[1200px] px-8 py-6 text-xs text-muted">Docs • Owlpost</div>
       </footer>
     </div>

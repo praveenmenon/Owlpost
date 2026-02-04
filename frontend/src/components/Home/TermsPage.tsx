@@ -8,22 +8,22 @@ export const TermsPage: React.FC = () => {
   }, []);
 
   return (
-    <div className="min-h-screen bg-bg text-fg">
-      <header className="border-b border-border bg-bg">
-        <div className="mx-auto max-w-7xl px-6 py-4 flex items-center justify-between">
-          <Link to="/home" aria-label="Owlpost" className="flex items-center">
+    <div className="min-h-screen bg-[#0a0a0b] text-fg">
+      <header className="border-b border-border bg-[#0a0a0b]">
+        <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
+          <Link to="/home" aria-label="Owlpost" className="flex items-center font-bold text-xl text-fg no-underline">
             <img
               src={LOGO_SRC}
               srcSet={LOGO_SRCSET}
-              sizes="40px"
+              sizes="48px"
               alt=""
-              className="h-10 w-10"
+              className="h-12 w-12"
             />
           </Link>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-6 py-12">
+      <main className="mx-auto max-w-[1200px] px-8 py-12">
         <h1 className="text-3xl md:text-5xl font-bold mb-3">📜 Terms & Conditions (a.k.a. "The Rules of the Road")</h1>
         <p className="text-base md:text-lg text-muted mb-8">Welcome to Owlpost. By using our app, you agree to these terms. Nothing scary—just the basics to keep things smooth.</p>
 
@@ -95,8 +95,8 @@ export const TermsPage: React.FC = () => {
         </section>
       </main>
 
-      <footer className="border-t border-border bg-bg">
-        <div className="mx-auto max-w-7xl px-6 py-6 text-xs text-muted">Terms • Owlpost</div>
+      <footer className="border-t border-border bg-[#0a0a0b]">
+        <div className="mx-auto max-w-[1200px] px-8 py-6 text-xs text-muted">Terms • Owlpost</div>
       </footer>
     </div>
   );
