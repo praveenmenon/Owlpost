@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
+import { Footer } from './Footer';
 
 export const TermsPage: React.FC = () => {
   useEffect(() => {
@@ -76,7 +77,7 @@ export const TermsPage: React.FC = () => {
         <section className="mb-8">
           <h2 className="text-2xl font-semibold mb-3">🛑 Termination</h2>
           <div className="space-y-2 text-base">
-            <p>You can delete your account anytime.</p>
+            <p>You can delete your account data at any time.</p>
             <p>We can suspend or terminate accounts that violate these terms or abuse the service.</p>
           </div>
         </section>
@@ -91,13 +92,14 @@ export const TermsPage: React.FC = () => {
 
         <section className="mb-8">
           <h2 className="text-2xl font-semibold mb-3">📬 Contact</h2>
-          <p className="text-base">Questions? Concerns? Want to say hi? Email us at: <a href="mailto:support@owlpost.dev" className="text-accent hover:underline">support@owlpost.dev</a></p>
+          <p className="text-base">
+            Questions, concerns, or feedback? Visit our{' '}
+            <Link to="/contact" className="text-accent hover:underline">Contact &amp; Feedback</Link> page to report bugs, request new features, or reach out with any general inquiries.
+          </p>
         </section>
       </main>
 
-      <footer className="border-t border-border bg-[#0a0a0b]">
-        <div className="mx-auto max-w-[1200px] px-8 py-6 text-xs text-muted">Terms • Owlpost</div>
-      </footer>
+      <Footer />
     </div>
   );
 };

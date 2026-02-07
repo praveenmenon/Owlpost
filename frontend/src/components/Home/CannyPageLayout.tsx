@@ -2,17 +2,15 @@ import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
 import { cn } from '../../lib/cn';
+import { Footer } from './Footer';
 
 export interface CannyPageLayoutProps {
-  /** Footer label, e.g. "Contact • Owlpost" or "Support • Owlpost" */
-  footerLabel: string;
   children: React.ReactNode;
   /** Optional data attributes for the header (e.g. data-support-header for tests) */
   headerDataAttr?: Record<string, string>;
 }
 
 export const CannyPageLayout: React.FC<CannyPageLayoutProps> = ({
-  footerLabel,
   children,
   headerDataAttr,
 }) => {
@@ -67,11 +65,7 @@ export const CannyPageLayout: React.FC<CannyPageLayoutProps> = ({
         <div className="mx-auto max-w-[1200px] px-8 py-12">{children}</div>
       </main>
 
-      <footer className="border-t border-border bg-[#0a0a0b] flex-shrink-0">
-        <div className="mx-auto max-w-[1200px] px-8 py-6 text-xs text-muted">
-          {footerLabel}
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 };

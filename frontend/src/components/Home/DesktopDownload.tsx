@@ -8,6 +8,7 @@ interface PlatformInfo {
   version: string;
   size: string;
   format: string;
+  available: boolean;
 }
 
 const platforms: PlatformInfo[] = [
@@ -18,6 +19,7 @@ const platforms: PlatformInfo[] = [
     version: 'v0.2.0',
     size: '~85 MB',
     format: 'Universal Binary',
+    available: true,
   },
   {
     name: 'Windows',
@@ -26,6 +28,7 @@ const platforms: PlatformInfo[] = [
     version: 'v0.2.0',
     size: '~90 MB',
     format: 'Installer',
+    available: false,
   },
   {
     name: 'Linux',
@@ -34,6 +37,7 @@ const platforms: PlatformInfo[] = [
     version: 'v0.2.0',
     size: '~85 MB',
     format: 'AppImage',
+    available: false,
   },
 ];
 
@@ -86,35 +90,64 @@ export const DesktopDownload: React.FC = () => {
           {platforms.map((platform) => (
             <div
               key={platform.name}
-              className="text-center p-10 rounded-[20px] transition-all hover:border-[#22A7F2] hover:-translate-y-1"
+              className={`text-center p-10 rounded-[20px] transition-all ${platform.available ? 'hover:border-[#22A7F2] hover:-translate-y-1' : ''}`}
               style={{
                 background: '#161618',
                 border: '1px solid #27272a',
                 boxShadow: '0 0 0 rgba(34, 167, 242, 0)',
+                opacity: platform.available ? 1 : 0.6,
               }}
-              onMouseEnter={(e) => {
+              onMouseEnter={platform.available ? (e) => {
                 e.currentTarget.style.boxShadow = '0 20px 40px -12px rgba(34, 167, 242, 0.15)';
-              }}
-              onMouseLeave={(e) => {
+              } : undefined}
+              onMouseLeave={platform.available ? (e) => {
                 e.currentTarget.style.boxShadow = '0 0 0 rgba(34, 167, 242, 0)';
-              }}
+              } : undefined}
             >
+              {platform.available ? (
+                <div
+                  className="mb-5 inline-block rounded-md px-3 py-1.5 text-xs font-semibold"
+                  style={{
+                    background: 'rgba(16, 185, 129, 0.15)',
+                    color: '#10b981',
+                    border: '1px solid rgba(16, 185, 129, 0.3)',
+                  }}
+                >
+                  ✓ Available Now
+                </div>
+              ) : (
+                <div
+                  className="mb-5 inline-block rounded-md px-3 py-1.5 text-xs font-semibold"
+                  style={{
+                    background: 'rgba(251, 191, 36, 0.15)',
+                    color: '#fbbf24',
+                    border: '1px solid rgba(251, 191, 36, 0.3)',
+                  }}
+                >
+                  Coming Q2 2026
+                </div>
+              )}
               <div className="mb-5 flex justify-center">
                 <img
                   src={platform.icon}
                   alt={`${platform.name} logo`}
                   className="h-14 w-14"
+                  style={platform.available ? undefined : { filter: 'grayscale(1) brightness(0.7)' }}
                 />
               </div>
               <h3 className="text-[1.35rem] font-bold mb-1">{platform.name}</h3>
               <div className="text-[#71717a] text-[0.9rem] mb-6">{platform.subtitle}</div>
-              <button
-                onClick={() => handleDownload(platform.name)}
-                className="w-full bg-[#22A7F2] text-white px-7 py-3.5 rounded-[10px] font-semibold text-[0.95rem] inline-flex items-center justify-center gap-2 transition-all hover:bg-[#1a8ed4]"
-              >
-                Download
-                <span>↓</span>
-              </button>
+              {platform.available ? (
+                <button
+                  onClick={() => handleDownload(platform.name)}
+                  className="w-full bg-[#22A7F2] text-white px-7 py-3.5 rounded-[10px] font-semibold text-[0.95rem] inline-flex items-center justify-center gap-2 transition-all hover:bg-[#1a8ed4]"
+                >
+                  Download
+                  <span>↓</span>
+                </button>
+              ) : (
+                <div style={{ color: '#a0a0a0' }}>Coming soon</div>
+              )}
             </div>
           ))}
         </div>

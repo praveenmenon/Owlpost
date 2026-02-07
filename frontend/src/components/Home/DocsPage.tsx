@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
+import { Footer } from './Footer';
 
 export const DocsPage: React.FC = () => {
   const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
@@ -87,9 +88,7 @@ export const DocsPage: React.FC = () => {
         </section>
       </main>
 
-      <footer className="border-t border-border bg-[#0a0a0b]">
-        <div className="mx-auto max-w-[1200px] px-8 py-6 text-xs text-muted">Docs • Owlpost</div>
-      </footer>
+      <Footer />
     </div>
   );
 };
