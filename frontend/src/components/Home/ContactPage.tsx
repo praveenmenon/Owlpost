@@ -7,7 +7,7 @@ export const ContactPage: React.FC = () => {
   const canny = useCannyPage('/contact');
 
   return (
-    <CannyPageLayout footerLabel="Contact • Owlpost">
+    <CannyPageLayout>
       <div className="mb-8">
         <h1 className="text-3xl md:text-5xl font-bold mb-3">Contact & Feedback</h1>
         <p className="text-base md:text-lg text-muted mb-6">

@@ -69,10 +69,7 @@ export const SupportPage: React.FC = () => {
   }, []);
 
   return (
-    <CannyPageLayout
-      footerLabel="Support • Owlpost"
-      headerDataAttr={{ 'data-support-header': '1' }}
-    >
+    <CannyPageLayout headerDataAttr={{ 'data-support-header': '1' }}>
       <h1 className="text-3xl md:text-5xl font-bold mb-3">Support</h1>
       <p className="text-base md:text-lg text-muted mb-10">
         Quick answers, troubleshooting tips, and a fast path to report issues.
