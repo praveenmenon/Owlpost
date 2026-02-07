@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
+import { Footer } from './Footer';
 
 export const PrivacyPage: React.FC = () => {
   useEffect(() => {
@@ -287,9 +288,7 @@ export const PrivacyPage: React.FC = () => {
         </div>
       </main>
 
-      <footer className="border-t border-border bg-[#0a0a0b]">
-        <div className="mx-auto max-w-[1200px] px-8 py-6 text-xs text-muted">Privacy • Owlpost</div>
-      </footer>
+      <Footer />
     </div>
   );
 };

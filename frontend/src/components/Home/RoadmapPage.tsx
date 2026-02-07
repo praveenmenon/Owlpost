@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
+import { Footer } from './Footer';
 
 export const RoadmapPage: React.FC = () => {
   useEffect(() => {
@@ -31,6 +32,7 @@ export const RoadmapPage: React.FC = () => {
           <li>• Keyboard shortcuts palette and quick actions</li>
         </ul>
       </main>
+      <Footer />
     </div>
   );
 };

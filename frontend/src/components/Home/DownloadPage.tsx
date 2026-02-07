@@ -1,7 +1,9 @@
-import React from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Download, Monitor, Cpu, HardDrive } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { useParams, Link, Navigate } from 'react-router-dom';
+import { Download, Monitor, Cpu, HardDrive } from 'lucide-react';
 import { trackDownloadClick } from '../../analytics';
+import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
+import { Footer } from './Footer';
 
 type LatestReleaseAsset = {
   id: number;
@@ -65,9 +67,20 @@ const downloads: PlatformDownloads = {
   ],
 };
 
+const AVAILABLE_PLATFORMS = ['mac'] as const;
+
 export const DownloadPage: React.FC = () => {
   const { platform } = useParams<{ platform: string }>();
-  
+  const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
+
+  useEffect(() => {
+    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch { window.scrollTo(0, 0); }
+  }, []);
+
+  if (platform && !AVAILABLE_PLATFORMS.includes(platform as any)) {
+    return <Navigate to="/download" replace />;
+  }
+
   const platformDownloads = platform ? downloads[platform] : [];
   const platformTitle = platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : 'Download';
   
@@ -136,27 +149,34 @@ export const DownloadPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-bg text-fg">
-      <div className="mx-auto max-w-4xl px-6 py-12">
-        {/* Header */}
-        <div className="mb-8">
-          <Link 
-            to="/" 
-            className="inline-flex items-center gap-2 text-sm text-muted hover:text-accent transition-colors mb-6"
+    <div className="min-h-screen bg-[#0a0a0b] text-fg">
+      <header className="border-b border-border bg-[#0a0a0b]">
+        <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
+          <Link
+            to={isDesktop ? '/app' : '/home'}
+            aria-label="Owlpost"
+            className="flex items-center font-bold text-xl text-fg no-underline"
           >
-            <ArrowLeft className="h-4 w-4" />
-            Back to Home
+            <img
+              src={LOGO_SRC}
+              srcSet={LOGO_SRCSET}
+              sizes="48px"
+              alt=""
+              className="h-12 w-12"
+            />
           </Link>
-          
-          <div className="text-center">
-            <h1 className="text-3xl md:text-4xl font-bold mb-4">
-              Download Owlpost for {platformTitle}
-            </h1>
-            <p className="text-lg text-muted max-w-2xl mx-auto">
-              Get the full Owlpost experience with our native desktop application. 
-              Fast, secure, and automatically updated.
-            </p>
-          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-[1200px] px-8 py-12">
+        <div className="text-center mb-12">
+          <h1 className="text-3xl md:text-4xl font-bold mb-4">
+            Download Owlpost for {platformTitle}
+          </h1>
+          <p className="text-lg text-muted max-w-2xl mx-auto">
+            Get the full Owlpost experience with our native desktop application.
+            Fast, secure, and automatically updated.
+          </p>
         </div>
 
         {/* App Screenshot */}
@@ -218,9 +238,19 @@ export const DownloadPage: React.FC = () => {
                 className="p-6 rounded-2xl bg-card border border-border hover:border-accent/50 transition-all duration-200 hover:shadow-lg hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
               >
                 <div className="text-center">
+                  <div
+                    className="mb-3 inline-block rounded-md px-3 py-1.5 text-xs font-semibold"
+                    style={{
+                      background: 'rgba(16, 185, 129, 0.15)',
+                      color: '#10b981',
+                      border: '1px solid rgba(16, 185, 129, 0.3)',
+                    }}
+                  >
+                    ✓ Available Now
+                  </div>
                   <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
-                    <img 
-                      src="/assets/datahopper_logo/mac/mac_brand.svg" 
+                    <img
+                      src="/assets/datahopper_logo/mac/mac_brand.svg"
                       alt="macOS logo"
                       className="h-6 w-6"
                     />
@@ -229,40 +259,62 @@ export const DownloadPage: React.FC = () => {
                   <p className="text-sm text-muted">Apple Silicon & Intel</p>
                 </div>
               </Link>
-              
-              <Link
-                to="/download/windows"
-                className="p-6 rounded-2xl bg-card border border-border hover:border-accent/50 transition-all duration-200 hover:shadow-lg hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+
+              <div
+                className="p-6 rounded-2xl bg-card border border-border transition-all duration-200 cursor-default"
+                style={{ opacity: 0.6 }}
               >
                 <div className="text-center">
+                  <div
+                    className="mb-3 inline-block rounded-md px-3 py-1.5 text-xs font-semibold"
+                    style={{
+                      background: 'rgba(251, 191, 36, 0.15)',
+                      color: '#fbbf24',
+                      border: '1px solid rgba(251, 191, 36, 0.3)',
+                    }}
+                  >
+                    Coming Q2 2026
+                  </div>
                   <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
-                    <img 
-                      src="/assets/datahopper_logo/win/windows_brand.svg" 
+                    <img
+                      src="/assets/datahopper_logo/win/windows_brand.svg"
                       alt="Windows logo"
                       className="h-6 w-6"
+                      style={{ filter: 'grayscale(1) brightness(0.7)' }}
                     />
                   </div>
                   <h3 className="font-semibold mb-2">Windows</h3>
                   <p className="text-sm text-muted">Windows 10/11</p>
                 </div>
-              </Link>
-              
-              <Link
-                to="/download/linux"
-                className="p-6 rounded-2xl bg-card border border-border hover:border-accent/50 transition-all duration-200 hover:shadow-lg hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+              </div>
+
+              <div
+                className="p-6 rounded-2xl bg-card border border-border transition-all duration-200 cursor-default"
+                style={{ opacity: 0.6 }}
               >
                 <div className="text-center">
+                  <div
+                    className="mb-3 inline-block rounded-md px-3 py-1.5 text-xs font-semibold"
+                    style={{
+                      background: 'rgba(251, 191, 36, 0.15)',
+                      color: '#fbbf24',
+                      border: '1px solid rgba(251, 191, 36, 0.3)',
+                    }}
+                  >
+                    Coming Q2 2026
+                  </div>
                   <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
-                    <img 
-                      src="/assets/datahopper_logo/linux/linux_brand.svg" 
+                    <img
+                      src="/assets/datahopper_logo/linux/linux_brand.svg"
                       alt="Linux logo"
                       className="h-6 w-6"
+                      style={{ filter: 'grayscale(1) brightness(0.7)' }}
                     />
                   </div>
                   <h3 className="font-semibold mb-2">Linux</h3>
                   <p className="text-sm text-muted">AppImage</p>
                 </div>
-              </Link>
+              </div>
             </div>
           </div>
         )}
@@ -296,7 +348,8 @@ export const DownloadPage: React.FC = () => {
             </div>
           </div>
         </div>
-      </div>
+      </main>
+      <Footer />
     </div>
   );
 };

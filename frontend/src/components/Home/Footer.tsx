@@ -1,7 +1,15 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+
+const linkClass = 'text-[#71717a] no-underline text-[0.9rem] transition-colors hover:text-fg';
 
 export const Footer: React.FC = () => {
+  const { pathname } = useLocation();
+  const isDocs = pathname.startsWith('/docs');
+  const isPrivacy = pathname === '/privacy';
+  const isTerms = pathname === '/terms';
+  const isContact = pathname === '/contact';
+
   return (
     <footer
       className="py-12 px-8 border-t"
@@ -21,18 +29,26 @@ export const Footer: React.FC = () => {
             Owlpost
           </Link>
           <div className="flex gap-8">
-            <Link to="/docs" className="text-[#71717a] no-underline text-[0.9rem] transition-colors hover:text-fg">
-              Documentation
-            </Link>
-            <Link to="/privacy" className="text-[#71717a] no-underline text-[0.9rem] transition-colors hover:text-fg">
-              Privacy
-            </Link>
-            <Link to="/terms" className="text-[#71717a] no-underline text-[0.9rem] transition-colors hover:text-fg">
-              Terms
-            </Link>
-            <Link to="/contact" className="text-[#71717a] no-underline text-[0.9rem] transition-colors hover:text-fg">
-              Contact
-            </Link>
+            {!isDocs && (
+              <Link to="/docs" className={linkClass}>
+                Documentation
+              </Link>
+            )}
+            {!isPrivacy && (
+              <Link to="/privacy" className={linkClass}>
+                Privacy
+              </Link>
+            )}
+            {!isTerms && (
+              <Link to="/terms" className={linkClass}>
+                Terms
+              </Link>
+            )}
+            {!isContact && (
+              <Link to="/contact" className={linkClass}>
+                Contact
+              </Link>
+            )}
           </div>
         </div>
         <div className="text-[#71717a] text-[0.85rem]">

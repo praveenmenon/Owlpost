@@ -1,9 +1,10 @@
 import React from 'react';
+import { Footer } from './Footer';
 
 export const DemoPage: React.FC = () => {
   return (
-    <div className="min-h-screen bg-bg text-fg">
-      <div className="mx-auto max-w-5xl px-6 py-14">
+    <div className="min-h-screen bg-bg text-fg flex flex-col">
+      <div className="mx-auto max-w-5xl px-6 py-14 flex-1">
         <h1 className="text-2xl font-bold mb-2">Demo</h1>
         <p className="text-sm text-muted mb-6">This is a stub demo route. Replace with an embedded walkthrough or video.</p>
         <div className="rounded-xl border border-border p-6 bg-card">
@@ -12,6 +13,7 @@ export const DemoPage: React.FC = () => {
           </div>
         </div>
       </div>
+      <Footer />
     </div>
   );
 };
