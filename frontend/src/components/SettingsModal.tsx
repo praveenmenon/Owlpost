@@ -5,7 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { useScrollLock } from '../lib/useScrollLock';
-import { trackSettingsInteraction, trackThemeChange, trackUpdateCheck, isAnalyticsOptedOut, setAnalyticsOptOut } from '../analytics';
+import { trackSettingsInteraction, trackThemeChange, trackUpdateCheck, isAnalyticsOptedOut, setAnalyticsOptOut, initializeGA4 } from '../analytics';
 
 import { type ThemeMode, getStoredTheme, setTheme as persistTheme } from '../lib/theme';
 type SettingsTab = 'theme' | 'update' | 'about';
@@ -86,9 +86,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleAnalyticsOptOutChange = (optOut: boolean) => {
     setAnalyticsOptOutState(optOut);
     setAnalyticsOptOut(optOut);
-    // Track the opt-out change (fires before opt-out takes effect for current event)
     if (!optOut) {
-      trackSettingsInteraction('analytics_opted_in' as any);
+      // Re-initialize GA4 if user opted back in (gtag may never have been set up)
+      initializeGA4();
+      trackSettingsInteraction('analytics_opted_in');
     }
   };
 
@@ -591,6 +592,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                     <button
                       type="button"
+                      role="switch"
+                      aria-checked={!analyticsOptOut}
                       onClick={() => handleAnalyticsOptOutChange(!analyticsOptOut)}
                       className={`relative w-11 h-6 rounded-full transition-colors ${
                         !analyticsOptOut ? 'bg-accent' : 'bg-border'

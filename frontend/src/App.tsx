@@ -108,7 +108,8 @@ function App() {
   // Track sign-in completion when session transitions to authenticated
   const prevAuthRef = useRef<boolean | null>(null);
   useEffect(() => {
-    if (session?.authenticated && prevAuthRef.current === false) {
+    // Fire when we become authenticated (prev was null or false)
+    if (session?.authenticated && prevAuthRef.current !== true) {
       // Session just transitioned from unauthenticated to authenticated
       const user = session.user;
       const authMethod = user?.sub?.split('|')[0] || 'unknown'; // e.g. 'google-oauth2', 'auth0'
@@ -206,13 +207,17 @@ function MainArea({ userKey }: { userKey: string }) {
     if (collectionsLoading || environmentsLoading || userPropsSetRef.current) return;
     userPropsSetRef.current = true;
     (async () => {
-      const appVersion = window.dh?.getAppVersion ? await window.dh.getAppVersion() : undefined;
-      setAnalyticsUserProperties({
-        app_version: appVersion,
-        total_collections: collections.length,
-        total_environments: environments.length,
-        total_protos: globalProtoCount,
-      });
+      try {
+        const appVersion = window.dh?.getAppVersion ? await window.dh.getAppVersion() : undefined;
+        setAnalyticsUserProperties({
+          app_version: appVersion,
+          total_collections: collections.length,
+          total_environments: environments.length,
+          total_protos: globalProtoCount,
+        });
+      } catch (error) {
+        console.error('Failed to set analytics user properties:', error);
+      }
     })();
   }, [collectionsLoading, environmentsLoading, collections.length, environments.length, globalProtoCount]);
 

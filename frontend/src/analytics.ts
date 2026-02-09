@@ -98,9 +98,14 @@ export const trackEvent = (eventName: string, parameters?: Record<string, any>):
     return;
   }
 
+  const eventCategory =
+    parameters && Object.prototype.hasOwnProperty.call(parameters, 'event_category')
+      ? parameters.event_category
+      : 'Owlpost';
+
   window.gtag('event', eventName, {
     ...parameters,
-    event_category: 'Owlpost',
+    event_category: eventCategory,
     platform: getAnalyticsPlatform(),
   });
 
@@ -720,7 +725,7 @@ export const trackDownloadClick = (
 
 // Track settings modal interactions
 export const trackSettingsInteraction = (
-  action: 'open' | 'close' | 'tab_change',
+  action: 'open' | 'close' | 'tab_change' | 'analytics_opted_in',
   tab?: 'theme' | 'update' | 'about'
 ): void => {
   trackEvent('settings_interaction', {

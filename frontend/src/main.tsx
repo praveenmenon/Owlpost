@@ -56,7 +56,11 @@ const RootRouter: React.FC = () => {
     if (isDesktop) {
       const appVersion = window.dh?.getAppVersion?.();
       if (appVersion && typeof appVersion.then === 'function') {
-        appVersion.then((v: string) => trackFirstLaunch(v));
+        appVersion
+          .then((v: string) => trackFirstLaunch(v))
+          .catch((err: unknown) => {
+            console.error('Failed to get app version for first launch tracking', err);
+          });
       }
 
       // Listen for analytics events pushed from Electron main process via IPC
