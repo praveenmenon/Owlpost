@@ -20,7 +20,7 @@ import LoginRedirect from './components/LoginRedirect'
 import { createRoot as createRootBadge } from "react-dom/client";
 import TransportBadge from "./components/TransportBadge";
 import { RouteChangeTracker } from './RouteChangeTracker';
-import { initializeGA4 } from './analytics';
+import { initializeGA4, trackFirstLaunch, trackEvent } from './analytics';
 
 // Apply theme on startup (system-aware)
 initThemeEarly()
@@ -47,8 +47,31 @@ const RootRouter: React.FC = () => {
     if (!isDesktop) {
       // Apply only (do not persist)
       applyTheme('dark');
-      initializeGA4();
     }
+    // Initialize GA4 for both web and desktop (prod only — controlled by
+    // measurement ID presence at build time, plus user opt-out check).
+    initializeGA4();
+
+    // Track first launch (fires once per device via localStorage flag)
+    if (isDesktop) {
+      const appVersion = window.dh?.getAppVersion?.();
+      if (appVersion && typeof appVersion.then === 'function') {
+        appVersion.then((v: string) => trackFirstLaunch(v));
+      }
+
+      // Listen for analytics events pushed from Electron main process via IPC
+      if (window.dh?.onTrackEvent) {
+        window.dh.onTrackEvent((eventName: string, params: Record<string, any>) => {
+          trackEvent(eventName, params);
+        });
+      }
+    }
+
+    return () => {
+      if (isDesktop && window.dh?.removeTrackEventListener) {
+        window.dh.removeTrackEventListener();
+      }
+    };
   }, [])
 
   return (

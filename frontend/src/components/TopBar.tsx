@@ -15,7 +15,8 @@ import {
   trackEnvironmentEdit,
   trackEnvironmentDeletion,
   trackEnvironmentSwitching,
-  trackLogout
+  trackLogout,
+  trackActivationMilestone
 } from '../analytics';
 
 interface UserProfile {
@@ -417,6 +418,8 @@ export const TopBar: React.FC<TopBarProps> = ({
               trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'modal');
               await createEnvironment.mutateAsync(env as any);
               onEnvironmentChange(env.name);
+              // Track activation milestone for first environment
+              trackActivationMilestone('first_environment');
             }
             try { window.dispatchEvent(new CustomEvent('dh:firstRun:environment:saved')); } catch {}
           } finally {

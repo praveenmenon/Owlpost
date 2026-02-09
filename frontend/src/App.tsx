@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Navigate } from 'react-router-dom';
 import { TopBar } from './components/TopBar';
@@ -13,7 +13,7 @@ import { UpdateNotification } from './components/UpdateNotification';
 import { ReleaseNotesModal } from './components/ReleaseNotesModal';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
-import { trackCollectionSelection, trackEnvironmentSelection } from './analytics';
+import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
@@ -105,6 +105,22 @@ function App() {
     };
   }, [refreshSession, session?.authenticated]);
 
+  // Track sign-in completion when session transitions to authenticated
+  const prevAuthRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (session?.authenticated && prevAuthRef.current === false) {
+      // Session just transitioned from unauthenticated to authenticated
+      const user = session.user;
+      const authMethod = user?.sub?.split('|')[0] || 'unknown'; // e.g. 'google-oauth2', 'auth0'
+      const isFirstSignIn = !localStorage.getItem('dh:has_signed_in');
+      trackSignInCompleted(authMethod, isFirstSignIn);
+      if (isFirstSignIn) {
+        try { localStorage.setItem('dh:has_signed_in', 'true'); } catch {}
+      }
+    }
+    prevAuthRef.current = session?.authenticated ?? null;
+  }, [session?.authenticated, session?.user]);
+
   // Auth gate for homepage (App itself must not call data hooks)
   if (!session) {
     return (
@@ -180,6 +196,22 @@ function MainArea({ userKey }: { userKey: string }) {
     collections.filter(c => !c.isSample).length, 
     [collections]
   );
+
+  // Set GA4 user properties once data is loaded (fires once per session)
+  const userPropsSetRef = useRef(false);
+  useEffect(() => {
+    if (collectionsLoading || environmentsLoading || userPropsSetRef.current) return;
+    userPropsSetRef.current = true;
+    (async () => {
+      const appVersion = window.dh?.getAppVersion ? await window.dh.getAppVersion() : undefined;
+      setAnalyticsUserProperties({
+        app_version: appVersion,
+        total_collections: collections.length,
+        total_environments: environments.length,
+        total_protos: globalProtoCount,
+      });
+    })();
+  }, [collectionsLoading, environmentsLoading, collections.length, environments.length, globalProtoCount]);
 
   // First-run completion rules
   const collectionsDone = useMemo(() => (collections?.length || 0) > 0, [collections]);

@@ -15,7 +15,7 @@ import { protoApi, saveRequest as saveRequestApi } from '../lib/api';
 import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
 import { Dropdown } from './Dropdown';
-import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage, trackRequestSave } from '../analytics';
+import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage, trackRequestSave, trackActivationMilestone } from '../analytics';
 import { TransportPlatform } from '../platform/transport';
 import { useScrollLock } from '../lib/useScrollLock';
 
@@ -744,6 +744,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         const statusCode = (resp as any)?.status;
         trackRequestExecution(method, url, true, durationMs, sizeBytes, statusCode);
         trackRequestPerformance(method, url, durationMs, sizeBytes, statusCode);
+        // Track activation milestones
+        trackActivationMilestone('first_request_sent');
+        trackActivationMilestone('first_response_received');
       } catch {}
 
       if (requestId) {

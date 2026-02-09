@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { CreateRequestRequest } from '../lib/types';
 import { Dropdown } from './Dropdown';
 import { useScrollLock } from '../lib/useScrollLock';
-import { trackRequestCreation } from '../analytics';
+import { trackRequestCreation, trackActivationMilestone } from '../analytics';
 
 interface CreateRequestModalProps {
   isOpen: boolean;
@@ -43,6 +43,8 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
       !!responseType.trim(),
       !!errorResponseType.trim()
     );
+    // Track activation milestone for first request created
+    trackActivationMilestone('first_request_created');
 
     onCreate({
       collectionId,
