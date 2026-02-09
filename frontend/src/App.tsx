@@ -108,9 +108,19 @@ function App() {
   // Track sign-in completion when session transitions to authenticated
   const prevAuthRef = useRef<boolean | null>(null);
   useEffect(() => {
-    // Fire when we become authenticated (prev was null or false)
-    if (session?.authenticated && prevAuthRef.current !== true) {
-      // Session just transitioned from unauthenticated to authenticated
+    // Only track when we actually completed a login flow, not on refresh/return with
+    // persisted session. Use login_pending flag (set when we redirect to Auth0) to
+    // distinguish: false->true = in-page transition; null->true with flag = post-redirect.
+    let hadLoginPending = false;
+    try {
+      hadLoginPending = sessionStorage.getItem('dh:login_pending') === '1';
+    } catch { /* sessionStorage may throw */ }
+
+    const isRealSignIn =
+      session?.authenticated &&
+      (prevAuthRef.current === false || hadLoginPending);
+
+    if (isRealSignIn) {
       const user = session.user;
       const authMethod = user?.sub?.split('|')[0] || 'unknown'; // e.g. 'google-oauth2', 'auth0'
       let isFirstSignIn = true;
@@ -121,6 +131,9 @@ function App() {
       if (isFirstSignIn) {
         try { localStorage.setItem('dh:has_signed_in', 'true'); } catch {}
       }
+      try {
+        sessionStorage.removeItem('dh:login_pending');
+      } catch { /* ignore */ }
     }
     prevAuthRef.current = session?.authenticated ?? null;
   }, [session?.authenticated, session?.user]);
