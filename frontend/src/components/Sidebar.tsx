@@ -27,7 +27,8 @@ import {
   trackCollectionProtobufManagement,
   trackCollectionUsage,
   trackEnvironmentCreation,
-  trackProtobufManagement
+  trackProtobufManagement,
+  trackActivationMilestone
 } from '../analytics';
 
 interface SidebarProps {
@@ -535,6 +536,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 created.name || data.name,
                 isFirstRunCollection ? 'first_run' : 'modal'
               );
+              // Track activation milestone for first collection
+              trackActivationMilestone('first_collection');
             }
           } catch (e) {
             console.error('Failed to create collection', e);
@@ -565,6 +568,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             await createEnvironment.mutateAsync(env as any);
             // Track environment creation from first-run flow
             trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'first_run');
+            // Track activation milestone for first environment
+            trackActivationMilestone('first_environment');
             onEnvironmentCreated?.(env.name);
           }
           setShowEnvModal(false);

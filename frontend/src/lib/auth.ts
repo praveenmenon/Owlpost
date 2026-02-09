@@ -1,5 +1,7 @@
 // frontend/src/lib/auth.ts
 
+import { trackSignInStarted } from '../analytics';
+
 // Always redirect the browser to the API's /login so the session cookie
 // is set on the very same host the /callback will use.
 export function onLogin(): void {
@@ -21,6 +23,9 @@ export function signupViaBackend(returnTo = "/app") {
 function loginInternal(returnTo: string, screenHint?: 'signup') {
   const isDesktop = !!(window as any).dh && (window as any).dh.platform === 'desktop';
   
+  // Track sign-in attempt
+  trackSignInStarted(isDesktop ? 'desktop' : 'web', screenHint);
+
   if (isDesktop) {
     const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
     // Use deep-link protocol for callback

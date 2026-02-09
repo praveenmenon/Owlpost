@@ -21,7 +21,7 @@ on:
         default: ""
 
 env:
-  GA4_TEST_ID: G-39JSZXKSBJ
+  GA4_TEST_ID: ""
   PROJECT_ID: data-hopper
   REGION: us-central1
   ARTIFACT_REPO: dh-artifacts
@@ -48,7 +48,7 @@ jobs:
 
       - name: Validate WIF secrets (test)
         env:
-          GA4_TEST_ID: G-39JSZXKSBJ
+          GA4_TEST_ID: ""
           WIP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           SA:  ${{ secrets.GCP_SERVICE_ACCOUNT }}
         run: |
@@ -292,7 +292,7 @@ jobs:
       - name: Build Frontend (same-origin API)
         working-directory: ./
         env:
-          GA4_TEST_ID: G-39JSZXKSBJ
+          GA4_TEST_ID: ""
           VITE_API_BASE: /api
           VITE_API_URL:  /api
           VITE_CANNY_BOARD_BUGS: ${{ secrets.VITE_CANNY_BOARD_BUGS }}
@@ -307,7 +307,7 @@ jobs:
       - name: Deploy Frontend (Firebase Hosting)
         if: ${{ vars.FIREBASE_SITE != '' }}
         env:
-          GA4_TEST_ID: G-39JSZXKSBJ
+          GA4_TEST_ID: ""
           FIREBASE_SITE: ${{ vars.FIREBASE_SITE }}
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
           PROJECT_ID: ${{ env.PROJECT_ID }}
@@ -374,7 +374,7 @@ jobs:
       - name: Install and build frontend for desktop
         working-directory: ./frontend
         env:
-          GA4_TEST_ID: G-39JSZXKSBJ
+          GA4_TEST_ID: ""
           BUILD_TARGET: desktop
           # Prefer explicit version to decouple from package.json read order
           APP_VERSION: ${{ steps.version.outputs.VERSION }}-test
@@ -528,7 +528,7 @@ jobs:
       - name: Build desktop (main/preload)
         working-directory: ./desktop
         env:
-          GA4_TEST_ID: G-39JSZXKSBJ
+          GA4_TEST_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
         run: npm run build
