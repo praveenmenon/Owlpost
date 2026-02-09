@@ -5,7 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { useScrollLock } from '../lib/useScrollLock';
-import { trackSettingsInteraction, trackThemeChange, trackUpdateCheck } from '../analytics';
+import { trackSettingsInteraction, trackThemeChange, trackUpdateCheck, isAnalyticsOptedOut, setAnalyticsOptOut, initializeGA4 } from '../analytics';
 
 import { type ThemeMode, getStoredTheme, setTheme as persistTheme } from '../lib/theme';
 type SettingsTab = 'theme' | 'update' | 'about';
@@ -80,6 +80,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const releasesCancelledRef = useRef(false);
   const [releaseNotesByTag, setReleaseNotesByTag] = useState<Record<string, string>>({});
   const [releaseNotesLoadingTag, setReleaseNotesLoadingTag] = useState<string | null>(null);
+
+  const [analyticsOptOut, setAnalyticsOptOutState] = useState<boolean>(() => isAnalyticsOptedOut());
+
+  const handleAnalyticsOptOutChange = (optOut: boolean) => {
+    setAnalyticsOptOutState(optOut);
+    setAnalyticsOptOut(optOut);
+    if (!optOut) {
+      // Re-initialize GA4 if user opted back in (gtag may never have been set up)
+      initializeGA4();
+      trackSettingsInteraction('analytics_opted_in');
+    }
+  };
 
   expandedTagRef.current = expandedTag;
 
@@ -565,6 +577,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         )}
                       </div>
                       <p className="text-xs text-muted mt-1">Cozy warm dark</p>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Analytics opt-out */}
+                <div className="pt-4 border-t border-border">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h4 className="text-sm font-medium text-fg">Usage analytics</h4>
+                      <p className="text-xs text-muted mt-0.5">
+                        Help improve Owlpost by sending anonymous usage data. No personal information is collected.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={!analyticsOptOut}
+                      onClick={() => handleAnalyticsOptOutChange(!analyticsOptOut)}
+                      className={`relative w-11 h-6 rounded-full transition-colors ${
+                        !analyticsOptOut ? 'bg-accent' : 'bg-border'
+                      }`}
+                      aria-label={analyticsOptOut ? 'Enable usage analytics' : 'Disable usage analytics'}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${
+                          !analyticsOptOut ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
                     </button>
                   </div>
                 </div>

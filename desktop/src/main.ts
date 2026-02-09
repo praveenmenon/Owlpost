@@ -535,6 +535,12 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     log.error("autoUpdater error:", e);
     // Send to renderer for user notification
     win?.webContents.send("update-error", e.message);
+    // Track update error via analytics
+    win?.webContents.send("dh:track-event", "desktop_update_error", {
+      error_message: (e.message || '').substring(0, 200),
+      app_version: app.getVersion(),
+      event_category: 'Desktop',
+    });
   });
 
   autoUpdater.on("checking-for-update", () => {
@@ -638,6 +644,12 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     win?.webContents.send("update-downloaded", {
       version: info.version,
       releaseNotes: normalizeReleaseNotes(info.releaseNotes)
+    });
+    // Track update downloaded via analytics
+    win?.webContents.send("dh:track-event", "desktop_update_downloaded", {
+      current_version: currentVersion,
+      new_version: downloadedVersion,
+      event_category: 'Desktop',
     });
     // NO automatic quitAndInstall() here - user controls when to install
   });
@@ -1552,6 +1564,11 @@ app.on('open-url', async (event, url) => {
   event.preventDefault();
   log.info('[PROTOCOL] Received deep-link:', url);
   emitRendererLog('info', '[PROTOCOL] Received deep-link', { url });
+  // Track deep-link received via analytics
+  win?.webContents.send("dh:track-event", "desktop_deep_link_received", {
+    link_type: url.startsWith('datahopper://callback') ? 'auth_callback' : 'other',
+    event_category: 'Desktop',
+  });
   
   // Close auth window if it's still open
   if (authWindow && !authWindow.isDestroyed()) {

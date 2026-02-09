@@ -11,9 +11,37 @@ declare global {
 // GA4 Measurement ID from Makefile (injected via HTML script)
 const GA4_MEASUREMENT_ID = (window as any).GA4_MEASUREMENT_ID;
 
-// Check if GA4 is enabled (has measurement ID)
+// Analytics consent key in localStorage
+const ANALYTICS_OPT_OUT_KEY = 'dh:analytics_opt_out';
+
+// Check if the user has opted out of analytics
+export const isAnalyticsOptedOut = (): boolean => {
+  try {
+    return localStorage.getItem(ANALYTICS_OPT_OUT_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+
+// Set the analytics opt-out preference
+export const setAnalyticsOptOut = (optOut: boolean): void => {
+  try {
+    if (optOut) {
+      localStorage.setItem(ANALYTICS_OPT_OUT_KEY, 'true');
+    } else {
+      localStorage.removeItem(ANALYTICS_OPT_OUT_KEY);
+    }
+  } catch {}
+};
+
+// Check if GA4 is enabled (has measurement ID and user hasn't opted out)
 export const isGA4Enabled = (): boolean => {
-  return Boolean(GA4_MEASUREMENT_ID && GA4_MEASUREMENT_ID !== 'G-XXXXXXXXXX');
+  return Boolean(GA4_MEASUREMENT_ID && GA4_MEASUREMENT_ID !== 'G-XXXXXXXXXX' && !isAnalyticsOptedOut());
+};
+
+// Detect platform for event context
+export const getAnalyticsPlatform = (): 'desktop' | 'web' => {
+  return (window as any).dh?.platform === 'desktop' ? 'desktop' : 'web';
 };
 
 // Initialize GA4
@@ -35,13 +63,18 @@ export const initializeGA4 = (): void => {
   window.gtag('js', new Date());
 
   // Configure GA4
+  const platform = getAnalyticsPlatform();
   window.gtag('config', GA4_MEASUREMENT_ID, {
     page_title: document.title,
     page_location: window.location.href,
     send_page_view: false, // We'll handle page views manually for SPA
+    custom_map: {
+      dimension1: 'platform',
+    },
+    platform,
   });
 
-  gaDebug(`GA4: Initialized with measurement ID ${GA4_MEASUREMENT_ID}`);
+  gaDebug(`GA4: Initialized with measurement ID ${GA4_MEASUREMENT_ID} (platform: ${platform})`);
 };
 
 // Track page view
@@ -65,9 +98,15 @@ export const trackEvent = (eventName: string, parameters?: Record<string, any>):
     return;
   }
 
+  const eventCategory =
+    parameters && Object.prototype.hasOwnProperty.call(parameters, 'event_category')
+      ? parameters.event_category
+      : 'Owlpost';
+
   window.gtag('event', eventName, {
     ...parameters,
-    event_category: 'Owlpost',
+    event_category: eventCategory,
+    platform: getAnalyticsPlatform(),
   });
 
   gaDebug(`GA4: Event tracked - ${eventName}`, parameters);
@@ -686,7 +725,7 @@ export const trackDownloadClick = (
 
 // Track settings modal interactions
 export const trackSettingsInteraction = (
-  action: 'open' | 'close' | 'tab_change',
+  action: 'open' | 'close' | 'tab_change' | 'analytics_opted_in',
   tab?: 'theme' | 'update' | 'about'
 ): void => {
   trackEvent('settings_interaction', {
@@ -822,4 +861,122 @@ export const trackLogout = (
     source,
     event_category: 'Profile',
   });
+};
+
+// ===== AUTHENTICATION TRACKING =====
+
+// Track sign-in started (user clicks login button)
+export const trackSignInStarted = (
+  method: 'web' | 'desktop',
+  screenHint?: 'signup'
+): void => {
+  trackEvent('sign_in_started', {
+    method,
+    screen_hint: screenHint || 'login',
+    event_category: 'Authentication',
+  });
+};
+
+// Track sign-in completed (session authenticated)
+export const trackSignInCompleted = (
+  authMethod: string,
+  isFirstSignIn: boolean
+): void => {
+  trackEvent('sign_in_completed', {
+    auth_method: authMethod,
+    is_first_sign_in: isFirstSignIn,
+    event_category: 'Authentication',
+  });
+};
+
+// Track sign-in failed
+export const trackSignInFailed = (
+  errorType: string
+): void => {
+  trackEvent('sign_in_failed', {
+    error_type: errorType,
+    event_category: 'Authentication',
+  });
+};
+
+// ===== ACTIVATION MILESTONE TRACKING =====
+
+const MILESTONE_PREFIX = 'dh:milestone:';
+
+// Check if a milestone has already been tracked (fires only once per device)
+const isMilestoneTracked = (milestone: string): boolean => {
+  try {
+    return localStorage.getItem(`${MILESTONE_PREFIX}${milestone}`) === 'true';
+  } catch {
+    return false;
+  }
+};
+
+// Mark a milestone as tracked
+const markMilestoneTracked = (milestone: string): void => {
+  try {
+    localStorage.setItem(`${MILESTONE_PREFIX}${milestone}`, 'true');
+  } catch {}
+};
+
+// Get the first launch timestamp (for time-to-value calculations)
+const getFirstLaunchTimestamp = (): number | null => {
+  try {
+    const ts = localStorage.getItem(`${MILESTONE_PREFIX}first_launch_ts`);
+    return ts ? parseInt(ts, 10) : null;
+  } catch {
+    return null;
+  }
+};
+
+// Get minutes since first launch
+const getMinutesSinceFirstLaunch = (): number | undefined => {
+  const ts = getFirstLaunchTimestamp();
+  if (!ts) return undefined;
+  return Math.round((Date.now() - ts) / 60000);
+};
+
+// Track app first launch (fires once per device)
+export const trackFirstLaunch = (appVersion: string): void => {
+  if (isMilestoneTracked('first_launch')) return;
+  markMilestoneTracked('first_launch');
+  try {
+    localStorage.setItem(`${MILESTONE_PREFIX}first_launch_ts`, String(Date.now()));
+  } catch {}
+  trackEvent('app_first_launch', {
+    app_version: appVersion,
+    os: (window as any).dh?.os || navigator.platform,
+    event_category: 'Activation',
+  });
+};
+
+// Track activation milestones (first_collection, first_proto, first_request, first_response)
+export const trackActivationMilestone = (
+  milestone: 'first_collection' | 'first_environment' | 'first_proto' | 'first_request_created' | 'first_request_sent' | 'first_response_received'
+): void => {
+  if (isMilestoneTracked(milestone)) return;
+  markMilestoneTracked(milestone);
+  trackEvent('activation_milestone', {
+    milestone,
+    minutes_since_install: getMinutesSinceFirstLaunch(),
+    event_category: 'Activation',
+  });
+};
+
+// ===== USER PROPERTIES =====
+
+// Set GA4 user properties for segmentation
+export const setAnalyticsUserProperties = (props: {
+  auth_method?: string;
+  app_version?: string;
+  total_collections?: number;
+  total_environments?: number;
+  total_protos?: number;
+}): void => {
+  if (!isGA4Enabled() || !window.gtag) return;
+  window.gtag('set', 'user_properties', {
+    ...props,
+    platform: getAnalyticsPlatform(),
+  });
+  gaDebug('GA4: User properties set', props);
 };

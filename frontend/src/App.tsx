@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Navigate } from 'react-router-dom';
 import { TopBar } from './components/TopBar';
@@ -13,7 +13,7 @@ import { UpdateNotification } from './components/UpdateNotification';
 import { ReleaseNotesModal } from './components/ReleaseNotesModal';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
-import { trackCollectionSelection, trackEnvironmentSelection } from './analytics';
+import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
@@ -105,6 +105,39 @@ function App() {
     };
   }, [refreshSession, session?.authenticated]);
 
+  // Track sign-in completion when session transitions to authenticated
+  const prevAuthRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    // Only track when we actually completed a login flow, not on refresh/return with
+    // persisted session. Use login_pending flag (set when we redirect to Auth0) to
+    // distinguish: false->true = in-page transition; null->true with flag = post-redirect.
+    let hadLoginPending = false;
+    try {
+      hadLoginPending = sessionStorage.getItem('dh:login_pending') === '1';
+    } catch { /* sessionStorage may throw */ }
+
+    const isRealSignIn =
+      session?.authenticated &&
+      (prevAuthRef.current === false || hadLoginPending);
+
+    if (isRealSignIn) {
+      const user = session.user;
+      const authMethod = user?.sub?.split('|')[0] || 'unknown'; // e.g. 'google-oauth2', 'auth0'
+      let isFirstSignIn = true;
+      try {
+        isFirstSignIn = !localStorage.getItem('dh:has_signed_in');
+      } catch { /* localStorage unavailable (e.g. Safari private mode) */ }
+      trackSignInCompleted(authMethod, isFirstSignIn);
+      if (isFirstSignIn) {
+        try { localStorage.setItem('dh:has_signed_in', 'true'); } catch {}
+      }
+      try {
+        sessionStorage.removeItem('dh:login_pending');
+      } catch { /* ignore */ }
+    }
+    prevAuthRef.current = session?.authenticated ?? null;
+  }, [session?.authenticated, session?.user]);
+
   // Auth gate for homepage (App itself must not call data hooks)
   if (!session) {
     return (
@@ -180,6 +213,26 @@ function MainArea({ userKey }: { userKey: string }) {
     collections.filter(c => !c.isSample).length, 
     [collections]
   );
+
+  // Set GA4 user properties once data is loaded (fires once per session)
+  const userPropsSetRef = useRef(false);
+  useEffect(() => {
+    if (collectionsLoading || environmentsLoading || userPropsSetRef.current) return;
+    userPropsSetRef.current = true;
+    (async () => {
+      try {
+        const appVersion = window.dh?.getAppVersion ? await window.dh.getAppVersion() : undefined;
+        setAnalyticsUserProperties({
+          app_version: appVersion,
+          total_collections: collections.length,
+          total_environments: environments.length,
+          total_protos: globalProtoCount,
+        });
+      } catch (error) {
+        console.error('Failed to set analytics user properties:', error);
+      }
+    })();
+  }, [collectionsLoading, environmentsLoading, collections.length, environments.length, globalProtoCount]);
 
   // First-run completion rules
   const collectionsDone = useMemo(() => (collections?.length || 0) > 0, [collections]);
