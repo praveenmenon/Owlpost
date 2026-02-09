@@ -72,6 +72,10 @@ declare global {
       // Menu command listeners (from native menu bar)
       onMenuCommand: (callback: (command: string) => void) => void;
       removeMenuCommandListener: () => void;
+
+      // Analytics event forwarding (main process -> renderer -> GA4)
+      onTrackEvent?: (callback: (eventName: string, params: Record<string, any>) => void) => void;
+      removeTrackEventListener?: () => void;
     };
   }
 }

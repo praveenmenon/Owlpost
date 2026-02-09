@@ -9,7 +9,8 @@ import {
   trackProtobufValidation, 
   trackProtobufDependencyCheck,
   trackProtobufError,
-  trackProtobufManagement 
+  trackProtobufManagement,
+  trackActivationMilestone
 } from '../analytics';
 
 interface RegisterProtoWorkspaceProps {
@@ -437,6 +438,10 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         'upload',
         selectedCollectionId
       );
+      // Track activation milestone for first proto upload
+      if (registeredCount > 0) {
+        trackActivationMilestone('first_proto');
+      }
 
       pushActivity('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
       showBanner('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);

@@ -65,7 +65,7 @@ desktop:
 
 # Google Analytics 4 Measurement IDs
 GA4_DEV_ID ?= # leaving empty for dev
-GA4_TEST_ID ?= G-39JSZXKSBJ
+GA4_TEST_ID ?= # leaving empty for test (analytics prod-only)
 GA4_PROD_ID ?= G-DRZ476XS3N
 
 # Building
