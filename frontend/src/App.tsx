@@ -112,7 +112,10 @@ function App() {
       // Session just transitioned from unauthenticated to authenticated
       const user = session.user;
       const authMethod = user?.sub?.split('|')[0] || 'unknown'; // e.g. 'google-oauth2', 'auth0'
-      const isFirstSignIn = !localStorage.getItem('dh:has_signed_in');
+      let isFirstSignIn = true;
+      try {
+        isFirstSignIn = !localStorage.getItem('dh:has_signed_in');
+      } catch { /* localStorage unavailable (e.g. Safari private mode) */ }
       trackSignInCompleted(authMethod, isFirstSignIn);
       if (isFirstSignIn) {
         try { localStorage.setItem('dh:has_signed_in', 'true'); } catch {}
