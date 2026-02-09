@@ -108,15 +108,32 @@ function App() {
   // Track sign-in completion when session transitions to authenticated
   const prevAuthRef = useRef<boolean | null>(null);
   useEffect(() => {
-    if (session?.authenticated && prevAuthRef.current === false) {
-      // Session just transitioned from unauthenticated to authenticated
+    // Only track when we actually completed a login flow, not on refresh/return with
+    // persisted session. Use login_pending flag (set when we redirect to Auth0) to
+    // distinguish: false->true = in-page transition; null->true with flag = post-redirect.
+    let hadLoginPending = false;
+    try {
+      hadLoginPending = sessionStorage.getItem('dh:login_pending') === '1';
+    } catch { /* sessionStorage may throw */ }
+
+    const isRealSignIn =
+      session?.authenticated &&
+      (prevAuthRef.current === false || hadLoginPending);
+
+    if (isRealSignIn) {
       const user = session.user;
       const authMethod = user?.sub?.split('|')[0] || 'unknown'; // e.g. 'google-oauth2', 'auth0'
-      const isFirstSignIn = !localStorage.getItem('dh:has_signed_in');
+      let isFirstSignIn = true;
+      try {
+        isFirstSignIn = !localStorage.getItem('dh:has_signed_in');
+      } catch { /* localStorage unavailable (e.g. Safari private mode) */ }
       trackSignInCompleted(authMethod, isFirstSignIn);
       if (isFirstSignIn) {
         try { localStorage.setItem('dh:has_signed_in', 'true'); } catch {}
       }
+      try {
+        sessionStorage.removeItem('dh:login_pending');
+      } catch { /* ignore */ }
     }
     prevAuthRef.current = session?.authenticated ?? null;
   }, [session?.authenticated, session?.user]);
@@ -203,13 +220,17 @@ function MainArea({ userKey }: { userKey: string }) {
     if (collectionsLoading || environmentsLoading || userPropsSetRef.current) return;
     userPropsSetRef.current = true;
     (async () => {
-      const appVersion = window.dh?.getAppVersion ? await window.dh.getAppVersion() : undefined;
-      setAnalyticsUserProperties({
-        app_version: appVersion,
-        total_collections: collections.length,
-        total_environments: environments.length,
-        total_protos: globalProtoCount,
-      });
+      try {
+        const appVersion = window.dh?.getAppVersion ? await window.dh.getAppVersion() : undefined;
+        setAnalyticsUserProperties({
+          app_version: appVersion,
+          total_collections: collections.length,
+          total_environments: environments.length,
+          total_protos: globalProtoCount,
+        });
+      } catch (error) {
+        console.error('Failed to set analytics user properties:', error);
+      }
     })();
   }, [collectionsLoading, environmentsLoading, collections.length, environments.length, globalProtoCount]);
 

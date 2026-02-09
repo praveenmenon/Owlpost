@@ -26,6 +26,12 @@ function loginInternal(returnTo: string, screenHint?: 'signup') {
   // Track sign-in attempt
   trackSignInStarted(isDesktop ? 'desktop' : 'web', screenHint);
 
+  // Flag for sign-in completion tracking: we initiated login, so when we return
+  // with session.authenticated, we should track (avoids counting refresh as sign-in)
+  try {
+    sessionStorage.setItem('dh:login_pending', '1');
+  } catch { /* sessionStorage may throw in private mode */ }
+
   if (isDesktop) {
     const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
     // Use deep-link protocol for callback
