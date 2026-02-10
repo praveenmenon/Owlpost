@@ -503,6 +503,14 @@ export const runnerApi = {
       textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
     }
 
+    // Actual outbound request sizes (final headers + body as sent)
+    const requestHeaderBytes = new TextEncoder().encode(
+      Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\r\n')
+    ).length;
+    const requestBodyBytes = bodyBase64 != null
+      ? Math.floor((bodyBase64.length * 3) / 4)  // base64 decode length
+      : (textBody != null ? new TextEncoder().encode(textBody).length : 0);
+
     // Pass per-request timeout (default 30s, matching backend runner)
     const timeoutSec = data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : 30;
     const networkStart = performance.now();
@@ -544,7 +552,7 @@ export const runnerApi = {
     const raw = bodyText || (respBase64 ? `#binary(base64) ${respBase64.length}B` : '');
     const flatHeaders: Record<string, string> = {};
     Object.entries(respHeaders).forEach(([k, v]) => { flatHeaders[k] = Array.isArray(v) ? String(v[0]) : String(v as any); });
-    const runRes: RunResponse = { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw, networkDurationMs, encodeDurationMs, decodeDurationMs };
+    const runRes: RunResponse = { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw, networkDurationMs, encodeDurationMs, decodeDurationMs, requestHeaderBytes, requestBodyBytes };
 
     // Persist last response for saved requests even when we locally execute (desktop).
     // Cap at 1MB to avoid bloating the database with oversized payloads.

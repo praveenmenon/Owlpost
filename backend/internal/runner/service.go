@@ -74,7 +74,31 @@ func (s *Service) Run(req *RunReq) (*RunRes, error) {
 	result.NetworkDurationMs = networkDurationMs
 	result.EncodeDurationMs = encodeDurationMs
 	result.DecodeDurationMs = decodeDurationMs
+	result.RequestHeaderBytes, result.RequestBodyBytes = requestSizesFromContext(ctx)
 	return result, nil
+}
+
+// requestSizesFromContext returns the byte size of the request headers and body as would be sent.
+func requestSizesFromContext(ctx *RequestContext) (headerBytes, bodyBytes int64) {
+	for k, v := range ctx.Headers {
+		headerBytes += int64(len(k) + len(": \r\n") + len(v))
+	}
+	if ctx.Body == nil {
+		return headerBytes, 0
+	}
+	switch b := ctx.Body.(type) {
+	case []byte:
+		bodyBytes = int64(len(b))
+	case string:
+		bodyBytes = int64(len(b))
+	default:
+		jsonBytes, err := json.Marshal(ctx.Body)
+		if err != nil {
+			return headerBytes, 0
+		}
+		bodyBytes = int64(len(jsonBytes))
+	}
+	return headerBytes, bodyBytes
 }
 
 // buildRequestContext builds the request context from RunReq

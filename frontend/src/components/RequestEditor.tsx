@@ -763,13 +763,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         }
         const sizeBytes = (responseBodyBytes ?? 0) + responseHeaderBytes;
 
-        // Request size breakdown
-        const requestHeaderBytes = new TextEncoder().encode(
-          Object.entries(headersMap).map(([k, v]) => `${k}: ${v}`).join('\r\n')
-        ).length;
-        const requestBodyBytes = typeof (requestData as any)?.body === 'string'
-          ? new TextEncoder().encode((requestData as any).body).length
-          : new TextEncoder().encode(JSON.stringify((requestData as any)?.body || [])).length;
+        // Request size breakdown: use actual sent sizes from response when available (desktop path);
+        // otherwise fall back to editor-side estimate (web/proxy path).
+        const requestHeaderBytes = typeof (resp as any)?.requestHeaderBytes === 'number'
+          ? (resp as any).requestHeaderBytes
+          : new TextEncoder().encode(
+              Object.entries(headersMap).map(([k, v]) => `${k}: ${v}`).join('\r\n')
+            ).length;
+        const requestBodyBytes = typeof (resp as any)?.requestBodyBytes === 'number'
+          ? (resp as any).requestBodyBytes
+          : (typeof (requestData as any)?.body === 'string'
+              ? new TextEncoder().encode((requestData as any).body).length
+              : new TextEncoder().encode(JSON.stringify((requestData as any)?.body || [])).length);
 
         (resp as any).__meta = {
           durationMs,
