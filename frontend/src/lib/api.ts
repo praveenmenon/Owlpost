@@ -390,7 +390,8 @@ function isDemoURL(urlStr: string): boolean {
 function localExecEnabled(): boolean {
   try {
     if (!isDesktop()) return false;
-    const v = localStorage.getItem('dh.localExecPrivateHosts');
+    // Prefer new key; fall back to legacy key for backward compatibility.
+    const v = localStorage.getItem('dh.localExec') ?? localStorage.getItem('dh.localExecPrivateHosts');
     return v == null ? true : v === '1' || v === 'true';
   } catch {
     return true;
@@ -498,12 +499,15 @@ export const runnerApi = {
       textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
     }
 
+    // Pass per-request timeout (default 30s, matching backend runner)
+    const timeoutSec = data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : 30;
     const res = await window.dh!.request({
       url: resolvedUrl,
       method: data.method,
       headers,
       body: textBody,
       bodyBase64,
+      timeoutMs: timeoutSec * 1000,
     });
 
     const status = res.status ?? 0;
@@ -541,13 +545,13 @@ export const runnerApi = {
       const requestId = String((data as any)?.requestId || '');
       if (collectionId && requestId) {
         const MAX_PERSIST_SIZE = 1 * 1024 * 1024; // 1 MB
-        const persistPayload = { ...runRes };
-        if (JSON.stringify(persistPayload).length > MAX_PERSIST_SIZE) {
-          persistPayload.raw = '[Response too large to persist]';
+        let serialized = JSON.stringify(runRes);
+        if (serialized.length > MAX_PERSIST_SIZE) {
+          serialized = JSON.stringify({ ...runRes, raw: '[Response too large to persist]' });
         }
         await apiRequest(`/api/collections/${encodeURIComponent(collectionId)}/requests/${encodeURIComponent(requestId)}/last-response`, {
           method: 'POST',
-          body: JSON.stringify(persistPayload),
+          body: serialized,
         });
       }
     } catch {
