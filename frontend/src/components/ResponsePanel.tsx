@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { JsonViewer } from './JsonViewer';
 import { EnhancedJsonViewer } from './EnhancedJsonViewer';
+import { RichTooltip } from './Tooltip';
 import { protoApi } from '../lib/api';
 import type { MessageSchemaMeta } from '../lib/types';
 import clsx from 'clsx';
@@ -25,12 +26,28 @@ interface ResponseData {
   decodeError?: string;
 }
 
+interface TimingBreakdown {
+  encodeDurationMs?: number;
+  networkDurationMs?: number;
+  decodeDurationMs?: number;
+}
+
+interface SizeBreakdown {
+  responseHeaderBytes?: number;
+  responseBodyBytes?: number;
+  requestHeaderBytes?: number;
+  requestBodyBytes?: number;
+  isProtobuf?: boolean;
+}
+
 interface ResponsePanelProps {
   response: ResponseData | null;
   isLoading: boolean;
   error?: string;
   durationMs?: number;
   sizeBytes?: number;
+  timings?: TimingBreakdown;
+  sizes?: SizeBreakdown;
   isFlexibleHeight?: boolean; // Whether to use flexible height mode
   collapsed?: boolean;
   onCollapseChange?: (collapsed: boolean) => void;
@@ -38,12 +55,126 @@ interface ResponsePanelProps {
   responseType?: string; // FQN of response message type
 }
 
+/** Timing breakdown tooltip content with proportional bars */
+const TimingTooltipContent: React.FC<{
+  durationMs: number;
+  timings?: TimingBreakdown;
+}> = ({ durationMs, timings }) => {
+  const phases: { label: string; ms: number; color: string }[] = [];
+  if (timings?.encodeDurationMs && timings.encodeDurationMs > 0) {
+    phases.push({ label: 'Encode body', ms: timings.encodeDurationMs, color: 'bg-muted/40' });
+  }
+  if (timings?.networkDurationMs != null) {
+    phases.push({ label: 'Network (HTTP)', ms: timings.networkDurationMs, color: 'bg-accent' });
+  }
+  if (timings?.decodeDurationMs && timings.decodeDurationMs > 0) {
+    phases.push({ label: 'Decode response', ms: timings.decodeDurationMs, color: 'bg-muted/40' });
+  }
+
+  const maxMs = Math.max(...phases.map(p => p.ms), 1);
+  const hasBreakdown = phases.length > 0;
+
+  return (
+    <div className="min-w-[200px]">
+      <div className="flex items-center justify-between mb-1">
+        <span className="text-xs font-medium text-fg">Response Time</span>
+        <span className="text-xs font-mono font-semibold text-fg">{durationMs} ms</span>
+      </div>
+      {hasBreakdown && (
+        <>
+          <div className="border-t border-border my-1.5" />
+          <div className="space-y-1.5">
+            {phases.map((phase) => (
+              <div key={phase.label} className="flex items-center gap-2">
+                <span className="text-[11px] text-muted w-[100px] shrink-0">{phase.label}</span>
+                <div className="flex-1 h-[6px] rounded-full bg-border/30 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${phase.color}`}
+                    style={{ width: `${Math.max(8, (phase.ms / maxMs) * 100)}%` }}
+                  />
+                </div>
+                <span className="text-[11px] font-mono text-fg w-[45px] text-right shrink-0">{phase.ms} ms</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+/** Size breakdown tooltip content */
+const SizeTooltipContent: React.FC<{
+  sizeBytes: number;
+  sizes?: SizeBreakdown;
+  formatBytes: (bytes?: number) => string;
+}> = ({ sizeBytes, sizes, formatBytes }) => {
+  const hasResponseBreakdown = sizes && (sizes.responseHeaderBytes != null || sizes.responseBodyBytes != null);
+  const hasRequestBreakdown = sizes && (sizes.requestHeaderBytes != null || sizes.requestBodyBytes != null);
+  const bodyTypeLabel = sizes?.isProtobuf ? '(protobuf)' : '(JSON)';
+
+  return (
+    <div className="min-w-[200px]">
+      {/* Response size section */}
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium text-fg">Response Size</span>
+        <span className="text-xs font-mono font-semibold text-fg">{formatBytes(sizeBytes)}</span>
+      </div>
+      {hasResponseBreakdown && (
+        <div className="mt-1 space-y-0.5">
+          {sizes.responseHeaderBytes != null && (
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-muted pl-3">Headers</span>
+              <span className="text-[11px] font-mono text-fg">{formatBytes(sizes.responseHeaderBytes)}</span>
+            </div>
+          )}
+          {sizes.responseBodyBytes != null && (
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-muted pl-3">Body {bodyTypeLabel}</span>
+              <span className="text-[11px] font-mono text-fg">{formatBytes(sizes.responseBodyBytes)}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Request size section */}
+      {hasRequestBreakdown && (
+        <>
+          <div className="border-t border-border my-2" />
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-fg">Request Size</span>
+            <span className="text-xs font-mono font-semibold text-fg">
+              {formatBytes((sizes.requestHeaderBytes || 0) + (sizes.requestBodyBytes || 0))}
+            </span>
+          </div>
+          <div className="mt-1 space-y-0.5">
+            {sizes.requestHeaderBytes != null && (
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-muted pl-3">Headers</span>
+                <span className="text-[11px] font-mono text-fg">{formatBytes(sizes.requestHeaderBytes)}</span>
+              </div>
+            )}
+            {sizes.requestBodyBytes != null && (
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-muted pl-3">Body {bodyTypeLabel}</span>
+                <span className="text-[11px] font-mono text-fg">{formatBytes(sizes.requestBodyBytes)}</span>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
 export const ResponsePanel: React.FC<ResponsePanelProps> = ({
   response,
   isLoading,
   error,
   durationMs,
   sizeBytes,
+  timings,
+  sizes,
   isFlexibleHeight = false,
   collapsed,
   onCollapseChange,
@@ -322,10 +453,20 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                     {resp.status} {getStatusText(resp.status)}
                   </div>
                   {typeof durationMs === 'number' && (
-                    <div className="text-sm text-muted">{durationMs} ms</div>
+                    <RichTooltip
+                      position="bottom"
+                      content={<TimingTooltipContent durationMs={durationMs} timings={timings} />}
+                    >
+                      <div className="text-sm text-muted cursor-default hover:text-fg transition-colors">{durationMs} ms</div>
+                    </RichTooltip>
                   )}
                   {typeof sizeBytes === 'number' && (
-                    <div className="text-sm text-muted">{formatBytes(sizeBytes)}</div>
+                    <RichTooltip
+                      position="bottom"
+                      content={<SizeTooltipContent sizeBytes={sizeBytes} sizes={sizes} formatBytes={formatBytes} />}
+                    >
+                      <div className="text-sm text-muted cursor-default hover:text-fg transition-colors">{formatBytes(sizeBytes)}</div>
+                    </RichTooltip>
                   )}
                   {useCompactSavedHeader && (
                     <button

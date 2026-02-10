@@ -461,6 +461,8 @@ export const runnerApi = {
     const headers: Record<string, string> = { ...resolvedHeaders };
     let bodyBase64: string | undefined;
     let textBody: string | undefined;
+    let encodeDurationMs: number | undefined;
+    let decodeDurationMs: number | undefined;
 
     // Default Accept header when a protobuf response type is expected (matches backend runner)
     if ((data.responseType || data.errorResponseType) && !headers['Accept'] && !headers['accept']) {
@@ -470,6 +472,7 @@ export const runnerApi = {
     if (data.protoMessage && (resolvedFields?.length || 0) > 0) {
       // Ask backend to encode protobuf
       try {
+        const encodeStart = performance.now();
         const enc = await apiRequest<{ contentType: string; bodyBase64: string; isError?: boolean; decoded?: string }>('/api/encode', {
           method: 'POST',
           body: JSON.stringify({ 
@@ -478,6 +481,7 @@ export const runnerApi = {
             errorResponseType: data.errorResponseType || undefined,
           }),
         });
+        encodeDurationMs = Math.round(performance.now() - encodeStart);
         headers['Content-Type'] = enc.contentType || 'application/x-protobuf';
         bodyBase64 = enc.bodyBase64;
       } catch (err: any) {
@@ -499,8 +503,17 @@ export const runnerApi = {
       textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
     }
 
+    // Actual outbound request sizes (final headers + body as sent)
+    const requestHeaderBytes = new TextEncoder().encode(
+      Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\r\n')
+    ).length;
+    const requestBodyBytes = bodyBase64 != null
+      ? Math.floor((bodyBase64.length * 3) / 4)  // base64 decode length
+      : (textBody != null ? new TextEncoder().encode(textBody).length : 0);
+
     // Pass per-request timeout (default 30s, matching backend runner)
     const timeoutSec = data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : 30;
+    const networkStart = performance.now();
     const res = await window.dh!.request({
       url: resolvedUrl,
       method: data.method,
@@ -509,6 +522,7 @@ export const runnerApi = {
       bodyBase64,
       timeoutMs: timeoutSec * 1000,
     });
+    const networkDurationMs = Math.round(performance.now() - networkStart);
 
     const status = res.status ?? 0;
     const respHeaders = (res.headers as any) || {};
@@ -520,6 +534,7 @@ export const runnerApi = {
     let decodeError = '';
     if ((data.responseType || data.errorResponseType) && /application\/(x-protobuf|octet-stream)/i.test(String(contentType))) {
       const b64 = respBase64 || (typeof bodyText === 'string' ? btoa(unescape(encodeURIComponent(bodyText))) : '');
+      const decodeStart = performance.now();
       const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
         method: 'POST',
         body: JSON.stringify({
@@ -529,6 +544,7 @@ export const runnerApi = {
           bodyBase64: b64,
         }),
       });
+      decodeDurationMs = Math.round(performance.now() - decodeStart);
       decoded = dec.decoded || '';
       decodeError = dec.decodeError || '';
     }
@@ -536,7 +552,7 @@ export const runnerApi = {
     const raw = bodyText || (respBase64 ? `#binary(base64) ${respBase64.length}B` : '');
     const flatHeaders: Record<string, string> = {};
     Object.entries(respHeaders).forEach(([k, v]) => { flatHeaders[k] = Array.isArray(v) ? String(v[0]) : String(v as any); });
-    const runRes: RunResponse = { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw };
+    const runRes: RunResponse = { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw, networkDurationMs, encodeDurationMs, decodeDurationMs, requestHeaderBytes, requestBodyBytes };
 
     // Persist last response for saved requests even when we locally execute (desktop).
     // Cap at 1MB to avoid bloating the database with oversized payloads.

@@ -100,6 +100,12 @@ export interface RunResponse {
   decoded?: string;
   raw?: string;
   decodeError?: string;
+  networkDurationMs?: number;
+  encodeDurationMs?: number;
+  decodeDurationMs?: number;
+  /** Actual sent request header + body sizes (when available, e.g. desktop path) */
+  requestHeaderBytes?: number;
+  requestBodyBytes?: number;
 }
 
 // Registry types
