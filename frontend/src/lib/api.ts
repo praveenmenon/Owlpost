@@ -375,28 +375,23 @@ function isDesktop(): boolean {
   return typeof window !== 'undefined' && !!window.dh && window.dh.platform === 'desktop';
 }
 
-function isLocalOrPrivateHost(urlStr: string): boolean {
+/** Demo URLs are virtual mocks handled only by POST /api/run; no HTTP route exists for GET /api/demo/*. */
+function isDemoURL(urlStr: string): boolean {
+  const trimmed = (urlStr || '').trim();
+  if (!trimmed) return false;
   try {
-    const u = new URL(urlStr);
-    const h = u.hostname.toLowerCase();
-    if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
-    if (h.endsWith('.local')) return true;
-    // IPv4 private ranges
-    if (/^10\./.test(h)) return true;
-    if (/^192\.168\./.test(h)) return true;
-    if (/^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(h)) return true;
-    // IPv6 link-local or ULA
-    if (/^fe80:/i.test(h) || /^fc[0-9a-f]{2}:/i.test(h) || /^fd[0-9a-f]{2}:/i.test(h)) return true;
-    return false;
+    const u = new URL(trimmed, 'http://x');
+    return /\/api\/demo\//i.test(u.pathname);
   } catch {
-    return false;
+    return /\/api\/demo\//i.test(trimmed);
   }
 }
 
 function localExecEnabled(): boolean {
   try {
     if (!isDesktop()) return false;
-    const v = localStorage.getItem('dh.localExecPrivateHosts');
+    // Prefer new key; fall back to legacy key for backward compatibility.
+    const v = localStorage.getItem('dh.localExec') ?? localStorage.getItem('dh.localExecPrivateHosts');
     return v == null ? true : v === '1' || v === 'true';
   } catch {
     return true;
@@ -450,9 +445,9 @@ export const runnerApi = {
       value: resolveText(value),
     }));
 
-    const shouldLocal = isDesktop() && localExecEnabled() && isLocalOrPrivateHost(resolvedUrl);
+    const shouldLocal = isDesktop() && localExecEnabled() && !isDemoURL(resolvedUrl);
     if (!shouldLocal) {
-      // Send the resolved request to the backend for consistency
+      // Web version or local execution disabled — proxy through backend
       const resolvedPayload: RunRequest = {
         ...data,
         url: resolvedUrl,
@@ -462,10 +457,15 @@ export const runnerApi = {
       return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(resolvedPayload) });
     }
 
-    // Hybrid local execution for private hosts
+    // Desktop local execution — all requests run from Electron via net.fetch (like Postman)
     const headers: Record<string, string> = { ...resolvedHeaders };
     let bodyBase64: string | undefined;
     let textBody: string | undefined;
+
+    // Default Accept header when a protobuf response type is expected (matches backend runner)
+    if ((data.responseType || data.errorResponseType) && !headers['Accept'] && !headers['accept']) {
+      headers['Accept'] = 'application/x-protobuf, application/octet-stream, */*';
+    }
 
     if (data.protoMessage && (resolvedFields?.length || 0) > 0) {
       // Ask backend to encode protobuf
@@ -499,12 +499,15 @@ export const runnerApi = {
       textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
     }
 
+    // Pass per-request timeout (default 30s, matching backend runner)
+    const timeoutSec = data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : 30;
     const res = await window.dh!.request({
       url: resolvedUrl,
       method: data.method,
       headers,
       body: textBody,
       bodyBase64,
+      timeoutMs: timeoutSec * 1000,
     });
 
     const status = res.status ?? 0;
@@ -535,14 +538,20 @@ export const runnerApi = {
     Object.entries(respHeaders).forEach(([k, v]) => { flatHeaders[k] = Array.isArray(v) ? String(v[0]) : String(v as any); });
     const runRes: RunResponse = { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw };
 
-    // Persist last response for saved requests even when we locally execute (desktop)
+    // Persist last response for saved requests even when we locally execute (desktop).
+    // Cap at 1MB to avoid bloating the database with oversized payloads.
     try {
       const collectionId = String((data as any)?.collectionId || '');
       const requestId = String((data as any)?.requestId || '');
       if (collectionId && requestId) {
+        const MAX_PERSIST_SIZE = 1 * 1024 * 1024; // 1 MB
+        let serialized = JSON.stringify(runRes);
+        if (serialized.length > MAX_PERSIST_SIZE) {
+          serialized = JSON.stringify({ ...runRes, raw: '[Response too large to persist]' });
+        }
         await apiRequest(`/api/collections/${encodeURIComponent(collectionId)}/requests/${encodeURIComponent(requestId)}/last-response`, {
           method: 'POST',
-          body: JSON.stringify(runRes),
+          body: serialized,
         });
       }
     } catch {

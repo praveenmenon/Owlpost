@@ -25,8 +25,8 @@
     "@types/node": "^20.0.0",
     "concurrently": "^9.0.1",
     "cross-env": "^7.0.3",
-    "electron": "^32.2.0",
-    "electron-builder": "^24.13.3",
+    "electron": "^35.7.5",
+    "electron-builder": "^26.7.0",
     "typescript": "^5.6.2",
     "wait-on": "^8.0.0"
   },

@@ -9,6 +9,7 @@ type NodeReq = {
   headers?: Record<string, string>;
   body?: string | Buffer;
   bodyBase64?: string; // optional base64 body for binary/protobuf
+  timeoutMs?: number;  // per-request timeout (maps to RunRequest.timeoutSeconds)
 };
 
 function resolveUrl(url: string): string {
@@ -119,6 +120,12 @@ function parseSetCookieHeader(cookieStr: string, baseUrl: string): Electron.Cook
 export async function handleNodeRequest(_event: any, req: NodeReq) {
   const fullUrl = resolveUrl(req.url);
   const init: any = { method: req.method, headers: { ...(req.headers || {}) } };
+
+  // Per-request timeout via AbortSignal (default 30s, matching backend runner)
+  const timeoutMs = req.timeoutMs && req.timeoutMs > 0 ? req.timeoutMs : 30_000;
+  const abortController = new AbortController();
+  const timeoutId = setTimeout(() => abortController.abort(), timeoutMs);
+  init.signal = abortController.signal;
   
   // Get cookies from sessions - prioritize defaultSession (persists across restarts)
   // Then check window sessions as fallback
@@ -242,7 +249,13 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   // Ensure backend session cookies are sent with every request
   (init as any).credentials = 'include';
 
-  const resp = await net.fetch(fullUrl, init);
+  let resp: Response;
+  try {
+    resp = await net.fetch(fullUrl, init);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
   const headers: Record<string, string> = {};
   resp.headers.forEach((v, k) => (headers[k] = v));
   
@@ -272,13 +285,44 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   
   const contentType = headers['content-type'] || headers['Content-Type'] || '';
 
+  // Guard against excessively large responses that could exhaust memory.
+  const MAX_RESPONSE_SIZE = 10 * 1024 * 1024; // 10 MB
+  const contentLength = parseInt(headers['content-length'] || '0', 10);
+  const isHeadRequest = (req.method || '').toUpperCase() === 'HEAD';
+
+  // Pre-check Content-Length (skip for HEAD — no body despite large Content-Length).
+  if (!isHeadRequest && contentLength > MAX_RESPONSE_SIZE) {
+    log.warn(`[node-request] Response too large (${contentLength} bytes, limit ${MAX_RESPONSE_SIZE}). Aborting.`);
+    // Cancel the body stream without buffering into memory.
+    try {
+      const body: any = (resp as any).body;
+      if (body && typeof body.cancel === 'function') {
+        await body.cancel();
+      }
+    } catch { /* best-effort cancel */ }
+    return { status: resp.status, headers, body: `[Response too large: ${contentLength} bytes exceeds ${MAX_RESPONSE_SIZE / (1024 * 1024)}MB limit]` };
+  }
+
+  // HEAD requests have no body
+  if (isHeadRequest) {
+    return { status: resp.status, headers, body: '' };
+  }
+
   // Prefer text for common text content types; otherwise return base64 for binary/protobuf
   const isText = /^(text\/|application\/(json|xml|javascript|x-www-form-urlencoded))/i.test(contentType || '');
   if (isText) {
     const body = await resp.text();
+    if (body.length > MAX_RESPONSE_SIZE) {
+      log.warn(`[node-request] Text response body exceeds size limit (${body.length} bytes).`);
+      return { status: resp.status, headers, body: body.slice(0, MAX_RESPONSE_SIZE) + '\n\n[Response truncated at 10MB]' };
+    }
     return { status: resp.status, headers, body };
   }
   const ab = await resp.arrayBuffer();
+  if (ab.byteLength > MAX_RESPONSE_SIZE) {
+    log.warn(`[node-request] Binary response body exceeds size limit (${ab.byteLength} bytes).`);
+    return { status: resp.status, headers, body: `[Binary response too large: ${ab.byteLength} bytes exceeds ${MAX_RESPONSE_SIZE / (1024 * 1024)}MB limit]` };
+  }
   const buf = Buffer.from(new Uint8Array(ab));
   const bodyBase64 = buf.toString('base64');
   return { status: resp.status, headers, bodyBase64 };

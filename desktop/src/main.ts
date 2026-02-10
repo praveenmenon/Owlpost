@@ -19,6 +19,10 @@ let ipcHandlersRegistered = false;
 let lastUpdateCheckTimestamp = 0;
 const UPDATE_CHECK_DEBOUNCE_MS = 30_000; // 30 seconds
 
+// Periodic update checks while the app is running (like Cursor/VS Code)
+const UPDATE_PERIODIC_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
+let periodicUpdateInterval: ReturnType<typeof setInterval> | null = null;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Theme Settings Persistence (for smooth window startup without white flash)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -846,6 +850,15 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       log.info("Starting auto-update check...");
       triggerUpdateCheckDebounced("startup");
     }, 5000);
+
+    // Periodic background check so users discover updates without restarting.
+    // Guard: on macOS `createWindow` (→ wireAutoUpdate) can be called again from
+    // app.on("activate"), so clear any existing interval before creating a new one.
+    clearPeriodicUpdateInterval();
+    periodicUpdateInterval = setInterval(() => {
+      triggerUpdateCheckDebounced("periodic");
+    }, UPDATE_PERIODIC_INTERVAL_MS);
+    log.info(`[UPDATE] Periodic update check scheduled every ${UPDATE_PERIODIC_INTERVAL_MS / 60_000} minutes`);
   } else {
     log.info("Auto-update check skipped (development mode)");
   }
@@ -1719,8 +1732,24 @@ app.whenReady().then(async () => {
   createWindow(initialAppPath);
 });
 
+/** Stop periodic update polling (idempotent). */
+function clearPeriodicUpdateInterval() {
+  if (periodicUpdateInterval) {
+    clearInterval(periodicUpdateInterval);
+    periodicUpdateInterval = null;
+  }
+}
+
 app.on("window-all-closed", () => {
+  clearPeriodicUpdateInterval();
   if (process.platform !== "darwin") app.quit();
+});
+
+// On macOS `window-all-closed` does NOT quit the app, so the interval could
+// keep running.  `will-quit` fires on every platform right before the process
+// exits, guaranteeing we clean up.
+app.on("will-quit", () => {
+  clearPeriodicUpdateInterval();
 });
 
 app.on("activate", async () => {

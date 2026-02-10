@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld("dh", {
     headers?: Record<string, string>;
     body?: string | Buffer;
     bodyBase64?: string;
+    timeoutMs?: number;
   }) => ipcRenderer.invoke("dh:request", opts),
   openAuthWindow: (url: string) => ipcRenderer.invoke("dh:open-auth-window", url),
   openExternal: (url: string) => ipcRenderer.invoke("dh:open-external", url),

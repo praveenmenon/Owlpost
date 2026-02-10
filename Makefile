@@ -1,4 +1,4 @@
-.PHONY: help build clean test dev backend frontend desktop install-deps install-frontend-deps check
+.PHONY: help build clean test dev backend frontend desktop install-deps install-frontend-deps check audit audit-backend audit-frontend audit-desktop
 
 # Default target
 help:
@@ -28,6 +28,12 @@ help:
 	@echo "  check-frontend - TypeScript and ESLint checks for frontend"
 	@echo "  check-desktop - TypeScript check for desktop"
 	@echo "  check-backend - Go vet and build check for backend"
+	@echo ""
+	@echo "Security:"
+	@echo "  audit        - Run all vulnerability checks (backend + frontend + desktop)"
+	@echo "  audit-backend - Go vulnerability checks (govulncheck)"
+	@echo "  audit-frontend - npm audit for frontend"
+	@echo "  audit-desktop - npm audit for desktop"
 	@echo ""
 	@echo "Dependencies:"
 	@echo "  install-deps - Install Go dependencies"
@@ -177,6 +183,7 @@ install-tools:
 	@echo "Installing development tools..."
 	@cd backend && go install golang.org/x/lint/golint@latest
 	@cd backend && go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+	@cd backend && go install golang.org/x/vuln/cmd/govulncheck@latest
 
 # Run with hot reload (requires air)
 dev-backend:
@@ -246,3 +253,37 @@ check-build: check
 	@echo "✓ Backend build passed"
 	@echo ""
 	@echo "✅ Full build check passed!"
+
+# ============================================================================
+# Security / Vulnerability Checks
+# ============================================================================
+
+audit: audit-backend audit-frontend audit-desktop
+	@echo ""
+	@echo "✅ All vulnerability checks passed!"
+
+audit-backend:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔒 Auditing backend (Go)..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd backend && go vet ./...
+	@echo "✓ Go vet passed"
+	@cd backend && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	@echo "✓ Backend audit passed"
+	@echo ""
+
+audit-frontend:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔒 Auditing frontend..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd frontend && npm audit --audit-level=high
+	@echo "✓ Frontend audit passed"
+	@echo ""
+
+audit-desktop:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔒 Auditing desktop..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd desktop && npm audit --audit-level=high
+	@echo "✓ Desktop audit passed"
+	@echo ""

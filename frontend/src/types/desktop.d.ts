@@ -13,6 +13,7 @@ declare global {
         headers?: Record<string, string>;
         body?: string | ArrayBuffer | Uint8Array;
         bodyBase64?: string;
+        timeoutMs?: number;
       }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
 
       // OAuth deep-link support

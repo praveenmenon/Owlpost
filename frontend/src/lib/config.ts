@@ -71,22 +71,28 @@ export function getAppUrlBase(): string {
   return cachedAppUrl;
 }
 
-// Desktop-only preference: execute requests locally for private hosts
-export function getLocalExecPrivateHosts(): boolean {
+// Desktop-only preference: execute requests locally from Electron (like Postman)
+export function getLocalExecEnabled(): boolean {
   try {
     if (typeof window === 'undefined' || !(window as any).dh) return false;
-    const v = localStorage.getItem('dh.localExecPrivateHosts');
+    const v = localStorage.getItem('dh.localExec') ?? localStorage.getItem('dh.localExecPrivateHosts');
     return v == null ? true : v === '1' || v === 'true';
   } catch {
     return true;
   }
 }
+/** @deprecated Use getLocalExecEnabled() */
+export const getLocalExecPrivateHosts = getLocalExecEnabled;
 
-export function setLocalExecPrivateHosts(enabled: boolean): void {
+export function setLocalExecEnabled(enabled: boolean): void {
   try {
-    localStorage.setItem('dh.localExecPrivateHosts', enabled ? '1' : '0');
+    localStorage.setItem('dh.localExec', enabled ? '1' : '0');
+    // Clean up legacy key
+    localStorage.removeItem('dh.localExecPrivateHosts');
   } catch {}
 }
+/** @deprecated Use setLocalExecEnabled() */
+export const setLocalExecPrivateHosts = setLocalExecEnabled;
 
 // Canny configuration
 export function getCannyBoardToken(type: 'bugs' | 'features' | 'contact'): string {
