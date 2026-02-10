@@ -61,11 +61,22 @@ func TestManifestCache_Expiry(t *testing.T) {
 		t.Fatal("expected cache hit immediately after store")
 	}
 
-	// Wait for TTL to expire
-	time.Sleep(100 * time.Millisecond)
+	// Poll until the entry expires instead of a fixed sleep, which avoids
+	// flakiness when the test runner is under load.
+	deadline := time.After(2 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
 
-	if _, ok := getManifestCache(key); ok {
-		t.Error("expected cache miss after TTL expiry, got hit")
+	expired := false
+	for !expired {
+		select {
+		case <-ticker.C:
+			if _, ok := getManifestCache(key); !ok {
+				expired = true
+			}
+		case <-deadline:
+			t.Fatal("cache entry did not expire within deadline")
+		}
 	}
 }
 
@@ -131,6 +142,8 @@ func TestManifestCache_ConcurrentAccess(t *testing.T) {
 	}
 
 	wg.Wait()
-	// If we get here without a race condition panic, the test passes.
-	// Run with: go test -race ./backend/internal/httpapi/...
+	// The test itself always passes (no assertions on concurrent values).
+	// Its real value comes from running under the race detector:
+	//   go test -race -run TestManifestCache_ConcurrentAccess ./internal/httpapi/...
+	// The race detector will fail the test if any unsynchronised access is found.
 }

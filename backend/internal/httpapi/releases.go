@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/singleflight"
 )
 
 // ---- In-memory manifest cache ----
@@ -30,6 +31,10 @@ var (
 	manifestCache    = map[string]manifestCacheEntry{}
 	manifestCacheMu  sync.Mutex
 	manifestCacheTTL = 5 * time.Minute
+
+	// singleflight ensures that concurrent cache misses for the same key only
+	// trigger a single GitHub API call (prevents thundering herd).
+	manifestSFGroup singleflight.Group
 )
 
 // getManifestCache returns the cached manifest for key if it exists and has not expired.
@@ -59,6 +64,15 @@ func clearManifestCache() {
 	defer manifestCacheMu.Unlock()
 	manifestCache = map[string]manifestCacheEntry{}
 }
+
+// httpError wraps an error with an HTTP status code so the handler can return
+// the appropriate status to the client.
+type httpError struct {
+	status int
+	msg    string
+}
+
+func (e *httpError) Error() string { return e.msg }
 
 // minimal shapes for GitHub API responses we care about
 type ghRelease struct {
@@ -189,6 +203,39 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		return
 	}
 
+	// Cache miss — use singleflight so only one goroutine fetches from GitHub
+	// when many desktop clients poll simultaneously.
+	resultIface, err, _ := manifestSFGroup.Do(cacheKey, func() (interface{}, error) {
+		// Double-check: another goroutine may have populated the cache while we waited.
+		if cached, ok := getManifestCache(cacheKey); ok {
+			return cached, nil
+		}
+		return api.fetchManifestFromGitHub(channel, filename)
+	})
+
+	if err != nil {
+		if he, ok := err.(*httpError); ok {
+			c.String(he.status, he.msg)
+		} else {
+			c.String(http.StatusInternalServerError, "error: %v", err)
+		}
+		return
+	}
+
+	manifest := resultIface.(string)
+
+	// Store in cache for subsequent requests (idempotent if singleflight already stored it).
+	setManifestCache(cacheKey, manifest)
+
+	c.Header("Content-Type", "text/yaml")
+	c.Header("X-Cache", "MISS")
+	c.String(http.StatusOK, manifest)
+}
+
+// fetchManifestFromGitHub fetches the release manifest from GitHub, parses it, and
+// returns a simplified YAML string suitable for electron-updater's generic provider.
+// Returns an *httpError when the caller should relay a specific HTTP status to the client.
+func (api *API) fetchManifestFromGitHub(channel, filename string) (string, error) {
 	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
 	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
 	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
@@ -197,8 +244,7 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 	}
 
 	if owner == "" || repo == "" {
-		c.String(http.StatusBadRequest, "error: missing GITHUB_OWNER or GITHUB_REPO")
-		return
+		return "", &httpError{status: http.StatusBadRequest, msg: "error: missing GITHUB_OWNER or GITHUB_REPO"}
 	}
 
 	// Map channel to environment suffix
@@ -224,22 +270,19 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		api.logger.Error().Err(err).Msg("github request failed")
-		c.String(http.StatusBadGateway, "error: github request failed")
-		return
+		return "", &httpError{status: http.StatusBadGateway, msg: "error: github request failed"}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		api.logger.Error().Int("status", resp.StatusCode).Msg("github responded with error")
-		c.String(resp.StatusCode, "error: github responded with error")
-		return
+		return "", &httpError{status: resp.StatusCode, msg: "error: github responded with error"}
 	}
 
 	var releases []ghRelease
 	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
 		api.logger.Error().Err(err).Msg("invalid github response")
-		c.String(http.StatusBadGateway, "error: invalid github response")
-		return
+		return "", &httpError{status: http.StatusBadGateway, msg: "error: invalid github response"}
 	}
 
 	// Find latest published release matching channel
@@ -270,8 +313,10 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 			Str("envSuffix", envSuffix).
 			Int("total_releases", len(releases)).
 			Msg("No published releases found for channel")
-		c.String(http.StatusNotFound, "error: no published releases found for channel %s", channel)
-		return
+		return "", &httpError{
+			status: http.StatusNotFound,
+			msg:    fmt.Sprintf("error: no published releases found for channel %s", channel),
+		}
 	}
 
 	api.logger.Info().
@@ -282,7 +327,6 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		Msg("Found latest release for channel")
 
 	// Find the manifest file (latest-mac.yml, latest-linux.yml, latest.yml) in release assets
-	// (filename was already extracted above for the cache key)
 	var manifestAsset *ghAssetInfo
 	for i := range latestRelease.Assets {
 		a := &latestRelease.Assets[i]
@@ -305,8 +349,10 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 			Str("tag", latestRelease.TagName).
 			Int("total_assets", len(latestRelease.Assets)).
 			Msg("Manifest file not found in release assets")
-		c.String(http.StatusNotFound, "error: manifest file %s not found in release %s", filename, latestRelease.TagName)
-		return
+		return "", &httpError{
+			status: http.StatusNotFound,
+			msg:    fmt.Sprintf("error: manifest file %s not found in release %s", filename, latestRelease.TagName),
+		}
 	}
 
 	// Manifest found - fetch it from GitHub using API
@@ -331,8 +377,10 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 			Err(err).
 			Str("manifest_url", apiURL).
 			Msg("Failed to fetch manifest from GitHub API")
-		c.String(http.StatusBadGateway, "error: failed to fetch manifest from GitHub: %v", err)
-		return
+		return "", &httpError{
+			status: http.StatusBadGateway,
+			msg:    fmt.Sprintf("error: failed to fetch manifest from GitHub: %v", err),
+		}
 	}
 	defer manifestResp.Body.Close()
 
@@ -341,8 +389,10 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 			Int("status", manifestResp.StatusCode).
 			Str("manifest_url", apiURL).
 			Msg("GitHub API returned non-200 status for manifest")
-		c.String(manifestResp.StatusCode, "error: GitHub API returned status %d when fetching manifest", manifestResp.StatusCode)
-		return
+		return "", &httpError{
+			status: manifestResp.StatusCode,
+			msg:    fmt.Sprintf("error: GitHub API returned status %d when fetching manifest", manifestResp.StatusCode),
+		}
 	}
 
 	manifestContent, err := io.ReadAll(manifestResp.Body)
@@ -350,8 +400,10 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		api.logger.Error().
 			Err(err).
 			Msg("Failed to read manifest content from response")
-		c.String(http.StatusInternalServerError, "error: failed to read manifest content")
-		return
+		return "", &httpError{
+			status: http.StatusInternalServerError,
+			msg:    "error: failed to read manifest content",
+		}
 	}
 
 	// Parse the manifest and extract the info we need
@@ -439,17 +491,15 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 	api.logger.Info().
 		Int("original_size", len(manifestContent)).
 		Int("simplified_size", len(simplifiedManifest)).
-		Str("filename", manifestAsset.Name).
+		Str("filename", filename).
 		Str("version", version).
 		Str("asset", downloadBasename).
-		Msg("Successfully fetched and simplified manifest, returning to client")
+		Msg("Successfully fetched and simplified manifest")
 
-	// Store in cache for subsequent requests
-	setManifestCache(cacheKey, simplifiedManifest)
+	// Store in cache immediately so other waiters benefit.
+	setManifestCache(channel+"/"+filename, simplifiedManifest)
 
-	c.Header("Content-Type", "text/yaml")
-	c.Header("X-Cache", "MISS")
-	c.String(http.StatusOK, simplifiedManifest)
+	return simplifiedManifest, nil
 }
 
 // GET /api/desktop-updates/:channel/release-notes?tag=v0.1.83-dev

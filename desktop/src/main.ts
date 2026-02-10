@@ -851,7 +851,10 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       triggerUpdateCheckDebounced("startup");
     }, 5000);
 
-    // Periodic background check so users discover updates without restarting
+    // Periodic background check so users discover updates without restarting.
+    // Guard: on macOS `createWindow` (→ wireAutoUpdate) can be called again from
+    // app.on("activate"), so clear any existing interval before creating a new one.
+    clearPeriodicUpdateInterval();
     periodicUpdateInterval = setInterval(() => {
       triggerUpdateCheckDebounced("periodic");
     }, UPDATE_PERIODIC_INTERVAL_MS);
@@ -1729,12 +1732,24 @@ app.whenReady().then(async () => {
   createWindow(initialAppPath);
 });
 
-app.on("window-all-closed", () => {
+/** Stop periodic update polling (idempotent). */
+function clearPeriodicUpdateInterval() {
   if (periodicUpdateInterval) {
     clearInterval(periodicUpdateInterval);
     periodicUpdateInterval = null;
   }
+}
+
+app.on("window-all-closed", () => {
+  clearPeriodicUpdateInterval();
   if (process.platform !== "darwin") app.quit();
+});
+
+// On macOS `window-all-closed` does NOT quit the app, so the interval could
+// keep running.  `will-quit` fires on every platform right before the process
+// exits, guaranteeing we clean up.
+app.on("will-quit", () => {
+  clearPeriodicUpdateInterval();
 });
 
 app.on("activate", async () => {
