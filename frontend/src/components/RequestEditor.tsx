@@ -752,13 +752,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           Object.entries(respHeaders).map(([k, v]) => `${k}: ${v}`).join('\r\n')
         ).length;
         let responseBodyBytes: number | undefined;
-        if (typeof (resp as any)?.raw === 'string') responseBodyBytes = new TextEncoder().encode((resp as any).raw).length;
-        else if (typeof (resp as any)?.decoded === 'string') responseBodyBytes = new TextEncoder().encode((resp as any).decoded).length;
-        else {
+        const rawStr = typeof (resp as any)?.raw === 'string' ? (resp as any).raw as string : '';
+        const isBinaryPlaceholder = rawStr.startsWith('#binary(') || rawStr.startsWith('base64:');
+        if (rawStr && !isBinaryPlaceholder) {
+          responseBodyBytes = new TextEncoder().encode(rawStr).length;
+        } else {
+          // For binary/protobuf responses, prefer content-length header, then decoded JSON size
           const clKey = Object.keys(respHeaders).find(k => k.toLowerCase() === 'content-length');
           if (clKey) {
             const val = parseInt(respHeaders[clKey], 10);
             if (!Number.isNaN(val)) responseBodyBytes = val;
+          } else if (typeof (resp as any)?.decoded === 'string') {
+            responseBodyBytes = new TextEncoder().encode((resp as any).decoded).length;
           }
         }
         const sizeBytes = (responseBodyBytes ?? 0) + responseHeaderBytes;
