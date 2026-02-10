@@ -21,11 +21,12 @@ type RunReq struct {
 
 // RunRes represents the response from executing an HTTP request
 type RunRes struct {
-	Status      int               `json:"status"`
-	Headers     map[string]string `json:"headers"`
-	Decoded     string            `json:"decoded,omitempty"` // JSON representation if protobuf response
-	Raw         string            `json:"raw,omitempty"`     // Raw response body
-	DecodeError string            `json:"decodeError,omitempty"`
+	Status           int               `json:"status"`
+	Headers          map[string]string `json:"headers"`
+	Decoded          string            `json:"decoded,omitempty"` // JSON representation if protobuf response
+	Raw              string            `json:"raw,omitempty"`     // Raw response body
+	DecodeError      string            `json:"decodeError,omitempty"`
+	NetworkDurationMs int64            `json:"networkDurationMs,omitempty"` // HTTP round-trip time only (excludes encode/decode)
 }
 
 // RequestContext contains the context for executing a request

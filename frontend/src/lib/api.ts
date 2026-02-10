@@ -501,6 +501,7 @@ export const runnerApi = {
 
     // Pass per-request timeout (default 30s, matching backend runner)
     const timeoutSec = data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : 30;
+    const networkStart = performance.now();
     const res = await window.dh!.request({
       url: resolvedUrl,
       method: data.method,
@@ -509,6 +510,7 @@ export const runnerApi = {
       bodyBase64,
       timeoutMs: timeoutSec * 1000,
     });
+    const networkDurationMs = Math.round(performance.now() - networkStart);
 
     const status = res.status ?? 0;
     const respHeaders = (res.headers as any) || {};
@@ -536,7 +538,7 @@ export const runnerApi = {
     const raw = bodyText || (respBase64 ? `#binary(base64) ${respBase64.length}B` : '');
     const flatHeaders: Record<string, string> = {};
     Object.entries(respHeaders).forEach(([k, v]) => { flatHeaders[k] = Array.isArray(v) ? String(v[0]) : String(v as any); });
-    const runRes: RunResponse = { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw };
+    const runRes: RunResponse = { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw, networkDurationMs };
 
     // Persist last response for saved requests even when we locally execute (desktop).
     // Cap at 1MB to avoid bloating the database with oversized payloads.

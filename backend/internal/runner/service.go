@@ -53,8 +53,10 @@ func (s *Service) Run(req *RunReq) (*RunRes, error) {
 		return nil, fmt.Errorf("failed to build request context: %w", err)
 	}
 
-	// Execute HTTP request
+	// Execute HTTP request (measure network time only, excluding encode/decode)
+	networkStart := time.Now()
 	resp, err := s.executeRequest(ctx)
+	networkDurationMs := time.Since(networkStart).Milliseconds()
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute request: %w", err)
 	}
@@ -65,6 +67,7 @@ func (s *Service) Run(req *RunReq) (*RunRes, error) {
 		return nil, fmt.Errorf("failed to process response: %w", err)
 	}
 
+	result.NetworkDurationMs = networkDurationMs
 	return result, nil
 }
 

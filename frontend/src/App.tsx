@@ -309,6 +309,16 @@ function MainArea({ userKey }: { userKey: string }) {
     }
   }, [environmentsLoading, environments, activeEnvironment, hasRestoredEnv, userKey]);
 
+  // When collection changes, ensure selectedRequest belongs to it; otherwise clear or pick first (fix: empty collection kept previous request)
+  useEffect(() => {
+    if (!selectedCollection) return;
+    const requests = selectedCollection.requests || [];
+    const requestInCollection = selectedRequest && requests.some((r: { id: string }) => r.id === selectedRequest);
+    if (selectedRequest && !requestInCollection) {
+      setSelectedRequest(requests.length > 0 ? requests[0].id : null);
+    }
+  }, [selectedCollection?.id, selectedCollection?.requests, selectedRequest]);
+
   // Keep selected collection reference in sync with refreshed query data
   useEffect(() => {
     if (selectedCollection) {

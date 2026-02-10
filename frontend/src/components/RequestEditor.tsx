@@ -139,7 +139,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     const lastId = lastRequestIdRef.current;
 
     if (collection && requestId) {
-      const request = collection.requests.find(r => r.id === requestId);
+      const request = collection.requests?.find(r => r.id === requestId);
       if (request) {
         setRequestName(request.name || 'Untitled Request');
         setNameIsAuto(!request.name || request.name.trim().toLowerCase() === 'untitled request');
@@ -728,7 +728,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       if (errorResponseType && collection?.id) trackProtobufUsage(errorResponseType, 'error_response', collection.id, requestId || undefined);
 
       try {
-        const durationMs = Math.round(performance.now() - startedAt);
+        const totalDurationMs = Math.round(performance.now() - startedAt);
+        // Prefer the network-only duration (HTTP round-trip) from the response when available.
+        // This excludes protobuf encode/decode overhead and shows the actual server response time.
+        const durationMs = typeof (resp as any)?.networkDurationMs === 'number'
+          ? (resp as any).networkDurationMs
+          : totalDurationMs;
         let sizeBytes: number | undefined;
         if (typeof (resp as any)?.raw === 'string') sizeBytes = new TextEncoder().encode((resp as any).raw).length;
         else if (typeof (resp as any)?.decoded === 'string') sizeBytes = new TextEncoder().encode((resp as any).decoded).length;
