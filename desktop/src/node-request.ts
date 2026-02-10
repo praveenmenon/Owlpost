@@ -272,13 +272,31 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   
   const contentType = headers['content-type'] || headers['Content-Type'] || '';
 
+  // Guard against excessively large responses that could exhaust memory.
+  const MAX_RESPONSE_SIZE = 10 * 1024 * 1024; // 10 MB
+  const contentLength = parseInt(headers['content-length'] || '0', 10);
+  if (contentLength > MAX_RESPONSE_SIZE) {
+    log.warn(`[node-request] Response too large (${contentLength} bytes, limit ${MAX_RESPONSE_SIZE}). Returning truncated message.`);
+    // Drain the body so the connection can be reused, then return an error message.
+    try { await resp.arrayBuffer(); } catch { /* best-effort drain */ }
+    return { status: resp.status, headers, body: `[Response too large: ${contentLength} bytes exceeds ${MAX_RESPONSE_SIZE / (1024 * 1024)}MB limit]` };
+  }
+
   // Prefer text for common text content types; otherwise return base64 for binary/protobuf
   const isText = /^(text\/|application\/(json|xml|javascript|x-www-form-urlencoded))/i.test(contentType || '');
   if (isText) {
     const body = await resp.text();
+    if (body.length > MAX_RESPONSE_SIZE) {
+      log.warn(`[node-request] Text response body exceeds size limit (${body.length} bytes).`);
+      return { status: resp.status, headers, body: body.slice(0, MAX_RESPONSE_SIZE) + '\n\n[Response truncated at 10MB]' };
+    }
     return { status: resp.status, headers, body };
   }
   const ab = await resp.arrayBuffer();
+  if (ab.byteLength > MAX_RESPONSE_SIZE) {
+    log.warn(`[node-request] Binary response body exceeds size limit (${ab.byteLength} bytes).`);
+    return { status: resp.status, headers, body: `[Binary response too large: ${ab.byteLength} bytes exceeds ${MAX_RESPONSE_SIZE / (1024 * 1024)}MB limit]` };
+  }
   const buf = Buffer.from(new Uint8Array(ab));
   const bodyBase64 = buf.toString('base64');
   return { status: resp.status, headers, bodyBase64 };
