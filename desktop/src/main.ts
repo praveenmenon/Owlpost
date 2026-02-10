@@ -19,6 +19,10 @@ let ipcHandlersRegistered = false;
 let lastUpdateCheckTimestamp = 0;
 const UPDATE_CHECK_DEBOUNCE_MS = 30_000; // 30 seconds
 
+// Periodic update checks while the app is running (like Cursor/VS Code)
+const UPDATE_PERIODIC_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
+let periodicUpdateInterval: ReturnType<typeof setInterval> | null = null;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Theme Settings Persistence (for smooth window startup without white flash)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -846,6 +850,12 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       log.info("Starting auto-update check...");
       triggerUpdateCheckDebounced("startup");
     }, 5000);
+
+    // Periodic background check so users discover updates without restarting
+    periodicUpdateInterval = setInterval(() => {
+      triggerUpdateCheckDebounced("periodic");
+    }, UPDATE_PERIODIC_INTERVAL_MS);
+    log.info(`[UPDATE] Periodic update check scheduled every ${UPDATE_PERIODIC_INTERVAL_MS / 60_000} minutes`);
   } else {
     log.info("Auto-update check skipped (development mode)");
   }
@@ -1720,6 +1730,10 @@ app.whenReady().then(async () => {
 });
 
 app.on("window-all-closed", () => {
+  if (periodicUpdateInterval) {
+    clearInterval(periodicUpdateInterval);
+    periodicUpdateInterval = null;
+  }
   if (process.platform !== "darwin") app.quit();
 });
 

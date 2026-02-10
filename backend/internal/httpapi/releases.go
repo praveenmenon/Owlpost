@@ -10,9 +10,55 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+// ---- In-memory manifest cache ----
+// Prevents excessive GitHub API calls when many desktop clients poll for updates.
+// Each Cloud Run instance maintains its own cache; with a 5-minute TTL the worst
+// case is 8 instances × 12 refreshes/hour = 96 GitHub API calls/hour (limit: 5,000).
+
+type manifestCacheEntry struct {
+	content   string
+	fetchedAt time.Time
+}
+
+var (
+	manifestCache    = map[string]manifestCacheEntry{}
+	manifestCacheMu  sync.Mutex
+	manifestCacheTTL = 5 * time.Minute
+)
+
+// getManifestCache returns the cached manifest for key if it exists and has not expired.
+func getManifestCache(key string) (string, bool) {
+	manifestCacheMu.Lock()
+	defer manifestCacheMu.Unlock()
+	entry, ok := manifestCache[key]
+	if !ok || time.Since(entry.fetchedAt) > manifestCacheTTL {
+		return "", false
+	}
+	return entry.content, true
+}
+
+// setManifestCache stores a manifest in the cache with the current timestamp.
+func setManifestCache(key, content string) {
+	manifestCacheMu.Lock()
+	defer manifestCacheMu.Unlock()
+	manifestCache[key] = manifestCacheEntry{
+		content:   content,
+		fetchedAt: time.Now(),
+	}
+}
+
+// clearManifestCache removes all entries (used in tests).
+func clearManifestCache() {
+	manifestCacheMu.Lock()
+	defer manifestCacheMu.Unlock()
+	manifestCache = map[string]manifestCacheEntry{}
+}
 
 // minimal shapes for GitHub API responses we care about
 type ghRelease struct {
@@ -128,6 +174,21 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		channel = "latest"
 	}
 
+	// Extract filename for cache key (e.g. "latest-mac.yml")
+	filename := c.Request.URL.Path[strings.LastIndex(c.Request.URL.Path, "/")+1:]
+	cacheKey := channel + "/" + filename
+
+	// Check in-memory cache first
+	if cached, ok := getManifestCache(cacheKey); ok {
+		api.logger.Debug().
+			Str("cache_key", cacheKey).
+			Msg("Manifest cache HIT — returning cached response")
+		c.Header("Content-Type", "text/yaml")
+		c.Header("X-Cache", "HIT")
+		c.String(http.StatusOK, cached)
+		return
+	}
+
 	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
 	repo := strings.TrimSpace(os.Getenv("GITHUB_REPO"))
 	token := strings.TrimSpace(os.Getenv("GH_TOKEN"))
@@ -220,10 +281,8 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		Int("asset_count", len(latestRelease.Assets)).
 		Msg("Found latest release for channel")
 
-	// Extract filename from URL path
-	filename := c.Request.URL.Path[strings.LastIndex(c.Request.URL.Path, "/")+1:]
-
 	// Find the manifest file (latest-mac.yml, latest-linux.yml, latest.yml) in release assets
+	// (filename was already extracted above for the cache key)
 	var manifestAsset *ghAssetInfo
 	for i := range latestRelease.Assets {
 		a := &latestRelease.Assets[i]
@@ -385,7 +444,11 @@ func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 		Str("asset", downloadBasename).
 		Msg("Successfully fetched and simplified manifest, returning to client")
 
+	// Store in cache for subsequent requests
+	setManifestCache(cacheKey, simplifiedManifest)
+
 	c.Header("Content-Type", "text/yaml")
+	c.Header("X-Cache", "MISS")
 	c.String(http.StatusOK, simplifiedManifest)
 }
 
