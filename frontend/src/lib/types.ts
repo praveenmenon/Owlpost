@@ -101,6 +101,8 @@ export interface RunResponse {
   raw?: string;
   decodeError?: string;
   networkDurationMs?: number;
+  encodeDurationMs?: number;
+  decodeDurationMs?: number;
 }
 
 // Registry types

@@ -47,8 +47,10 @@ func (s *Service) Run(req *RunReq) (*RunRes, error) {
 		Str("url", req.URL).
 		Msg("Executing request")
 
-	// Build request context
+	// Build request context (includes protobuf encoding if applicable)
+	encodeStart := time.Now()
 	ctx, err := s.buildRequestContext(req)
+	encodeDurationMs := time.Since(encodeStart).Milliseconds()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build request context: %w", err)
 	}
@@ -61,13 +63,17 @@ func (s *Service) Run(req *RunReq) (*RunRes, error) {
 		return nil, fmt.Errorf("failed to execute request: %w", err)
 	}
 
-	// Process response
+	// Process response (includes protobuf decoding if applicable)
+	decodeStart := time.Now()
 	result, err := s.processResponse(resp, req.ResponseType, req.ErrorResponseType)
+	decodeDurationMs := time.Since(decodeStart).Milliseconds()
 	if err != nil {
 		return nil, fmt.Errorf("failed to process response: %w", err)
 	}
 
 	result.NetworkDurationMs = networkDurationMs
+	result.EncodeDurationMs = encodeDurationMs
+	result.DecodeDurationMs = decodeDurationMs
 	return result, nil
 }
 
