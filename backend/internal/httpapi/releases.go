@@ -38,11 +38,16 @@ var (
 )
 
 // getManifestCache returns the cached manifest for key if it exists and has not expired.
+// Expired entries are deleted to prevent unbounded map growth.
 func getManifestCache(key string) (string, bool) {
 	manifestCacheMu.Lock()
 	defer manifestCacheMu.Unlock()
 	entry, ok := manifestCache[key]
-	if !ok || time.Since(entry.fetchedAt) > manifestCacheTTL {
+	if !ok {
+		return "", false
+	}
+	if time.Since(entry.fetchedAt) > manifestCacheTTL {
+		delete(manifestCache, key)
 		return "", false
 	}
 	return entry.content, true
@@ -64,6 +69,14 @@ func clearManifestCache() {
 	defer manifestCacheMu.Unlock()
 	manifestCache = map[string]manifestCacheEntry{}
 }
+
+// validChannels is the set of allowed update channels.  Requests with any
+// other value are rejected early to prevent cache-key pollution (see
+// getDesktopUpdateManifest) and unnecessary GitHub API calls.
+var validChannels = map[string]bool{"dev": true, "test": true, "prod": true}
+
+// isValidChannel returns true if the channel is one of the known values.
+func isValidChannel(ch string) bool { return validChannels[ch] }
 
 // httpError wraps an error with an HTTP status code so the handler can return
 // the appropriate status to the client.
@@ -185,7 +198,11 @@ func (api *API) getLatestRelease(c *gin.Context) {
 func (api *API) getDesktopUpdateManifest(c *gin.Context) {
 	channel := c.Param("channel")
 	if channel == "" {
-		channel = "latest"
+		channel = "prod"
+	}
+	if !isValidChannel(channel) {
+		c.String(http.StatusBadRequest, "error: invalid channel %q; use dev, test, or prod", channel)
+		return
 	}
 
 	// Extract filename for cache key (e.g. "latest-mac.yml")
@@ -508,6 +525,10 @@ func (api *API) getDesktopReleaseNotes(c *gin.Context) {
 	channel := c.Param("channel")
 	if channel == "" {
 		channel = "prod"
+	}
+	if !isValidChannel(channel) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid channel; use dev, test, or prod"})
+		return
 	}
 
 	owner := strings.TrimSpace(os.Getenv("GITHUB_OWNER"))
