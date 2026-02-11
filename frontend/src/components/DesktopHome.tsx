@@ -6,7 +6,6 @@ import { crossFetch } from '../platform/transport';
 import { getApiBase } from '../lib/config';
 import { LOGO_SRC, LOGO_SRCSET } from '../lib/logo';
 import { cn } from '../lib/cn';
-import { Footer } from './Home/Footer';
 
 const features = [
   {
@@ -155,7 +154,6 @@ export function DesktopHome() {
           </div>
         </div>
       </div>
-      <Footer />
     </div>
   );
 }

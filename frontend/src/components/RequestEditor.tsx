@@ -139,7 +139,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     const lastId = lastRequestIdRef.current;
 
     if (collection && requestId) {
-      const request = collection.requests.find(r => r.id === requestId);
+      const request = collection.requests?.find(r => r.id === requestId);
       if (request) {
         setRequestName(request.name || 'Untitled Request');
         setNameIsAuto(!request.name || request.name.trim().toLowerCase() === 'untitled request');
@@ -728,19 +728,72 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       if (errorResponseType && collection?.id) trackProtobufUsage(errorResponseType, 'error_response', collection.id, requestId || undefined);
 
       try {
-        const durationMs = Math.round(performance.now() - startedAt);
-        let sizeBytes: number | undefined;
-        if (typeof (resp as any)?.raw === 'string') sizeBytes = new TextEncoder().encode((resp as any).raw).length;
-        else if (typeof (resp as any)?.decoded === 'string') sizeBytes = new TextEncoder().encode((resp as any).decoded).length;
-        else if ((resp as any)?.headers) {
-          const headers: Record<string, string> = (resp as any).headers || {};
-          const key = Object.keys(headers).find(k => k.toLowerCase() === 'content-length');
-          if (key) {
-            const val = parseInt(headers[key], 10);
-            if (!Number.isNaN(val)) sizeBytes = val;
+        const wallClockMs = Math.round(performance.now() - startedAt);
+        const networkDurationMs = typeof (resp as any)?.networkDurationMs === 'number'
+          ? (resp as any).networkDurationMs
+          : undefined;
+        const encodeDurationMsRaw = typeof (resp as any)?.encodeDurationMs === 'number' ? (resp as any).encodeDurationMs : undefined;
+        const decodeDurationMsRaw = typeof (resp as any)?.decodeDurationMs === 'number' ? (resp as any).decodeDurationMs : undefined;
+
+        // When phase timings are available, total = sum of phases so the breakdown adds up.
+        // Fall back to wall-clock time when no breakdown is available.
+        const totalDurationMs = (networkDurationMs != null)
+          ? (encodeDurationMsRaw || 0) + networkDurationMs + (decodeDurationMsRaw || 0)
+          : wallClockMs;
+        const durationMs = totalDurationMs;
+
+        // Timing breakdown (encode / network / decode) — reuse values extracted above
+        const encodeDurationMs = encodeDurationMsRaw;
+        const decodeDurationMs = decodeDurationMsRaw;
+
+        // Size breakdown
+        const respHeaders: Record<string, string> = (resp as any)?.headers || {};
+        const responseHeaderBytes = new TextEncoder().encode(
+          Object.entries(respHeaders).map(([k, v]) => `${k}: ${v}`).join('\r\n')
+        ).length;
+        let responseBodyBytes: number | undefined;
+        const rawStr = typeof (resp as any)?.raw === 'string' ? (resp as any).raw as string : '';
+        const isBinaryPlaceholder = rawStr.startsWith('#binary(') || rawStr.startsWith('base64:');
+        if (rawStr && !isBinaryPlaceholder) {
+          responseBodyBytes = new TextEncoder().encode(rawStr).length;
+        } else {
+          // For binary/protobuf responses, prefer content-length header, then decoded JSON size
+          const clKey = Object.keys(respHeaders).find(k => k.toLowerCase() === 'content-length');
+          if (clKey) {
+            const val = parseInt(respHeaders[clKey], 10);
+            if (!Number.isNaN(val)) responseBodyBytes = val;
+          } else if (typeof (resp as any)?.decoded === 'string') {
+            responseBodyBytes = new TextEncoder().encode((resp as any).decoded).length;
           }
         }
-        (resp as any).__meta = { durationMs, sizeBytes };
+        const sizeBytes = (responseBodyBytes ?? 0) + responseHeaderBytes;
+
+        // Request size breakdown: use actual sent sizes from response when available (desktop path);
+        // otherwise fall back to editor-side estimate (web/proxy path).
+        const requestHeaderBytes = typeof (resp as any)?.requestHeaderBytes === 'number'
+          ? (resp as any).requestHeaderBytes
+          : new TextEncoder().encode(
+              Object.entries(headersMap).map(([k, v]) => `${k}: ${v}`).join('\r\n')
+            ).length;
+        const requestBodyBytes = typeof (resp as any)?.requestBodyBytes === 'number'
+          ? (resp as any).requestBodyBytes
+          : (typeof (requestData as any)?.body === 'string'
+              ? new TextEncoder().encode((requestData as any).body).length
+              : new TextEncoder().encode(JSON.stringify((requestData as any)?.body || [])).length);
+
+        (resp as any).__meta = {
+          durationMs,
+          totalDurationMs,
+          encodeDurationMs,
+          decodeDurationMs,
+          networkDurationMs,
+          sizeBytes,
+          responseHeaderBytes,
+          responseBodyBytes,
+          requestHeaderBytes,
+          requestBodyBytes,
+          isProtobuf: !!protoMessage,
+        };
         const statusCode = (resp as any)?.status;
         trackRequestExecution(method, url, true, durationMs, sizeBytes, statusCode);
         trackRequestPerformance(method, url, durationMs, sizeBytes, statusCode);
@@ -1369,6 +1422,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           error={error || undefined}
           durationMs={(response as any)?.__meta?.durationMs}
           sizeBytes={(response as any)?.__meta?.sizeBytes}
+          timings={(response as any)?.__meta ? {
+            encodeDurationMs: (response as any).__meta.encodeDurationMs,
+            networkDurationMs: (response as any).__meta.networkDurationMs,
+            decodeDurationMs: (response as any).__meta.decodeDurationMs,
+          } : undefined}
+          sizes={(response as any)?.__meta ? {
+            responseHeaderBytes: (response as any).__meta.responseHeaderBytes,
+            responseBodyBytes: (response as any).__meta.responseBodyBytes,
+            requestHeaderBytes: (response as any).__meta.requestHeaderBytes,
+            requestBodyBytes: (response as any).__meta.requestBodyBytes,
+            isProtobuf: (response as any).__meta.isProtobuf,
+          } : undefined}
           isFlexibleHeight={true}
           collapsed={responseCollapsed}
           isSavedRequest={isSaved}

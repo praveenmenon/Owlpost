@@ -47,25 +47,58 @@ func (s *Service) Run(req *RunReq) (*RunRes, error) {
 		Str("url", req.URL).
 		Msg("Executing request")
 
-	// Build request context
+	// Build request context (includes protobuf encoding if applicable)
+	encodeStart := time.Now()
 	ctx, err := s.buildRequestContext(req)
+	encodeDurationMs := time.Since(encodeStart).Milliseconds()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build request context: %w", err)
 	}
 
-	// Execute HTTP request
+	// Execute HTTP request (measure network time only, excluding encode/decode)
+	networkStart := time.Now()
 	resp, err := s.executeRequest(ctx)
+	networkDurationMs := time.Since(networkStart).Milliseconds()
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute request: %w", err)
 	}
 
-	// Process response
+	// Process response (includes protobuf decoding if applicable)
+	decodeStart := time.Now()
 	result, err := s.processResponse(resp, req.ResponseType, req.ErrorResponseType)
+	decodeDurationMs := time.Since(decodeStart).Milliseconds()
 	if err != nil {
 		return nil, fmt.Errorf("failed to process response: %w", err)
 	}
 
+	result.NetworkDurationMs = networkDurationMs
+	result.EncodeDurationMs = encodeDurationMs
+	result.DecodeDurationMs = decodeDurationMs
+	result.RequestHeaderBytes, result.RequestBodyBytes = requestSizesFromContext(ctx)
 	return result, nil
+}
+
+// requestSizesFromContext returns the byte size of the request headers and body as would be sent.
+func requestSizesFromContext(ctx *RequestContext) (headerBytes, bodyBytes int64) {
+	for k, v := range ctx.Headers {
+		headerBytes += int64(len(k) + len(": \r\n") + len(v))
+	}
+	if ctx.Body == nil {
+		return headerBytes, 0
+	}
+	switch b := ctx.Body.(type) {
+	case []byte:
+		bodyBytes = int64(len(b))
+	case string:
+		bodyBytes = int64(len(b))
+	default:
+		jsonBytes, err := json.Marshal(ctx.Body)
+		if err != nil {
+			return headerBytes, 0
+		}
+		bodyBytes = int64(len(jsonBytes))
+	}
+	return headerBytes, bodyBytes
 }
 
 // buildRequestContext builds the request context from RunReq
