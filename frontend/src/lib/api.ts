@@ -508,7 +508,7 @@ export const runnerApi = {
       Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\r\n')
     ).length;
     const requestBodyBytes = bodyBase64 != null
-      ? Math.floor((bodyBase64.length * 3) / 4)  // base64 decode length
+      ? (Math.floor((bodyBase64.length * 3) / 4) - (bodyBase64.endsWith('==') ? 2 : bodyBase64.endsWith('=') ? 1 : 0))
       : (textBody != null ? new TextEncoder().encode(textBody).length : 0);
 
     // Pass per-request timeout (default 30s, matching backend runner)
