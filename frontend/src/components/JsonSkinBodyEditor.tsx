@@ -4,6 +4,7 @@ import type { BodyField, MessageField, MessageSchemaMeta } from '../lib/types';
 import { cn } from '../lib/cn';
 import { AlertTriangle, Search } from 'lucide-react';
 import { Dropdown } from './Dropdown';
+import { Tooltip } from './Tooltip';
 import { protoApi } from '../lib/api';
 import {
   bodySemanticallyEqual,
@@ -823,44 +824,47 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
       </div>
       {/* Right: Filled only, Types, Map — right-aligned within the overlay */}
       <div className="absolute right-0 top-0 h-full flex items-center gap-1.5 pointer-events-auto pr-8">
-        <button
-          type="button"
-          onClick={() => setFilledOnly((v) => !v)}
-          className={cn(
-            'text-xs rounded-md border px-2 py-1.5 transition-colors',
-            filledOnly ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
-          )}
-          aria-pressed={filledOnly}
-          title="Filled only"
-        >
-          Filled only
-        </button>
+        <Tooltip content="Filled only">
+          <button
+            type="button"
+            onClick={() => setFilledOnly((v) => !v)}
+            className={cn(
+              'text-xs rounded-md border px-2 py-1.5 transition-colors',
+              filledOnly ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
+            )}
+            aria-pressed={filledOnly}
+          >
+            Filled only
+          </button>
+        </Tooltip>
 
-        <button
-          type="button"
-          onClick={() => setShowTypes((v) => !v)}
-          className={cn(
-            'text-xs rounded-md border px-2 py-1.5 transition-colors',
-            showTypes ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
-          )}
-          aria-pressed={showTypes}
-          title="Toggle types"
-        >
-          Types
-        </button>
+        <Tooltip content="Toggle types">
+          <button
+            type="button"
+            onClick={() => setShowTypes((v) => !v)}
+            className={cn(
+              'text-xs rounded-md border px-2 py-1.5 transition-colors',
+              showTypes ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
+            )}
+            aria-pressed={showTypes}
+          >
+            Types
+          </button>
+        </Tooltip>
 
-        <button
-          type="button"
-          onClick={() => setShowMinimap((v) => !v)}
-          className={cn(
-            'text-xs rounded-md border px-2 py-1.5 transition-colors',
-            showMinimap ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
-          )}
-          aria-pressed={showMinimap}
-          title="Toggle minimap"
-        >
-          Map
-        </button>
+        <Tooltip content="Toggle minimap">
+          <button
+            type="button"
+            onClick={() => setShowMinimap((v) => !v)}
+            className={cn(
+              'text-xs rounded-md border px-2 py-1.5 transition-colors',
+              showMinimap ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
+            )}
+            aria-pressed={showMinimap}
+          >
+            Map
+          </button>
+        </Tooltip>
       </div>
     </div>
   );
