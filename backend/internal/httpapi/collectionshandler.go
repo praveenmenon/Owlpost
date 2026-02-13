@@ -485,6 +485,18 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 	collectionID := c.Param("id")
 	protoID := c.Param("protoId")
 
+	// Block deletion of demo.proto from sample collections
+	var isSample bool
+	_ = api.pool.QueryRow(c, `SELECT COALESCE(is_sample, false) FROM collections WHERE id=$1`, collectionID).Scan(&isSample)
+	if isSample {
+		var protoName string
+		_ = api.pool.QueryRow(c, `SELECT name FROM collection_protobufs WHERE id=$1 AND collection_id=$2`, protoID, collectionID).Scan(&protoName)
+		if protoName == demoProtoFilename {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Cannot delete demo.proto from the Sample Collection — it is required for the sample requests."})
+			return
+		}
+	}
+
 	result, err := api.pool.Exec(c,
 		"DELETE FROM collection_protobufs WHERE id = $1 AND collection_id = $2",
 		protoID, collectionID)

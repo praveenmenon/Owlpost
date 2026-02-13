@@ -60,6 +60,12 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
 
   const [scope, setScope] = React.useState<'global' | 'collection'>('global');
   const [selectedCollectionId, setSelectedCollectionId] = React.useState<string>('');
+
+  // Determine if the selected collection is a sample collection (demo.proto is protected)
+  const isSampleCollection = React.useMemo(
+    () => scope === 'collection' && !!selectedCollectionId && collections.some(c => c.id === selectedCollectionId && c.isSample),
+    [scope, selectedCollectionId, collections]
+  );
   const collectionDropdownRef = React.useRef<HTMLDivElement>(null);
   const didAutoSelectOnOpenRef = React.useRef(false);
   const modalContentRef = React.useRef<HTMLDivElement>(null);
@@ -971,20 +977,26 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                               <td className="py-2 pr-4 text-fg">{fromNow(p.updatedAt || p.updated_at)}</td>
                               <td className="py-2 pr-4">
                                 <div className="flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    className="text-xs px-2 py-1 border border-border rounded hover:bg-danger/10 text-danger"
-                                    onClick={async () => {
-                                      if (scope === 'collection') {
-                                        if (!selectedCollectionId) return;
-                                        setConfirmDelete({ open: true, scope: 'collection', target: { id: p.id, name: p.name } });
-                                      } else {
-                                        setConfirmDelete({ open: true, scope: 'global', target: { name: p.name } });
-                                      }
-                                    }}
-                                  >
-                                    Delete
-                                  </button>
+                                  {isSampleCollection && p.name === 'demo.proto' ? (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-accent/10 text-accent border border-accent/30 text-xs font-medium" title="Required for sample requests">
+                                      Required
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="text-xs px-2 py-1 border border-border rounded hover:bg-danger/10 text-danger"
+                                      onClick={async () => {
+                                        if (scope === 'collection') {
+                                          if (!selectedCollectionId) return;
+                                          setConfirmDelete({ open: true, scope: 'collection', target: { id: p.id, name: p.name } });
+                                        } else {
+                                          setConfirmDelete({ open: true, scope: 'global', target: { name: p.name } });
+                                        }
+                                      }}
+                                    >
+                                      Delete
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>

@@ -1236,21 +1236,23 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 {/* Header row with Request Body title + toolbar portal */}
                 <div 
                   ref={requestBodyHeaderRef}
-                  className="w-full flex items-center justify-between gap-2 mb-2 flex-shrink-0"
+                  className="w-full flex items-center gap-4 mb-2 flex-shrink-0 relative"
                 >
-                  <h3 className="text-sm font-medium text-fg shrink-0 leading-tight">Request Body</h3>
-                  {requestBodyCollapsed ? (
-                    <span className="text-sm text-muted truncate flex-1">
-                        Request body collapsed
-                      </span>
-                  ) : (
-                    /* Toolbar portal target - JsonSkinBodyEditor will render its toolbar here */
-                    <div ref={jsonSkinToolbarRef} className="flex-1 min-w-0 flex items-center" />
+                  <div className="relative z-10 flex-shrink-0 flex items-center min-h-[34px]">
+                    <h3 className="text-sm font-medium text-fg leading-tight">Request Body</h3>
+                    {requestBodyCollapsed && (
+                      <span className="text-sm text-muted truncate ml-2">Request body collapsed</span>
                     )}
+                  </div>
+                  {!requestBodyCollapsed && (
+                    /* Toolbar portal target — absolute overlay so search centers in the full row */
+                    <div ref={jsonSkinToolbarRef} className="absolute inset-0 flex items-center pointer-events-none" style={{ zIndex: 0 }} />
+                    )}
+                  <div className="flex-1" />
                   <button
                     type="button"
                     onClick={handleToggleRequestBodyCollapse}
-                    className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors shrink-0"
+                    className="relative z-10 inline-flex items-center text-sm text-muted hover:text-fg transition-colors shrink-0"
                     aria-expanded={!requestBodyCollapsed}
                     aria-label={requestBodyCollapsed ? 'Expand request body' : 'Collapse request body'}
                   >

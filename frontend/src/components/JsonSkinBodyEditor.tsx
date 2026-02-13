@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { BodyField, MessageField, MessageSchemaMeta } from '../lib/types';
 import { cn } from '../lib/cn';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Search } from 'lucide-react';
 import { Dropdown } from './Dropdown';
 import { protoApi } from '../lib/api';
 import {
@@ -803,51 +803,35 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
     setFocusPath(joinDotPath(parts));
   };
 
+  /* Same layout as response header: absolute-centered search + right-aligned buttons */
   const toolbarContent = (
-    <div className="flex items-center justify-between gap-2 flex-1 min-w-0">
-      <div className="min-w-0 flex items-center gap-1.5">
-        {breadcrumbParts.length > 1 && (
-          <div className="hidden sm:flex items-center gap-1 font-mono text-xs">
-            {breadcrumbParts.map((p, i) => (
-              <React.Fragment key={`${p}:${i}`}>
-                {i > 0 && <span className="text-muted">›</span>}
-                <button
-                  type="button"
-                  onClick={() => handleBreadcrumbClick(i)}
-                  className={cn(
-                    'px-2 py-1 rounded transition-colors',
-                    i === breadcrumbParts.length - 1 ? 'text-fg bg-bg/20' : 'text-muted hover:text-accent hover:bg-bg/20',
-                  )}
-                >
-                  {p}
-                </button>
-              </React.Fragment>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="flex items-center gap-1.5 shrink-0">
-        <div className="flex items-center gap-1.5 rounded-md border border-json-input-border/50 bg-json-input-bg px-2 py-0.5">
-          <span className="text-xs text-muted select-none">🔍</span>
+    <div className="w-full h-full flex items-center justify-center">
+      {/* Search request — centered in the full row overlay */}
+      <div className="flex items-center gap-2 max-w-xs w-full pointer-events-auto">
+        <div className="relative flex-1 min-w-0">
+          <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted pointer-events-none" />
           <input
             ref={searchRef}
+            type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter..."
-            className="w-32 bg-transparent border-none p-0 text-xs text-fg placeholder:text-muted focus:outline-none focus:ring-0"
-            aria-label="Filter fields"
+            placeholder="Search request..."
+            className="w-full pl-8 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+            aria-label="Search request body"
           />
         </div>
-
+      </div>
+      {/* Right: Filled only, Types, Map — right-aligned within the overlay */}
+      <div className="absolute right-0 top-0 h-full flex items-center gap-1.5 pointer-events-auto pr-8">
         <button
           type="button"
           onClick={() => setFilledOnly((v) => !v)}
           className={cn(
-            'text-xs rounded-md border px-2 py-0.5 transition-colors',
+            'text-xs rounded-md border px-2 py-1.5 transition-colors',
             filledOnly ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
           )}
           aria-pressed={filledOnly}
+          title="Filled only"
         >
           Filled only
         </button>
@@ -856,10 +840,11 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
           type="button"
           onClick={() => setShowTypes((v) => !v)}
           className={cn(
-            'text-xs rounded-md border px-2 py-0.5 transition-colors',
+            'text-xs rounded-md border px-2 py-1.5 transition-colors',
             showTypes ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
           )}
           aria-pressed={showTypes}
+          title="Toggle types"
         >
           Types
         </button>
@@ -868,7 +853,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
           type="button"
           onClick={() => setShowMinimap((v) => !v)}
           className={cn(
-            'text-xs rounded-md border px-2 py-0.5 transition-colors',
+            'text-xs rounded-md border px-2 py-1.5 transition-colors',
             showMinimap ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
           )}
           aria-pressed={showMinimap}

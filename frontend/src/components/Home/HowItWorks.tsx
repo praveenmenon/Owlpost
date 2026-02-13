@@ -29,13 +29,7 @@ export const HowItWorks: React.FC = () => {
       }}
     >
       <div className="mx-auto max-w-[1000px]">
-        <div className="text-center mb-16">
-          <div
-            className="text-[0.85rem] font-semibold mb-4 uppercase tracking-[1.5px]"
-            style={{ color: '#22A7F2' }}
-          >
-            How It Works
-          </div>
+        <div className="text-center mb-16">        
           <h2
             className="text-[2.75rem] font-extrabold mb-4 tracking-[-0.02em]"
             style={{ fontSize: 'clamp(2rem, 5vw, 2.75rem)' }}

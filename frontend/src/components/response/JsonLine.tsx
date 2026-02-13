@@ -13,6 +13,8 @@ interface JsonLineProps {
   showTypes: boolean;
   formatDates: boolean;
   isMatch: boolean;
+  /** True when this line is the active result (e.g. "2 of 5") — gets a stronger highlight */
+  isCurrentMatch?: boolean;
   onToggleCollapse: (path: string[]) => void;
   onCopyValue: (value: any) => void;
   isOpeningBrace?: boolean;
@@ -20,6 +22,8 @@ interface JsonLineProps {
   isCollapsed?: boolean;
   childCount?: number;
   isLast?: boolean;
+  /** Ref for scroll-into-view when this line is the current search match */
+  scrollRef?: React.RefObject<HTMLDivElement | null>;
 }
 
 const renderValue = (node: JsonNode): React.ReactNode => {
@@ -48,7 +52,7 @@ const renderIndentGuides = (depth: number): React.ReactNode => {
   if (depth <= 0) return null;
   const guides = Array.from({ length: depth });
   return (
-    <div className="flex items-stretch self-stretch shrink-0" style={{ width: `${depth * 28}px` }}>
+    <div className="flex items-stretch self-stretch shrink-0">
       {guides.map((_, i) => (
         <div
           key={i}
@@ -68,6 +72,7 @@ export const JsonLine: React.FC<JsonLineProps> = ({
   showTypes,
   formatDates,
   isMatch,
+  isCurrentMatch = false,
   onToggleCollapse,
   onCopyValue: _onCopyValue,
   isOpeningBrace = false,
@@ -75,6 +80,7 @@ export const JsonLine: React.FC<JsonLineProps> = ({
   isCollapsed = false,
   childCount,
   isLast = false,
+  scrollRef,
 }) => {
   const { key, value, type, path, depth, isTimestamp: nodeIsTimestamp } = node;
   // Show collapse button on opening braces or when collapsed (to allow expanding)
@@ -82,16 +88,18 @@ export const JsonLine: React.FC<JsonLineProps> = ({
   
   return (
     <div
+      ref={scrollRef}
       className={clsx(
-        'group flex items-start py-0.5 min-h-[26px] transition-colors',
+        'group flex items-center min-h-10 transition-colors',
         'hover:bg-json-row-hover',
-        isMatch && 'bg-warning/10',
+        isCurrentMatch && 'bg-accent/20 ring-1 ring-inset ring-accent/50',
+        isMatch && !isCurrentMatch && 'bg-warning/10',
         nodeIsTimestamp && formatDates && 'bg-json-oneof/5'
       )}
     >
       {/* Line Number - Fixed left column */}
       {showLineNumbers && lineNumber > 0 && (
-        <div className="text-muted text-right pr-3 pl-3 select-none tabular-nums w-8 shrink-0">
+        <div className="text-muted text-right pr-3 select-none tabular-nums w-[60px] shrink-0">
           {lineNumber}
         </div>
       )}
