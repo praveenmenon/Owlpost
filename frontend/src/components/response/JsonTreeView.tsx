@@ -22,6 +22,8 @@ interface JsonTreeViewProps {
   data: any;
   schema?: MessageSchemaMeta | null;
   schemaCache?: Map<string, MessageSchemaMeta>;
+  /** When set, shown as root label before opening brace (e.g. demo.v1.CreateUserResponse) */
+  responseType?: string;
   collapsedPaths: Set<string>;
   searchQuery: string;
   showTypes: boolean;
@@ -246,6 +248,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
   data,
   schema,
   schemaCache = new Map(),
+  responseType,
   collapsedPaths,
   searchQuery,
   showTypes,
@@ -376,7 +379,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
       isCollapsed: false,
     };
     return (
-      <div className="font-mono text-xs leading-relaxed">
+      <div className="font-mono text-sm leading-8">
         <JsonLine
           key="root-primitive"
           node={rootNode}
@@ -425,6 +428,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
       isCollapsed={rootIsCollapsed}
       childCount={treeNodes.length}
       isLast={false}
+      rootTypeName={responseType}
     />
   );
   
@@ -463,7 +467,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
   );
   
   return (
-    <div className="font-mono text-xs leading-relaxed">
+    <div className="font-mono text-sm leading-8">
       {allElements}
     </div>
   );

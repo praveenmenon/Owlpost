@@ -36,7 +36,7 @@ interface EnhancedJsonViewerProps {
 export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
   data,
   schema,
-  responseType: _responseType,
+  responseType,
   showLineNumbers = true,
   className,
   onToolbarActionsReady,
@@ -122,6 +122,8 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
   }, [matchedPaths]);
 
   const handleToggleCollapse = useCallback((path: string[]) => {
+    // Root (response type name line) is never collapsible
+    if (path.length === 0) return;
     const pathKey = path.join('.');
     setCollapsedPaths(prev => {
       const next = new Set(prev);
@@ -303,6 +305,7 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
           data={data}
           schema={schema}
           schemaCache={schemaCache}
+          responseType={responseType}
           collapsedPaths={collapsedPaths}
           searchQuery={searchQuery}
           showTypes={showTypes}

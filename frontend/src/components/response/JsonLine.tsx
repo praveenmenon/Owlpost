@@ -24,6 +24,8 @@ interface JsonLineProps {
   isLast?: boolean;
   /** Ref for scroll-into-view when this line is the current search match */
   scrollRef?: React.RefObject<HTMLDivElement | null>;
+  /** When set, show this as the root message type name before the opening brace (e.g. demo.v1.CreateUserResponse) */
+  rootTypeName?: string;
 }
 
 const renderValue = (node: JsonNode): React.ReactNode => {
@@ -81,10 +83,11 @@ export const JsonLine: React.FC<JsonLineProps> = ({
   childCount,
   isLast = false,
   scrollRef,
+  rootTypeName,
 }) => {
   const { key, value, type, path, depth, isTimestamp: nodeIsTimestamp } = node;
-  // Show collapse button on opening braces or when collapsed (to allow expanding)
-  const showCollapseButton = (isOpeningBrace || (isCollapsed && childCount !== undefined));
+  // Show collapse button on opening braces or when collapsed (to allow expanding). Root (response type name) is never collapsible.
+  const showCollapseButton = !rootTypeName && (isOpeningBrace || (isCollapsed && childCount !== undefined));
   
   return (
     <div
@@ -107,9 +110,9 @@ export const JsonLine: React.FC<JsonLineProps> = ({
       {/* Indent Guides - Vertical lines connecting braces */}
       {renderIndentGuides(depth)}
       
-      {/* Content - Keys align after guides with tab spacing */}
+      {/* Content - Keys align after guides (match request body: minimal gap after guide) */}
       <div 
-        className="flex-1 flex flex-wrap items-start gap-1 min-w-0 pl-4"
+        className="flex-1 flex flex-wrap items-center gap-2 min-w-0"
         style={{ paddingRight: '12px' }}
       >
         {/* Collapse Button */}
@@ -158,6 +161,11 @@ export const JsonLine: React.FC<JsonLineProps> = ({
         {/* Opening/Closing Braces */}
         {(isOpeningBrace || isClosingBrace) && (
           <>
+            {isOpeningBrace && rootTypeName && (
+              <span className="text-json-subtle/60 font-mono text-xs truncate mr-2" title={rootTypeName}>
+                {rootTypeName}
+              </span>
+            )}
             <span className="text-response-punctuation">
               {isOpeningBrace ? (type === 'array' ? '[' : '{') : (type === 'array' ? ']' : '}')}
             </span>
