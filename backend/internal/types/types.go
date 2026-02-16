@@ -38,6 +38,21 @@ type Request struct {
 	LastResponseAt  *time.Time      `json:"lastResponseAt,omitempty"`
 }
 
+// RPCMethod represents an RPC method discovered from a .proto file
+type RPCMethod struct {
+	ServiceName    string `json:"serviceName"`              // e.g. "UserService"
+	MethodName     string `json:"methodName"`               // e.g. "CreateUser"
+	FullMethod     string `json:"fullMethod"`               // "package.Service/Method"
+	InputType      string `json:"inputType"`                // FQN of request message
+	OutputType     string `json:"outputType"`               // FQN of response message
+	IsClientStream bool   `json:"isClientStream"`
+	IsServerStream bool   `json:"isServerStream"`
+	MethodType     string `json:"methodType"`               // UNARY, SERVER_STREAMING, CLIENT_STREAMING, BIDI_STREAMING
+	SourceProto    string `json:"sourceProto"`              // Proto filename it came from
+	HttpMethod     string `json:"httpMethod,omitempty"`     // From custom options, if present
+	HttpUri        string `json:"httpUri,omitempty"`        // From custom options, if present
+}
+
 // Collection represents a group of related requests
 type Collection struct {
 	ID          string            `json:"id"`
@@ -47,6 +62,7 @@ type Collection struct {
 	ProtoRoots  []string          `json:"protoRoots"`  // Paths to .proto files
 	Variables   map[string]string `json:"variables"`   // Collection-scoped variables
 	Requests    []*Request        `json:"requests"`
+	RPCMethods  []*RPCMethod      `json:"rpcMethods,omitempty"` // RPC methods from proto files
 	CreatedAt   time.Time         `json:"createdAt"`
 	UpdatedAt   time.Time         `json:"updatedAt"`
 }

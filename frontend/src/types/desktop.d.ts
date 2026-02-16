@@ -16,6 +16,22 @@ declare global {
         timeoutMs?: number;
       }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
 
+      // gRPC unary call (desktop only — runs directly from Electron main process)
+      grpcInvoke: (opts: {
+        target: string;
+        fullMethod: string;
+        requestBase64: string;
+        timeoutMs?: number;
+        metadata?: Record<string, string>;
+        useTls?: boolean;
+      }) => Promise<{
+        grpcStatus: number;
+        grpcMessage: string;
+        responseBase64: string;
+        trailerMetadata?: Record<string, string>;
+        networkDurationMs: number;
+      }>;
+
       // OAuth deep-link support
       openAuthWindow: (url: string) => Promise<void>;
       // Open external links in system browser (desktop only)

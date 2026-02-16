@@ -39,6 +39,16 @@ contextBridge.exposeInMainWorld("dh", {
     bodyBase64?: string;
     timeoutMs?: number;
   }) => ipcRenderer.invoke("dh:request", opts),
+  grpcInvoke: (opts: {
+    target: string;
+    fullMethod: string;
+    requestBase64?: string;
+    requestBase64s?: string[];
+    timeoutMs?: number;
+    metadata?: Record<string, string>;
+    useTls?: boolean;
+    methodType?: string;
+  }) => ipcRenderer.invoke("dh:grpc-invoke", opts),
   openAuthWindow: (url: string) => ipcRenderer.invoke("dh:open-auth-window", url),
   openExternal: (url: string) => ipcRenderer.invoke("dh:open-external", url),
   
@@ -111,6 +121,23 @@ declare global {
         body?: string | Buffer;
         bodyBase64?: string;
       }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
+      grpcInvoke: (opts: {
+        target: string;
+        fullMethod: string;
+        requestBase64?: string;
+        requestBase64s?: string[];
+        timeoutMs?: number;
+        metadata?: Record<string, string>;
+        useTls?: boolean;
+        methodType?: string;
+      }) => Promise<{
+        grpcStatus: number;
+        grpcMessage: string;
+        responseBase64: string;
+        streamResponsesBase64?: string[];
+        trailerMetadata?: Record<string, string>;
+        networkDurationMs: number;
+      }>;
       openAuthWindow: (url: string) => Promise<void>;
       openExternal: (url: string) => Promise<boolean>;
       

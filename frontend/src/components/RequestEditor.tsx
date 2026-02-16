@@ -1,16 +1,16 @@
 // NOTE: This is the full component with the resize/jump fixes applied.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight, AlertTriangle, X } from 'lucide-react';
+import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight, AlertTriangle, X, Lock, Plus, Trash2 } from 'lucide-react';
 import clsx from 'clsx';
-import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest } from '../lib/types';
+import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest, RPCMethod } from '../lib/types';
 import { BodyEditor } from './BodyEditor';
 import { JsonSkinBodyEditor } from './JsonSkinBodyEditor';
 import { VariableAwareInput } from './VariableAwareInput';
 import { HeadersEditor } from './HeadersEditor';
 import { ResponsePanel } from './ResponsePanel';
 
-import { useRunRequest, useCollectionMessageTypes } from '../lib/useData';
+import { useRunRequest, useCollectionMessageTypes, useCollectionRPCMethods } from '../lib/useData';
 import { protoApi, saveRequest as saveRequestApi } from '../lib/api';
 import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
@@ -43,12 +43,15 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const lastAutoNameRef = useRef<string>('');
   const [method, setMethod] = useState('GET');
   const [url, setUrl] = useState('');
+  const [rpcServer, setRpcServer] = useState('');
   const [protoMessage, setProtoMessage] = useState('');
   const [responseType, setResponseType] = useState('');
   const [errorResponseType, setErrorResponseType] = useState('');
   const [timeoutSeconds, setTimeoutSeconds] = useState(30);
   const [headers, setHeaders] = useState<HeaderKV[]>([]);
   const [body, setBody] = useState<BodyField[]>([]);
+  /** For client-streaming RPC: array of request messages (each message = BodyField[]). */
+  const [clientStreamMessages, setClientStreamMessages] = useState<BodyField[][]>([[]]);
   const [response, setResponse] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,6 +98,23 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const lastExpandedHeightBeforeBodyCollapseRef = useRef<number | null>(null);
 
   const { data: collectionMessageTypes } = useCollectionMessageTypes(collection?.id || null);
+  const { data: collectionRpcMethods } = useCollectionRPCMethods(collection?.id);
+
+  // Track whether the current selection is an RPC method (vs a saved request)
+  const isRpcMethod = !!(requestId && requestId.startsWith('rpc::'));
+  const activeRpcMethod: RPCMethod | null = React.useMemo(() => {
+    if (!isRpcMethod || !collectionRpcMethods) return null;
+    const fullMethod = requestId!.slice(5); // strip 'rpc::'
+    return collectionRpcMethods.find(m => m.fullMethod === fullMethod) || null;
+  }, [isRpcMethod, requestId, collectionRpcMethods]);
+
+  // Derive the RPC path from the active RPC method (read-only)
+  const rpcPath = React.useMemo(() => {
+    if (!activeRpcMethod) return '';
+    // Use httpUri if the proto defines a custom REST path, otherwise derive from fullMethod
+    if (activeRpcMethod.httpUri) return activeRpcMethod.httpUri;
+    return '/' + activeRpcMethod.fullMethod;
+  }, [activeRpcMethod]);
 
   // Track the original loaded values to detect real user edits
   const originalRef = useRef<{
@@ -139,6 +159,47 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     const lastId = lastRequestIdRef.current;
 
     if (collection && requestId) {
+      // Handle RPC method selection (synthetic ID with rpc:: prefix)
+      if (requestId.startsWith('rpc::') && activeRpcMethod) {
+        const rpc = activeRpcMethod;
+        const rpcName = `${rpc.serviceName}.${rpc.methodName}`;
+        setRequestName(rpcName);
+        setNameIsAuto(false);
+        setMethod(rpc.httpMethod || 'POST');
+        // For RPC, keep rpcServer as the editable part; rpcPath is derived read-only
+        // Try to restore last-used server for this collection or default to empty
+        const storedServer = (() => { try { return localStorage.getItem(`rpcServer:${collection.id}`) || ''; } catch { return ''; } })();
+        setRpcServer(storedServer);
+        const path = rpc.httpUri || ('/' + rpc.fullMethod);
+        setUrl(storedServer ? storedServer + path : '');
+        setProtoMessage(rpc.inputType || '');
+        setResponseType(rpc.outputType || '');
+        setErrorResponseType('');
+        setTimeoutSeconds(30);
+        setHeaders([]);
+        setBody([]);
+        const isClientStream = (rpc.methodType || '') === 'CLIENT_STREAMING';
+        setClientStreamMessages(isClientStream ? [[]] : [[]]);
+        setIsSaved(false); // RPC methods are not "saved requests"
+        setRequestBodyCollapsed(false);
+        const currentProtoMessage = originalRef.current?.protoMessage || '';
+        const protoMessageChanged = currentProtoMessage !== (rpc.inputType || '');
+        setIsLoadingMessageFields(protoMessageChanged && !!rpc.inputType);
+        originalRef.current = {
+          name: rpcName,
+          method: rpc.httpMethod || 'POST',
+          url: rpc.httpUri || '',
+          protoMessage: rpc.inputType || '',
+          responseType: rpc.outputType || '',
+          errorResponseType: '',
+          headers: [],
+          body: [],
+        };
+        setResponse(null);
+        lastRequestIdRef.current = requestId;
+        return;
+      }
+
       const request = collection.requests?.find(r => r.id === requestId);
       if (request) {
         setRequestName(request.name || 'Untitled Request');
@@ -232,7 +293,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setIsLoadingMessageFields(false);
       originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
     }
-  }, [collection, requestId]);
+  }, [collection, requestId, activeRpcMethod]);
 
   const handleMethodChange = (nextMethod: string) => {
     const prev = method;
@@ -415,6 +476,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
     }
   }, [method]);
+
+  // Sync composed URL whenever rpcServer changes for an active RPC method
+  useEffect(() => {
+    if (isRpcMethod && rpcPath) {
+      const server = rpcServer.replace(/\/+$/, ''); // strip trailing slashes
+      setUrl(server ? server + rpcPath : '');
+      // Persist the server for this collection so it's remembered
+      if (collection?.id && server) {
+        try { localStorage.setItem(`rpcServer:${collection.id}`, server); } catch {}
+      }
+    }
+  }, [isRpcMethod, rpcServer, rpcPath, collection?.id]);
 
   useEffect(() => {
     if (onRequestDataChange) {
@@ -716,6 +789,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       (requestData as any).collectionId = collection?.id || undefined;
       (requestData as any).requestId = requestId || undefined;
+      if (isRpcMethod && activeRpcMethod) {
+        (requestData as any).methodType = activeRpcMethod.methodType || 'UNARY';
+        if (activeRpcMethod.methodType === 'CLIENT_STREAMING' && clientStreamMessages.length > 0) {
+          (requestData as any).bodyMessages = clientStreamMessages;
+        }
+      }
+
+      // #region agent log
+      if (isRpcMethod && activeRpcMethod) {
+        fetch('http://127.0.0.1:7242/ingest/a236fb0f-37d2-4289-acee-57e067810d07', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'RequestEditor.tsx:handleSend', message: 'RPC send payload', data: { methodType: (requestData as any).methodType, bodyFieldsCount: effectiveBody.length, hasMessagesArray: !!(requestData as any).bodyMessages }, timestamp: Date.now(), hypothesisId: 'H1,H2' }) }).catch(() => {});
+      }
+      // #endregion
 
       const resp = await runRequest.mutateAsync(requestData);
       setResponse(resp);
@@ -916,73 +1001,141 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       {/* Header */}
       <div className="border-b border-border p-4 pb-[9px] relative z-40">
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <input
-              type="text"
-              value={requestName}
-              onChange={(e) => { setRequestName(e.target.value); setNameIsAuto(false); }}
-              placeholder="Request name"
-              className="w-64 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
-            />
-            <button
-              onClick={handleSave}
-              disabled={!collection || !hasChanges || !url.trim()}
-              className="inline-flex items-center px-3 py-2 border border-border rounded-md text-sm font-medium text-muted bg-transparent hover:enabled:text-fg hover:enabled:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {hasChanges ? (
-                <span className="relative inline-flex items-center">
-                  <span className="mr-2 inline-block h-2 w-2 rounded-full bg-warning" />
-                  <Save className="h-4 w-4 mr-2" /> Save
+          {/* RPC: breadcrumb and Save on one row to avoid empty gap */}
+          {isRpcMethod && activeRpcMethod ? (
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2 text-xs text-muted min-w-0">
+                <img src="/svg/grpc_logo.svg" alt="gRPC" className="h-3.5 w-3.5 opacity-70 flex-shrink-0" />
+                <span>{activeRpcMethod.sourceProto}</span>
+                <ChevronRight className="h-3 w-3 flex-shrink-0" />
+                <span>{activeRpcMethod.serviceName}</span>
+                <ChevronRight className="h-3 w-3 flex-shrink-0" />
+                <span className="text-fg font-medium">{activeRpcMethod.methodName}</span>
+                <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] bg-card border border-border flex-shrink-0">
+                  {activeRpcMethod.methodType.replace('_', ' ')}
                 </span>
-              ) : isSaved ? (
-                <span className="relative inline-flex items-center text-success-fg">
-                  <Check className="h-4 w-4 mr-2" /> Saved
-                </span>
-              ) : (
-                <span className="relative inline-flex items-center">
-                  <Save className="h-4 w-4 mr-2" /> Save
-                </span>
-              )}
-            </button>
-          </div>
+              </div>
+              <button
+                onClick={handleSave}
+                disabled={!collection || !hasChanges || !url.trim()}
+                className="inline-flex items-center px-3 py-2 border border-border rounded-md text-sm font-medium text-muted bg-transparent hover:enabled:text-fg hover:enabled:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0"
+              >
+                {hasChanges ? (
+                  <span className="relative inline-flex items-center">
+                    <span className="mr-2 inline-block h-2 w-2 rounded-full bg-warning" />
+                    <Save className="h-4 w-4 mr-2" /> Save
+                  </span>
+                ) : isSaved ? (
+                  <span className="relative inline-flex items-center text-success-fg">
+                    <Check className="h-4 w-4 mr-2" /> Saved
+                  </span>
+                ) : (
+                  <span className="relative inline-flex items-center">
+                    <Save className="h-4 w-4 mr-2" /> Save
+                  </span>
+                )}
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Non-RPC: request name + Save row */}
+              <div className="flex items-center justify-between">
+                <input
+                  type="text"
+                  value={requestName}
+                  onChange={(e) => { setRequestName(e.target.value); setNameIsAuto(false); }}
+                  placeholder="Request name"
+                  className="w-64 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                />
+                <button
+                  onClick={handleSave}
+                  disabled={!collection || !hasChanges || !url.trim()}
+                  className="inline-flex items-center px-3 py-2 border border-border rounded-md text-sm font-medium text-muted bg-transparent hover:enabled:text-fg hover:enabled:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {hasChanges ? (
+                    <span className="relative inline-flex items-center">
+                      <span className="mr-2 inline-block h-2 w-2 rounded-full bg-warning" />
+                      <Save className="h-4 w-4 mr-2" /> Save
+                    </span>
+                  ) : isSaved ? (
+                    <span className="relative inline-flex items-center text-success-fg">
+                      <Check className="h-4 w-4 mr-2" /> Saved
+                    </span>
+                  ) : (
+                    <span className="relative inline-flex items-center">
+                      <Save className="h-4 w-4 mr-2" /> Save
+                    </span>
+                  )}
+                </button>
+              </div>
+            </>
+          )}
 
           <div className="flex items-center space-x-4">
-            <div className="w-28">
-              <Dropdown
-                options={['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'].map(m => ({ label: m, value: m }))}
-                value={method}
-                onChange={handleMethodChange}
-                labelClassName={
-                  method === 'GET' ? 'text-success' :
-                  method === 'POST' ? 'text-info' :
-                  method === 'PUT' ? 'text-warning' :
-                  method === 'PATCH' ? 'text-warning' :
-                  method === 'DELETE' ? 'text-danger' :
-                  method === 'HEAD' ? 'text-info' :
-                  method === 'OPTIONS' ? 'text-info' :
-                  undefined
-                }
-                itemClassNameFn={(opt) => (
-                  opt.value === 'GET' ? 'text-success' :
-                  opt.value === 'POST' ? 'text-info' :
-                  opt.value === 'PUT' ? 'text-warning' :
-                  opt.value === 'PATCH' ? 'text-warning' :
-                  opt.value === 'DELETE' ? 'text-danger' :
-                  opt.value === 'HEAD' ? 'text-info' :
-                  opt.value === 'OPTIONS' ? 'text-info' :
-                  'text-fg'
-                )}
-              />
-            </div>
-            <div className="flex-1">
-              <VariableAwareInput
-                value={url}
-                onChange={(e) => setUrl((e.target as HTMLInputElement).value)}
-                placeholder="Enter the request URL— variables are allowed with {{name}}"
-                variables={{ ...(collection?.variables || {}), ...(environment?.variables || {}) }}
-                showExplainButton
-              />
-            </div>
+            {!isRpcMethod && (
+              <div className="w-28">
+                <Dropdown
+                  options={['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'].map(m => ({ label: m, value: m }))}
+                  value={method}
+                  onChange={handleMethodChange}
+                  labelClassName={
+                    method === 'GET' ? 'text-success' :
+                    method === 'POST' ? 'text-info' :
+                    method === 'PUT' ? 'text-warning' :
+                    method === 'PATCH' ? 'text-warning' :
+                    method === 'DELETE' ? 'text-danger' :
+                    method === 'HEAD' ? 'text-info' :
+                    method === 'OPTIONS' ? 'text-info' :
+                    undefined
+                  }
+                  itemClassNameFn={(opt) => (
+                    opt.value === 'GET' ? 'text-success' :
+                    opt.value === 'POST' ? 'text-info' :
+                    opt.value === 'PUT' ? 'text-warning' :
+                    opt.value === 'PATCH' ? 'text-warning' :
+                    opt.value === 'DELETE' ? 'text-danger' :
+                    opt.value === 'HEAD' ? 'text-info' :
+                    opt.value === 'OPTIONS' ? 'text-info' :
+                    'text-fg'
+                  )}
+                />
+              </div>
+            )}
+            {isRpcMethod ? (
+              /* Split URL bar for RPC: editable server | vertical divider + space | locked path */
+              <div className="flex-1 flex items-stretch gap-4">
+                {/* Editable server input - more area for host:port */}
+                <div className="flex items-center flex-shrink-0 border border-border rounded-md bg-input" style={{ minWidth: '280px', maxWidth: '55%' }}>
+                  <span className="pl-3 pr-2 text-xs text-muted whitespace-nowrap select-none font-medium">Server:</span>
+                  <input
+                    type="text"
+                    value={rpcServer}
+                    onChange={(e) => setRpcServer(e.target.value)}
+                    placeholder="host:port"
+                    className="w-full min-w-0 bg-transparent text-sm text-fg py-2 pr-3 outline-none border-0 placeholder:text-muted/50 focus:ring-0"
+                  />
+                </div>
+                {/* Read-only RPC path - expands to fill space up to Send button */}
+                <div
+                  className="flex items-center flex-1 min-w-0 border border-border rounded-md bg-card/50 cursor-not-allowed select-none"
+                  title="RPC path is defined by the proto file and cannot be edited"
+                >
+                  <span className="pl-3 pr-2 text-xs text-muted whitespace-nowrap font-medium">Path:</span>
+                  <span className="flex-1 text-sm text-muted truncate py-2">{rpcPath}</span>
+                  <Lock className="h-3.5 w-3.5 text-muted/50 mr-3 flex-shrink-0" />
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1">
+                <VariableAwareInput
+                  value={url}
+                  onChange={(e) => setUrl((e.target as HTMLInputElement).value)}
+                  placeholder="Enter the request URL— variables are allowed with {{name}}"
+                  variables={{ ...(collection?.variables || {}), ...(environment?.variables || {}) }}
+                  showExplainButton
+                />
+              </div>
+            )}
             <button
               onClick={handleSend}
               data-tour="send-btn"
@@ -1049,7 +1202,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     </div>
                   </div>
                 )
-                : ((!url || !url.trim()) ? 'Add URL to enable Send.' : (requiresRequestType ? 'Add request type to enable Send.' : 'Add URL to enable Send.'))}
+                : ((!url || !url.trim()) ? (isRpcMethod ? 'Add server address to enable Send.' : 'Add URL to enable Send.') : (requiresRequestType ? 'Add request type to enable Send.' : (isRpcMethod ? 'Add server address to enable Send.' : 'Add URL to enable Send.')))}
             </div>
           )}
         </div>
@@ -1145,7 +1298,26 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             {/* Tab content */}
             {!configSectionCollapsed && (
             <div className="px-4 py-3">
-              {activeLeftTab === 'proto' ? (
+              {activeLeftTab === 'proto' && isRpcMethod && activeRpcMethod ? (
+                /* RPC: compact read-only message type info */
+                <div className="flex items-center gap-6 text-sm">
+                  <div className="flex items-center gap-2">
+                    <span className="text-muted font-medium">Request:</span>
+                    <span className="text-accent underline decoration-accent/30 underline-offset-2">{protoMessage || '—'}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-muted font-medium">Response:</span>
+                    <span className="text-accent underline decoration-accent/30 underline-offset-2">{responseType || '—'}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-muted font-medium">Type:</span>
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium bg-card border border-border">
+                      <img src="/svg/grpc_logo.svg" alt="" className="h-3 w-3 opacity-70" />
+                      {(activeRpcMethod.methodType || 'UNARY').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).replace(/\B\w+/g, s => s.toLowerCase())}
+                    </span>
+                  </div>
+                </div>
+              ) : activeLeftTab === 'proto' ? (
                 <div className="space-y-3">
                   {/* Request */}
                   <div className="space-y-1">
@@ -1178,7 +1350,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     </div>
                   </div>
 
-                  {/* Success */}
+                  {/* Success Response */}
                   <div className="grid grid-cols-4 items-center gap-4">
                     <label className="text-sm font-medium text-fg">
                       Success Response Message Type
@@ -1199,7 +1371,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     </div>
                   </div>
 
-                  {/* Error */}
+                  {/* Error Response */}
                   <div className="grid grid-cols-4 items-center gap-4">
                     <label className="text-sm font-medium text-fg">
                       Error Response Message Type
@@ -1268,7 +1440,55 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     ref={requestBodyContentRef}
                     className="bg-card rounded-md border border-border overflow-hidden flex-1 min-h-0 flex flex-col"
                   >
-                    {protoMessage && isLoadingMessageFields ? (
+                    {isRpcMethod && activeRpcMethod?.methodType === 'CLIENT_STREAMING' ? (
+                      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3 flex flex-col gap-3">
+                        {clientStreamMessages.map((msgFields, idx) => (
+                          <div key={idx} className="rounded-md border border-border bg-background overflow-hidden flex flex-col">
+                            <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-card/50 flex-shrink-0">
+                              <span className="text-sm font-medium text-fg">Message {idx + 1}</span>
+                              <button
+                                type="button"
+                                onClick={() => setClientStreamMessages(prev => {
+                                  const next = prev.filter((_, i) => i !== idx);
+                                  return next.length > 0 ? next : [[]];
+                                })}
+                                className="inline-flex items-center gap-1 text-xs text-muted hover:text-destructive transition-colors"
+                                aria-label={`Remove message ${idx + 1}`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" /> Remove
+                              </button>
+                            </div>
+                            <div className="p-3 min-h-0">
+                              {protoMessage && isLoadingMessageFields ? (
+                                <div className="text-sm text-muted">Loading message fields...</div>
+                              ) : messageFields?.length ? (
+                                <JsonSkinBodyEditor
+                                  protoMessage={protoMessage}
+                                  fields={messageFields}
+                                  values={msgFields}
+                                  onChange={(newVal) => setClientStreamMessages(prev => {
+                                    const next = [...prev];
+                                    next[idx] = newVal;
+                                    return next;
+                                  })}
+                                  schema={schema || undefined}
+                                  toolbarPortalRef={jsonSkinToolbarRef}
+                                />
+                              ) : (
+                                <div className="text-sm text-muted">No message type selected or fields not loaded.</div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setClientStreamMessages(prev => [...prev, []])}
+                          className="inline-flex items-center gap-2 px-3 py-2 rounded-md border border-dashed border-border text-sm text-muted hover:text-fg hover:border-accent/50 transition-colors self-start"
+                        >
+                          <Plus className="h-4 w-4" /> Add message
+                        </button>
+                      </div>
+                    ) : protoMessage && isLoadingMessageFields ? (
                       <div className="text-center py-4 text-muted text-sm">
                         Loading message fields...
                       </div>

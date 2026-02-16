@@ -45,6 +45,8 @@
     --danger-fg:        220 38 38;
     --info:             59 130 246;
     --info-fg:          30 64 175;
+    --grpc:             139 92 246;   /* violet-500 - distinct from info (blue) */
+    --grpc-fg:          109 40 217;   /* violet-700 */
 
     /* Canny embed area (matches app bg in light; #121212 in dark) */
     --canny-embed-bg:   255 255 255;
@@ -165,6 +167,8 @@
     --danger-fg:        239 68 68;
     --info:             59 130 246;
     --info-fg:          59 130 246;
+    --grpc:             139 92 246;
+    --grpc-fg:          167 139 250;  /* violet-300 for dark */
 
     /* Canny embed area (#121212 to match iframe header) */
     --canny-embed-bg:   18 18 18;
@@ -267,6 +271,8 @@
     --danger-fg:        185 28 28;
     --info:             34 167 242;
     --info-fg:          2 132 199;
+    --grpc:             139 92 246;
+    --grpc-fg:          109 40 217;
 
     /* Canny embed area */
     --canny-embed-bg:   255 255 255;
@@ -365,6 +371,8 @@
     --danger-fg:        248 113 113;
     --info:             34 167 242;
     --info-fg:          34 167 242;
+    --grpc:             139 92 246;
+    --grpc-fg:          167 139 250;
 
     /* Canny embed area (#121212) */
     --canny-embed-bg:   18 18 18;

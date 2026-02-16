@@ -4,6 +4,7 @@ import log from "electron-log";
 import path from "node:path";
 import fs from "node:fs";
 import { handleNodeRequest } from "./node-request.js";
+import { handleGrpcInvoke } from "./grpc-request.js";
 import {
   hasBackendSessionCookie,
   setBackendSessionCookie,
@@ -1720,6 +1721,7 @@ app.whenReady().then(async () => {
   
   if (!ipcHandlersRegistered) {
     ipcMain.handle("dh:request", handleNodeRequest);
+    ipcMain.handle("dh:grpc-invoke", handleGrpcInvoke);
     ipcMain.handle("dh:open-auth-window", (_event, loginUrl: string) => {
       return openAuthWindow(loginUrl);
     });

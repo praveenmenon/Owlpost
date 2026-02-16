@@ -31,6 +31,21 @@ export interface Request {
   lastResponseAt?: string | null;
 }
 
+// RPCMethod represents an RPC method discovered from a .proto file
+export interface RPCMethod {
+  serviceName: string;
+  methodName: string;
+  fullMethod: string;
+  inputType: string;
+  outputType: string;
+  isClientStream: boolean;
+  isServerStream: boolean;
+  methodType: 'UNARY' | 'SERVER_STREAMING' | 'CLIENT_STREAMING' | 'BIDI_STREAMING';
+  sourceProto: string;
+  httpMethod?: string;
+  httpUri?: string;
+}
+
 export interface Collection {
   id: string;
   name: string;
@@ -39,6 +54,7 @@ export interface Collection {
   protoRoots: string[];
   variables?: Record<string, string>;
   requests: Request[];
+  rpcMethods?: RPCMethod[];
   createdAt: string;
   updatedAt: string;
 }
@@ -92,6 +108,10 @@ export interface RunRequest {
   variables: Record<string, string>;
   collectionId?: string;
   requestId?: string;
+  /** gRPC method type – used to select unary vs streaming call path */
+  methodType?: 'UNARY' | 'SERVER_STREAMING' | 'CLIENT_STREAMING' | 'BIDI_STREAMING';
+  /** For client streaming: array of request bodies (one per message). When set, used instead of body. */
+  bodyMessages?: BodyField[][];
 }
 
 export interface RunResponse {

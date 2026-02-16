@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive, MoreHorizontal } from 'lucide-react';
-import { Collection, Environment } from '../lib/types';
+import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive, MoreHorizontal, Save } from 'lucide-react';
+import { Collection, Environment, RPCMethod } from '../lib/types';
 import { Tooltip } from './Tooltip';
 import { cn } from '../lib/cn';
 import {
@@ -11,7 +11,8 @@ import {
   useCreateEnvironment,
   useUpdateEnvironment,
   useDeleteEnvironment,
-  useUpdateCollection
+  useUpdateCollection,
+  useCollectionsRPCMethods
 } from '../lib/useData';
 import { EnvironmentModal } from './EnvironmentModal';
 import { CollectionEditModal } from './CollectionEditModal';
@@ -30,6 +31,43 @@ import {
   trackProtobufManagement,
   trackActivationMilestone
 } from '../analytics';
+
+// Inline SVG icons for RPC method types — same height as row content (match delete button ~20px) for consistent row spacing
+const iconClass = 'flex-shrink-0 w-5 h-5 text-fg';
+const ArrowRightLeftIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>
+);
+const FlatRightDottedLeftIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="M11 17H9"/><path d="M16 17h-2"/><path d="m16 3 4 4-4 4"/><path d="M20 17h-1.5"/><path d="M20 7H4"/><path d="M6 17H4"/><path d="m8 21-4-4 4-4"/></svg>
+);
+const DottedRightFlatLeftIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="M11 7H9"/><path d="m16 3 4 4-4 4"/><path d="M16 7h-2"/><path d="M20 7h-1.5"/><path d="M4 17h16"/><path d="M6 7H4"/><path d="m8 21-4-4 4-4"/></svg>
+);
+const DottedBidirectionalIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="M 11 17 L 9 17"/><path d="M 16 17 L 14 17"/><path d="M 20 17 L 18.5 17"/><path d="M 6 17 L 4 17"/><path d="M11 7H9"/><path d="m16 3 4 4-4 4"/><path d="M16 7h-2"/><path d="M20 7h-1.5"/><path d="M6 7H4"/><path d="m8 21-4-4 4-4"/></svg>
+);
+
+const MethodTypeIcon: React.FC<{ methodType: string; className?: string }> = ({ methodType, className }) => {
+  const wrapperClass = cn('inline-flex text-fg flex-shrink-0 items-center justify-center', className);
+  const size = 20; // match row content height (same as delete button area) for consistent spacing with saved requests
+  switch (methodType) {
+    case 'UNARY':
+      return <span className={wrapperClass} style={{ width: size, height: size }}><ArrowRightLeftIcon /></span>;
+    case 'SERVER_STREAMING':
+      return <span className={wrapperClass} style={{ width: size, height: size }}><FlatRightDottedLeftIcon /></span>;
+    case 'CLIENT_STREAMING':
+      return <span className={wrapperClass} style={{ width: size, height: size }}><DottedRightFlatLeftIcon /></span>;
+    case 'BIDI_STREAMING':
+      return <span className={wrapperClass} style={{ width: size, height: size }}><DottedBidirectionalIcon /></span>;
+    default:
+      return null;
+  }
+};
+
+// Union type for sidebar display items
+type SidebarItem =
+  | { kind: 'request'; request: import('../lib/types').Request }
+  | { kind: 'rpc'; rpc: RPCMethod };
 
 interface SidebarProps {
   collections: Collection[];
@@ -68,6 +106,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
   const [showProtobufManager, setShowProtobufManager] = useState<string | null>(null);
 
+  // Fetch RPC methods for all expanded collections so multiple collections can show RPC lists.
+  const expandedCollectionIds = collections
+    .filter((c) => expandedCollections.has(c.id))
+    .map((c) => c.id);
+  const rpcMethodsByCollectionId = useCollectionsRPCMethods(expandedCollectionIds);
+
   // Delete confirmation modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [dontAskAgain, setDontAskAgain] = useState(false);
@@ -80,6 +124,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     x: 0,
     y: 0,
   });
+  const [rpcContextMenu, setRpcContextMenu] = useState<{
+    open: boolean;
+    collectionId: string;
+    rpc: RPCMethod | null;
+    x: number;
+    y: number;
+  }>({ open: false, collectionId: '', rpc: null, x: 0, y: 0 });
 
   useScrollLock(showDeleteModal || !!confirmDeleteCollection.open, 'SidebarConfirmModal');
 
@@ -91,7 +142,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [pendingDelete, collections]);
 
   // Ensure the currently selected collection is expanded so newly saved/selected
-  // requests are immediately visible in the list.
+  // requests are immediately visible. Other expanded collections stay expanded.
   useEffect(() => {
     if (selectedCollection?.id) {
       setExpandedCollections(prev => {
@@ -201,6 +252,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const closeCollectionMenu = () => setCollectionMenu({ open: false, collectionId: null, x: 0, y: 0 });
+  const closeRpcContextMenu = () => setRpcContextMenu({ open: false, collectionId: '', rpc: null, x: 0, y: 0 });
 
   useEffect(() => {
     if (!collectionMenu.open) return;
@@ -220,6 +272,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [collectionMenu.open]);
 
+  useEffect(() => {
+    if (!rpcContextMenu.open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeRpcContextMenu();
+    };
+    const handlePointer = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (target?.closest?.('[data-rpc-menu="1"]')) return;
+      closeRpcContextMenu();
+    };
+    window.addEventListener('keydown', handleKey);
+    document.addEventListener('mousedown', handlePointer);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      document.removeEventListener('mousedown', handlePointer);
+    };
+  }, [rpcContextMenu.open]);
+
   const openCollectionMenuAt = (collectionId: string, x: number, y: number) => {
     setCollectionMenu({ open: true, collectionId, x, y });
   };
@@ -230,6 +300,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (m === 'POST') return 'bg-info/15 text-info-fg border border-info/15';
     if (m === 'PUT' || m === 'PATCH') return 'bg-warning/15 text-warning-fg border border-warning/15';
     if (m === 'DELETE') return 'bg-danger/15 text-danger-fg border border-danger/15';
+    if (m === 'GRPC') return 'bg-grpc/15 text-grpc-fg border border-grpc/15';
     return 'bg-card text-muted border border-border';
   };
 
@@ -327,7 +398,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
+                            const wasExpanded = expandedCollections.has(collection.id);
                             toggleCollection(collection.id);
+                            // When expanding (not collapsing), also select the collection so RPC methods
+                            // load for it and the list is visible (RPC methods are only fetched for selected collection).
+                            if (!wasExpanded) {
+                              onCollectionSelect(collection);
+                            }
                           }}
                           className="p-1 hover:bg-accent/20 rounded transition-colors focus:bg-accent/10 flex-shrink-0"
                         >
@@ -340,11 +417,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             Sample
                           </span>
                         )}
-                        {(collection.requests?.length || 0) > 0 && (
-                          <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full flex-shrink-0">
-                            {collection.requests?.length || 0}
-                          </span>
-                        )}
+                        {(() => {
+                          const reqCount = collection.requests?.length || 0;
+                          const rpcCount = (rpcMethodsByCollectionId[collection.id] ?? []).length;
+                          const total = reqCount + rpcCount;
+                          return total > 0 ? (
+                            <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full flex-shrink-0">
+                              {total}
+                            </span>
+                          ) : null;
+                        })()}
                       </div>
 
                       <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -372,62 +454,138 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       </div>
                     </div>
 
-                    {/* Requests List */}
-                    {isExpanded && (
-                      <div className="ml-6 mt-1">
-                        {(collection.requests || []).map((request, idx) => {
-                          const requests = collection.requests || [];
-                          const isLast = idx === requests.length - 1;
-                          const isActive = selectedRequest === request.id;
-                          return (
-                            <div
-                              key={request.id}
-                              className={cn(
-                                'group flex items-stretch gap-2 rounded-md cursor-pointer transition-colors',
-                                isActive ? 'bg-accent/10 text-fg' : 'hover:bg-accent/10',
-                              )}
-                              onClick={() => onRequestSelect(collection.id, request.id)}
-                            >
-                              {/* Tree connector gutter */}
-                              <div className="relative w-4 shrink-0">
-                                <div
-                                  className={cn(
-                                    'absolute left-1/2 top-0 bottom-0 w-px bg-border',
-                                    isLast && 'bottom-1/2',
-                                  )}
-                                />
-                                <div className="absolute left-1/2 top-1/2 w-2 h-px bg-border" />
-                              </div>
+                    {/* Requests + RPC Methods List */}
+                    {isExpanded && (() => {
+                      // Build unified display list: RPC methods first, then saved requests
+                      const collectionRpc = rpcMethodsByCollectionId[collection.id] ?? [];
+                      const items: SidebarItem[] = [
+                        ...collectionRpc.map((rpc): SidebarItem => ({ kind: 'rpc', rpc })),
+                        ...(collection.requests || []).map((request): SidebarItem => ({ kind: 'request', request })),
+                      ];
+                      const totalItems = items.length;
 
-                              {/* Row content */}
-                              <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2 min-w-0">
-                                <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
-                                  <span
-                                    className={cn(
-                                      'inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide w-[50px] flex-shrink-0',
-                                      getMethodPillClass(request.method),
-                                    )}
-                                  >
-                                    {(request.method || 'GET').toUpperCase()}
-                                  </span>
-                                  <span className="text-sm truncate min-w-0">{request.name}</span>
-                                </div>
-                                <button
-                                  onClick={(e) => {
+                      return (
+                        <div className="ml-6 mt-1">
+                          {items.map((item, idx) => {
+                            const isLast = idx === totalItems - 1;
+
+                            if (item.kind === 'rpc') {
+                              const rpc = item.rpc;
+                              const syntheticId = `rpc::${rpc.fullMethod}`;
+                              const isActive = selectedRequest === syntheticId;
+                              return (
+                                <div
+                                  key={syntheticId}
+                                  className={cn(
+                                    'group flex items-stretch gap-2 rounded-md cursor-pointer transition-colors',
+                                    isActive ? 'bg-accent/10 text-fg' : 'hover:bg-accent/10',
+                                  )}
+                                  onClick={() => onRequestSelect(collection.id, syntheticId)}
+                                  onContextMenu={(e) => {
+                                    e.preventDefault();
                                     e.stopPropagation();
-                                    handleRequestDelete(collection.id, request.id);
+                                    setRpcContextMenu({
+                                      open: true,
+                                      collectionId: collection.id,
+                                      rpc,
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                    });
                                   }}
-                                  className="p-1 text-muted hover:text-danger hover:bg-danger/10 focus:bg-danger/10 rounded transition-colors opacity-0 group-hover:opacity-100 transition-opacity"
-                                  title="Delete Request"
                                 >
-                                  <Trash2 className="h-3 w-3" />
-                                </button>
+                                  {/* Tree connector gutter */}
+                                  <div className="relative w-4 shrink-0">
+                                    <div
+                                      className={cn(
+                                        'absolute left-1/2 top-0 bottom-0 w-px bg-border',
+                                        isLast && 'bottom-1/2',
+                                      )}
+                                    />
+                                    <div className="absolute left-1/2 top-1/2 w-2 h-px bg-border" />
+                                  </div>
+
+                                  {/* Row content — same min-height as saved request row for consistent spacing */}
+                                  <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2 min-w-0 min-h-[32px]">
+                                    <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                                      <span
+                                        className={cn(
+                                          'inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide w-[50px] flex-shrink-0',
+                                          getMethodPillClass('gRPC'),
+                                        )}
+                                      >
+                                        gRPC
+                                      </span>
+                                      {rpc.httpMethod && (
+                                        <span
+                                          className={cn(
+                                            'inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[9px] font-semibold tracking-wide flex-shrink-0',
+                                            getMethodPillClass(rpc.httpMethod),
+                                          )}
+                                        >
+                                          {rpc.httpMethod.toUpperCase()}
+                                        </span>
+                                      )}
+                                      <span className="text-sm truncate min-w-0 text-muted">{rpc.methodName}</span>
+                                    </div>
+                                    <MethodTypeIcon methodType={rpc.methodType} />
+                                  </div>
+                                </div>
+                              );
+                            }
+
+                            // Saved request item
+                            const request = item.request;
+                            const isActive = selectedRequest === request.id;
+                            return (
+                              <div
+                                key={request.id}
+                                className={cn(
+                                  'group flex items-stretch gap-2 rounded-md cursor-pointer transition-colors',
+                                  isActive ? 'bg-accent/10 text-fg' : 'hover:bg-accent/10',
+                                )}
+                                onClick={() => onRequestSelect(collection.id, request.id)}
+                              >
+                                {/* Tree connector gutter */}
+                                <div className="relative w-4 shrink-0">
+                                  <div
+                                    className={cn(
+                                      'absolute left-1/2 top-0 bottom-0 w-px bg-border',
+                                      isLast && 'bottom-1/2',
+                                    )}
+                                  />
+                                  <div className="absolute left-1/2 top-1/2 w-2 h-px bg-border" />
+                                </div>
+
+                                {/* Row content — same min-height as RPC row for consistent spacing */}
+                                <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2 min-w-0 min-h-[32px]">
+                                  <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                                    <span
+                                      className={cn(
+                                        'inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide w-[50px] flex-shrink-0',
+                                        getMethodPillClass(request.method),
+                                      )}
+                                    >
+                                      {(request.method || 'GET').toUpperCase()}
+                                    </span>
+                                    <span className="text-sm truncate min-w-0">{request.name}</span>
+                                  </div>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleRequestDelete(collection.id, request.id);
+                                    }}
+                                    className="p-1 text-muted hover:text-danger hover:bg-danger/10 focus:bg-danger/10 rounded transition-colors opacity-0 group-hover:opacity-100 transition-opacity"
+                                    title="Delete Request"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -507,6 +665,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <Trash2 className="h-4 w-4" />
                 Delete collection
               </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* RPC Method context menu */}
+      {rpcContextMenu.open && rpcContextMenu.rpc && (() => {
+        const x = Math.max(8, Math.min(window.innerWidth - 240, rpcContextMenu.x));
+        const y = Math.max(8, Math.min(window.innerHeight - 120, rpcContextMenu.y));
+        return (
+          <div
+            className="fixed z-50"
+            style={{ left: x, top: y }}
+            data-rpc-menu="1"
+            role="menu"
+            aria-label="RPC method actions"
+          >
+            <div className="w-52 rounded-md border border-border bg-card shadow-lg overflow-hidden">
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent/10"
+                onClick={() => {
+                  const rpc = rpcContextMenu.rpc!;
+                  closeRpcContextMenu();
+                  // Select the RPC method in the editor, then trigger a "save as new request"
+                  onRequestSelect(rpcContextMenu.collectionId, '');
+                  // Pre-fill will be handled by the editor when user saves
+                  onRequestSelect(rpcContextMenu.collectionId, `rpc::${rpc.fullMethod}`);
+                }}
+              >
+                <Save className="h-4 w-4 text-muted" />
+                Save as request
+              </button>
+              <div className="h-px bg-border" />
+              <div className="px-3 py-2 text-xs text-muted">
+                <span className="font-medium">gRPC method</span> — cannot be deleted
+              </div>
             </div>
           </div>
         );

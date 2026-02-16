@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 
+	"github.com/datahopper/backend/internal/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -287,4 +289,78 @@ func (api *API) flattenMessageFields(fqn string, prefix string, visited map[stri
 	}
 
 	return out, nil
+}
+
+// listCollectionRPCMethods returns RPC methods discovered from proto files in a collection
+func (api *API) listCollectionRPCMethods(c *gin.Context) {
+	collectionID := strings.TrimSpace(c.Param("id"))
+	if collectionID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "collection id is required"})
+		return
+	}
+
+	if api.pool == nil {
+		c.JSON(http.StatusOK, []*types.RPCMethod{})
+		return
+	}
+
+	// Load collection protos
+	fileContents := make(map[string][]byte)
+	if rows, err := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var name, content string
+			if scanErr := rows.Scan(&name, &content); scanErr == nil {
+				fileContents[filepath.ToSlash(name)] = []byte(content)
+			}
+		}
+	}
+
+	// Load global protos for import resolution
+	uid, hasUID := api.getUserID(c)
+	if hasUID {
+		if rows, err := api.pool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, content string
+				var importPath *string
+				if scanErr := rows.Scan(&name, &content, &importPath); scanErr == nil {
+					key := filepath.ToSlash(name)
+					if importPath != nil && strings.TrimSpace(*importPath) != "" {
+						key = filepath.ToSlash(strings.TrimSpace(*importPath))
+					}
+					if _, exists := fileContents[key]; !exists {
+						fileContents[key] = []byte(content)
+					}
+				}
+			}
+		}
+	}
+
+	if len(fileContents) == 0 {
+		c.JSON(http.StatusOK, []*types.RPCMethod{})
+		return
+	}
+
+	// Register files into the registry so descriptors are available
+	if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+		api.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to load protos for RPC method discovery")
+		// Return empty list rather than error -- partial protos may not compile
+		c.JSON(http.StatusOK, []*types.RPCMethod{})
+		return
+	}
+
+	// Extract RPC methods from loaded descriptors
+	methods, err := api.registry.ListRPCMethods()
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to list RPC methods")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to discover RPC methods"})
+		return
+	}
+
+	if methods == nil {
+		methods = []*types.RPCMethod{}
+	}
+
+	c.JSON(http.StatusOK, methods)
 }

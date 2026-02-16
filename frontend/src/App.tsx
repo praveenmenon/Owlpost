@@ -5,7 +5,7 @@ import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
-import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount } from './lib/useData';
+import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods } from './lib/useData';
 import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
@@ -312,14 +312,17 @@ function MainArea({ userKey }: { userKey: string }) {
   // When collection changes, ensure selectedRequest belongs to it; otherwise clear or pick first (fix: empty collection kept previous request)
   const collectionRequests = selectedCollection?.requests || [];
   const collectionRequestsSignature = collectionRequests.map((r: { id: string }) => r.id).join(',');
+  const { data: selectedCollectionRpcMethods } = useCollectionRPCMethods(selectedCollection?.id);
   useEffect(() => {
     if (!selectedCollection) return;
     const requests = collectionRequests;
-    const requestInCollection = selectedRequest && requests.some((r: { id: string }) => r.id === selectedRequest);
+    const isRpcId = selectedRequest && String(selectedRequest).startsWith('rpc::');
+    const rpcInThisCollection = isRpcId && selectedCollectionRpcMethods?.some((m: { fullMethod: string }) => 'rpc::' + m.fullMethod === selectedRequest);
+    const requestInCollection = selectedRequest && (rpcInThisCollection || requests.some((r: { id: string }) => r.id === selectedRequest));
     if (selectedRequest && !requestInCollection) {
       setSelectedRequest(requests.length > 0 ? requests[0].id : null);
     }
-  }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest]);
+  }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedCollectionRpcMethods]);
 
   // Keep selected collection reference in sync with refreshed query data
   useEffect(() => {
@@ -327,9 +330,10 @@ function MainArea({ userKey }: { userKey: string }) {
       const updated = collections.find(c => c.id === selectedCollection.id);
       if (updated && updated !== selectedCollection) {
         setSelectedCollection(updated);
-        // Check if selected request still exists in updated collection
+        // Check if selected request still exists in updated collection (RPC ids are always valid per collection)
         if (selectedRequest && updated.requests) {
-          const requestExists = updated.requests.some(r => r.id === selectedRequest);
+          const isRpcSelection = String(selectedRequest).startsWith('rpc::');
+          const requestExists = isRpcSelection || updated.requests.some(r => r.id === selectedRequest);
           if (!requestExists) {
             // Request was deleted, clear it and optionally select first request
             setSelectedRequest(null);
