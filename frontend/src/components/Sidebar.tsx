@@ -300,7 +300,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (m === 'POST') return 'bg-info/15 text-info-fg border border-info/15';
     if (m === 'PUT' || m === 'PATCH') return 'bg-warning/15 text-warning-fg border border-warning/15';
     if (m === 'DELETE') return 'bg-danger/15 text-danger-fg border border-danger/15';
-    if (m === 'GRPC') return 'bg-grpc/15 text-grpc-fg border border-grpc/15';
+    if (m === 'GRPC') return 'bg-grpc/25 text-grpc border border-grpc/40';
     return 'bg-card text-muted border border-border';
   };
 

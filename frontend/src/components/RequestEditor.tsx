@@ -1,7 +1,7 @@
 // NOTE: This is the full component with the resize/jump fixes applied.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight, AlertTriangle, X, Lock, Plus, Trash2 } from 'lucide-react';
+import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight, AlertTriangle, X, Lock, Plus } from 'lucide-react';
 import clsx from 'clsx';
 import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest, RPCMethod } from '../lib/types';
 import { BodyEditor } from './BodyEditor';
@@ -52,6 +52,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [body, setBody] = useState<BodyField[]>([]);
   /** For client-streaming RPC: array of request messages (each message = BodyField[]). */
   const [clientStreamMessages, setClientStreamMessages] = useState<BodyField[][]>([[]]);
+  const [activeStreamTab, setActiveStreamTab] = useState<number>(0);
   const [response, setResponse] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -180,6 +181,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setBody([]);
         const isClientStream = (rpc.methodType || '') === 'CLIENT_STREAMING';
         setClientStreamMessages(isClientStream ? [[]] : [[]]);
+        setActiveStreamTab(0);
         setIsSaved(false); // RPC methods are not "saved requests"
         setRequestBodyCollapsed(false);
         const currentProtoMessage = originalRef.current?.protoMessage || '';
@@ -1005,7 +1007,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           {isRpcMethod && activeRpcMethod ? (
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-2 text-xs text-muted min-w-0">
-                <img src="/svg/grpc_logo.svg" alt="gRPC" className="h-3.5 w-3.5 opacity-70 flex-shrink-0" />
+                <span className="inline-flex text-grpc flex-shrink-0" role="img" aria-label="gRPC">
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 90" className="flex-shrink-0" fill="none" style={{ width: 40, height: 40 }}>
+                    <rect x="6" y="6" width="268" height="78" rx="20" stroke="currentColor" strokeWidth="6" />
+                    <text x="140" y="60" textAnchor="middle" fontFamily="ui-sans-serif, system-ui, sans-serif" fontSize="46" fontWeight="800" fill="currentColor" letterSpacing="1">gRPC</text>
+                  </svg>
+                </span>
                 <span>{activeRpcMethod.sourceProto}</span>
                 <ChevronRight className="h-3 w-3 flex-shrink-0" />
                 <span>{activeRpcMethod.serviceName}</span>
@@ -1309,13 +1316,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     <span className="text-muted font-medium">Response:</span>
                     <span className="text-accent underline decoration-accent/30 underline-offset-2">{responseType || '—'}</span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-muted font-medium">Type:</span>
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium bg-card border border-border">
-                      <img src="/svg/grpc_logo.svg" alt="" className="h-3 w-3 opacity-70" />
-                      {(activeRpcMethod.methodType || 'UNARY').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).replace(/\B\w+/g, s => s.toLowerCase())}
-                    </span>
-                  </div>
                 </div>
               ) : activeLeftTab === 'proto' ? (
                 <div className="space-y-3">
@@ -1441,52 +1441,79 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     className="bg-card rounded-md border border-border overflow-hidden flex-1 min-h-0 flex flex-col"
                   >
                     {isRpcMethod && activeRpcMethod?.methodType === 'CLIENT_STREAMING' ? (
-                      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3 flex flex-col gap-3">
-                        {clientStreamMessages.map((msgFields, idx) => (
-                          <div key={idx} className="rounded-md border border-border bg-background overflow-hidden flex flex-col">
-                            <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-card/50 flex-shrink-0">
-                              <span className="text-sm font-medium text-fg">Message {idx + 1}</span>
-                              <button
-                                type="button"
-                                onClick={() => setClientStreamMessages(prev => {
-                                  const next = prev.filter((_, i) => i !== idx);
-                                  return next.length > 0 ? next : [[]];
-                                })}
-                                className="inline-flex items-center gap-1 text-xs text-muted hover:text-destructive transition-colors"
-                                aria-label={`Remove message ${idx + 1}`}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" /> Remove
-                              </button>
-                            </div>
-                            <div className="p-3 min-h-0">
-                              {protoMessage && isLoadingMessageFields ? (
-                                <div className="text-sm text-muted">Loading message fields...</div>
-                              ) : messageFields?.length ? (
-                                <JsonSkinBodyEditor
-                                  protoMessage={protoMessage}
-                                  fields={messageFields}
-                                  values={msgFields}
-                                  onChange={(newVal) => setClientStreamMessages(prev => {
-                                    const next = [...prev];
-                                    next[idx] = newVal;
-                                    return next;
-                                  })}
-                                  schema={schema || undefined}
-                                  toolbarPortalRef={jsonSkinToolbarRef}
-                                />
-                              ) : (
-                                <div className="text-sm text-muted">No message type selected or fields not loaded.</div>
+                      <div className="flex-1 min-h-0 flex flex-col">
+                        {/* Sublime-style tab bar */}
+                        <div className="flex items-center border-b border-border px-1 flex-shrink-0 overflow-x-auto">
+                          {clientStreamMessages.map((_, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => setActiveStreamTab(idx)}
+                              className={clsx(
+                                'group relative inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium border-b-2 whitespace-nowrap transition-colors',
+                                activeStreamTab === idx
+                                  ? 'border-accent text-accent'
+                                  : 'border-transparent text-muted hover:text-fg hover:border-border'
                               )}
-                            </div>
-                          </div>
-                        ))}
-                        <button
-                          type="button"
-                          onClick={() => setClientStreamMessages(prev => [...prev, []])}
-                          className="inline-flex items-center gap-2 px-3 py-2 rounded-md border border-dashed border-border text-sm text-muted hover:text-fg hover:border-accent/50 transition-colors self-start"
-                        >
-                          <Plus className="h-4 w-4" /> Add message
-                        </button>
+                            >
+                              message {idx + 1}
+                              <span
+                                role="button"
+                                tabIndex={0}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setClientStreamMessages(prev => {
+                                    const next = prev.filter((_, i) => i !== idx);
+                                    if (next.length === 0) {
+                                      setActiveStreamTab(0);
+                                      return [[]];
+                                    }
+                                    setActiveStreamTab(prev => Math.min(prev, next.length - 1));
+                                    return next;
+                                  });
+                                }}
+                                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (e.target as HTMLElement).click(); } }}
+                                className="inline-flex items-center justify-center h-4 w-4 rounded-sm opacity-0 group-hover:opacity-100 hover:bg-border/60 transition-opacity"
+                                aria-label={`Close message ${idx + 1}`}
+                              >
+                                <X className="h-3 w-3" />
+                              </span>
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setClientStreamMessages(prev => [...prev, []]);
+                              setActiveStreamTab(clientStreamMessages.length);
+                            }}
+                            className="inline-flex items-center justify-center h-8 w-8 text-muted hover:text-fg transition-colors flex-shrink-0"
+                            aria-label="Add message"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </button>
+                        </div>
+                        {/* Active message editor */}
+                        <div className="flex-1 min-h-0 flex flex-col">
+                          {protoMessage && isLoadingMessageFields ? (
+                            <div className="text-center py-4 text-muted text-sm">Loading message fields...</div>
+                          ) : messageFields?.length ? (
+                            <JsonSkinBodyEditor
+                              key={activeStreamTab}
+                              protoMessage={protoMessage}
+                              fields={messageFields}
+                              values={clientStreamMessages[activeStreamTab] || []}
+                              onChange={(newVal) => setClientStreamMessages(prev => {
+                                const next = [...prev];
+                                next[activeStreamTab] = newVal;
+                                return next;
+                              })}
+                              schema={schema || undefined}
+                              toolbarPortalRef={jsonSkinToolbarRef}
+                            />
+                          ) : (
+                            <div className="text-center py-4 text-muted text-sm">No message type selected or fields not loaded.</div>
+                          )}
+                        </div>
                       </div>
                     ) : protoMessage && isLoadingMessageFields ? (
                       <div className="text-center py-4 text-muted text-sm">
