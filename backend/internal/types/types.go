@@ -22,20 +22,21 @@ type BodyField struct {
 
 // Request represents an HTTP request configuration
 type Request struct {
-	ID              string       `json:"id"`
-	Name            string       `json:"name"`
-	Method          string       `json:"method"`
-	URL             string       `json:"url"`
-	ProtoMessage    string       `json:"protoMessage,omitempty"`    // FQN of request message type
-    ResponseType    string       `json:"responseType,omitempty"`    // FQN of success response message type
-    ErrorResponseType string     `json:"errorResponseType,omitempty"` // FQN of error response message type
-	Headers         []HeaderKV   `json:"headers"`
-	Body            []BodyField  `json:"body"`
-	TimeoutSeconds  int          `json:"timeoutSeconds"`
-	CreatedAt       time.Time    `json:"createdAt"`
-	UpdatedAt       time.Time    `json:"updatedAt"`
-	LastResponse    map[string]any `json:"lastResponse,omitempty"`
-	LastResponseAt  *time.Time      `json:"lastResponseAt,omitempty"`
+	ID                string         `json:"id"`
+	Name              string         `json:"name"`
+	Method            string         `json:"method"`
+	URL               string         `json:"url"`
+	GrpcFullMethod    string         `json:"grpcFullMethod,omitempty"` // Full gRPC method e.g. pkg.Service/Method; set for gRPC-backed saved requests
+	ProtoMessage      string         `json:"protoMessage,omitempty"`    // FQN of request message type
+	ResponseType      string         `json:"responseType,omitempty"`    // FQN of success response message type
+	ErrorResponseType string         `json:"errorResponseType,omitempty"` // FQN of error response message type
+	Headers           []HeaderKV     `json:"headers"`
+	Body              []BodyField     `json:"body"`
+	TimeoutSeconds    int            `json:"timeoutSeconds"`
+	CreatedAt         time.Time      `json:"createdAt"`
+	UpdatedAt         time.Time      `json:"updatedAt"`
+	LastResponse      map[string]any `json:"lastResponse,omitempty"`
+	LastResponseAt    *time.Time     `json:"lastResponseAt,omitempty"`
 }
 
 // RPCMethod represents an RPC method discovered from a .proto file

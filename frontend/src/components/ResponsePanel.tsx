@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Copy,
   Check,
@@ -14,14 +14,67 @@ import {
   Calendar,
   Search,
   ChevronUp,
+  MonitorPlay,
+  ArrowUpRight,
+  MonitorX,
+  ArrowDownLeft,
 } from 'lucide-react';
+import type { TimelineEntry, TimelineEntryType } from '../hooks/useClientStream';
+import type { UnifiedTimelineEntry, UnifiedTimelineEntryType } from '../hooks/useBidiStream';
 import { JsonViewer } from './JsonViewer';
 import { EnhancedJsonViewer, type DecodedToolbarActions } from './EnhancedJsonViewer';
 import { Tooltip, RichTooltip } from './Tooltip';
 import { protoApi } from '../lib/api';
+import { getGrpcStatusLabel, getGrpcStatusDescription, grpcCodeToHttpLike } from '../lib/grpc-status';
 import type { MessageSchemaMeta } from '../lib/types';
 import clsx from 'clsx';
 import { trackResponsePanelInteraction } from '../analytics';
+
+const noopToolbarReady = () => {};
+
+function formatClientTimelineTime(d: Date): string {
+  return d.toLocaleTimeString(undefined, { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function formatBidiTimelineTime(ts: number): string {
+  return new Date(ts).toLocaleTimeString(undefined, { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function bidiTimelineIcon(type: UnifiedTimelineEntryType): React.ReactNode {
+  switch (type) {
+    case 'stream_opened':
+      return <MonitorPlay className="h-4 w-4 text-muted flex-shrink-0" />;
+    case 'message_sent':
+    case 'message_resent':
+      return <ArrowUpRight className="h-4 w-4 text-emerald-500 flex-shrink-0" />;
+    case 'server_received':
+      return <ArrowDownLeft className="h-4 w-4 text-amber-500 flex-shrink-0" title="Server received" />;
+    case 'stream_ended':
+      return <MonitorX className="h-4 w-4 text-muted flex-shrink-0" />;
+    case 'error':
+      return <AlertCircle className="h-4 w-4 text-destructive flex-shrink-0" />;
+    default:
+      return null;
+  }
+}
+
+function clientTimelineIcon(type: TimelineEntryType): React.ReactNode {
+  switch (type) {
+    case 'stream_opened':
+      return <MonitorPlay className="h-4 w-4 text-muted flex-shrink-0" />;
+    case 'message_sent':
+    case 'message_resent':
+      return <ArrowUpRight className="h-4 w-4 text-emerald-500 flex-shrink-0" />;
+    case 'stream_ended':
+      return <MonitorX className="h-4 w-4 text-muted flex-shrink-0" />;
+    case 'response_received':
+      return <ArrowDownLeft className="h-4 w-4 text-amber-500 flex-shrink-0" />;
+    case 'error':
+      return <AlertCircle className="h-4 w-4 text-destructive flex-shrink-0" />;
+    default:
+      return null;
+  }
+}
 
 interface ResponseData {
   status: number;
@@ -29,6 +82,10 @@ interface ResponseData {
   decoded?: string;
   raw?: string;
   decodeError?: string;
+  /** gRPC status code (0–16); when set, status badge shows gRPC code and name */
+  grpcStatus?: number;
+  /** gRPC status message (e.g. error details) */
+  grpcMessage?: string;
 }
 
 interface TimingBreakdown {
@@ -45,6 +102,14 @@ interface SizeBreakdown {
   isProtobuf?: boolean;
 }
 
+export interface ServerStreamEntry {
+  index: number;
+  timestamp: string;
+  decoded: string;
+  /** Raw protobuf bytes as base64 (for Raw Proto Output tab) */
+  rawBase64?: string;
+}
+
 interface ResponsePanelProps {
   response: ResponseData | null;
   isLoading: boolean;
@@ -58,6 +123,65 @@ interface ResponsePanelProps {
   onCollapseChange?: (collapsed: boolean) => void;
   isSavedRequest?: boolean;
   responseType?: string; // FQN of response message type
+  /** Request message type (e.g. for bidi/client stream sent entries); when set, sent messages show this type label and schema */
+  requestType?: string;
+  /** When set, decoded tab shows collapsible rows per message; expanded row shows only the decoded proto JSON */
+  serverStreamEntries?: { entries: ServerStreamEntry[]; status: string; errorMessage?: string | null; errorCode?: number };
+  /** When provided and server stream is active, called when user clicks Cancel Stream */
+  onCancelServerStream?: () => void | Promise<void>;
+  /** Client streaming: status + optional error for header */
+  clientStreamStatus?: { status: string; errorMessage?: string | null; errorCode?: number; errorCodeName?: string };
+  /** Client streaming: timeline entries + get message body JSON for copy (by messageId) */
+  clientStreamTimeline?: { entries: TimelineEntry[]; getMessageBody: (messageId: string) => string };
+  /** Bidi streaming: unified timeline (sent + received) for Stream timeline tab */
+  bidiStreamTimeline?: { entries: UnifiedTimelineEntry[]; getMessageBody: (messageId: string) => string };
+  /** When this changes (e.g. switching request), decoded response search is reset so search is scoped per request */
+  requestKey?: string | null;
+}
+
+/** Convert flat path-key object (e.g. {"paymentMethod.paymentMethodID": "x"}) to nested (e.g. { paymentMethod: { paymentMethodID: "x" } }) */
+function flatPathObjectToNested(flat: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [path, value] of Object.entries(flat)) {
+    if (path.indexOf('.') === -1) {
+      result[path] = value;
+      continue;
+    }
+    const parts = path.split('.');
+    let current: Record<string, unknown> = result;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const key = parts[i]!;
+      const next = current[key];
+      if (next === undefined || next === null || typeof next !== 'object' || Array.isArray(next)) {
+        const nextObj: Record<string, unknown> = {};
+        current[key] = nextObj;
+        current = nextObj;
+      } else {
+        current = next as Record<string, unknown>;
+      }
+    }
+    current[parts[parts.length - 1]!] = value;
+  }
+  return result;
+}
+
+/** Ensure all top-level fields from request schema exist in the object (for "Message sent" full-structure display) */
+function mergeWithRequestSchema(
+  data: Record<string, unknown>,
+  schema: MessageSchemaMeta | null | undefined
+): Record<string, unknown> {
+  if (!schema?.fields?.length) return data;
+  const out = { ...data };
+  for (const f of schema.fields) {
+    const name = f.jsonName ?? f.name;
+    if (name && !(name in out)) {
+      if (f.cardinality === 'repeated') out[name] = [];
+      else if (f.kind === 'message' || f.messageFqmn) out[name] = {};
+      else if (f.kind === 'enum' || f.enum) out[name] = '';
+      else out[name] = '';
+    }
+  }
+  return out;
 }
 
 /** Timing breakdown tooltip content with proportional bars */
@@ -172,7 +296,9 @@ const SizeTooltipContent: React.FC<{
   );
 };
 
-export const ResponsePanel: React.FC<ResponsePanelProps> = ({
+const shortcutMod = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac') ? '⌘' : 'Ctrl';
+
+export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps>(({
   response,
   isLoading,
   error,
@@ -185,12 +311,164 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
   onCollapseChange,
   isSavedRequest = false,
   responseType,
-}) => {
+  serverStreamEntries,
+  onCancelServerStream,
+  clientStreamStatus,
+  clientStreamTimeline,
+  bidiStreamTimeline,
+  requestKey,
+  requestType,
+}, ref) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'decoded' | 'rawProto'>('decoded');
   const [internalCollapsed, setInternalCollapsed] = useState<boolean>(false);
   const [responseSchema, setResponseSchema] = useState<MessageSchemaMeta | null>(null);
+  const [requestSchema, setRequestSchema] = useState<MessageSchemaMeta | null>(null);
   const [decodedToolbarActions, setDecodedToolbarActions] = useState<DecodedToolbarActions | null>(null);
+  const [serverStreamExpanded, setServerStreamExpanded] = useState<Set<number>>(new Set());
+  const [serverStreamShowTypes, setServerStreamShowTypes] = useState(true);
+  const [serverStreamFormatDates, setServerStreamFormatDates] = useState(true);
+  const [serverStreamSearchQuery, setServerStreamSearchQuery] = useState('');
+  const [responseSearchExpanded, setResponseSearchExpanded] = useState(false);
+  const responseSearchInputRef = useRef<HTMLInputElement>(null);
+  const [clientStreamDecodedExpanded, setClientStreamDecodedExpanded] = useState<Set<string>>(new Set());
+  const [bidiDecodedExpanded, setBidiDecodedExpanded] = useState<Set<string>>(new Set());
+
+  // Reset decoded response search when switching to a different request so search is scoped per request
+  useEffect(() => {
+    setServerStreamSearchQuery('');
+    setResponseSearchExpanded(false);
+    setDecodedToolbarActions(null); // clear until new EnhancedJsonViewer registers
+  }, [requestKey ?? '']);
+
+  const bidiDecodedEntries = useMemo((): ServerStreamEntry[] => {
+    if (!bidiStreamTimeline?.entries.length) return [];
+    const received = bidiStreamTimeline.entries
+      .filter((e): e is typeof e & { type: 'server_received' } => e.type === 'server_received')
+      .map((e) => ({
+        index: (e.metadata?.index as number) ?? 0,
+        timestamp: formatBidiTimelineTime(e.timestamp),
+        decoded: String(e.metadata?.decoded ?? ''),
+      }))
+      .sort((a, b) => a.index - b.index);
+    return received.map((e, i) => ({ ...e, index: i + 1 }));
+  }, [bidiStreamTimeline?.entries]);
+
+  /** Bidi Decoded: unified list of stream_opened, sent, received, stream_ended in chronological order */
+  interface BidiUnifiedEntry {
+    kind: 'stream_opened' | 'stream_ended' | 'sent' | 'received';
+    index: number;
+    timestamp: string;
+    content: string;
+    id: string;
+    description?: string;
+    streamId?: string;
+    messagesSent?: number;
+    /** Raw proto request (base64) for sent messages; used in Raw Proto tab */
+    rawRequestBase64?: string;
+    /** Raw proto response (base64) for received messages; used in Raw Proto tab */
+    rawResponseBase64?: string;
+  }
+  const bidiDecodedUnified = useMemo((): BidiUnifiedEntry[] => {
+    if (!bidiStreamTimeline?.entries?.length || !bidiStreamTimeline.getMessageBody) return [];
+    const relevant = bidiStreamTimeline.entries.filter(
+      (e): e is UnifiedTimelineEntry =>
+        e.type === 'stream_opened' ||
+        e.type === 'message_sent' ||
+        e.type === 'message_resent' ||
+        e.type === 'server_received' ||
+        e.type === 'stream_ended'
+    );
+    const sorted = [...relevant].sort((a, b) => a.timestamp - b.timestamp);
+    return sorted.map((e, i) => {
+      if (e.type === 'stream_opened') {
+        return {
+          kind: 'stream_opened' as const,
+          index: i + 1,
+          timestamp: formatBidiTimelineTime(e.timestamp),
+          content: '',
+          id: e.id,
+          description: 'Stream opened',
+          streamId: e.metadata?.streamId != null ? String(e.metadata.streamId) : undefined,
+        };
+      }
+      if (e.type === 'stream_ended') {
+        return {
+          kind: 'stream_ended' as const,
+          index: i + 1,
+          timestamp: formatBidiTimelineTime(e.timestamp),
+          content: '',
+          id: e.id,
+          description: 'Stream ended',
+          messagesSent: e.metadata?.messagesSent != null ? Number(e.metadata.messagesSent) : undefined,
+        };
+      }
+      if (e.type === 'server_received') {
+        return {
+          kind: 'received' as const,
+          index: i + 1,
+          timestamp: formatBidiTimelineTime(e.timestamp),
+          content: String(e.metadata?.decoded ?? ''),
+          id: e.id,
+          rawResponseBase64: e.metadata?.rawBase64 != null ? String(e.metadata.rawBase64) : undefined,
+        };
+      }
+      let content =
+        e.metadata?.sentContent != null
+          ? String(e.metadata.sentContent)
+          : (e.messageId ? bidiStreamTimeline.getMessageBody(e.messageId) : '');
+      if (e.metadata?.sentContent == null) {
+        try {
+          const parsed = JSON.parse(content);
+          if (Array.isArray(parsed) && parsed.every((f) => f && typeof f === 'object' && 'path' in f)) {
+            const obj: Record<string, unknown> = {};
+            for (const f of parsed as { path: string; value: unknown }[]) {
+              obj[f.path] = f.value;
+            }
+            content = JSON.stringify(obj);
+          }
+        } catch {
+          // keep original content
+        }
+      }
+      return {
+        kind: 'sent' as const,
+        index: i + 1,
+        timestamp: formatBidiTimelineTime(e.timestamp),
+        content,
+        id: e.id,
+        rawRequestBase64: e.metadata?.requestBase64 != null ? String(e.metadata.requestBase64) : undefined,
+      };
+    });
+  }, [bidiStreamTimeline?.entries, bidiStreamTimeline?.getMessageBody]);
+
+  useEffect(() => {
+    if (responseSearchExpanded) {
+      const t = setTimeout(() => responseSearchInputRef.current?.focus(), 0);
+      return () => clearTimeout(t);
+    }
+  }, [responseSearchExpanded]);
+  useEffect(() => {
+    if (activeTab !== 'decoded') setResponseSearchExpanded(false);
+  }, [activeTab]);
+
+  // Cmd+F / Ctrl+F when focus is in this panel: open and focus response search
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const isMac = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac');
+      const cmd = isMac ? e.metaKey : e.ctrlKey;
+      if (cmd && e.key === 'f') {
+        const root = (ref as React.RefObject<HTMLDivElement | null>)?.current;
+        if (root?.contains(document.activeElement)) {
+          e.preventDefault();
+          setResponseSearchExpanded(true);
+          setTimeout(() => responseSearchInputRef.current?.focus(), 0);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [ref]);
 
   // Fetch proto schema when responseType changes
   useEffect(() => {
@@ -203,12 +481,35 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
     }
   }, [responseType]);
 
+  // Fetch request message schema when requestType changes (for bidi/client stream sent entry label + schema)
+  useEffect(() => {
+    if (requestType) {
+      protoApi.getMessageSchema(requestType)
+        .then(setRequestSchema)
+        .catch(() => setRequestSchema(null));
+    } else {
+      setRequestSchema(null);
+    }
+  }, [requestType]);
+
   // Clear decoded toolbar actions when switching away from decoded tab
   useEffect(() => {
     if (activeTab !== 'decoded') {
       setDecodedToolbarActions(null);
     }
   }, [activeTab]);
+
+  const prevClientStreamStatusRef = useRef<string | undefined>(undefined);
+  // When client/bidi stream ends, switch to Decoded Response
+  useEffect(() => {
+    if (!(clientStreamTimeline || bidiStreamTimeline) || !clientStreamStatus) return;
+    const status = clientStreamStatus.status;
+    const prev = prevClientStreamStatusRef.current;
+    prevClientStreamStatusRef.current = status;
+    if (status === 'ended' || status === 'error') {
+      if (prev === 'connected' || prev === 'streaming') setActiveTab('decoded');
+    }
+  }, [clientStreamTimeline, bidiStreamTimeline, clientStreamStatus?.status]);
 
   const isCollapsed = typeof collapsed === 'boolean' ? collapsed : internalCollapsed;
   const setCollapsed = (v: boolean) => {
@@ -241,6 +542,58 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
     return 'text-muted bg-card/50 border border-border';
   };
 
+  /** Status label, color, and tooltip for the response badge (gRPC or HTTP). */
+  const getResponseStatusDisplay = (r: ResponseData): { label: string; colorClass: string; tooltip: string } => {
+    if (r.grpcStatus !== undefined) {
+      return {
+        label: getGrpcStatusLabel(r.grpcStatus),
+        colorClass: getStatusColor(grpcCodeToHttpLike(r.grpcStatus)),
+        tooltip: getGrpcStatusDescription(r.grpcStatus),
+      };
+    }
+    return {
+      label: `${r.status} ${getStatusText(r.status)}`,
+      colorClass: getStatusColor(r.status),
+      tooltip: getHttpStatusDescription(r.status),
+    };
+  };
+
+  /** When client/bidi stream is in error state, return badge label + color + tooltip (status meaning + optional message). */
+  const getStreamErrorBadgeDisplay = (): { label: string; colorClass: string; tooltip: string } | null => {
+    if (clientStreamStatus?.status !== 'error') return null;
+    const err = clientStreamStatus;
+    const label =
+      err.errorCode !== undefined
+        ? getGrpcStatusLabel(err.errorCode)
+        : err.errorCodeName
+          ? err.errorCodeName
+          : 'Stream error';
+    const colorClass =
+      err.errorCode !== undefined
+        ? getStatusColor(grpcCodeToHttpLike(err.errorCode))
+        : getStatusColor(500);
+    const tooltip = err.errorCode !== undefined ? getGrpcStatusDescription(err.errorCode) : 'Stream error.';
+    return { label, colorClass, tooltip };
+  };
+
+  /** One-line summary from a long gRPC/stream error message for developer-friendly display. */
+  const getShortErrorSummary = (message: string): string => {
+    if (!message || typeof message !== 'string') return 'Error';
+    const m = message.trim();
+    if (/ECONNREFUSED|connection refused/i.test(m)) return 'Connection refused';
+    if (/No connection established/i.test(m)) return 'No connection established';
+    if (/deadline|timeout|DEADLINE_EXCEEDED/i.test(m)) return 'Deadline exceeded';
+    if (/permission|PERMISSION_DENIED/i.test(m)) return 'Permission denied';
+    if (/unavailable|UNAVAILABLE/i.test(m)) return 'Service unavailable';
+    if (/not writable|stream is not writable/i.test(m)) return 'Stream not writable';
+    if (/not found|NOT_FOUND/i.test(m)) return 'Not found';
+    if (/unauthenticated|UNAUTHENTICATED/i.test(m)) return 'Unauthenticated';
+    if (/invalid argument|INVALID_ARGUMENT/i.test(m)) return 'Invalid argument';
+    const firstSentence = m.split(/[.!?]/)[0]?.trim();
+    if (firstSentence && firstSentence.length <= 80) return firstSentence;
+    return m.length <= 80 ? m : `${m.slice(0, 77)}…`;
+  };
+
   const formatBytes = (bytes?: number) => {
     if (bytes === undefined || bytes === null || isNaN(bytes)) return '';
     const units = ['B', 'KB', 'MB', 'GB'];
@@ -261,6 +614,9 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
       return jsonString;
     }
   };
+
+  // Memoize parsed decoded so EnhancedJsonViewer gets a stable reference (avoids infinite re-renders on search).
+  const parsedDecoded = useMemo(() => safeParse(response?.decoded), [response?.decoded]);
 
   // If loading / error / empty, show simple body with persistent header
   let body: React.ReactNode;
@@ -283,7 +639,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
         </div>
       </div>
     );
-  } else if (!response) {
+  } else if (!response && !clientStreamStatus && !clientStreamTimeline && !bidiStreamTimeline) {
     body = (
       <div className="flex-1 min-h-0 flex items-center justify-center">
         <div className="text-center text-muted">
@@ -295,11 +651,25 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
     );
   }
 
+  const rootRef = ref as React.RefObject<HTMLDivElement | null>;
+  const handlePanelMouseDown = (e: React.MouseEvent) => {
+    const t = e.target as Node;
+    if (rootRef.current?.contains(t)) {
+      const el = t as HTMLElement;
+      if (!el?.closest?.('button, input, textarea, a[href], [tabindex]:not([tabindex="-1"])')) {
+        rootRef.current.focus();
+      }
+    }
+  };
+
   // Outer container with header always visible for loading/error/empty
   if (body) {
     return (
       <div
-        className={`bg-bg text-fg flex flex-col min-h-[36px] relative z-10`}
+        ref={ref}
+        tabIndex={-1}
+        className="bg-bg text-fg flex flex-col min-h-[36px] relative z-10 outline-none focus:outline-none"
+        onMouseDown={handlePanelMouseDown}
       >
         <div className="border-t border-border px-4 py-2 bg-bg z-10 flex items-center justify-between">
           <h3 className="text-sm font-medium text-fg leading-tight m-0">Response</h3>
@@ -329,15 +699,18 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
     );
   }
 
-  // Render full response with tabs
-  const resp = response as ResponseData; // response is non-null here
-  
-  // Handle case where response exists but doesn't have expected structure
-  if (!resp.status && !resp.decoded && !resp.raw) {
+  // Render full response with tabs (when response exists, or when client stream so we show status + timeline)
+  const resp = (response || { status: 0, headers: {} }) as ResponseData;
+
+  // Handle case where response exists but doesn't have expected structure (and not client stream with timeline)
+  if (!(clientStreamStatus || clientStreamTimeline || bidiStreamTimeline) && !resp.status && !resp.decoded && !resp.raw) {
     // If response exists but has no useful data, show "No response yet"
     return (
       <div
-        className={`bg-bg text-fg flex flex-col min-h-[36px] relative z-10`}
+        ref={ref}
+        tabIndex={-1}
+        className="bg-bg text-fg flex flex-col min-h-[36px] relative z-10 outline-none focus:outline-none"
+        onMouseDown={handlePanelMouseDown}
       >
       <div className="border-t border-border px-4 py-2 bg-bg z-10 flex items-center justify-between">
           <h3 className="text-sm font-medium text-fg leading-tight m-0">Response</h3>
@@ -369,13 +742,28 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
   }
   return (
     <div
-      className={`bg-bg text-fg ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}
+      ref={ref}
+      tabIndex={-1}
+      className={`bg-bg text-fg outline-none focus:outline-none ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}
+      onMouseDown={handlePanelMouseDown}
     >
       {/* Header always visible (except compact saved-response mode) */}
       {!useCompactSavedHeader && (
-        <div className="px-4 py-2 bg-bg z-10 flex items-center justify-between">
-          <h3 className="text-sm font-medium text-fg leading-tight m-0">Response</h3>
-          <button
+        <div className="px-4 py-2 bg-bg z-10 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h3 className="text-sm font-medium text-fg leading-tight m-0 flex-shrink-0">Response</h3>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {serverStreamEntries?.status === 'streaming' && onCancelServerStream && (
+              <button
+                type="button"
+                onClick={() => void onCancelServerStream()}
+                className="px-2 py-1 rounded border border-border bg-card text-sm text-fg hover:bg-accent/10"
+              >
+                Cancel Stream
+              </button>
+            )}
+            <button
             type="button"
             onClick={() => {
               const newCollapsed = !isCollapsed;
@@ -390,7 +778,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
               ) : (
                 <ChevronDown className="h-4 w-4" />
               )}
-          </button>
+            </button>
+          </div>
         </div>
       )}
 
@@ -447,56 +836,149 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                     <Code2 className="h-4 w-4 mr-2" /> Raw Proto Output
                   </button>
                 </nav>
-                {/* Search response — absolute-centered within full row so it aligns with request search */}
-                {activeTab === 'decoded' && decodedToolbarActions && (
-                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0">
-                    <div className="flex items-center gap-2 max-w-xs w-full pointer-events-auto">
-                      <div className="relative flex-1 min-w-0">
-                        <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted pointer-events-none" />
-                        <input
-                          type="text"
-                          value={decodedToolbarActions.searchQuery}
-                          onChange={(e) => decodedToolbarActions.onSearchChange(e.target.value)}
-                          placeholder="Search response..."
-                          className="w-full pl-8 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
-                        />
-                        {decodedToolbarActions.matchCount > 0 && (
-                          <div className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted pointer-events-none">
-                            {decodedToolbarActions.currentMatchIndex + 1} of {decodedToolbarActions.matchCount}
-                          </div>
-                        )}
-                      </div>
-                      {decodedToolbarActions.matchCount > 0 && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={decodedToolbarActions.onPrevMatch}
-                            className="p-1.5 text-muted hover:text-fg hover:bg-json-row-hover rounded transition-colors flex-shrink-0"
-                            aria-label="Previous match"
-                            title="Previous match"
-                          >
-                            <ChevronUp className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={decodedToolbarActions.onNextMatch}
-                            className="p-1.5 text-muted hover:text-fg hover:bg-json-row-hover rounded transition-colors flex-shrink-0"
-                            aria-label="Next match"
-                            title="Next match"
-                          >
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )}
-                {/* Middle area: right-aligned action buttons + status */}
+                {/* Middle area: right-aligned search (expandable) + action buttons + status */}
                 <div className="flex-1 min-w-0 min-h-[34px] flex items-center justify-end">
-                  {activeTab === 'decoded' && decodedToolbarActions && (
+                  {activeTab === 'decoded' && ((serverStreamEntries?.entries.length ?? 0) + bidiDecodedUnified.length > 0 || bidiStreamTimeline || (clientStreamTimeline?.entries.length ?? 0) > 0) && (
+                    <div className="relative z-10 flex items-center justify-end gap-1.5">
+                      {/* Search: icon only by default; expands to the left when clicked */}
+                      <div className="flex items-center gap-1.5 flex-shrink-0 max-w-[240px]">
+                        {responseSearchExpanded && (
+                          <input
+                            ref={responseSearchInputRef}
+                            type="text"
+                            value={serverStreamSearchQuery}
+                            onChange={(e) => setServerStreamSearchQuery(e.target.value)}
+                            placeholder="Search response..."
+                            className="w-52 min-w-[120px] max-w-[220px] pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                          />
+                        )}
+                        <Tooltip content={responseSearchExpanded ? 'Close search' : `Search response (${shortcutMod}F)`}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (responseSearchExpanded) {
+                                setServerStreamSearchQuery('');
+                                setResponseSearchExpanded(false);
+                              } else {
+                                setResponseSearchExpanded(true);
+                              }
+                            }}
+                            className={clsx(
+                              'p-1.5 border rounded transition-colors flex-shrink-0',
+                              responseSearchExpanded ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
+                            )}
+                            aria-label={responseSearchExpanded ? 'Close search' : 'Search response'}
+                          >
+                            <Search className="h-3.5 w-3.5" />
+                          </button>
+                        </Tooltip>
+                      </div>
+                      <Tooltip content="Toggle types (all rows)">
+                        <button
+                          type="button"
+                          onClick={() => setServerStreamShowTypes((v) => !v)}
+                          className={clsx(
+                            'p-1.5 border rounded transition-colors',
+                            serverStreamShowTypes ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
+                          )}
+                          aria-label="Toggle types"
+                        >
+                          <Type className="h-3.5 w-3.5" />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content="Format timestamps (all rows)">
+                        <button
+                          type="button"
+                          onClick={() => setServerStreamFormatDates((v) => !v)}
+                          className={clsx(
+                            'p-1.5 border rounded transition-colors',
+                            serverStreamFormatDates ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
+                          )}
+                          aria-label="Format timestamps"
+                        >
+                          <Calendar className="h-3.5 w-3.5" />
+                        </button>
+                      </Tooltip>
+                      {!getStreamErrorBadgeDisplay() ? (
+                        <div className={`ml-2 px-3 py-1 rounded-full text-sm font-medium ${getResponseStatusDisplay(resp).colorClass}`}>
+                          <Tooltip content={getResponseStatusDisplay(resp).tooltip}>
+                            <span>{getResponseStatusDisplay(resp).label}</span>
+                          </Tooltip>
+                        </div>
+                      ) : (() => {
+                        const badge = getStreamErrorBadgeDisplay()!;
+                        return (
+                          <div className={clsx('ml-2 px-3 py-1 rounded-full text-sm font-medium', badge.colorClass)}>
+                            <Tooltip content={badge.tooltip}>
+                              <span>{badge.label}</span>
+                            </Tooltip>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+                  {activeTab === 'decoded' && decodedToolbarActions && (serverStreamEntries?.entries.length ?? 0) === 0 && bidiDecodedUnified.length === 0 && !bidiStreamTimeline && (
                     <>
-                      {/* Right: icon buttons + status/duration/size */}
+                      {/* Right: search (expandable left) + icon buttons + status/duration/size (single response only) */}
                       <div className="relative z-10 flex items-center justify-end gap-1.5">
+                        {/* Search: icon only by default; expands to the left when clicked */}
+                        <div className="flex items-center gap-1.5 flex-shrink-0 max-w-[240px]">
+                          {responseSearchExpanded && (
+                            <>
+                              <input
+                                ref={responseSearchInputRef}
+                                type="text"
+                                value={decodedToolbarActions.searchQuery}
+                                onChange={(e) => decodedToolbarActions.onSearchChange(e.target.value)}
+                                placeholder="Search response..."
+                                className="w-52 min-w-[120px] max-w-[220px] pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                              />
+                              {decodedToolbarActions.matchCount > 0 && (
+                                <>
+                                  <span className="text-xs text-muted flex-shrink-0">
+                                    {decodedToolbarActions.currentMatchIndex + 1}/{decodedToolbarActions.matchCount}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={decodedToolbarActions.onPrevMatch}
+                                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded flex-shrink-0"
+                                    aria-label="Previous match"
+                                  >
+                                    <ChevronUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={decodedToolbarActions.onNextMatch}
+                                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded flex-shrink-0"
+                                    aria-label="Next match"
+                                  >
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </>
+                          )}
+                          <Tooltip content={responseSearchExpanded ? 'Close search' : `Search response (${shortcutMod}F)`}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (responseSearchExpanded) {
+                                  decodedToolbarActions?.onSearchChange?.('');
+                                  setResponseSearchExpanded(false);
+                                } else {
+                                  setResponseSearchExpanded(true);
+                                }
+                              }}
+                              className={clsx(
+                                'p-1.5 border rounded transition-colors flex-shrink-0',
+                                responseSearchExpanded ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
+                              )}
+                              aria-label={responseSearchExpanded ? 'Close search' : 'Search response'}
+                            >
+                              <Search className="h-3.5 w-3.5" />
+                            </button>
+                          </Tooltip>
+                        </div>
                         <Tooltip content={decodedToolbarActions.isAllExpanded ? 'Collapse all' : 'Expand all'}>
                           <button
                             type="button"
@@ -554,10 +1036,24 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                             )}
                           </button>
                         </Tooltip>
-                        {/* Status, duration, size — inside middle area so flex-1 matches request */}
-                        <div className={`ml-2 px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(resp.status)}`}>
-                          {resp.status} {getStatusText(resp.status)}
-                        </div>
+                        {/* Status badge: prefer stream error (e.g. 12 UNIMPLEMENTED) when client/bidi stream is in error; otherwise show response status */}
+                        {!getStreamErrorBadgeDisplay() && (
+                          <div className={clsx('ml-2 px-3 py-1 rounded-full text-sm font-medium', getResponseStatusDisplay(resp).colorClass)}>
+                            <Tooltip content={getResponseStatusDisplay(resp).tooltip}>
+                              <span>{getResponseStatusDisplay(resp).label}</span>
+                            </Tooltip>
+                          </div>
+                        )}
+                        {getStreamErrorBadgeDisplay() && (() => {
+                          const badge = getStreamErrorBadgeDisplay()!;
+                          return (
+                            <div className={clsx('ml-2 px-3 py-1 rounded-full text-sm font-medium', badge.colorClass)}>
+                              <Tooltip content={badge.tooltip}>
+                                <span>{badge.label}</span>
+                              </Tooltip>
+                            </div>
+                          );
+                        })()}
                         {typeof durationMs === 'number' && (
                           <RichTooltip
                             position="bottom"
@@ -588,8 +1084,8 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                       </div>
                     </>
                   )}
-                  {/* Fallback: when not on decoded tab, show raw copy button (when rawProto) + status/duration/size */}
-                  {!(activeTab === 'decoded' && decodedToolbarActions) && (
+                  {/* Fallback: when not on decoded tab (or decoded without any toolbar), show raw copy + status/duration/size. Exclude decoded when server-stream toolbar or EnhancedJsonViewer toolbar is shown to avoid duplicate status. */}
+                  {!(activeTab === 'decoded' && (decodedToolbarActions || (serverStreamEntries?.entries.length ?? 0) > 0 || bidiDecodedUnified.length > 0 || bidiStreamTimeline)) && (
                     <div className="relative z-10 flex items-center justify-end gap-1.5">
                       {activeTab === 'rawProto' && resp.raw && (
                         <>
@@ -600,7 +1096,7 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                           <Tooltip content={copiedField === 'raw' ? 'Copied!' : 'Copy raw output'}>
                             <button
                             type="button"
-                            onClick={() => copyToClipboard(resp.raw!, 'raw')}
+                            onClick={() => copyToClipboard(resp.raw!.startsWith('base64:') ? resp.raw!.slice(7) : resp.raw!, 'raw')}
                             className={clsx(
                               'p-1.5 border rounded transition-colors',
                               copiedField === 'raw' ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
@@ -616,9 +1112,23 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                         </Tooltip>
                         </>
                       )}
-                      <div className={clsx(activeTab === 'rawProto' && 'ml-2', 'px-3 py-1 rounded-full text-sm font-medium', getStatusColor(resp.status))}>
-                        {resp.status} {getStatusText(resp.status)}
-                      </div>
+                      {!getStreamErrorBadgeDisplay() && (
+                        <div className={clsx(activeTab === 'rawProto' && 'ml-2', 'px-3 py-1 rounded-full text-sm font-medium', getResponseStatusDisplay(resp).colorClass)}>
+                          <Tooltip content={getResponseStatusDisplay(resp).tooltip}>
+                            <span>{getResponseStatusDisplay(resp).label}</span>
+                          </Tooltip>
+                        </div>
+                      )}
+                      {getStreamErrorBadgeDisplay() && (() => {
+                        const badge = getStreamErrorBadgeDisplay()!;
+                        return (
+                          <div className={clsx(activeTab === 'rawProto' && 'ml-2', 'px-3 py-1 rounded-full text-sm font-medium', badge.colorClass)}>
+                            <Tooltip content={badge.tooltip}>
+                              <span>{badge.label}</span>
+                            </Tooltip>
+                          </div>
+                        );
+                      })()}
                       {typeof durationMs === 'number' && (
                         <RichTooltip
                           position="bottom"
@@ -656,14 +1166,592 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
             <div className={`px-4 pt-2 pb-4 ${isFlexibleHeight ? 'flex-1 min-h-0 flex flex-col' : 'flex-1 flex flex-col'}`}>
               {activeTab === 'decoded' ? (
                 <div className={isFlexibleHeight ? 'flex flex-col h-full min-h-0' : 'flex flex-col h-full'}>
-                  {resp.decoded ? (
+                  {serverStreamEntries ? (
+                    <div
+                      className="flex-1 min-h-0 overflow-y-auto custom-scrollbar rounded-md border border-border"
+                      style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
+                    >
+                      {serverStreamEntries.entries.length === 0 ? (
+                        <div className="p-4 text-center text-muted text-sm">
+                          {serverStreamEntries.status === 'streaming' && 'Waiting for first response…'}
+                          {serverStreamEntries.status === 'ended' && 'Server stream ended. No messages received.'}
+                          {serverStreamEntries.status === 'cancelled' && 'Stream cancelled.'}
+                          {serverStreamEntries.status === 'error' && (serverStreamEntries.errorCode !== undefined
+                            ? (() => {
+                                const code = serverStreamEntries.errorCode!;
+                                const tooltip = getGrpcStatusDescription(code);
+                                return serverStreamEntries.errorMessage ? (
+                                  <Tooltip content={tooltip}>
+                                    <span className="text-destructive">{getGrpcStatusLabel(code)}: {serverStreamEntries.errorMessage}</span>
+                                  </Tooltip>
+                                ) : (
+                                  <Tooltip content={tooltip}>
+                                    <span className="text-destructive">{getGrpcStatusLabel(code)}</span>
+                                  </Tooltip>
+                                );
+                              })()
+                            : serverStreamEntries.errorMessage && (
+                                <span className="text-destructive">Stream error: {serverStreamEntries.errorMessage}</span>
+                              ))}
+                          {serverStreamEntries.status === 'error' && !serverStreamEntries.errorMessage && serverStreamEntries.errorCode === undefined && 'Stream error.'}
+                        </div>
+                      ) : (
+                        <ul className="divide-y divide-border">
+                          {(() => {
+                            const q = serverStreamSearchQuery.trim().toLowerCase();
+                            const matched = q
+                              ? serverStreamEntries.entries.filter((entry) =>
+                                  entry.decoded.toLowerCase().includes(q)
+                                )
+                              : serverStreamEntries.entries;
+                            const toShow = matched.length > 0 ? matched : serverStreamEntries.entries;
+                            return toShow.map((entry) => {
+                            const isExpanded = serverStreamExpanded.has(entry.index);
+                            const isDecodeError = entry.decoded.startsWith('[') && entry.decoded.includes('decode error');
+                            const toggle = () => {
+                              setServerStreamExpanded((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(entry.index)) next.delete(entry.index);
+                                else next.add(entry.index);
+                                return next;
+                              });
+                            };
+                            let bodyData: unknown;
+                            try {
+                              bodyData = JSON.parse(entry.decoded);
+                            } catch {
+                              bodyData = entry.decoded;
+                            }
+                            return (
+                              <li key={`${entry.index}-${entry.timestamp}`} className="bg-card">
+                                <div className="flex items-center gap-1 w-full">
+                                  <button
+                                    type="button"
+                                    onClick={toggle}
+                                    className="flex-1 flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/30 transition-colors min-w-0"
+                                    aria-expanded={isExpanded}
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronDown className="h-4 w-4 text-muted flex-shrink-0" />
+                                    ) : (
+                                      <ChevronRight className="h-4 w-4 text-muted flex-shrink-0" />
+                                    )}
+                                    <Tooltip content="Received">
+                                      <span className="flex items-center justify-center flex-shrink-0" aria-hidden>
+                                        <ArrowDownLeft className="h-4 w-4 text-amber-500" />
+                                      </span>
+                                    </Tooltip>
+                                    <span className="text-muted flex-shrink-0">Message received</span>
+                                    {isDecodeError && (
+                                      <span className="text-destructive text-xs ml-1 flex-shrink-0">decode error</span>
+                                    )}
+                                    {!isExpanded && (
+                                      <span
+                                        className="text-fg text-xs truncate min-w-0 ml-2"
+                                        title={entry.decoded.replace(/\s+/g, ' ').trim()}
+                                      >
+                                        {(() => {
+                                          const oneLine = entry.decoded.replace(/\s+/g, ' ').trim();
+                                          const maxLen = 70;
+                                          return oneLine.length > maxLen ? `${oneLine.slice(0, maxLen)}…` : oneLine;
+                                        })()}
+                                      </span>
+                                    )}
+                                  </button>
+                                  <div className="flex items-center flex-shrink-0 ml-auto">
+                                    <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{entry.timestamp}</span>
+                                    <Tooltip content={copiedField === `stream-${entry.index}` ? 'Copied!' : 'Copy body'}>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          copyToClipboard(entry.decoded, `stream-${entry.index}`);
+                                        }}
+                                        className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded transition-colors flex-shrink-0"
+                                        aria-label="Copy body"
+                                      >
+                                        {copiedField === `stream-${entry.index}` ? (
+                                          <Check className="h-3.5 w-3.5 text-success-fg" />
+                                        ) : (
+                                          <Copy className="h-3.5 w-3.5" />
+                                        )}
+                                      </button>
+                                    </Tooltip>
+                                  </div>
+                                </div>
+                                {isExpanded && (
+                                  <div className="border-t border-border bg-muted/10">
+                                    <div className="p-2 min-h-[80px]">
+                                      {typeof bodyData === 'object' && bodyData !== null && !Array.isArray(bodyData) ? (
+                                        <EnhancedJsonViewer
+                                          data={bodyData}
+                                          schema={responseSchema}
+                                          responseType={responseType}
+                                          showLineNumbers={true}
+                                          onToolbarActionsReady={noopToolbarReady}
+                                          controlledShowTypes={serverStreamShowTypes}
+                                          controlledFormatDates={serverStreamFormatDates}
+                                          onShowTypesChange={setServerStreamShowTypes}
+                                          onFormatDatesChange={setServerStreamFormatDates}
+                                        />
+                                      ) : (
+                                        <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                          {entry.decoded}
+                                        </pre>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          });
+                          })()}
+                        </ul>
+                      )}
+                    </div>
+                  ) : bidiStreamTimeline ? (
+                    <div
+                      className="flex-1 min-h-0 flex flex-col overflow-hidden rounded-md border border-border"
+                      style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
+                    >
+                      {bidiDecodedUnified.length === 0 ? (
+                        <div className="p-4 text-center text-muted text-sm flex-1 min-h-0 overflow-y-auto">
+                          No messages yet. Send messages to see sent and server responses here.
+                        </div>
+                      ) : (
+                      <ul className="divide-y divide-border flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+                        {(() => {
+                          const q = serverStreamSearchQuery.trim().toLowerCase();
+                          const matched = q
+                            ? bidiDecodedUnified.filter((entry) =>
+                                (entry.description ?? '').toLowerCase().includes(q) ||
+                                (entry.content ?? '').toLowerCase().includes(q)
+                              )
+                            : bidiDecodedUnified;
+                          const toShow = matched.length > 0 ? matched : bidiDecodedUnified;
+                          return toShow.map((entry) => {
+                            const isLifecycle = entry.kind === 'stream_opened' || entry.kind === 'stream_ended';
+                            const isExpanded = bidiDecodedExpanded.has(entry.id);
+                            const isDecodeError = !isLifecycle && entry.content.startsWith('[') && entry.content.includes('decode error');
+                            const toggle = () => {
+                              setBidiDecodedExpanded((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(entry.id)) next.delete(entry.id);
+                                else next.add(entry.id);
+                                return next;
+                              });
+                            };
+                            let bodyData: unknown;
+                            try {
+                              bodyData = entry.content ? JSON.parse(entry.content) : entry.content;
+                              if (entry.kind === 'sent' && Array.isArray(bodyData) && bodyData.every((f) => f && typeof f === 'object' && 'path' in f)) {
+                                const obj: Record<string, unknown> = {};
+                                for (const f of bodyData as { path: string; value: unknown }[]) {
+                                  obj[f.path] = f.value;
+                                }
+                                bodyData = obj;
+                              }
+                              // For sent entries: convert flat path keys to nested and merge with request schema so full message type is shown
+                              if (entry.kind === 'sent' && typeof bodyData === 'object' && bodyData !== null && !Array.isArray(bodyData)) {
+                                const flat = bodyData as Record<string, unknown>;
+                                const hasFlatPaths = Object.keys(flat).some((k) => k.includes('.'));
+                                const nested = hasFlatPaths ? flatPathObjectToNested(flat) : flat;
+                                bodyData = mergeWithRequestSchema(nested as Record<string, unknown>, requestSchema);
+                              }
+                            } catch {
+                              bodyData = entry.content;
+                            }
+                            return (
+                              <li key={`bidi-${entry.id}`} className="bg-card">
+                                <div className="flex items-center gap-1 w-full">
+                                  <button
+                                    type="button"
+                                    onClick={toggle}
+                                    className="flex-1 flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/30 transition-colors min-w-0"
+                                    aria-expanded={isExpanded}
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronDown className="h-4 w-4 text-muted flex-shrink-0" />
+                                    ) : (
+                                      <ChevronRight className="h-4 w-4 text-muted flex-shrink-0" />
+                                    )}
+                                    {entry.kind === 'stream_opened' && (
+                                      <span className="flex items-center justify-center flex-shrink-0 text-muted" aria-hidden>
+                                        <MonitorPlay className="h-4 w-4" />
+                                      </span>
+                                    )}
+                                    {entry.kind === 'stream_ended' && (
+                                      <span className="flex items-center justify-center flex-shrink-0 text-muted" aria-hidden>
+                                        <MonitorX className="h-4 w-4" />
+                                      </span>
+                                    )}
+                                    {entry.kind === 'sent' && (
+                                      <Tooltip content="Sent">
+                                        <span className="flex items-center justify-center flex-shrink-0" aria-hidden>
+                                          <ArrowUpRight className="h-4 w-4 text-emerald-500" />
+                                        </span>
+                                      </Tooltip>
+                                    )}
+                                    {entry.kind === 'received' && (
+                                      <Tooltip content="Received from server">
+                                        <span className="flex items-center justify-center flex-shrink-0" aria-hidden>
+                                          <ArrowDownLeft className="h-4 w-4 text-amber-500" />
+                                        </span>
+                                      </Tooltip>
+                                    )}
+                                    <span className="text-muted flex-shrink-0">
+                                      {entry.kind === 'stream_opened' && 'Stream opened'}
+                                      {entry.kind === 'stream_ended' && 'Stream ended'}
+                                      {entry.kind === 'sent' && 'Message sent'}
+                                      {entry.kind === 'received' && 'Message received'}
+                                    </span>
+                                    {!isLifecycle && (
+                                      <>
+                                        {isDecodeError && (
+                                          <span className="text-destructive text-xs ml-1 flex-shrink-0">decode error</span>
+                                        )}
+{!isExpanded && (
+                                      <span
+                                        className="text-fg text-xs truncate min-w-0 ml-2"
+                                        title={entry.content.replace(/\s+/g, ' ').trim()}
+                                      >
+                                        {(() => {
+                                          const oneLine = entry.content.replace(/\s+/g, ' ').trim();
+                                          const maxLen = 70;
+                                          return oneLine.length > maxLen ? `${oneLine.slice(0, maxLen)}…` : oneLine;
+                                        })()}
+                                      </span>
+                                        )}
+                                      </>
+                                    )}
+                                  </button>
+                                  <div className="flex items-center flex-shrink-0 ml-auto">
+                                    <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{entry.timestamp}</span>
+                                    <span className="w-8 flex items-center justify-center flex-shrink-0">
+                                      {!isLifecycle && (
+                                        <Tooltip content={copiedField === `bidi-${entry.id}` ? 'Copied!' : 'Copy body'}>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              copyToClipboard(entry.content, `bidi-${entry.id}`);
+                                            }}
+                                            className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded transition-colors"
+                                            aria-label="Copy body"
+                                          >
+                                            {copiedField === `bidi-${entry.id}` ? (
+                                              <Check className="h-3.5 w-3.5 text-success-fg" />
+                                            ) : (
+                                              <Copy className="h-3.5 w-3.5" />
+                                            )}
+                                          </button>
+                                        </Tooltip>
+                                      )}
+                                    </span>
+                                  </div>
+                                </div>
+                                {isExpanded && (
+                                  <div className="border-t border-border bg-muted/10">
+                                    <div className="p-2 min-h-[60px]">
+                                      {entry.kind === 'stream_opened' && (
+                                        <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border min-h-[60px]">
+                                          {entry.streamId != null ? `1  Stream ID: ${entry.streamId}` : '1  Stream opened'}
+                                        </pre>
+                                      )}
+                                      {entry.kind === 'stream_ended' && (
+                                        <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border min-h-[60px]">
+                                          {entry.messagesSent != null ? `1  Messages sent: ${entry.messagesSent}` : '1  Stream ended'}
+                                        </pre>
+                                      )}
+                                      {!isLifecycle && (typeof bodyData === 'object' && bodyData !== null && !Array.isArray(bodyData) ? (
+                                        <EnhancedJsonViewer
+                                          data={bodyData}
+                                          schema={entry.kind === 'sent' ? requestSchema ?? undefined : responseSchema ?? undefined}
+                                          responseType={entry.kind === 'sent' ? (requestType ?? responseType) : responseType}
+                                          showLineNumbers={true}
+                                          onToolbarActionsReady={noopToolbarReady}
+                                          controlledShowTypes={serverStreamShowTypes}
+                                          controlledFormatDates={serverStreamFormatDates}
+                                          onShowTypesChange={setServerStreamShowTypes}
+                                          onFormatDatesChange={setServerStreamFormatDates}
+                                        />
+                                      ) : (
+                                        <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                          {entry.content}
+                                        </pre>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          });
+                        })()}
+                      </ul>
+                      )}
+                    </div>
+                  ) : clientStreamTimeline ? (
+                    <div
+                      className="flex-1 min-h-0 overflow-y-auto custom-scrollbar rounded-md border border-border"
+                      style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
+                    >
+                      {clientStreamTimeline.entries.length === 0 ? (
+                        <div className="p-4 text-center text-muted text-sm">
+                          Start the stream to see timeline. Send messages and end the stream to see the response.
+                        </div>
+                      ) : (
+                        <ul className="divide-y divide-border">
+                          {(() => {
+                            const q = serverStreamSearchQuery.trim().toLowerCase();
+                            const entriesReversed = [...clientStreamTimeline.entries].reverse();
+                            const filtered = q
+                              ? entriesReversed.filter((entry) => {
+                                  const isMessage = entry.type === 'message_sent' || entry.type === 'message_resent';
+                                  const bodyStr = isMessage
+                                    ? (entry.metadata?.sentContent != null ? String(entry.metadata.sentContent) : (entry.messageId ? clientStreamTimeline.getMessageBody(entry.messageId) : ''))
+                                    : '';
+                                  const searchable = `${entry.description ?? ''} ${bodyStr}`.toLowerCase();
+                                  return searchable.includes(q);
+                                })
+                              : entriesReversed;
+                            const toShow = filtered.length > 0 ? filtered : entriesReversed;
+                            return toShow.map((entry) => {
+                            const isExpanded = clientStreamDecodedExpanded.has(entry.id);
+                            const toggle = () => {
+                              setClientStreamDecodedExpanded((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(entry.id)) next.delete(entry.id);
+                                else next.add(entry.id);
+                                return next;
+                              });
+                            };
+                            const timeStr = entry.timestamp instanceof Date
+                              ? entry.timestamp.toLocaleTimeString(undefined, { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                              : String(entry.timestamp);
+                            const isMessage = entry.type === 'message_sent' || entry.type === 'message_resent';
+                            const messageBodyStr = isMessage
+                              ? (entry.metadata?.sentContent != null ? String(entry.metadata.sentContent) : (entry.messageId ? clientStreamTimeline.getMessageBody(entry.messageId) : ''))
+                              : '';
+                            const messagePreview = messageBodyStr;
+                            const oneLinePreview = messagePreview.replace(/\s+/g, ' ').trim();
+                            const previewTruncated = oneLinePreview.length > 70 ? `${oneLinePreview.slice(0, 70)}…` : oneLinePreview;
+                            return (
+                              <li key={entry.id} className="bg-card">
+                                <div className="flex items-center gap-1 w-full">
+                                  <button
+                                    type="button"
+                                    onClick={toggle}
+                                    className="flex-1 flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/30 transition-colors min-w-0"
+                                    aria-expanded={isExpanded}
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronDown className="h-4 w-4 text-muted flex-shrink-0" />
+                                    ) : (
+                                      <ChevronRight className="h-4 w-4 text-muted flex-shrink-0" />
+                                    )}
+                                    <span className="flex items-center justify-center flex-shrink-0 text-muted" aria-hidden>
+                                      {clientTimelineIcon(entry.type)}
+                                    </span>
+                                    <span
+                                      className="text-muted flex-shrink-0"
+                                      title={entry.type === 'error' && typeof entry.metadata?.grpcCode === 'number'
+                                        ? getGrpcStatusDescription(entry.metadata.grpcCode as number)
+                                        : undefined}
+                                    >
+                                      {entry.type === 'error'
+                                        ? (typeof entry.metadata?.grpcCode === 'number'
+                                            ? `Error: ${getGrpcStatusLabel(entry.metadata.grpcCode as number)}`
+                                            : `Error: ${getShortErrorSummary(entry.description)}`)
+                                        : entry.description}
+                                    </span>
+                                    {!isExpanded && isMessage && previewTruncated && (
+                                      <span className="text-fg text-xs truncate min-w-0 ml-2" title={oneLinePreview}>
+                                        {previewTruncated}
+                                      </span>
+                                    )}
+                                  </button>
+                                  <div className="flex items-center flex-shrink-0 ml-auto">
+                                    <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{timeStr}</span>
+                                    <span className="w-8 flex items-center justify-center flex-shrink-0">
+                                      {isMessage && messageBodyStr && (
+                                        <Tooltip content={copiedField === `client-decoded-${entry.id}` ? 'Copied!' : 'Copy body'}>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              copyToClipboard(messageBodyStr, `client-decoded-${entry.id}`);
+                                            }}
+                                            className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded transition-colors"
+                                            aria-label="Copy body"
+                                          >
+                                            {copiedField === `client-decoded-${entry.id}` ? (
+                                              <Check className="h-3.5 w-3.5 text-success-fg" />
+                                            ) : (
+                                              <Copy className="h-3.5 w-3.5" />
+                                            )}
+                                          </button>
+                                        </Tooltip>
+                                      )}
+                                    </span>
+                                  </div>
+                                </div>
+                                {isExpanded && (
+                                  <div className="border-t border-border bg-muted/10">
+                                    <div className="p-2 min-h-[60px]">
+                                      {isMessage && messageBodyStr ? (
+                                        (() => {
+                                          try {
+                                            const bodyStr = messageBodyStr;
+                                            const bodyData = JSON.parse(bodyStr);
+                                            // Convert BodyField[] (path/value array) to a single object so EnhancedJsonViewer shows same format as SERVER STREAMING
+                                            let dataToShow: unknown = bodyData;
+                                            if (Array.isArray(bodyData) && bodyData.every((f) => f && typeof f === 'object' && 'path' in f)) {
+                                              const obj: Record<string, unknown> = {};
+                                              for (const f of bodyData as { path: string; value: unknown }[]) {
+                                                obj[f.path] = f.value;
+                                              }
+                                              dataToShow = obj;
+                                            } else if (Array.isArray(bodyData) || (typeof bodyData !== 'object' || bodyData === null)) {
+                                              dataToShow = bodyData;
+                                            }
+                                            // For client stream "Message sent": convert flat path keys to nested and merge with request schema (same as bidi)
+                                            if (typeof dataToShow === 'object' && dataToShow !== null && !Array.isArray(dataToShow)) {
+                                              const flat = dataToShow as Record<string, unknown>;
+                                              const hasFlatPaths = Object.keys(flat).some((k) => k.includes('.'));
+                                              const nested = hasFlatPaths ? flatPathObjectToNested(flat) : flat;
+                                              dataToShow = mergeWithRequestSchema(nested as Record<string, unknown>, requestSchema);
+                                            }
+                                            return typeof dataToShow === 'object' && dataToShow !== null && !Array.isArray(dataToShow) ? (
+                                              <EnhancedJsonViewer
+                                                data={dataToShow}
+                                                schema={requestSchema ?? responseSchema ?? undefined}
+                                                responseType={requestType ?? responseType}
+                                                showLineNumbers={true}
+                                                onToolbarActionsReady={noopToolbarReady}
+                                                controlledShowTypes={serverStreamShowTypes}
+                                                controlledFormatDates={serverStreamFormatDates}
+                                                onShowTypesChange={setServerStreamShowTypes}
+                                                onFormatDatesChange={setServerStreamFormatDates}
+                                              />
+                                            ) : (
+                                              <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                                {bodyStr}
+                                              </pre>
+                                            );
+                                          } catch {
+                                            return (
+                                              <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                                {messageBodyStr}
+                                              </pre>
+                                            );
+                                          }
+                                        })()
+                                      ) : entry.type === 'response_received' && resp.decoded ? (
+                                        (() => {
+                                          try {
+                                            const bodyData = JSON.parse(resp.decoded);
+                                            return typeof bodyData === 'object' && bodyData !== null ? (
+                                              <EnhancedJsonViewer
+                                                data={bodyData}
+                                                schema={responseSchema}
+                                                responseType={responseType}
+                                                showLineNumbers={true}
+                                                onToolbarActionsReady={noopToolbarReady}
+                                                controlledShowTypes={serverStreamShowTypes}
+                                                controlledFormatDates={serverStreamFormatDates}
+                                                onShowTypesChange={setServerStreamShowTypes}
+                                                onFormatDatesChange={setServerStreamFormatDates}
+                                              />
+                                            ) : (
+                                              <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                                {resp.decoded}
+                                              </pre>
+                                            );
+                                          } catch {
+                                            return (
+                                              <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                                {resp.decoded}
+                                              </pre>
+                                            );
+                                          }
+                                        })()
+                                      ) : (
+                                        entry.type === 'error' ? (
+                                          <div className="p-2 space-y-2 min-h-[60px]">
+                                            <div className="text-sm font-medium text-fg">
+                                              {typeof entry.metadata?.grpcCode === 'number' ? (
+                                                <Tooltip content={getGrpcStatusDescription(entry.metadata.grpcCode as number)}>
+                                                  <span>{getGrpcStatusLabel(entry.metadata.grpcCode as number)}</span>
+                                                </Tooltip>
+                                              ) : (
+                                                'Stream error'
+                                              )}
+                                            </div>
+                                            <div className="text-sm text-muted">
+                                              {getShortErrorSummary(entry.description)}
+                                            </div>
+                                            <div className="mt-2">
+                                              <span className="text-xs text-muted">Full error</span>
+                                              <pre className="mt-1 text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border text-muted">
+                                                {entry.description}
+                                              </pre>
+                                            </div>
+                                          </div>
+                                        ) : (
+                                        <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border min-h-[60px]">
+                                          {entry.type === 'stream_opened' && (
+                                            <>1  {entry.metadata?.streamId != null ? `Stream ID: ${String(entry.metadata.streamId)}` : 'Stream opened'}</>
+                                          )}
+                                          {entry.type === 'stream_ended' && (
+                                            <>1  {entry.metadata?.messagesSent != null ? `Messages sent: ${entry.metadata.messagesSent}` : 'Stream ended'}</>
+                                          )}
+                                          {!['stream_opened', 'stream_ended', 'error'].includes(entry.type) && entry.type !== 'response_received' && (
+                                            <>1  {entry.description}</>
+                                          )}
+                                        </pre>
+                                        )
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          });
+                          })()}
+                        </ul>
+                      )}
+                    </div>
+                  ) : (clientStreamTimeline || bidiStreamTimeline) && resp.decoded ? (
                     <div
                       key={isFlexibleHeight ? 'flexible' : 'fixed'}
                       className="flex-1 min-h-0 rounded-md border border-border overflow-hidden"
                       style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
                     >
                       <EnhancedJsonViewer
-                        data={safeParse(resp.decoded)}
+                        key={requestKey ?? 'decoded'}
+                        data={parsedDecoded}
+                        schema={responseSchema}
+                        responseType={responseType}
+                        showLineNumbers={true}
+                        onToolbarActionsReady={setDecodedToolbarActions}
+                      />
+                    </div>
+                  ) : (clientStreamTimeline || bidiStreamTimeline) ? (
+                    <div className="h-full flex items-center justify-center text-muted">
+                      <div className="text-center">
+                        <p className="text-sm">End stream to see the response</p>
+                        <p className="text-xs">Decoded Response shows sent and received messages</p>
+                      </div>
+                    </div>
+                  ) : resp.decoded ? (
+                    <div
+                      key={isFlexibleHeight ? 'flexible' : 'fixed'}
+                      className="flex-1 min-h-0 rounded-md border border-border overflow-hidden"
+                      style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
+                    >
+                      <EnhancedJsonViewer
+                        key={requestKey ?? 'decoded'}
+                        data={parsedDecoded}
                         schema={responseSchema}
                         responseType={responseType}
                         showLineNumbers={true}
@@ -681,14 +1769,196 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
                 </div>
               ) : (
                 <div className={isFlexibleHeight ? 'flex flex-col h-full min-h-0' : 'flex flex-col h-full'}>
-                  {resp.raw ? (
+                  {bidiStreamTimeline ? (
+                    <div
+                      className="flex-1 min-h-0 flex flex-col overflow-hidden rounded-md border border-border"
+                      style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
+                    >
+                      <div className="px-3 py-1.5 border-b border-border bg-muted/20 text-xs font-medium text-muted shrink-0">
+                        Sent and received (raw proto)
+                      </div>
+                      {bidiDecodedUnified.length === 0 ? (
+                        <div className="p-4 text-center text-muted text-sm flex-1 min-h-0 overflow-y-auto">
+                          No messages yet. Send messages to see proto request/response bytes here.
+                        </div>
+                      ) : (
+                        <ul className="divide-y divide-border flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+                          {bidiDecodedUnified.map((entry) => {
+                            const isLifecycle = entry.kind === 'stream_opened' || entry.kind === 'stream_ended';
+                            const hasRaw = !isLifecycle && (entry.kind === 'sent' ? !!entry.rawRequestBase64 : !!entry.rawResponseBase64);
+                            const isExpanded = bidiDecodedExpanded.has(entry.id);
+                            const toggle = () => {
+                              setBidiDecodedExpanded((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(entry.id)) next.delete(entry.id);
+                                else next.add(entry.id);
+                                return next;
+                              });
+                            };
+                            const rawBase64 = entry.kind === 'sent' ? entry.rawRequestBase64 : entry.rawResponseBase64;
+                            return (
+                              <li key={`bidi-raw-${entry.id}`} className="bg-card">
+                                <div className="flex items-center gap-1 w-full">
+                                  <button
+                                    type="button"
+                                    onClick={toggle}
+                                    className="flex-1 flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/30 transition-colors min-w-0"
+                                    aria-expanded={isExpanded}
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronDown className="h-4 w-4 text-muted flex-shrink-0" />
+                                    ) : (
+                                      <ChevronRight className="h-4 w-4 text-muted flex-shrink-0" />
+                                    )}
+                                    {entry.kind === 'stream_opened' && (
+                                      <span className="flex items-center justify-center flex-shrink-0 text-muted" aria-hidden>
+                                        <MonitorPlay className="h-4 w-4" />
+                                      </span>
+                                    )}
+                                    {entry.kind === 'stream_ended' && (
+                                      <span className="flex items-center justify-center flex-shrink-0 text-muted" aria-hidden>
+                                        <MonitorX className="h-4 w-4" />
+                                      </span>
+                                    )}
+                                    {entry.kind === 'sent' && (
+                                      <Tooltip content="Sent">
+                                        <span className="flex items-center justify-center flex-shrink-0" aria-hidden>
+                                          <ArrowUpRight className="h-4 w-4 text-emerald-500" />
+                                        </span>
+                                      </Tooltip>
+                                    )}
+                                    {entry.kind === 'received' && (
+                                      <Tooltip content="Received from server">
+                                        <span className="flex items-center justify-center flex-shrink-0" aria-hidden>
+                                          <ArrowDownLeft className="h-4 w-4 text-amber-500" />
+                                        </span>
+                                      </Tooltip>
+                                    )}
+                                    <span className="text-muted flex-shrink-0">
+                                      {entry.kind === 'stream_opened' && 'Stream opened'}
+                                      {entry.kind === 'stream_ended' && 'Stream ended'}
+                                      {entry.kind === 'sent' && 'Message sent'}
+                                      {entry.kind === 'received' && 'Message received'}
+                                    </span>
+                                    {!isLifecycle && (!hasRaw ? (
+                                      <span className="text-muted italic flex-shrink-0 ml-2">no raw</span>
+                                    ) : !isExpanded && rawBase64 ? (
+                                      <span
+                                        className="text-fg text-xs font-mono truncate min-w-0 ml-2"
+                                        title={rawBase64}
+                                      >
+                                        {rawBase64.length > 50 ? `${rawBase64.slice(0, 50)}…` : rawBase64}
+                                      </span>
+                                    ) : null)}
+                                  </button>
+                                  <div className="flex items-center flex-shrink-0 ml-auto">
+                                    <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{entry.timestamp}</span>
+                                  </div>
+                                </div>
+                                {isExpanded && isLifecycle && (
+                                  <div className="px-3 pb-3 pt-0 border-t border-border/50">
+                                    <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-muted/30 rounded border border-border">
+                                      {entry.kind === 'stream_opened' && (entry.streamId != null ? `Stream ID: ${entry.streamId}` : 'Stream opened')}
+                                      {entry.kind === 'stream_ended' && (entry.messagesSent != null ? `Messages sent: ${entry.messagesSent}` : 'Stream ended')}
+                                    </pre>
+                                  </div>
+                                )}
+                                {isExpanded && hasRaw && rawBase64 && (
+                                  <div className="px-3 pb-3 pt-0 border-t border-border/50">
+                                    <p className="text-xs text-muted mb-2">
+                                      {entry.kind === 'sent' ? 'Proto request (base64)' : 'Proto response (base64)'},{' '}
+                                      {Math.floor((rawBase64.length * 3) / 4)} bytes
+                                    </p>
+                                    <pre className="text-xs font-mono bg-muted/30 border border-border rounded p-3 overflow-x-auto whitespace-pre-wrap break-all">
+                                      {rawBase64}
+                                    </pre>
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  ) : serverStreamEntries && serverStreamEntries.entries.length > 0 ? (
+                    <div
+                      className="flex-1 min-h-0 overflow-y-auto custom-scrollbar rounded-md border border-border"
+                      style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
+                    >
+                      <ul className="divide-y divide-border">
+                        {serverStreamEntries.entries.map((entry) => {
+                          const isExpanded = serverStreamExpanded.has(entry.index);
+                          const toggle = () => {
+                            setServerStreamExpanded((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(entry.index)) next.delete(entry.index);
+                              else next.add(entry.index);
+                              return next;
+                            });
+                          };
+                          const hasRaw = !!entry.rawBase64;
+                          return (
+                            <li key={`raw-${entry.index}-${entry.timestamp}`} className="bg-card">
+                              <div className="flex items-center gap-1 w-full">
+                                <button
+                                  type="button"
+                                  onClick={toggle}
+                                  className="flex-1 flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/30 transition-colors min-w-0"
+                                  aria-expanded={isExpanded}
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="h-4 w-4 text-muted flex-shrink-0" />
+                                  ) : (
+                                    <ChevronRight className="h-4 w-4 text-muted flex-shrink-0" />
+                                  )}
+                                  <Tooltip content="Received">
+                                    <span className="flex items-center justify-center flex-shrink-0" aria-hidden>
+                                      <ArrowDownLeft className="h-4 w-4 text-amber-500" />
+                                    </span>
+                                  </Tooltip>
+                                  <span className="text-muted flex-shrink-0">Message received</span>
+                                  {!hasRaw && (
+                                    <span className="text-muted italic flex-shrink-0 ml-2">no raw</span>
+                                  )}
+                                </button>
+                                <div className="flex items-center flex-shrink-0 ml-auto">
+                                  <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{entry.timestamp}</span>
+                                </div>
+                              </div>
+                              {isExpanded && hasRaw && (
+                                <div className="px-3 pb-3 pt-0 border-t border-border/50">
+                                  <p className="text-xs text-muted mb-2">
+                                    Raw protobuf (base64, {Math.floor((entry.rawBase64!.length * 3) / 4)} bytes)
+                                  </p>
+                                  <pre className="text-xs font-mono bg-muted/30 border border-border rounded p-3 overflow-x-auto whitespace-pre-wrap break-all">
+                                    {entry.rawBase64}
+                                  </pre>
+                                </div>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ) : resp.raw ? (
                     <>
                       <div
                         key={isFlexibleHeight ? 'flexible' : 'fixed'}
-                        className="overflow-x-hidden overflow-y-auto custom-scrollbar flex-1 min-h-0"
+                        className="overflow-x-hidden overflow-y-auto custom-scrollbar flex-1 min-h-0 p-3"
                         style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
                       >
-                        <JsonViewer data={resp.raw} showLineNumbers defaultExpanded />
+                        {resp.raw.startsWith('base64:') ? (
+                          <>
+                            <p className="text-xs text-muted mb-2">
+                              Raw protobuf (base64, {Math.floor((resp.raw.length - 7) * 3 / 4)} bytes)
+                            </p>
+                            <pre className="text-xs font-mono bg-muted/30 border border-border rounded p-3 overflow-x-auto whitespace-pre-wrap break-all">
+                              {resp.raw.slice(7)}
+                            </pre>
+                          </>
+                        ) : (
+                          <JsonViewer data={resp.raw} showLineNumbers defaultExpanded />
+                        )}
                       </div>
                     </>
                   ) : (
@@ -707,9 +1977,10 @@ export const ResponsePanel: React.FC<ResponsePanelProps> = ({
       )}
     </div>
   );
-};
+});
+ResponsePanel.displayName = 'ResponsePanel';
 
-// Helper function to get status text
+// Helper function to get status text (HTTP and HTTP-like codes used by grpcStatusToHttp)
 function getStatusText(status: number): string {
   const statusTexts: Record<number, string> = {
     200: 'OK',
@@ -722,9 +1993,38 @@ function getStatusText(status: number): string {
     401: 'Unauthorized',
     403: 'Forbidden',
     404: 'Not Found',
+    429: 'Too Many Requests',
+    499: 'Client Closed Request',
     500: 'Internal Server Error',
+    501: 'Not Implemented',
     502: 'Bad Gateway',
     503: 'Service Unavailable',
+    504: 'Gateway Timeout',
   };
   return statusTexts[status] || 'Unknown';
+}
+
+/** HTTP status code descriptions for hover tooltips. */
+const HTTP_STATUS_DESCRIPTION: Record<number, string> = {
+  200: 'In HTTP, 200 OK means the request succeeded.',
+  201: 'In HTTP, 201 Created means the request succeeded and a new resource was created.',
+  204: 'In HTTP, 204 No Content means the request succeeded and there is no response body.',
+  301: 'In HTTP, 301 Moved Permanently means the resource has permanently moved to a new URL.',
+  302: 'In HTTP, 302 Found means the resource temporarily moved to a different URL.',
+  304: 'In HTTP, 304 Not Modified means the resource has not changed (used for caching).',
+  400: 'In HTTP, 400 Bad Request means the server could not understand the request.',
+  401: 'In HTTP, 401 Unauthorized means authentication is required and failed or was not provided.',
+  403: 'In HTTP, 403 Forbidden means the server understood the request but refuses to authorize it.',
+  404: 'In HTTP, 404 Not Found means the requested resource does not exist.',
+  429: 'In HTTP, 429 Too Many Requests means the client has sent too many requests (rate limited).',
+  499: 'In HTTP, 499 Client Closed Request means the client closed the connection before the server responded.',
+  500: 'In HTTP, 500 Internal Server Error means the server encountered an unexpected error.',
+  501: 'In HTTP, 501 Not Implemented means the server does not support the requested functionality.',
+  502: 'In HTTP, 502 Bad Gateway means the server got an invalid response from an upstream server.',
+  503: 'In HTTP, 503 Service Unavailable means the server is temporarily unable to handle the request.',
+  504: 'In HTTP, 504 Gateway Timeout means the server did not get a timely response from an upstream server.',
+};
+
+function getHttpStatusDescription(status: number): string {
+  return HTTP_STATUS_DESCRIPTION[status] ?? `HTTP status ${status}.`;
 }

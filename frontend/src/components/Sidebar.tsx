@@ -33,23 +33,34 @@ import {
 } from '../analytics';
 
 // Inline SVG icons for RPC method types — same height as row content (match delete button ~20px) for consistent row spacing
-const iconClass = 'flex-shrink-0 w-5 h-5 text-fg';
+const iconClass = 'flex-shrink-0 w-6 h-6';
 const ArrowRightLeftIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>
 );
 const FlatRightDottedLeftIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="M11 17H9"/><path d="M16 17h-2"/><path d="m16 3 4 4-4 4"/><path d="M20 17h-1.5"/><path d="M20 7H4"/><path d="M6 17H4"/><path d="m8 21-4-4 4-4"/></svg>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="M11 17H9"/><path d="M16 17h-2"/><path d="m16 3 4 4-4 4"/><path d="M20 17h-1.5"/><path d="M20 7H4"/><path d="M6 17H4"/><path d="m8 21-4-4 4-4"/></svg>
 );
 const DottedRightFlatLeftIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="M11 7H9"/><path d="m16 3 4 4-4 4"/><path d="M16 7h-2"/><path d="M20 7h-1.5"/><path d="M4 17h16"/><path d="M6 7H4"/><path d="m8 21-4-4 4-4"/></svg>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="M11 7H9"/><path d="m16 3 4 4-4 4"/><path d="M16 7h-2"/><path d="M20 7h-1.5"/><path d="M4 17h16"/><path d="M6 7H4"/><path d="m8 21-4-4 4-4"/></svg>
 );
 const DottedBidirectionalIcon = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="M 11 17 L 9 17"/><path d="M 16 17 L 14 17"/><path d="M 20 17 L 18.5 17"/><path d="M 6 17 L 4 17"/><path d="M11 7H9"/><path d="m16 3 4 4-4 4"/><path d="M16 7h-2"/><path d="M20 7h-1.5"/><path d="M6 7H4"/><path d="m8 21-4-4 4-4"/></svg>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={iconClass} aria-hidden><path d="M 11 17 L 9 17"/><path d="M 16 17 L 14 17"/><path d="M 20 17 L 18.5 17"/><path d="M 6 17 L 4 17"/><path d="M11 7H9"/><path d="m16 3 4 4-4 4"/><path d="M16 7h-2"/><path d="M20 7h-1.5"/><path d="M6 7H4"/><path d="m8 21-4-4 4-4"/></svg>
 );
 
+/** Text color class for gRPC method type icon (matches RequestEditor badge colors). */
+function getGrpcMethodTypeIconColorClass(methodType: string): string {
+  switch (methodType) {
+    case 'UNARY': return 'text-grpc-unary';
+    case 'SERVER_STREAMING': return 'text-grpc-server-stream';
+    case 'CLIENT_STREAMING': return 'text-grpc-client-stream';
+    case 'BIDI_STREAMING': return 'text-grpc-bidi';
+    default: return 'text-fg';
+  }
+}
+
 const MethodTypeIcon: React.FC<{ methodType: string; className?: string }> = ({ methodType, className }) => {
-  const wrapperClass = cn('inline-flex text-fg flex-shrink-0 items-center justify-center', className);
-  const size = 20; // match row content height (same as delete button area) for consistent spacing with saved requests
+  const wrapperClass = cn('inline-flex flex-shrink-0 items-center justify-center', getGrpcMethodTypeIconColorClass(methodType), className);
+  const size = 24; // slightly larger for visibility (was 20)
   switch (methodType) {
     case 'UNARY':
       return <span className={wrapperClass} style={{ width: size, height: size }}><ArrowRightLeftIcon /></span>;
@@ -69,7 +80,10 @@ type SidebarItem =
   | { kind: 'request'; request: import('../lib/types').Request }
   | { kind: 'rpc'; rpc: RPCMethod };
 
+const EXPANDED_COLLECTIONS_KEY = (userKey: string) => `expandedCollectionIds:${userKey}`;
+
 interface SidebarProps {
+  userKey: string;
   collections: Collection[];
   selectedCollection: Collection | null;
   selectedRequest: string | null;
@@ -81,6 +95,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  userKey,
   collections,
   selectedCollection,
   selectedRequest,
@@ -91,6 +106,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const navigate = useNavigate();
   const [expandedCollections, setExpandedCollections] = useState<Set<string>>(new Set());
+  const hasRestoredExpandedRef = React.useRef(false);
+
+  // Restore expanded collection IDs from localStorage once when we have userKey and collections
+  useEffect(() => {
+    if (!userKey || hasRestoredExpandedRef.current || collections.length === 0) return;
+    hasRestoredExpandedRef.current = true;
+    try {
+      const raw = localStorage.getItem(EXPANDED_COLLECTIONS_KEY(userKey));
+      if (raw) {
+        const ids: string[] = JSON.parse(raw);
+        const valid = new Set(ids.filter((id) => collections.some((c) => c.id === id)));
+        if (valid.size > 0) setExpandedCollections(valid);
+      }
+    } catch {}
+  }, [userKey, collections]);
+
+  // Persist expanded collection IDs whenever they change
+  useEffect(() => {
+    if (!userKey) return;
+    try {
+      localStorage.setItem(EXPANDED_COLLECTIONS_KEY(userKey), JSON.stringify([...expandedCollections]));
+    } catch {}
+  }, [userKey, expandedCollections]);
   const [showCreateCollection, setShowCreateCollection] = useState(false);
   const [isFirstRunCollection, setIsFirstRunCollection] = useState(false);
 
@@ -298,8 +336,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const m = (method || '').toUpperCase();
     if (m === 'GET') return 'bg-success/15 text-success-fg border border-success/15';
     if (m === 'POST') return 'bg-info/15 text-info-fg border border-info/15';
-    if (m === 'PUT' || m === 'PATCH') return 'bg-warning/15 text-warning-fg border border-warning/15';
+    if (m === 'PUT') return 'bg-warning/15 text-warning-fg border border-warning/15';
+    if (m === 'PATCH') return 'bg-grpc/15 text-grpc-fg border border-grpc/40';
     if (m === 'DELETE') return 'bg-danger/15 text-danger-fg border border-danger/15';
+    if (m === 'HEAD') return 'bg-grpc-server-stream/15 text-grpc-server-stream-fg border border-grpc-server-stream/40';
+    if (m === 'OPTIONS') return 'bg-grpc-bidi/15 text-grpc-bidi-fg border border-grpc-bidi/40';
     if (m === 'GRPC') return 'bg-grpc/25 text-grpc border border-grpc/40';
     return 'bg-card text-muted border border-border';
   };
@@ -418,9 +459,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           </span>
                         )}
                         {(() => {
-                          const reqCount = collection.requests?.length || 0;
+                          const plainReqCount = (collection.requests || []).filter((r) => !(r as { grpcFullMethod?: string }).grpcFullMethod).length;
                           const rpcCount = (rpcMethodsByCollectionId[collection.id] ?? []).length;
-                          const total = reqCount + rpcCount;
+                          const total = plainReqCount + rpcCount;
                           return total > 0 ? (
                             <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full flex-shrink-0">
                               {total}
@@ -456,11 +497,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                     {/* Requests + RPC Methods List */}
                     {isExpanded && (() => {
-                      // Build unified display list: RPC methods first, then saved requests
+                      // Build unified display list: RPC methods first, then only plain HTTP requests (exclude gRPC-backed saved rows)
                       const collectionRpc = rpcMethodsByCollectionId[collection.id] ?? [];
+                      const plainRequests = (collection.requests || []).filter((r) => !(r as { grpcFullMethod?: string }).grpcFullMethod);
                       const items: SidebarItem[] = [
                         ...collectionRpc.map((rpc): SidebarItem => ({ kind: 'rpc', rpc })),
-                        ...(collection.requests || []).map((request): SidebarItem => ({ kind: 'request', request })),
+                        ...plainRequests.map((request): SidebarItem => ({ kind: 'request', request })),
                       ];
                       const totalItems = items.length;
 

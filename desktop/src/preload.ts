@@ -49,6 +49,77 @@ contextBridge.exposeInMainWorld("dh", {
     useTls?: boolean;
     methodType?: string;
   }) => ipcRenderer.invoke("dh:grpc-invoke", opts),
+  grpcStreamOpen: (opts: {
+    target: string;
+    fullMethod: string;
+    timeoutMs?: number;
+    metadata?: Record<string, string>;
+    useTls?: boolean;
+  }) => ipcRenderer.invoke("dh:grpc-stream-open", opts),
+  grpcStreamSend: (opts: { streamId: string; requestBase64: string }) =>
+    ipcRenderer.invoke("dh:grpc-stream-send", opts),
+  grpcStreamEnd: (opts: { streamId: string }) =>
+    ipcRenderer.invoke("dh:grpc-stream-end", opts),
+  grpcStreamCancel: (opts: { streamId: string }) =>
+    ipcRenderer.invoke("dh:grpc-stream-cancel", opts),
+  onClientStreamError: (callback: (data: { streamId: string; code: number; message: string }) => void) => {
+    const w = (_: unknown, data: { streamId: string; code: number; message: string }) => callback(data);
+    ipcRenderer.on("dh:grpc-client-stream-error", w);
+    return () => ipcRenderer.removeListener("dh:grpc-client-stream-error", w);
+  },
+  grpcServerStreamStart: (opts: {
+    target: string;
+    fullMethod: string;
+    requestBase64: string;
+    timeoutMs?: number;
+    metadata?: Record<string, string>;
+    useTls?: boolean;
+  }) => ipcRenderer.invoke("dh:grpc-server-stream-start", opts),
+  grpcServerStreamCancel: (opts: { streamId: string }) =>
+    ipcRenderer.invoke("dh:grpc-server-stream-cancel", opts),
+  onServerStreamChunk: (callback: (data: { streamId: string; chunkBase64: string; index: number }) => void) => {
+    const w = (_: unknown, data: { streamId: string; chunkBase64: string; index: number }) => callback(data);
+    ipcRenderer.on("dh:grpc-server-stream-chunk", w);
+    return () => ipcRenderer.removeListener("dh:grpc-server-stream-chunk", w);
+  },
+  onServerStreamEnd: (callback: (data: { streamId: string }) => void) => {
+    const w = (_: unknown, data: { streamId: string }) => callback(data);
+    ipcRenderer.on("dh:grpc-server-stream-end", w);
+    return () => ipcRenderer.removeListener("dh:grpc-server-stream-end", w);
+  },
+  onServerStreamError: (callback: (data: { streamId: string; code: number; message: string }) => void) => {
+    const w = (_: unknown, data: { streamId: string; code: number; message: string }) => callback(data);
+    ipcRenderer.on("dh:grpc-server-stream-error", w);
+    return () => ipcRenderer.removeListener("dh:grpc-server-stream-error", w);
+  },
+  grpcBidiStreamOpen: (opts: {
+    target: string;
+    fullMethod: string;
+    timeoutMs?: number;
+    metadata?: Record<string, string>;
+    useTls?: boolean;
+  }) => ipcRenderer.invoke("dh:grpc-bidi-stream-open", opts),
+  grpcBidiStreamSend: (opts: { streamId: string; requestBase64: string }) =>
+    ipcRenderer.invoke("dh:grpc-bidi-stream-send", opts),
+  grpcBidiStreamEnd: (opts: { streamId: string }) =>
+    ipcRenderer.invoke("dh:grpc-bidi-stream-end", opts),
+  grpcBidiStreamCancel: (opts: { streamId: string }) =>
+    ipcRenderer.invoke("dh:grpc-bidi-stream-cancel", opts),
+  onBidiStreamChunk: (callback: (data: { streamId: string; chunkBase64: string; index: number }) => void) => {
+    const w = (_: unknown, data: { streamId: string; chunkBase64: string; index: number }) => callback(data);
+    ipcRenderer.on("dh:grpc-bidi-stream-chunk", w);
+    return () => ipcRenderer.removeListener("dh:grpc-bidi-stream-chunk", w);
+  },
+  onBidiStreamEnd: (callback: (data: { streamId: string }) => void) => {
+    const w = (_: unknown, data: { streamId: string }) => callback(data);
+    ipcRenderer.on("dh:grpc-bidi-stream-end", w);
+    return () => ipcRenderer.removeListener("dh:grpc-bidi-stream-end", w);
+  },
+  onBidiStreamError: (callback: (data: { streamId: string; code: number; message: string }) => void) => {
+    const w = (_: unknown, data: { streamId: string; code: number; message: string }) => callback(data);
+    ipcRenderer.on("dh:grpc-bidi-stream-error", w);
+    return () => ipcRenderer.removeListener("dh:grpc-bidi-stream-error", w);
+  },
   openAuthWindow: (url: string) => ipcRenderer.invoke("dh:open-auth-window", url),
   openExternal: (url: string) => ipcRenderer.invoke("dh:open-external", url),
   
@@ -138,6 +209,38 @@ declare global {
         trailerMetadata?: Record<string, string>;
         networkDurationMs: number;
       }>;
+      grpcStreamOpen: (opts: {
+        target: string;
+        fullMethod: string;
+        timeoutMs?: number;
+        metadata?: Record<string, string>;
+        useTls?: boolean;
+      }) => Promise<{ streamId: string }>;
+      grpcStreamSend: (opts: { streamId: string; requestBase64: string }) => Promise<{
+        ok: boolean;
+        sentAt: number;
+        error?: string;
+      }>;
+      grpcStreamEnd: (opts: { streamId: string }) => Promise<{
+        grpcStatus: number;
+        grpcMessage: string;
+        responseBase64: string;
+        trailerMetadata?: Record<string, string>;
+        networkDurationMs: number;
+      }>;
+      grpcStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;
+      grpcServerStreamStart: (opts: {
+        target: string;
+        fullMethod: string;
+        requestBase64: string;
+        timeoutMs?: number;
+        metadata?: Record<string, string>;
+        useTls?: boolean;
+      }) => Promise<{ streamId: string }>;
+      grpcServerStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;
+      onServerStreamChunk: (callback: (data: { streamId: string; chunkBase64: string; index: number }) => void) => () => void;
+      onServerStreamEnd: (callback: (data: { streamId: string }) => void) => () => void;
+      onServerStreamError: (callback: (data: { streamId: string; code: number; message: string }) => void) => () => void;
       openAuthWindow: (url: string) => Promise<void>;
       openExternal: (url: string) => Promise<boolean>;
       

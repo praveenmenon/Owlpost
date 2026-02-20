@@ -1,6 +1,4 @@
-import * as fs from "fs";
 import * as grpc from "@grpc/grpc-js";
-import * as path from "path";
 import log from "electron-log";
 
 export interface GrpcInvokeRequest {
@@ -84,17 +82,9 @@ export async function handleGrpcInvoke(
     return handleServerStreaming(client, fullMethod, requestBytes, metadata, deadline);
   }
 
-  // #region agent log
   if (methodType === "BIDI_STREAMING") {
-    log.warn(`[grpc-request] BIDI_STREAMING not implemented, using unary`);
-    try {
-      const logPath = path.join(__dirname, "../../.cursor/debug.log");
-      const payload = JSON.stringify({ id: "grpc_bidi_fallback", location: "grpc-request.ts:branch", message: "BIDI streaming not implemented, using unary", data: { methodType }, timestamp: Date.now(), hypothesisId: "H3" }) + "\n";
-      fs.appendFileSync(logPath, payload);
-    } catch (_) {}
+    log.warn("[grpc-request] BIDI_STREAMING not implemented, using unary");
   }
-  // #endregion
-
   // Unary: single request, single response
   const requestBytes = Buffer.from(req.requestBase64 || "", "base64");
   return handleUnary(client, fullMethod, requestBytes, metadata, deadline);

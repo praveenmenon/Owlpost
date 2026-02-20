@@ -28,6 +28,14 @@ module.exports = {
         'info-fg': 'rgb(var(--info-fg) / <alpha-value>)',
         grpc: 'rgb(var(--grpc) / <alpha-value>)',
         'grpc-fg': 'rgb(var(--grpc-fg) / <alpha-value>)',
+        'grpc-unary': 'rgb(var(--grpc-unary) / <alpha-value>)',
+        'grpc-unary-fg': 'rgb(var(--grpc-unary-fg) / <alpha-value>)',
+        'grpc-server-stream': 'rgb(var(--grpc-server-stream) / <alpha-value>)',
+        'grpc-server-stream-fg': 'rgb(var(--grpc-server-stream-fg) / <alpha-value>)',
+        'grpc-client-stream': 'rgb(var(--grpc-client-stream) / <alpha-value>)',
+        'grpc-client-stream-fg': 'rgb(var(--grpc-client-stream-fg) / <alpha-value>)',
+        'grpc-bidi': 'rgb(var(--grpc-bidi) / <alpha-value>)',
+        'grpc-bidi-fg': 'rgb(var(--grpc-bidi-fg) / <alpha-value>)',
         'canny-embed-bg': 'rgb(var(--canny-embed-bg) / <alpha-value>)',
         
         // JSON Skin editor tokens (derived from semantic tokens in index.css)

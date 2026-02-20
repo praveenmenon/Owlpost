@@ -19,6 +19,7 @@ export interface Request {
   name: string;
   method: string;
   url: string;
+  grpcFullMethod?: string; // Full gRPC method e.g. pkg.Service/Method; set for gRPC-backed saved requests
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;
@@ -126,6 +127,10 @@ export interface RunResponse {
   /** Actual sent request header + body sizes (when available, e.g. desktop path) */
   requestHeaderBytes?: number;
   requestBodyBytes?: number;
+  /** gRPC status code (0–16); set when response is from a gRPC call */
+  grpcStatus?: number;
+  /** gRPC status message (e.g. error details); set when response is from a gRPC call */
+  grpcMessage?: string;
 }
 
 // Registry types
