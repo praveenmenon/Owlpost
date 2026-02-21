@@ -100,8 +100,6 @@ export function useClientStream(
     { id: nextId(), tabIndex: 0, content: [], status: "draft", sentAt: null, sendCount: 0, sendDurationMs: null, error: null, streamPosition: null },
   ]);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
-  const timelineLenRef = useRef(0);
-  timelineLenRef.current = timeline.length;
   const messagesSentRef = useRef(0);
   const streamIdRef = useRef<string | null>(null);
 

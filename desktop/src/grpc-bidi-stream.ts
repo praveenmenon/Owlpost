@@ -19,6 +19,7 @@ interface BidiStreamSession {
   stream: grpc.ClientDuplexStream<Buffer, Buffer>;
   startedAt: number;
   index: number;
+  timeoutMs: number;
 }
 
 const sessions = new Map<string, BidiStreamSession>();
@@ -42,7 +43,8 @@ function cleanupSession(session: BidiStreamSession): void {
 function cleanupStaleSessions(): void {
   const now = Date.now();
   for (const [id, session] of sessions.entries()) {
-    if (now - session.startedAt > Math.max(DEFAULT_TIMEOUT_MS, STALE_SESSION_MS)) {
+    const maxAge = Math.max(session.timeoutMs, STALE_SESSION_MS);
+    if (now - session.startedAt > maxAge) {
       log.warn(`[grpc-bidi-stream] Auto-cancelling stale session ${id}`);
       cleanupSession(session);
     }
@@ -116,6 +118,7 @@ export async function handleGrpcBidiStreamOpen(
     stream,
     startedAt: Date.now(),
     index: 0,
+    timeoutMs,
   };
   sessions.set(streamId, session);
 

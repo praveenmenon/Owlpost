@@ -65,11 +65,15 @@ function useTooltipPosition(
       setTooltipPosition({ top, left });
     };
 
-    // Initial position (may use wrong tooltip size on first paint)
     updatePosition();
-    // Re-run after layout so tooltip has correct dimensions for proper centering
     const rafId = requestAnimationFrame(updatePosition);
-    return () => cancelAnimationFrame(rafId);
+    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('resize', updatePosition);
+    };
   }, [isVisible, position]);
 
   return tooltipPosition;

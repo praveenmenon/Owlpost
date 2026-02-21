@@ -903,21 +903,6 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     );
   };
 
-  const breadcrumbParts = useMemo(() => {
-    if (!focusPath) return ['root'];
-    return ['root', ...splitDotPath(focusPath)];
-  }, [focusPath]);
-
-  const handleBreadcrumbClick = (idx: number) => {
-    if (idx <= 0) {
-      setFocusPath(null);
-      return;
-    }
-    const parts = breadcrumbParts.slice(1, idx + 1);
-    setFocusPath(joinDotPath(parts));
-  };
-  void handleBreadcrumbClick; // used by breadcrumb UI when rendered
-
   /* Toolbar: right-aligned — search (expandable) + Filled only, Types, Map */
   const toolbarContent = (
     <div className="w-full h-full flex items-center justify-end">

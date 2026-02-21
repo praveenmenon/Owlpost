@@ -39,12 +39,12 @@ export const UnifiedStreamTimeline: React.FC<UnifiedStreamTimelineProps> = ({
   className,
 }) => {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const topRef = useRef<HTMLDivElement>(null);
   const sorted = [...entries].sort((a, b) => b.timestamp - a.timestamp);
 
   useEffect(() => {
     if (!collapsed && entries.length > 0) {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+      topRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   }, [entries.length, collapsed]);
 
@@ -73,6 +73,7 @@ export const UnifiedStreamTimeline: React.FC<UnifiedStreamTimelineProps> = ({
             <div className="px-2 py-3 text-sm text-muted">No activity yet.</div>
           ) : (
             <ul className="py-1 px-1">
+              <div ref={topRef} />
               {sorted.map((entry) => (
                 <li key={entry.id} className="flex items-start gap-2 py-1.5 px-1.5 rounded hover:bg-muted/30">
                   {iconForType(entry.type)}
@@ -105,7 +106,6 @@ export const UnifiedStreamTimeline: React.FC<UnifiedStreamTimelineProps> = ({
                   </div>
                 </li>
               ))}
-              <div ref={bottomRef} />
             </ul>
           )}
         </div>
