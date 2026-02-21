@@ -110,6 +110,8 @@ func (s *Service) runGrpc(req *RunReq) (*RunRes, error) {
 	switch methodType {
 	case "SERVER_STREAMING":
 		return s.runServerStreaming(runCtx, conn, methodName, reqMsg, respDesc, req, encodeDurationMs, requestBodyBytes, networkStart)
+	case "CLIENT_STREAMING", "BIDI_STREAMING":
+		return nil, fmt.Errorf("client and bidi streaming are only supported in the Desktop app; method type %q is not supported from the backend", methodType)
 	default:
 		return s.runUnary(runCtx, conn, methodName, reqMsg, respDesc, req, encodeDurationMs, requestBodyBytes, networkStart)
 	}

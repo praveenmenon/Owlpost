@@ -34,6 +34,7 @@ export const ResponseToolbar: React.FC<ResponseToolbarProps> = ({
   copied = false,
   matchCount = 0,
   currentMatchIndex = -1,
+  onNextMatch,
   onPrevMatch,
   hideActionButtons = false,
 }) => {

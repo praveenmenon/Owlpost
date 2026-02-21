@@ -13,9 +13,9 @@ function iconForType(type: UnifiedTimelineEntryType) {
       return <MonitorPlay className="h-4 w-4 text-muted flex-shrink-0" />;
     case "message_sent":
     case "message_resent":
-      return <ArrowUpRight className="h-4 w-4 text-emerald-500 flex-shrink-0" title="Message sent" />;
+      return <span title="Message sent"><ArrowUpRight className="h-4 w-4 text-emerald-500 flex-shrink-0" /></span>;
     case "server_received":
-      return <ArrowDownLeft className="h-4 w-4 text-amber-500 flex-shrink-0" title="Server received" />;
+      return <span title="Server received"><ArrowDownLeft className="h-4 w-4 text-amber-500 flex-shrink-0" /></span>;
     case "stream_ended":
       return <MonitorX className="h-4 w-4 text-muted flex-shrink-0" />;
     case "error":
@@ -91,12 +91,17 @@ export const UnifiedStreamTimeline: React.FC<UnifiedStreamTimelineProps> = ({
                     ) : (
                       <span className="text-sm text-fg">{entry.description}</span>
                     )}
-                    {entry.type === "server_received" && entry.metadata?.decoded && (
-                      <pre className="mt-1 text-xs font-mono bg-muted/30 rounded p-1.5 overflow-x-auto whitespace-pre-wrap break-words max-h-24 overflow-y-auto">
-                        {String(entry.metadata.decoded).slice(0, 500)}
-                        {String(entry.metadata.decoded).length > 500 ? "…" : ""}
-                      </pre>
-                    )}
+                    {entry.type === "server_received" && (() => {
+                      const decoded = entry.metadata?.decoded;
+                      if (decoded == null) return null;
+                      const s = String(decoded);
+                      return (
+                        <pre className="mt-1 text-xs font-mono bg-muted/30 rounded p-1.5 overflow-x-auto whitespace-pre-wrap break-words max-h-24 overflow-y-auto">
+                          {s.slice(0, 500)}
+                          {s.length > 500 ? "…" : ""}
+                        </pre>
+                      );
+                    })()}
                   </div>
                 </li>
               ))}

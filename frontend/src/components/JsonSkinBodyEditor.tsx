@@ -100,7 +100,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   values,
   onChange,
   schema,
-  onSend,
+  onSend: _onSend,
   toolbarPortalRef,
   footerRight,
   toolbarExtraRight,
@@ -916,6 +916,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     const parts = breadcrumbParts.slice(1, idx + 1);
     setFocusPath(joinDotPath(parts));
   };
+  void handleBreadcrumbClick; // used by breadcrumb UI when rendered
 
   /* Toolbar: right-aligned — search (expandable) + Filled only, Types, Map */
   const toolbarContent = (

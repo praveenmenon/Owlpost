@@ -359,7 +359,7 @@ func (s *Service) ListRPCMethods() ([]*types.RPCMethod, error) {
 					IsClientStream: clientStream,
 					IsServerStream: serverStream,
 					MethodType:     classifyMethodType(clientStream, serverStream),
-					SourceProto:    string(fd.Path()),
+					SourceProto:    filepath.Base(string(fd.Path())),
 				}
 
 				methods = append(methods, rpcMethod)

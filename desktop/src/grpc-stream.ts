@@ -170,6 +170,8 @@ export async function handleGrpcStreamOpen(
           responseBase64: "",
           networkDurationMs,
         });
+        const sessionToClean = sessions.get(streamId);
+        if (sessionToClean) cleanupSession(sessionToClean);
         return;
       }
 

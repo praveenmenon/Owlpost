@@ -23,7 +23,7 @@ interface JsonLineProps {
   childCount?: number;
   isLast?: boolean;
   /** Ref for scroll-into-view when this line is the current search match */
-  scrollRef?: React.RefObject<HTMLDivElement | null>;
+  scrollRef?: React.Ref<HTMLDivElement>;
   /** When set, show this as the root message type name before the opening brace (e.g. demo.v1.CreateUserResponse) */
   rootTypeName?: string;
 }

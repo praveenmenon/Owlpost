@@ -13,6 +13,7 @@ export type StreamStatus =
   | "connecting"
   | "connected"
   | "streaming"
+  | "write_ended"
   | "ended"
   | "error";
 

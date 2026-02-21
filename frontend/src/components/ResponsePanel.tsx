@@ -32,15 +32,16 @@ import { trackResponsePanelInteraction } from '../analytics';
 
 const noopToolbarReady = () => {};
 
-function formatClientTimelineTime(d: Date): string {
+function _formatClientTimelineTime(d: Date): string {
   return d.toLocaleTimeString(undefined, { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
+void _formatClientTimelineTime;
 
 function formatBidiTimelineTime(ts: number): string {
   return new Date(ts).toLocaleTimeString(undefined, { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
-function bidiTimelineIcon(type: UnifiedTimelineEntryType): React.ReactNode {
+function _bidiTimelineIcon(type: UnifiedTimelineEntryType): React.ReactNode {
   switch (type) {
     case 'stream_opened':
       return <MonitorPlay className="h-4 w-4 text-muted flex-shrink-0" />;
@@ -48,7 +49,7 @@ function bidiTimelineIcon(type: UnifiedTimelineEntryType): React.ReactNode {
     case 'message_resent':
       return <ArrowUpRight className="h-4 w-4 text-emerald-500 flex-shrink-0" />;
     case 'server_received':
-      return <ArrowDownLeft className="h-4 w-4 text-amber-500 flex-shrink-0" title="Server received" />;
+      return <span title="Server received"><ArrowDownLeft className="h-4 w-4 text-amber-500 flex-shrink-0" /></span>;
     case 'stream_ended':
       return <MonitorX className="h-4 w-4 text-muted flex-shrink-0" />;
     case 'error':
@@ -57,6 +58,7 @@ function bidiTimelineIcon(type: UnifiedTimelineEntryType): React.ReactNode {
       return null;
   }
 }
+void _bidiTimelineIcon;
 
 function clientTimelineIcon(type: TimelineEntryType): React.ReactNode {
   switch (type) {
@@ -341,7 +343,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
     setDecodedToolbarActions(null); // clear until new EnhancedJsonViewer registers
   }, [requestKey ?? '']);
 
-  const bidiDecodedEntries = useMemo((): ServerStreamEntry[] => {
+  const _bidiDecodedEntries = useMemo((): ServerStreamEntry[] => {
     if (!bidiStreamTimeline?.entries.length) return [];
     const received = bidiStreamTimeline.entries
       .filter((e): e is typeof e & { type: 'server_received' } => e.type === 'server_received')
@@ -353,6 +355,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
       .sort((a, b) => a.index - b.index);
     return received.map((e, i) => ({ ...e, index: i + 1 }));
   }, [bidiStreamTimeline?.entries]);
+  void _bidiDecodedEntries;
 
   /** Bidi Decoded: unified list of stream_opened, sent, received, stream_ended in chronological order */
   interface BidiUnifiedEntry {

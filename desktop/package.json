@@ -35,6 +35,11 @@
     "electron-log": "^5.4.3",
     "electron-updater": "^6.6.2"
   },
+  "overrides": {
+    "minimatch": ">=10.2.1",
+    "ajv": ">=8.18.0",
+    "tar": ">=7.5.8"
+  },
   "build": {
     "appId": "com.owlpost.desktop",
     "productName": "Owlpost",
