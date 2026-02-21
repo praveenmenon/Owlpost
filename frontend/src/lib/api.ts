@@ -775,6 +775,7 @@ export async function startServerStream(opts: {
   if (!window.dh?.grpcServerStreamStart) throw new Error('grpcServerStreamStart is not available (desktop only)');
   let rawUrl = opts.resolvedUrl.trim();
   if (!rawUrl.includes('://')) rawUrl = 'http://' + rawUrl;
+  const useTls = rawUrl.toLowerCase().startsWith('https:');
   let target: string;
   try {
     const u = new URL(rawUrl);
@@ -800,6 +801,7 @@ export async function startServerStream(opts: {
     requestBase64,
     timeoutMs,
     metadata: opts.resolvedHeaders,
+    useTls,
   });
 }
 
@@ -820,6 +822,7 @@ export async function openBidiStream(opts: {
   if (!window.dh?.grpcBidiStreamOpen) throw new Error('grpcBidiStreamOpen is not available (desktop only)');
   let rawUrl = opts.resolvedUrl.trim();
   if (!rawUrl.includes('://')) rawUrl = 'http://' + rawUrl;
+  const useTls = opts.useTls ?? rawUrl.toLowerCase().startsWith('https:');
   let target: string;
   try {
     const u = new URL(rawUrl);
@@ -829,13 +832,16 @@ export async function openBidiStream(opts: {
   }
   if (!target) throw new Error('gRPC target is empty');
   const fullMethod = '/' + String(opts.requestId || '').replace(/^rpc::/, '');
-  const timeoutMs = 24 * 60 * 60 * 1000;
+  const timeoutMs =
+    opts.timeoutSeconds != null && opts.timeoutSeconds > 0
+      ? opts.timeoutSeconds * 1000
+      : 24 * 60 * 60 * 1000;
   return window.dh.grpcBidiStreamOpen({
     target,
     fullMethod,
     timeoutMs,
     metadata: opts.resolvedHeaders,
-    useTls: opts.useTls,
+    useTls,
   });
 }
 

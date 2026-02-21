@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -90,7 +92,7 @@ func (s *Service) runGrpc(req *RunReq) (*RunRes, error) {
 		}
 	}
 
-	// Dial gRPC server (plaintext like grpcurl -plaintext)
+	// Dial gRPC server; use TLS when URL scheme is https
 	timeout := req.TimeoutSeconds
 	if timeout <= 0 {
 		timeout = 30
@@ -98,8 +100,15 @@ func (s *Service) runGrpc(req *RunReq) (*RunRes, error) {
 	runCtx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
 	defer cancel()
 
+	var transportCreds credentials.TransportCredentials
+	if u.Scheme == "https" {
+		transportCreds = credentials.NewTLS(&tls.Config{})
+	} else {
+		transportCreds = insecure.NewCredentials()
+	}
+
 	networkStart := time.Now()
-	conn, err := grpc.DialContext(runCtx, target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.DialContext(runCtx, target, grpc.WithTransportCredentials(transportCreds))
 	if err != nil {
 		return nil, fmt.Errorf("gRPC dial failed: %w", err)
 	}
