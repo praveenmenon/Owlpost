@@ -918,6 +918,17 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                           </div>
                         );
                       })()}
+                      {useCompactSavedHeader && (
+                        <button
+                          type="button"
+                          onClick={() => setCollapsed(!isCollapsed)}
+                          className="inline-flex items-center text-sm text-muted hover:text-fg transition-colors ml-1"
+                          aria-expanded={!isCollapsed}
+                          aria-label={isCollapsed ? 'Expand response' : 'Collapse response'}
+                        >
+                          <ChevronDown className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   )}
                   {activeTab === 'decoded' && decodedToolbarActions && (serverStreamEntries?.entries.length ?? 0) === 0 && bidiDecodedUnified.length === 0 && !bidiStreamTimeline && (
@@ -1856,6 +1867,27 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                   </button>
                                   <div className="flex items-center flex-shrink-0 ml-auto">
                                     <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{entry.timestamp}</span>
+                                    <span className="w-8 flex items-center justify-center flex-shrink-0">
+                                      {!isLifecycle && hasRaw && rawBase64 && (
+                                        <Tooltip content={copiedField === `bidi-raw-${entry.id}` ? 'Copied!' : 'Copy raw proto'}>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              copyToClipboard(rawBase64, `bidi-raw-${entry.id}`);
+                                            }}
+                                            className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded transition-colors"
+                                            aria-label="Copy raw proto"
+                                          >
+                                            {copiedField === `bidi-raw-${entry.id}` ? (
+                                              <Check className="h-3.5 w-3.5 text-success-fg" />
+                                            ) : (
+                                              <Copy className="h-3.5 w-3.5" />
+                                            )}
+                                          </button>
+                                        </Tooltip>
+                                      )}
+                                    </span>
                                   </div>
                                 </div>
                                 {isExpanded && isLifecycle && (
@@ -1926,6 +1958,27 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                 </button>
                                 <div className="flex items-center flex-shrink-0 ml-auto">
                                   <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{entry.timestamp}</span>
+                                  <span className="w-8 flex items-center justify-center flex-shrink-0">
+                                    {hasRaw && entry.rawBase64 && (
+                                      <Tooltip content={copiedField === `server-raw-${entry.index}` ? 'Copied!' : 'Copy raw proto'}>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            copyToClipboard(entry.rawBase64!, `server-raw-${entry.index}`);
+                                          }}
+                                          className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded transition-colors"
+                                          aria-label="Copy raw proto"
+                                        >
+                                          {copiedField === `server-raw-${entry.index}` ? (
+                                            <Check className="h-3.5 w-3.5 text-success-fg" />
+                                            ) : (
+                                              <Copy className="h-3.5 w-3.5" />
+                                            )}
+                                          </button>
+                                        </Tooltip>
+                                    )}
+                                  </span>
                                 </div>
                               </div>
                               {isExpanded && hasRaw && (

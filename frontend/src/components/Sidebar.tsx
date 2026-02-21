@@ -441,9 +441,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             e.stopPropagation();
                             const wasExpanded = expandedCollections.has(collection.id);
                             toggleCollection(collection.id);
-                            // When expanding (not collapsing), also select the collection so RPC methods
-                            // load for it and the list is visible (RPC methods are only fetched for selected collection).
-                            if (!wasExpanded) {
+                            // When expanding, only auto-select if nothing is selected (so RPC methods load).
+                            // Do not change selection when user already has a collection selected.
+                            if (!wasExpanded && selectedCollection === null) {
                               onCollectionSelect(collection);
                             }
                           }}
@@ -732,9 +732,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => {
                   const rpc = rpcContextMenu.rpc!;
                   closeRpcContextMenu();
-                  // Select the RPC method in the editor, then trigger a "save as new request"
-                  onRequestSelect(rpcContextMenu.collectionId, '');
-                  // Pre-fill will be handled by the editor when user saves
+                  // Select the RPC method in the editor (pre-fill handled by editor when user saves)
                   onRequestSelect(rpcContextMenu.collectionId, `rpc::${rpc.fullMethod}`);
                 }}
               >

@@ -96,18 +96,27 @@ export const VariableAwareInput: React.FC<Props> = ({
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
 
-  // Position popover when open: measure trigger and set fixed coords (for portal)
+  // Position popover when open; recompute on scroll/resize so it doesn't drift
   useEffect(() => {
     if (!open || !triggerRef.current) {
       setPopoverStyle(null);
       return;
     }
-    const trigger = triggerRef.current;
-    const rect = trigger.getBoundingClientRect();
-    // Align popover left edge with trigger (Server field) so it sits under the field, not shifted right
-    const popoverWidth = Math.min(36 * 16, window.innerWidth * 0.9); // 36rem approx, 90vw
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - popoverWidth - 8));
-    setPopoverStyle({ top: rect.bottom + 8, left });
+    const updatePosition = () => {
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const popoverWidth = Math.min(36 * 16, window.innerWidth * 0.9);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - popoverWidth - 8));
+      setPopoverStyle({ top: rect.bottom + 8, left });
+    };
+    updatePosition();
+    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('resize', updatePosition);
+    };
   }, [open]);
 
   // Track variable usage analytics

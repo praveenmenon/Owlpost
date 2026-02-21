@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -173,11 +174,12 @@ func (s *Service) runUnary(
 	if err != nil {
 		decodeErrStr = err.Error()
 	}
+	rawStr := "base64:" + base64.StdEncoding.EncodeToString(replyBytes)
 	return &RunRes{
 		Status:             200,
 		Headers:            map[string]string{"Content-Type": "application/grpc"},
 		Decoded:            decoded,
-		Raw:                string(replyBytes),
+		Raw:                rawStr,
 		DecodeError:        decodeErrStr,
 		NetworkDurationMs:  networkDurationMs,
 		EncodeDurationMs:   encodeDurationMs,
@@ -257,7 +259,7 @@ func (s *Service) runServerStreaming(
 
 	// Receive all streamed messages
 	var decodedMessages []json.RawMessage
-	var rawParts []string
+	var rawBytes []byte
 	decodeStart := time.Now()
 
 	for {
@@ -303,7 +305,7 @@ func (s *Service) runServerStreaming(
 		if marshalErr != nil {
 			continue
 		}
-		rawParts = append(rawParts, string(replyBytes))
+		rawBytes = append(rawBytes, replyBytes...)
 
 		decoded, decErr := s.decodeProtobufResponse(req.ResponseType, replyBytes)
 		if decErr != nil {
@@ -332,11 +334,12 @@ func (s *Service) runServerStreaming(
 		}
 	}
 
+	rawStr := "base64:" + base64.StdEncoding.EncodeToString(rawBytes)
 	return &RunRes{
 		Status:             200,
 		Headers:            map[string]string{"Content-Type": "application/grpc"},
 		Decoded:            combinedDecoded,
-		Raw:                strings.Join(rawParts, ""),
+		Raw:                rawStr,
 		NetworkDurationMs:  networkDurationMs,
 		EncodeDurationMs:   encodeDurationMs,
 		DecodeDurationMs:   decodeDurationMs,

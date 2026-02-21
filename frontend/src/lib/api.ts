@@ -430,9 +430,10 @@ async function runGrpcViaElectron(
   resolvedFields: { path: string; value: any }[],
   resolvedBodyMessages?: { path: string; value: any }[][]
 ): Promise<RunResponse> {
-  // 1. Parse target (host:port) from URL
+  // 1. Parse target (host:port) from URL and derive TLS from protocol
   let rawUrl = resolvedUrl.trim();
   if (!rawUrl.includes('://')) rawUrl = 'http://' + rawUrl;
+  const useTls = rawUrl.toLowerCase().startsWith('https:');
   let target: string;
   try {
     const u = new URL(rawUrl);
@@ -471,6 +472,7 @@ async function runGrpcViaElectron(
       timeoutMs,
       metadata: resolvedHeaders,
       methodType,
+      useTls,
     });
     const networkDurationMs = grpcRes.networkDurationMs;
     const isOk = grpcRes.grpcStatus === 0;
@@ -553,6 +555,7 @@ async function runGrpcViaElectron(
     timeoutMs,
     metadata: resolvedHeaders,
     methodType,
+    useTls,
   });
 
   const networkDurationMs = grpcRes.networkDurationMs;
@@ -667,6 +670,7 @@ export async function openClientStream(opts: {
   if (!window.dh?.grpcStreamOpen) throw new Error('grpcStreamOpen is not available (desktop only)');
   let rawUrl = opts.resolvedUrl.trim();
   if (!rawUrl.includes('://')) rawUrl = 'http://' + rawUrl;
+  const useTls = opts.useTls ?? rawUrl.toLowerCase().startsWith('https:');
   let target: string;
   try {
     const u = new URL(rawUrl);
@@ -676,13 +680,16 @@ export async function openClientStream(opts: {
   }
   if (!target) throw new Error('gRPC target (server:port) is empty');
   const fullMethod = '/' + String(opts.requestId || '').replace(/^rpc::/, '');
-  const timeoutMs = 24 * 60 * 60 * 1000;
+  const timeoutMs =
+    opts.timeoutSeconds != null && opts.timeoutSeconds > 0
+      ? opts.timeoutSeconds * 1000
+      : 24 * 60 * 60 * 1000;
   return window.dh.grpcStreamOpen({
     target,
     fullMethod,
     timeoutMs,
     metadata: opts.resolvedHeaders,
-    useTls: opts.useTls,
+    useTls,
   });
 }
 
