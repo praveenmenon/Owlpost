@@ -351,7 +351,10 @@ function ensureChild(node: RawTreeNode, part: string, fullPath: string): RawTree
   return created;
 }
 
-export function buildSchemaTree(fields: MessageField[], schemaCache?: Map<string, MessageSchemaMeta>): RawTreeNode {
+export function buildSchemaTree(
+  fields: MessageField[],
+  schemaCache?: Map<string, MessageSchemaMeta>,
+): RawTreeNode {
   const root: RawTreeNode = { name: 'root', fullPath: '', children: new Map(), order: Number.POSITIVE_INFINITY };
   for (const f of fields || []) {
     const rawPath = (f.path || f.name || '').trim();
@@ -390,19 +393,16 @@ export function buildSchemaTree(fields: MessageField[], schemaCache?: Map<string
     }
   }
   
-  // After building the tree from fields, enrich repeated message type arrays with nested fields from schema
+  // After building the tree from fields, enrich message-type nodes with no children from schema (so nested structure shows for gRPC when backend returns only top-level fields)
   if (schemaCache) {
     const enrichNode = (node: RawTreeNode) => {
-      // If this is a repeated message type field that has no children, try to add them from schema
-      // The nested fields should be added as children of the array node itself (they represent the element type structure)
+      // Repeated message type array with no children: add element structure from schema
       if (node.selfField?.repeated && node.selfField?.message && node.selfField?.messageType && node.children.size === 0) {
         const nestedSchema = schemaCache.get(node.selfField.messageType);
         if (nestedSchema?.fields) {
-          // Add nested fields as children of this array node (they represent the structure of array elements)
           for (const nestedField of nestedSchema.fields) {
             const nestedPath = `${node.fullPath}.${nestedField.name}`;
             const nestedNode = ensureChild(node, nestedField.name, nestedPath);
-            // Convert FieldSchemaMeta to MessageField-like structure
             const messageField: MessageField = {
               path: nestedPath,
               name: nestedField.name,
@@ -422,6 +422,43 @@ export function buildSchemaTree(fields: MessageField[], schemaCache?: Map<string
             }
             nestedNode.order = nestedField.number;
             nestedNode.pinnedOrder = nestedField.number;
+          }
+        }
+      }
+      // Non-repeated message type field with no children (e.g. payment_method): add nested fields from schema so gRPC body matches HTTP
+      if (
+        node.selfField &&
+        !node.selfField.repeated &&
+        (node.selfField.message || node.selfField.messageType) &&
+        node.children.size === 0
+      ) {
+        const messageType = node.selfField.messageType;
+        if (messageType) {
+          const nestedSchema = schemaCache.get(messageType);
+          if (nestedSchema?.fields && nestedSchema.fields.length > 0) {
+            for (const nestedField of nestedSchema.fields) {
+              const nestedPath = `${node.fullPath}.${nestedField.name}`;
+              const nestedNode = ensureChild(node, nestedField.name, nestedPath);
+              const messageField: MessageField = {
+                path: nestedPath,
+                name: nestedField.name,
+                number: nestedField.number,
+                type: nestedField.kind,
+                repeated: nestedField.cardinality === 'repeated',
+                optional: nestedField.cardinality === 'optional',
+                message: nestedField.kind === 'message' || !!nestedField.messageFqmn,
+                messageType: nestedField.messageFqmn,
+                enum: nestedField.kind === 'enum' || !!nestedField.enum,
+                enumName: nestedField.enum?.name,
+              };
+              if (nestedField.cardinality === 'repeated' || nestedField.kind === 'message' || nestedField.messageFqmn) {
+                nestedNode.selfField = messageField;
+              } else {
+                nestedNode.leafField = messageField;
+              }
+              nestedNode.order = nestedField.number;
+              nestedNode.pinnedOrder = nestedField.number;
+            }
           }
         }
       }
@@ -499,6 +536,18 @@ function rawToJsonSkinNode(node: RawTreeNode, depth: number): JsonSkinNode {
     };
   }
 
+  // Message-type field with no children (e.g. empty nested message): render as object so UI shows nested type, not string.
+  if (self && (self.message || self.messageType) && !self.repeated) {
+    return {
+      kind: 'object',
+      key: node.name,
+      path: node.fullPath,
+      depth,
+      selfField: self,
+      children: [],
+    };
+  }
+
   // Best-effort: treat unknown terminal nodes as string fields (shouldn't happen, but avoids blank renders).
   const fallbackField: MessageField = {
     name: node.name,
@@ -518,7 +567,10 @@ function rawToJsonSkinNode(node: RawTreeNode, depth: number): JsonSkinNode {
   };
 }
 
-export function buildJsonSkinNodes(fields: MessageField[], schemaCache?: Map<string, MessageSchemaMeta>): JsonSkinNode[] {
+export function buildJsonSkinNodes(
+  fields: MessageField[],
+  schemaCache?: Map<string, MessageSchemaMeta>,
+): JsonSkinNode[] {
   const tree = buildSchemaTree(fields, schemaCache);
   return Array.from(tree.children.values())
     .sort((a, b) => (a.order - b.order) || a.name.localeCompare(b.name))

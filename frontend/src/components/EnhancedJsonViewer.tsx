@@ -5,28 +5,63 @@ import { protoApi } from '../lib/api';
 import { ResponseToolbar } from './response/ResponseToolbar';
 import { JsonTreeView } from './response/JsonTreeView';
 
+export interface DecodedToolbarActions {
+  showTypes: boolean;
+  onToggleTypes: () => void;
+  formatDates: boolean;
+  onToggleFormatDates: () => void;
+  onToggleExpandCollapse: () => void;
+  isAllExpanded: boolean;
+  onCopy: () => void;
+  copied: boolean;
+  /** Search (rendered in panel header when provided) */
+  searchQuery: string;
+  onSearchChange: (query: string) => void;
+  matchCount: number;
+  currentMatchIndex: number;
+  onNextMatch: () => void;
+  onPrevMatch: () => void;
+}
+
 interface EnhancedJsonViewerProps {
   data: any;
   schema?: MessageSchemaMeta | null;
   responseType?: string;
   showLineNumbers?: boolean;
   className?: string;
+  /** When set, toolbar action buttons are not rendered here; parent can render them (e.g. in panel header) */
+  onToolbarActionsReady?: (actions: DecodedToolbarActions) => void;
+  /** When set, use these instead of internal state (e.g. for server stream rows so one toolbar controls all) */
+  controlledShowTypes?: boolean;
+  controlledFormatDates?: boolean;
+  onShowTypesChange?: (value: boolean) => void;
+  onFormatDatesChange?: (value: boolean) => void;
 }
 
 export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
   data,
   schema,
-  responseType: _responseType,
+  responseType,
   showLineNumbers = true,
   className,
+  onToolbarActionsReady,
+  controlledShowTypes,
+  controlledFormatDates,
+  onShowTypesChange,
+  onFormatDatesChange,
 }) => {
   const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
-  const [showTypes, setShowTypes] = useState(false);
-  const [formatDates, setFormatDates] = useState(true);
+  const [internalShowTypes, setInternalShowTypes] = useState(true);
+  const [internalFormatDates, setInternalFormatDates] = useState(true);
+  const showTypes = controlledShowTypes !== undefined ? controlledShowTypes : internalShowTypes;
+  const formatDates = controlledFormatDates !== undefined ? controlledFormatDates : internalFormatDates;
+  const setShowTypes = onShowTypesChange ?? setInternalShowTypes;
+  const setFormatDates = onFormatDatesChange ?? setInternalFormatDates;
   const [matchedPaths, setMatchedPaths] = useState<string[]>([]);
   const [currentMatchIndex, setCurrentMatchIndex] = useState(-1);
   const [schemaCache, setSchemaCache] = useState<Map<string, MessageSchemaMeta>>(new Map());
+  const [copied, setCopied] = useState(false);
 
   // Pre-fetch all nested schemas
   useEffect(() => {
@@ -67,18 +102,12 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
     });
   }, [schema]);
 
-  // Search functionality
+  // Search functionality: reset match state when query or data changes.
+  // Use functional updates so we don't trigger re-renders when state is already empty (avoids
+  // infinite loop when `data` is an unstable reference from parent).
   useEffect(() => {
-    if (!searchQuery.trim()) {
-      setMatchedPaths([]);
-      setCurrentMatchIndex(-1);
-      return;
-    }
-
-    // We'll search in JsonTreeView, but for now set empty
-    // The actual search will happen in JsonTreeView component
-    setMatchedPaths([]);
-    setCurrentMatchIndex(-1);
+    setMatchedPaths((prev) => (prev.length === 0 ? prev : []));
+    setCurrentMatchIndex((prev) => (prev === -1 ? prev : -1));
   }, [searchQuery, data]);
 
   // Auto-expand collapsed sections containing matches
@@ -100,6 +129,8 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
   }, [matchedPaths]);
 
   const handleToggleCollapse = useCallback((path: string[]) => {
+    // Root (response type name line) is never collapsible
+    if (path.length === 0) return;
     const pathKey = path.join('.');
     setCollapsedPaths(prev => {
       const next = new Set(prev);
@@ -155,10 +186,15 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
     try {
       const jsonString = JSON.stringify(data, null, 2);
       await navigator.clipboard.writeText(jsonString);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
     } catch (err) {
       console.error('Failed to copy to clipboard:', err);
     }
   }, [data]);
+
+  const handleToggleTypes = useCallback(() => setShowTypes(!showTypes), [showTypes, setShowTypes]);
+  const handleToggleFormatDates = useCallback(() => setFormatDates(!formatDates), [formatDates, setFormatDates]);
 
   const handleCopyValue = useCallback(() => {
     // Handled by CopyValueButton component
@@ -218,33 +254,61 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
     return matches;
   }, [data, searchQuery]);
 
+  // Sync searchMatches to state only when content actually changed (avoid loop when searchMatches is new array ref).
   useEffect(() => {
-    setMatchedPaths(searchMatches);
-    if (searchMatches.length > 0 && currentMatchIndex < 0) {
-      setCurrentMatchIndex(0);
-    } else if (searchMatches.length === 0) {
-      setCurrentMatchIndex(-1);
-    }
+    setMatchedPaths((prev) => {
+      if (prev.length !== searchMatches.length || searchMatches.some((p, i) => prev[i] !== p)) return searchMatches;
+      return prev;
+    });
+    setCurrentMatchIndex((prev) => {
+      if (searchMatches.length > 0 && prev < 0) return 0;
+      if (searchMatches.length === 0 && prev !== -1) return -1;
+      return prev;
+    });
   }, [searchMatches]);
+
+  // Expose toolbar actions (including search) to parent when decoded tab renders header in panel
+  useEffect(() => {
+    if (!onToolbarActionsReady) return;
+    onToolbarActionsReady({
+      showTypes,
+      onToggleTypes: handleToggleTypes,
+      formatDates,
+      onToggleFormatDates: handleToggleFormatDates,
+      onToggleExpandCollapse: handleToggleExpandCollapse,
+      isAllExpanded,
+      onCopy: handleCopy,
+      copied,
+      searchQuery,
+      onSearchChange: setSearchQuery,
+      matchCount: matchedPaths.length,
+      currentMatchIndex: currentMatchIndex,
+      onNextMatch: handleNextMatch,
+      onPrevMatch: handlePrevMatch,
+    });
+  }, [onToolbarActionsReady, showTypes, formatDates, isAllExpanded, copied, handleToggleExpandCollapse, handleCopy, handleToggleTypes, handleToggleFormatDates, searchQuery, matchedPaths.length, currentMatchIndex, handleNextMatch, handlePrevMatch]);
 
   return (
     <div className={clsx('flex flex-col h-full bg-card', className)}>
-      {/* Toolbar */}
-      <ResponseToolbar
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        showTypes={showTypes}
-        onToggleTypes={() => setShowTypes(!showTypes)}
-        formatDates={formatDates}
-        onToggleFormatDates={() => setFormatDates(!formatDates)}
-        onToggleExpandCollapse={handleToggleExpandCollapse}
-        isAllExpanded={isAllExpanded}
-        onCopy={handleCopy}
-        matchCount={matchedPaths.length}
-        currentMatchIndex={currentMatchIndex}
-        onNextMatch={handleNextMatch}
-        onPrevMatch={handlePrevMatch}
-      />
+      {/* Toolbar: only when parent does not render it (no onToolbarActionsReady) */}
+      {!onToolbarActionsReady && (
+        <ResponseToolbar
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          showTypes={showTypes}
+          onToggleTypes={handleToggleTypes}
+          formatDates={formatDates}
+          onToggleFormatDates={handleToggleFormatDates}
+          onToggleExpandCollapse={handleToggleExpandCollapse}
+          isAllExpanded={isAllExpanded}
+          onCopy={handleCopy}
+          copied={copied}
+          matchCount={matchedPaths.length}
+          currentMatchIndex={currentMatchIndex}
+          onNextMatch={handleNextMatch}
+          onPrevMatch={handlePrevMatch}
+        />
+      )}
 
       {/* JSON Tree View */}
       <div className="flex-1 min-h-0 overflow-auto custom-scrollbar">
@@ -252,6 +316,7 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
           data={data}
           schema={schema}
           schemaCache={schemaCache}
+          responseType={responseType}
           collapsedPaths={collapsedPaths}
           searchQuery={searchQuery}
           showTypes={showTypes}

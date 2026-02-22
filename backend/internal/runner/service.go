@@ -40,12 +40,18 @@ func NewService(registry *registry.Service) *Service {
 	}
 }
 
-// Run executes an HTTP request according to the RunReq specification
+// Run executes an HTTP request according to the RunReq specification.
+// When RequestId starts with "rpc::", runs a native gRPC unary call instead of HTTP
+// so the server receives the gRPC protocol (same as grpcurl).
 func (s *Service) Run(req *RunReq) (*RunRes, error) {
 	s.logger.Info().
 		Str("method", req.Method).
 		Str("url", req.URL).
 		Msg("Executing request")
+
+	if strings.HasPrefix(req.RequestId, "rpc::") {
+		return s.runGrpc(req)
+	}
 
 	// Build request context (includes protobuf encoding if applicable)
 	encodeStart := time.Now()

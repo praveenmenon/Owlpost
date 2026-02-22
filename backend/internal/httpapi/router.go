@@ -102,6 +102,9 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		apiGroup.GET("/collections/:id/messages", api.listCollectionMessages)
 		apiGroup.DELETE("/collections/:id/protobufs/:protoId", api.deleteCollectionProtobuf)
 
+		// RPC method discovery from proto files
+		apiGroup.GET("/collections/:id/rpc-methods", api.listCollectionRPCMethods)
+
 		// Collections
 		apiGroup.GET("/collections", api.listCollections)
 		apiGroup.POST("/collections", api.createCollection)

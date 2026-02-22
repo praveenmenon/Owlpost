@@ -4,6 +4,23 @@ import log from "electron-log";
 import path from "node:path";
 import fs from "node:fs";
 import { handleNodeRequest } from "./node-request.js";
+import { handleGrpcInvoke } from "./grpc-request.js";
+import {
+  handleGrpcStreamOpen,
+  handleGrpcStreamSend,
+  handleGrpcStreamEnd,
+  handleGrpcStreamCancel,
+} from "./grpc-stream.js";
+import {
+  handleGrpcServerStreamStart,
+  handleGrpcServerStreamCancel,
+} from "./grpc-server-stream.js";
+import {
+  handleGrpcBidiStreamOpen,
+  handleGrpcBidiStreamSend,
+  handleGrpcBidiStreamEnd,
+  handleGrpcBidiStreamCancel,
+} from "./grpc-bidi-stream.js";
 import {
   hasBackendSessionCookie,
   setBackendSessionCookie,
@@ -1720,6 +1737,17 @@ app.whenReady().then(async () => {
   
   if (!ipcHandlersRegistered) {
     ipcMain.handle("dh:request", handleNodeRequest);
+    ipcMain.handle("dh:grpc-invoke", handleGrpcInvoke);
+    ipcMain.handle("dh:grpc-stream-open", handleGrpcStreamOpen);
+    ipcMain.handle("dh:grpc-stream-send", handleGrpcStreamSend);
+    ipcMain.handle("dh:grpc-stream-end", handleGrpcStreamEnd);
+    ipcMain.handle("dh:grpc-stream-cancel", handleGrpcStreamCancel);
+    ipcMain.handle("dh:grpc-server-stream-start", (event, opts) => handleGrpcServerStreamStart(event, opts));
+    ipcMain.handle("dh:grpc-server-stream-cancel", handleGrpcServerStreamCancel);
+    ipcMain.handle("dh:grpc-bidi-stream-open", (event, opts) => handleGrpcBidiStreamOpen(event, opts));
+    ipcMain.handle("dh:grpc-bidi-stream-send", handleGrpcBidiStreamSend);
+    ipcMain.handle("dh:grpc-bidi-stream-end", handleGrpcBidiStreamEnd);
+    ipcMain.handle("dh:grpc-bidi-stream-cancel", handleGrpcBidiStreamCancel);
     ipcMain.handle("dh:open-auth-window", (_event, loginUrl: string) => {
       return openAuthWindow(loginUrl);
     });

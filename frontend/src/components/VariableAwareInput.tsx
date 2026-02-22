@@ -1,5 +1,6 @@
 // VariableAwareInput.tsx
 import React, { useMemo, useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { CheckCircle2, AlertTriangle, Eye } from 'lucide-react';
 import { trackEnvironmentVariableUsage } from '../analytics';
 
@@ -8,6 +9,10 @@ interface Props extends React.InputHTMLAttributes<HTMLInputElement> {
   containerClassName?: string;
   /** Show an inline "eye" that opens a variables explainer */
   showExplainButton?: boolean;
+  /** Optional title for the explain popover (e.g. "Server & variables" for gRPC) */
+  explainTitle?: string;
+  /** When set (e.g. for gRPC), show Path in the explain popover */
+  explainPath?: string;
 }
 
 const VAR_REGEX = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
@@ -18,6 +23,8 @@ export const VariableAwareInput: React.FC<Props> = ({
   containerClassName = '',
   value = '',
   showExplainButton = false,
+  explainTitle,
+  explainPath,
   ...rest
 }) => {
   const str = String(value ?? '');
@@ -61,20 +68,55 @@ export const VariableAwareInput: React.FC<Props> = ({
     return r;
   }, [str, variables, hasVars]);
 
+  // For RPC (when explainPath is set), show server + path in the popover; otherwise just resolved value
+  const resolvedPreview = useMemo(() => {
+    if (explainPath == null || explainPath === '') return resolved;
+    const base = resolved.replace(/\/+$/, '');
+    const path = explainPath.startsWith('/') ? explainPath : `/${explainPath}`;
+    return base + path;
+  }, [resolved, explainPath]);
+
   const borderClass = hasVars
     ? (allKnown ? 'ring-2 ring-success ring-inset rounded-md' : 'ring-2 ring-warning ring-inset rounded-md')
     : '';
 
   // Popover state/close on outside click
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLDivElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
+  const [popoverStyle, setPopoverStyle] = useState<{ top: number; left: number } | null>(null);
+
   useEffect(() => {
     const onDoc = (e: MouseEvent) => {
-      if (!popRef.current) return;
-      if (!popRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (popRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      setOpen(false);
     };
     if (open) document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+
+  // Position popover when open; recompute on scroll/resize so it doesn't drift
+  useEffect(() => {
+    if (!open || !triggerRef.current) {
+      setPopoverStyle(null);
+      return;
+    }
+    const updatePosition = () => {
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const popoverWidth = Math.min(36 * 16, window.innerWidth * 0.9);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - popoverWidth - 8));
+      setPopoverStyle({ top: rect.bottom + 8, left });
+    };
+    updatePosition();
+    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('resize', updatePosition);
+    };
   }, [open]);
 
   // Track variable usage analytics
@@ -96,8 +138,62 @@ export const VariableAwareInput: React.FC<Props> = ({
     }
   }, [hasVars, names, variables]);
 
+  const popoverContent = open && (
+    <div
+      ref={popRef}
+      className="fixed w-[min(36rem,90vw)] rounded-md border border-border bg-card text-fg shadow-lg z-[100]"
+      style={
+        popoverStyle
+          ? { top: popoverStyle.top, left: popoverStyle.left, right: 'auto' }
+          : { visibility: 'hidden' }
+      }
+    >
+      <div className="px-3 py-2 border-b border-border text-sm font-medium text-fg">
+        {explainTitle ?? 'Variables in this field'}
+      </div>
+      <div className="max-h-72 overflow-auto p-3 space-y-2 text-sm text-fg">
+        {explainPath != null && (
+          <div className="pb-2 mb-2 border-b border-border">
+            <div className="text-xs uppercase tracking-wide text-muted">Path</div>
+            <div className="mt-1 font-mono text-xs bg-bg/80 text-fg px-2 py-1 rounded break-all">
+              {explainPath}
+            </div>
+          </div>
+        )}
+        {names.length === 0 && explainPath == null ? (
+          <div className="text-muted">No variables detected.</div>
+        ) : names.length === 0 ? null : (
+          <>
+            <div className="grid grid-cols-12 gap-2 text-fg">
+              <div className="col-span-4 font-medium">Variable</div>
+              <div className="col-span-6 font-medium">Value</div>
+              <div className="col-span-2 font-medium">Status</div>
+            </div>
+            {names.map((n) => {
+              const known = Object.prototype.hasOwnProperty.call(variables, n);
+              const val = known ? variables[n] : '';
+              return (
+                <div key={n} className="grid grid-cols-12 gap-2 items-center text-fg">
+                  <code className="col-span-4 font-mono text-xs text-fg">{`{{${n}}}`}</code>
+                  <div className="col-span-6 break-all">{known ? <code className="font-mono text-fg">{val}</code> : <span className="text-muted">—</span>}</div>
+                  <div className="col-span-2">{known ? <span className="text-success">known</span> : <span className="text-warning">missing</span>}</div>
+                </div>
+              );
+            })}
+          </>
+        )}
+        <div className="pt-2 mt-2 border-t border-border">
+          <div className="text-xs uppercase tracking-wide text-muted">Resolved preview</div>
+          <div className="mt-1 font-mono text-xs bg-bg/80 text-fg px-2 py-1 rounded break-all">
+            {resolvedPreview}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
-    <div className={`relative ${borderClass} ${containerClassName} isolate`}>
+    <div ref={triggerRef} className={`relative ${borderClass} ${containerClassName} isolate`}>
       {/* Overlay text layer */}
       <div
         aria-hidden
@@ -115,8 +211,8 @@ export const VariableAwareInput: React.FC<Props> = ({
             <span
               key={i}
               className={p.known
-                ? 'bg-success/20 text-success-fg'
-                : 'bg-warning/20 text-warning-fg'}
+                ? 'bg-success/25 text-success font-medium'
+                : 'bg-warning/25 text-warning font-medium'}
               style={{ borderRadius: 3 }}
             >
               {p.text}
@@ -164,47 +260,8 @@ export const VariableAwareInput: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Popover */}
-      {open && (
-        <div
-          ref={popRef}
-          className="absolute right-0 top-full mt-2 w-[min(36rem,90vw)] rounded-md border border-border bg-card shadow-lg z-30"
-        >
-          <div className="px-3 py-2 border-b border-border text-sm font-medium">
-            Variables in this field
-          </div>
-          <div className="max-h-72 overflow-auto p-3 space-y-2 text-sm">
-            {names.length === 0 ? (
-              <div className="text-muted">No variables detected.</div>
-            ) : (
-              <>
-                <div className="grid grid-cols-12 gap-2">
-                  <div className="col-span-4 font-medium">Variable</div>
-                  <div className="col-span-6 font-medium">Value</div>
-                  <div className="col-span-2 font-medium">Status</div>
-                </div>
-                {names.map((n) => {
-                  const known = Object.prototype.hasOwnProperty.call(variables, n);
-                  const val = known ? variables[n] : '';
-                  return (
-                    <div key={n} className="grid grid-cols-12 gap-2 items-center">
-                      <code className="col-span-4 font-mono text-xs">{{}.constructor === Object ? `{{${n}}}` : `{{${n}}}`}</code>
-                      <div className="col-span-6 break-all">{known ? <code className="font-mono">{val}</code> : <span className="text-muted">—</span>}</div>
-                      <div className="col-span-2">{known ? <span className="text-success">known</span> : <span className="text-warning">missing</span>}</div>
-                    </div>
-                  );
-                })}
-              </>
-            )}
-                          <div className="pt-2 mt-2 border-t border-border">
-                <div className="text-xs uppercase tracking-wide text-muted">Resolved preview</div>
-                <div className="mt-1 font-mono text-xs bg-card/50 px-2 py-1 rounded break-all">
-                {resolved}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Popover rendered in portal so it appears above Sidebar and isn't clipped by overflow */}
+      {open && popoverContent && createPortal(popoverContent, document.body)}
     </div>
   );
 };

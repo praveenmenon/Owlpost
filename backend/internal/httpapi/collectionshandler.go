@@ -85,7 +85,7 @@ func (api *API) listCollections(c *gin.Context) {
 			}
 			// Load requests
 			reqRows, _ := api.pool.Query(ctx, `
-				SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at
+				SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at, grpc_full_method
 				FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, id)
 			requests := make([]*types.Request, 0)
 			for reqRows.Next() {
@@ -95,7 +95,8 @@ func (api *API) listCollections(c *gin.Context) {
 				var protoFQ, respFQ, errRespFQ sql.NullString
 				var lastRespJSON []byte
 				var lastRespAt sql.NullTime
-				if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt); err == nil {
+				var grpcFullMethod sql.NullString
+				if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt, &grpcFullMethod); err == nil {
 					headers := parseHeadersJSON(hdrsJSON)
 					body := parseBodyJSON(bodyJSON)
 					var last map[string]any
@@ -107,7 +108,7 @@ func (api *API) listCollections(c *gin.Context) {
 						la := lastRespAt.Time
 						lastAtPtr = &la
 					}
-					requests = append(requests, &types.Request{
+					req := &types.Request{
 						ID:                rid.String(),
 						Name:              rname,
 						Method:            verb,
@@ -119,7 +120,11 @@ func (api *API) listCollections(c *gin.Context) {
 						ErrorResponseType: errRespFQ.String,
 						LastResponse:      last,
 						LastResponseAt:    lastAtPtr,
-					})
+					}
+					if grpcFullMethod.Valid {
+						req.GrpcFullMethod = grpcFullMethod.String
+					}
+					requests = append(requests, req)
 				}
 			}
 			reqRows.Close()
@@ -192,7 +197,7 @@ func (api *API) listCollections(c *gin.Context) {
 							continue
 						}
 						reqRows, _ := api.pool.Query(ctx, `
-							SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at
+							SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at, grpc_full_method
 							FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, id)
 						requests := make([]*types.Request, 0)
 						for reqRows.Next() {
@@ -202,7 +207,8 @@ func (api *API) listCollections(c *gin.Context) {
 							var protoFQ, respFQ, errRespFQ sql.NullString
 							var lastRespJSON []byte
 							var lastRespAt sql.NullTime
-							if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt); err == nil {
+							var grpcFullMethod sql.NullString
+							if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt, &grpcFullMethod); err == nil {
 								headers := parseHeadersJSON(hdrsJSON)
 								body := parseBodyJSON(bodyJSON)
 								var last map[string]any
@@ -214,7 +220,7 @@ func (api *API) listCollections(c *gin.Context) {
 									la := lastRespAt.Time
 									lastAtPtr = &la
 								}
-								requests = append(requests, &types.Request{
+								req := &types.Request{
 									ID:                rid.String(),
 									Name:              rname,
 									Method:            verb,
@@ -226,7 +232,11 @@ func (api *API) listCollections(c *gin.Context) {
 									ErrorResponseType: errRespFQ.String,
 									LastResponse:      last,
 									LastResponseAt:    lastAtPtr,
-								})
+								}
+								if grpcFullMethod.Valid {
+									req.GrpcFullMethod = grpcFullMethod.String
+								}
+								requests = append(requests, req)
 							}
 						}
 						reqRows.Close()
@@ -336,7 +346,7 @@ func (api *API) getCollection(c *gin.Context) {
 		}
 		// Load requests
 		reqRows, _ := api.pool.Query(ctx, `
-			SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at
+			SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at, grpc_full_method
 			FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, uuidID)
 		requests := make([]*types.Request, 0)
 		for reqRows.Next() {
@@ -346,7 +356,8 @@ func (api *API) getCollection(c *gin.Context) {
 			var protoFQ, respFQ, errRespFQ sql.NullString
 			var lastRespJSON []byte
 			var lastRespAt sql.NullTime
-			if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt); err == nil {
+			var grpcFullMethod sql.NullString
+			if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt, &grpcFullMethod); err == nil {
 				headers := parseHeadersJSON(hdrsJSON)
 				body := parseBodyJSON(bodyJSON)
 				var last map[string]any
@@ -358,7 +369,7 @@ func (api *API) getCollection(c *gin.Context) {
 					lastAt := lastRespAt.Time
 					lastAtPtr = &lastAt
 				}
-				requests = append(requests, &types.Request{
+				req := &types.Request{
 					ID:                rid.String(),
 					Name:              rname,
 					Method:            verb,
@@ -370,7 +381,11 @@ func (api *API) getCollection(c *gin.Context) {
 					ErrorResponseType: errRespFQ.String,
 					LastResponse:      last,
 					LastResponseAt:    lastAtPtr,
-				})
+				}
+				if grpcFullMethod.Valid {
+					req.GrpcFullMethod = grpcFullMethod.String
+				}
+				requests = append(requests, req)
 			}
 		}
 		reqRows.Close()
@@ -484,6 +499,18 @@ func (api *API) listCollectionMessages(c *gin.Context) {
 func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 	collectionID := c.Param("id")
 	protoID := c.Param("protoId")
+
+	// Block deletion of demo.proto from sample collections
+	var isSample bool
+	_ = api.pool.QueryRow(c, `SELECT COALESCE(is_sample, false) FROM collections WHERE id=$1`, collectionID).Scan(&isSample)
+	if isSample {
+		var protoName string
+		_ = api.pool.QueryRow(c, `SELECT name FROM collection_protobufs WHERE id=$1 AND collection_id=$2`, protoID, collectionID).Scan(&protoName)
+		if protoName == demoProtoFilename {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Cannot delete demo.proto from the Sample Collection — it is required for the sample requests."})
+			return
+		}
+	}
 
 	result, err := api.pool.Exec(c,
 		"DELETE FROM collection_protobufs WHERE id = $1 AND collection_id = $2",

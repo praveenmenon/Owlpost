@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/datahopper/backend/internal/types"
 	"github.com/jhump/protoreflect/desc"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/proto"
@@ -256,6 +257,146 @@ func (s *Service) ListMessageTypes() ([]string, error) {
 	})
 
 	return messageTypes, nil
+}
+
+// classifyMethodType returns the RPC method type string based on streaming flags
+func classifyMethodType(clientStream, serverStream bool) string {
+	switch {
+	case !clientStream && !serverStream:
+		return "UNARY"
+	case !clientStream && serverStream:
+		return "SERVER_STREAMING"
+	case clientStream && !serverStream:
+		return "CLIENT_STREAMING"
+	default:
+		return "BIDI_STREAMING"
+	}
+}
+
+// ListRPCMethods returns all RPC methods discovered from loaded proto descriptors
+func (s *Service) ListRPCMethods() ([]*types.RPCMethod, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	seen := make(map[string]bool)
+	var methods []*types.RPCMethod
+
+	// First, include any protoparse descriptors (virtual FS path)
+	if len(s.descFiles) > 0 {
+		for _, fd := range s.descFiles {
+			filePath := fd.GetName()
+			packageName := fd.GetPackage()
+			if packageName == "" {
+				packageName = "default"
+			}
+
+			for _, svc := range fd.GetServices() {
+				svcName := svc.GetName()
+				for _, mtd := range svc.GetMethods() {
+					methodName := mtd.GetName()
+					fullMethod := fmt.Sprintf("%s.%s/%s", packageName, svcName, methodName)
+					if seen[fullMethod] {
+						continue
+					}
+					seen[fullMethod] = true
+
+					clientStream := mtd.IsClientStreaming()
+					serverStream := mtd.IsServerStreaming()
+
+					rpcMethod := &types.RPCMethod{
+						ServiceName:    svcName,
+						MethodName:     methodName,
+						FullMethod:     fullMethod,
+						InputType:      mtd.GetInputType().GetFullyQualifiedName(),
+						OutputType:     mtd.GetOutputType().GetFullyQualifiedName(),
+						IsClientStream: clientStream,
+						IsServerStream: serverStream,
+						MethodType:     classifyMethodType(clientStream, serverStream),
+						SourceProto:    filePath,
+					}
+
+					// Attempt to extract custom options (httpMethod, URI) -- best-effort
+					if opts := mtd.GetMethodOptions(); opts != nil {
+						s.extractCustomOptions(rpcMethod, opts)
+					}
+
+					methods = append(methods, rpcMethod)
+				}
+			}
+		}
+	}
+
+	// Then include from the main protoregistry (protoc-loaded path)
+	s.files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+		packageName := string(fd.Package())
+		if packageName == "" {
+			packageName = "default"
+		}
+
+		svcs := fd.Services()
+		for i := 0; i < svcs.Len(); i++ {
+			svc := svcs.Get(i)
+			svcName := string(svc.Name())
+			mtds := svc.Methods()
+			for j := 0; j < mtds.Len(); j++ {
+				mtd := mtds.Get(j)
+				methodName := string(mtd.Name())
+				fullMethod := fmt.Sprintf("%s.%s/%s", packageName, svcName, methodName)
+				if seen[fullMethod] {
+					continue
+				}
+				seen[fullMethod] = true
+
+				clientStream := mtd.IsStreamingClient()
+				serverStream := mtd.IsStreamingServer()
+
+				rpcMethod := &types.RPCMethod{
+					ServiceName:    svcName,
+					MethodName:     methodName,
+					FullMethod:     fullMethod,
+					InputType:      string(mtd.Input().FullName()),
+					OutputType:     string(mtd.Output().FullName()),
+					IsClientStream: clientStream,
+					IsServerStream: serverStream,
+					MethodType:     classifyMethodType(clientStream, serverStream),
+					SourceProto:    filepath.Base(string(fd.Path())),
+				}
+
+				methods = append(methods, rpcMethod)
+			}
+		}
+		return true
+	})
+
+	return methods, nil
+}
+
+// extractCustomOptions attempts to read custom proto options (httpMethod, URI) from method options.
+// This is best-effort; if the extensions are not registered or not present, the fields are left empty.
+func (s *Service) extractCustomOptions(rpcMethod *types.RPCMethod, opts *descriptorpb.MethodOptions) {
+	if opts == nil {
+		return
+	}
+	// Try to extract from unknown fields (custom options encoded as unknown fields)
+	// Custom options are typically encoded with high field numbers.
+	// For now, we iterate known extension ranges. This is a best-effort approach.
+	opts.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		if !fd.IsExtension() {
+			return true
+		}
+		name := string(fd.Name())
+		switch {
+		case strings.Contains(strings.ToLower(name), "httpmethod") || strings.Contains(strings.ToLower(name), "http_method"):
+			if s := v.String(); s != "" {
+				rpcMethod.HttpMethod = s
+			}
+		case strings.Contains(strings.ToLower(name), "uri") || strings.Contains(strings.ToLower(name), "http_uri"):
+			if s := v.String(); s != "" {
+				rpcMethod.HttpUri = s
+			}
+		}
+		return true
+	})
 }
 
 // GetMessageDescriptor returns a message descriptor by FQN

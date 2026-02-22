@@ -13,6 +13,8 @@ interface JsonLineProps {
   showTypes: boolean;
   formatDates: boolean;
   isMatch: boolean;
+  /** True when this line is the active result (e.g. "2 of 5") — gets a stronger highlight */
+  isCurrentMatch?: boolean;
   onToggleCollapse: (path: string[]) => void;
   onCopyValue: (value: any) => void;
   isOpeningBrace?: boolean;
@@ -20,6 +22,10 @@ interface JsonLineProps {
   isCollapsed?: boolean;
   childCount?: number;
   isLast?: boolean;
+  /** Ref for scroll-into-view when this line is the current search match */
+  scrollRef?: React.Ref<HTMLDivElement>;
+  /** When set, show this as the root message type name before the opening brace (e.g. demo.v1.CreateUserResponse) */
+  rootTypeName?: string;
 }
 
 const renderValue = (node: JsonNode): React.ReactNode => {
@@ -48,7 +54,7 @@ const renderIndentGuides = (depth: number): React.ReactNode => {
   if (depth <= 0) return null;
   const guides = Array.from({ length: depth });
   return (
-    <div className="flex items-stretch self-stretch shrink-0" style={{ width: `${depth * 28}px` }}>
+    <div className="flex items-stretch self-stretch shrink-0">
       {guides.map((_, i) => (
         <div
           key={i}
@@ -68,6 +74,7 @@ export const JsonLine: React.FC<JsonLineProps> = ({
   showTypes,
   formatDates,
   isMatch,
+  isCurrentMatch = false,
   onToggleCollapse,
   onCopyValue: _onCopyValue,
   isOpeningBrace = false,
@@ -75,23 +82,27 @@ export const JsonLine: React.FC<JsonLineProps> = ({
   isCollapsed = false,
   childCount,
   isLast = false,
+  scrollRef,
+  rootTypeName,
 }) => {
   const { key, value, type, path, depth, isTimestamp: nodeIsTimestamp } = node;
-  // Show collapse button on opening braces or when collapsed (to allow expanding)
-  const showCollapseButton = (isOpeningBrace || (isCollapsed && childCount !== undefined));
+  // Show collapse button on opening braces or when collapsed (to allow expanding). Root (response type name) is never collapsible.
+  const showCollapseButton = !rootTypeName && (isOpeningBrace || (isCollapsed && childCount !== undefined));
   
   return (
     <div
+      ref={scrollRef}
       className={clsx(
-        'group flex items-start py-0.5 min-h-[26px] transition-colors',
+        'group flex items-center min-h-10 transition-colors',
         'hover:bg-json-row-hover',
-        isMatch && 'bg-warning/10',
+        isCurrentMatch && 'bg-accent/20 ring-1 ring-inset ring-accent/50',
+        isMatch && !isCurrentMatch && 'bg-warning/10',
         nodeIsTimestamp && formatDates && 'bg-json-oneof/5'
       )}
     >
       {/* Line Number - Fixed left column */}
       {showLineNumbers && lineNumber > 0 && (
-        <div className="text-muted text-right pr-3 pl-3 select-none tabular-nums w-8 shrink-0">
+        <div className="text-muted text-right pr-3 select-none tabular-nums w-[60px] shrink-0">
           {lineNumber}
         </div>
       )}
@@ -99,9 +110,9 @@ export const JsonLine: React.FC<JsonLineProps> = ({
       {/* Indent Guides - Vertical lines connecting braces */}
       {renderIndentGuides(depth)}
       
-      {/* Content - Keys align after guides with tab spacing */}
+      {/* Content - Keys align after guides (match request body: minimal gap after guide) */}
       <div 
-        className="flex-1 flex flex-wrap items-start gap-1 min-w-0 pl-4"
+        className="flex-1 flex flex-wrap items-center gap-2 min-w-0"
         style={{ paddingRight: '12px' }}
       >
         {/* Collapse Button */}
@@ -150,6 +161,11 @@ export const JsonLine: React.FC<JsonLineProps> = ({
         {/* Opening/Closing Braces */}
         {(isOpeningBrace || isClosingBrace) && (
           <>
+            {isOpeningBrace && rootTypeName && (
+              <span className="text-json-subtle/60 font-mono text-xs truncate mr-2" title={rootTypeName}>
+                {rootTypeName}
+              </span>
+            )}
             <span className="text-response-punctuation">
               {isOpeningBrace ? (type === 'array' ? '[' : '{') : (type === 'array' ? ']' : '}')}
             </span>

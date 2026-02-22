@@ -31,8 +31,17 @@
     "wait-on": "^8.0.0"
   },
   "dependencies": {
+    "@grpc/grpc-js": "^1.14.3",
+    "call-bind-apply-helpers": "^1.0.2",
     "electron-log": "^5.4.3",
-    "electron-updater": "^6.6.2"
+    "electron-updater": "^6.6.2",
+    "es-errors": "^1.3.0",
+    "math-intrinsics": "^1.1.0"
+  },
+  "overrides": {
+    "minimatch": ">=10.2.1",
+    "ajv": ">=8.18.0",
+    "tar": ">=7.5.8"
   },
   "build": {
     "appId": "com.owlpost.desktop",
