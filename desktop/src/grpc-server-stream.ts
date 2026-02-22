@@ -79,17 +79,21 @@ export async function handleGrpcServerStreamStart(
   stream.on("data", (chunk: Buffer) => {
     const chunkBase64 = Buffer.from(chunk).toString("base64");
     session.index = index;
-    webContents.send("dh:grpc-server-stream-chunk", { streamId, chunkBase64, index });
+    if (!webContents.isDestroyed()) {
+      webContents.send("dh:grpc-server-stream-chunk", { streamId, chunkBase64, index });
+    }
     index += 1;
   });
 
   stream.on("error", (err: grpc.ServiceError) => {
     log.warn(`[grpc-server-stream] Stream error: ${streamId}`, err?.message);
-    webContents.send("dh:grpc-server-stream-error", {
-      streamId,
-      code: err?.code ?? grpc.status.UNKNOWN,
-      message: err?.details || err?.message || "Stream error",
-    });
+    if (!webContents.isDestroyed()) {
+      webContents.send("dh:grpc-server-stream-error", {
+        streamId,
+        code: err?.code ?? grpc.status.UNKNOWN,
+        message: err?.details || err?.message || "Stream error",
+      });
+    }
     const s = serverStreamSessions.get(streamId);
     if (s) {
       serverStreamSessions.delete(streamId);
@@ -98,7 +102,9 @@ export async function handleGrpcServerStreamStart(
   });
 
   stream.on("end", () => {
-    webContents.send("dh:grpc-server-stream-end", { streamId });
+    if (!webContents.isDestroyed()) {
+      webContents.send("dh:grpc-server-stream-end", { streamId });
+    }
     const s = serverStreamSessions.get(streamId);
     if (s) {
       serverStreamSessions.delete(streamId);

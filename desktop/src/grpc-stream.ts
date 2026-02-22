@@ -185,6 +185,8 @@ export async function handleGrpcStreamOpen(
         responseBase64,
         networkDurationMs,
       });
+      const sessionToClean = sessions.get(streamId);
+      if (sessionToClean) cleanupSession(sessionToClean);
     }
   );
 
@@ -250,9 +252,24 @@ export async function handleGrpcStreamEnd(
   if (session.status === "connected" || session.status === "connecting") {
     session.stream.end();
   }
-  const result = await session.responsePromise;
-  cleanupSession(session);
-  return result;
+
+  const timeoutMs = Math.max(session.timeoutMs, STALE_SESSION_MS);
+  const timeoutError = new Error("grpc-stream-end: timed out waiting for server response");
+  try {
+    const result = await Promise.race([
+      session.responsePromise,
+      new Promise<never>((_, reject) => {
+        setTimeout(() => {
+          session.rejectResponse(timeoutError);
+          reject(timeoutError);
+        }, timeoutMs);
+      }),
+    ]);
+    return result;
+  } catch (err) {
+    cleanupSession(session);
+    throw err;
+  }
 }
 
 export async function handleGrpcStreamCancel(

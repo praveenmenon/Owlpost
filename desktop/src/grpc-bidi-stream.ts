@@ -92,22 +92,28 @@ export async function handleGrpcBidiStreamOpen(
     const chunkBase64 = Buffer.from(chunk).toString("base64");
     const i = index;
     index += 1;
-    webContents.send("dh:grpc-bidi-stream-chunk", { streamId, chunkBase64, index: i });
+    if (!webContents.isDestroyed()) {
+      webContents.send("dh:grpc-bidi-stream-chunk", { streamId, chunkBase64, index: i });
+    }
   });
 
   stream.on("error", (err: grpc.ServiceError) => {
     log.warn(`[grpc-bidi-stream] Stream error: ${streamId}`, err?.message);
-    webContents.send("dh:grpc-bidi-stream-error", {
-      streamId,
-      code: err?.code ?? grpc.status.UNKNOWN,
-      message: err?.details || err?.message || "Stream error",
-    });
+    if (!webContents.isDestroyed()) {
+      webContents.send("dh:grpc-bidi-stream-error", {
+        streamId,
+        code: err?.code ?? grpc.status.UNKNOWN,
+        message: err?.details || err?.message || "Stream error",
+      });
+    }
     const s = sessions.get(streamId);
     if (s) cleanupSession(s);
   });
 
   stream.on("end", () => {
-    webContents.send("dh:grpc-bidi-stream-end", { streamId });
+    if (!webContents.isDestroyed()) {
+      webContents.send("dh:grpc-bidi-stream-end", { streamId });
+    }
     const s = sessions.get(streamId);
     if (s) cleanupSession(s);
   });

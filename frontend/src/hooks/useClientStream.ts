@@ -283,10 +283,10 @@ export function useClientStream(
     const streamId = streamIdRef.current ?? streamState.streamId;
     if (!streamId || streamState.status === "idle" || streamState.status === "ended") return;
 
-    setStreamState((s) => ({ ...s, status: "ended", endTime: new Date() }));
-    addTimelineEntry("stream_ended", null, "Stream ended", { messagesSent: streamState.messagesSent });
     try {
       const runRes = await endClientStream(streamId, opts.responseType, opts.errorResponseType || "");
+      setStreamState((s) => ({ ...s, status: "ended", endTime: new Date() }));
+      addTimelineEntry("stream_ended", null, "Stream ended", { messagesSent: streamState.messagesSent });
       addTimelineEntry("response_received", null, "Response received", { status: runRes.status });
       streamIdRef.current = null;
       setStreamState((s) => ({ ...s, streamId: null, status: "idle", startTime: null, endTime: null, messagesSent: 0, error: null }));
