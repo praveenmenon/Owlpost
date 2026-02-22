@@ -558,6 +558,13 @@ jobs:
             echo "i backendBase.js does not contain the API URL"
           fi
 
+      - name: Verify desktop pack (electron-builder schema/deps)
+        working-directory: ./desktop
+        env:
+          SKIP_SIGNING_ASSETS: "1"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: node scripts/run-electron-builder.js --dir
+
       - name: Set desktop/package.json version (-test suffix)
         working-directory: ./desktop
         run: npm version "${{ env.VERSION }}-test" --no-git-tag-version

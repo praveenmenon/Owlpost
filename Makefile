@@ -1,4 +1,4 @@
-.PHONY: help build clean test dev backend frontend desktop install-deps install-frontend-deps check audit audit-backend audit-frontend audit-desktop
+.PHONY: help build clean test dev backend frontend desktop install-deps install-frontend-deps check audit audit-backend audit-frontend audit-desktop check-desktop-pack
 
 # Default target
 help:
@@ -27,6 +27,7 @@ help:
 	@echo "  check        - Run all pre-commit checks (typecheck, lint, build) - RECOMMENDED before push"
 	@echo "  check-frontend - TypeScript and ESLint checks for frontend"
 	@echo "  check-desktop - TypeScript check for desktop"
+	@echo "  check-desktop-pack - Verify desktop electron-builder pack (schema/deps); skipped if frontend/desktop not built"
 	@echo "  check-backend - Go vet and build check for backend"
 	@echo ""
 	@echo "Security:"
@@ -200,7 +201,7 @@ dev-backend:
 # ============================================================================
 
 # Run all checks (mimics CI pipeline)
-check: check-backend check-frontend check-desktop
+check: check-backend check-frontend check-desktop check-desktop-pack
 	@echo ""
 	@echo "✅ All checks passed! Safe to push."
 
@@ -222,6 +223,18 @@ check-desktop:
 	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 	@cd desktop && npx tsc --noEmit
 	@echo "✓ Desktop TypeScript check passed"
+	@echo ""
+
+# Desktop pack check (electron-builder --dir): catches schema/dep issues e.g. ajv/ajv-keywords
+check-desktop-pack:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔍 Checking desktop pack (electron-builder)..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@if [ ! -f frontend/dist/index.html ] || [ ! -f desktop/dist/main.js ]; then \
+		echo "⚠️  Skipping desktop pack check (frontend or desktop not built). Run 'make build' then 'make check' to verify."; \
+	else \
+		cd desktop && SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false CSC_LINK= CSC_KEY_PASSWORD= APPLE_ID= APPLE_APP_SPECIFIC_PASSWORD= APPLE_TEAM_ID= DH_APPLE_ID= DH_APPLE_APP_SPECIFIC_PASSWORD= DH_APPLE_TEAM_ID= node scripts/run-electron-builder.js --dir --config.mac.identity=null && echo "✓ Desktop pack check passed"; \
+	fi
 	@echo ""
 
 # Backend checks (Go vet + build)
