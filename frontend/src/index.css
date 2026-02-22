@@ -45,6 +45,18 @@
     --danger-fg:        220 38 38;
     --info:             59 130 246;
     --info-fg:          30 64 175;
+    --grpc:             139 92 246;   /* violet-500 - distinct from info (blue) */
+    --grpc-fg:          109 40 217;   /* violet-700 */
+
+    /* gRPC method type tokens (Option B: dedicated per-type colors) */
+    --grpc-unary:             99 102 241;   /* indigo-500 - distinct from gRPC violet */
+    --grpc-unary-fg:          67 56 202;    /* indigo-700 */
+    --grpc-server-stream:     20 184 166;   /* teal-500 - incoming stream */
+    --grpc-server-stream-fg:  15 118 110;   /* teal-700 */
+    --grpc-client-stream:     245 158 11;   /* amber-500 - outgoing stream */
+    --grpc-client-stream-fg:  180 83 9;     /* amber-700 */
+    --grpc-bidi:              217 70 239;   /* fuchsia-500 - bidirectional */
+    --grpc-bidi-fg:           162 28 175;   /* fuchsia-700 */
 
     /* Canny embed area (matches app bg in light; #121212 in dark) */
     --canny-embed-bg:   255 255 255;
@@ -165,6 +177,18 @@
     --danger-fg:        239 68 68;
     --info:             59 130 246;
     --info-fg:          59 130 246;
+    --grpc:             139 92 246;
+    --grpc-fg:          167 139 250;  /* violet-300 for dark */
+
+    /* gRPC method type tokens (Option B) - dark theme */
+    --grpc-unary:             99 102 241;   /* indigo-500 */
+    --grpc-unary-fg:          165 180 252;   /* indigo-300 */
+    --grpc-server-stream:     20 184 166;
+    --grpc-server-stream-fg:  94 234 212;   /* teal-300 */
+    --grpc-client-stream:     245 158 11;
+    --grpc-client-stream-fg:  245 158 11;
+    --grpc-bidi:              217 70 239;
+    --grpc-bidi-fg:           240 171 252;  /* fuchsia-300 */
 
     /* Canny embed area (#121212 to match iframe header) */
     --canny-embed-bg:   18 18 18;
@@ -267,6 +291,18 @@
     --danger-fg:        185 28 28;
     --info:             34 167 242;
     --info-fg:          2 132 199;
+    --grpc:             139 92 246;
+    --grpc-fg:          109 40 217;
+
+    /* gRPC method type tokens (Option B) - sky-sand (light) */
+    --grpc-unary:             99 102 241;
+    --grpc-unary-fg:          67 56 202;
+    --grpc-server-stream:     20 184 166;
+    --grpc-server-stream-fg:  15 118 110;
+    --grpc-client-stream:     245 158 11;
+    --grpc-client-stream-fg:  180 83 9;
+    --grpc-bidi:              217 70 239;
+    --grpc-bidi-fg:           162 28 175;
 
     /* Canny embed area */
     --canny-embed-bg:   255 255 255;
@@ -365,6 +401,18 @@
     --danger-fg:        248 113 113;
     --info:             34 167 242;
     --info-fg:          34 167 242;
+    --grpc:             139 92 246;
+    --grpc-fg:          167 139 250;
+
+    /* gRPC method type tokens (Option B) - sky-ember (dark) */
+    --grpc-unary:             99 102 241;
+    --grpc-unary-fg:          165 180 252;
+    --grpc-server-stream:     20 184 166;
+    --grpc-server-stream-fg:  94 234 212;
+    --grpc-client-stream:     245 158 11;
+    --grpc-client-stream-fg:  245 158 11;
+    --grpc-bidi:              217 70 239;
+    --grpc-bidi-fg:           240 171 252;
 
     /* Canny embed area (#121212) */
     --canny-embed-bg:   18 18 18;

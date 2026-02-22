@@ -2,7 +2,7 @@ import React from 'react';
 import { X, FileText, FolderOpen, Upload } from 'lucide-react';
 import { useQueryClient } from 'react-query';
 import { collectionProtobufApi, protoApi } from '../lib/api';
-import { useCollections } from '../lib/useData';
+import { useCollections, useCollectionRPCMethods } from '../lib/useData';
 import { useScrollLock } from '../lib/useScrollLock';
 import { 
   trackProtobufRegistration, 
@@ -66,6 +66,21 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
     () => scope === 'collection' && !!selectedCollectionId && collections.some(c => c.id === selectedCollectionId && c.isSample),
     [scope, selectedCollectionId, collections]
   );
+
+  // RPC methods for the selected collection (used to show method counts per proto file)
+  const { data: rpcMethodsForCollection } = useCollectionRPCMethods(
+    scope === 'collection' && selectedCollectionId ? selectedCollectionId : null
+  );
+  // Build a map of proto filename -> number of RPC methods
+  const rpcCountByProto = React.useMemo(() => {
+    const map: Record<string, number> = {};
+    if (rpcMethodsForCollection) {
+      for (const m of rpcMethodsForCollection) {
+        map[m.sourceProto] = (map[m.sourceProto] || 0) + 1;
+      }
+    }
+    return map;
+  }, [rpcMethodsForCollection]);
   const collectionDropdownRef = React.useRef<HTMLDivElement>(null);
   const didAutoSelectOnOpenRef = React.useRef(false);
   const modalContentRef = React.useRef<HTMLDivElement>(null);
@@ -461,6 +476,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         queryClient.invalidateQueries(['collectionMessageTypes', selectedCollectionId]);
         queryClient.refetchQueries(['collectionMessageTypes', selectedCollectionId]);
         queryClient.invalidateQueries(['collectionProtobufs', selectedCollectionId]);
+        queryClient.invalidateQueries(['collectionRPCMethods', selectedCollectionId]);
         // no need to refetch explicitly; components will pick up via invalidation
       } else if (scope === 'global') {
         queryClient.invalidateQueries('globalProtosCount');
@@ -947,6 +963,11 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                                 aria-expanded={!!expandedIssueRows[p.name]}
                               >
                                 {p.name}
+                                {scope === 'collection' && rpcCountByProto[p.name] > 0 && (
+                                  <span className="ml-2 text-[10px] text-muted">
+                                    ({rpcCountByProto[p.name]} method{rpcCountByProto[p.name] !== 1 ? 's' : ''})
+                                  </span>
+                                )}
                                 {(depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) &&
                                   (() => {
                                     const iss = depStatus.issues && depStatus.issues.find(i => matchRow(i, p.name));
@@ -1130,6 +1151,9 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                             pushActivity('success', `Deleted ${confirmDelete.target?.name}`);
                           }
                           await refreshRegisteredProtos();
+                          // Invalidate RPC methods cache so sidebar updates
+                          queryClient.invalidateQueries(['collectionRPCMethods', selectedCollectionId]);
+                          queryClient.invalidateQueries(['collectionMessageTypes', selectedCollectionId]);
                           try {
                             pushActivity('info', 'Checking dependencies…');
                             const chk: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);

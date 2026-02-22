@@ -31,6 +31,11 @@ interface EnhancedJsonViewerProps {
   className?: string;
   /** When set, toolbar action buttons are not rendered here; parent can render them (e.g. in panel header) */
   onToolbarActionsReady?: (actions: DecodedToolbarActions) => void;
+  /** When set, use these instead of internal state (e.g. for server stream rows so one toolbar controls all) */
+  controlledShowTypes?: boolean;
+  controlledFormatDates?: boolean;
+  onShowTypesChange?: (value: boolean) => void;
+  onFormatDatesChange?: (value: boolean) => void;
 }
 
 export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
@@ -40,11 +45,19 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
   showLineNumbers = true,
   className,
   onToolbarActionsReady,
+  controlledShowTypes,
+  controlledFormatDates,
+  onShowTypesChange,
+  onFormatDatesChange,
 }) => {
   const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
-  const [showTypes, setShowTypes] = useState(true);
-  const [formatDates, setFormatDates] = useState(true);
+  const [internalShowTypes, setInternalShowTypes] = useState(true);
+  const [internalFormatDates, setInternalFormatDates] = useState(true);
+  const showTypes = controlledShowTypes !== undefined ? controlledShowTypes : internalShowTypes;
+  const formatDates = controlledFormatDates !== undefined ? controlledFormatDates : internalFormatDates;
+  const setShowTypes = onShowTypesChange ?? setInternalShowTypes;
+  const setFormatDates = onFormatDatesChange ?? setInternalFormatDates;
   const [matchedPaths, setMatchedPaths] = useState<string[]>([]);
   const [currentMatchIndex, setCurrentMatchIndex] = useState(-1);
   const [schemaCache, setSchemaCache] = useState<Map<string, MessageSchemaMeta>>(new Map());
@@ -89,18 +102,12 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
     });
   }, [schema]);
 
-  // Search functionality
+  // Search functionality: reset match state when query or data changes.
+  // Use functional updates so we don't trigger re-renders when state is already empty (avoids
+  // infinite loop when `data` is an unstable reference from parent).
   useEffect(() => {
-    if (!searchQuery.trim()) {
-      setMatchedPaths([]);
-      setCurrentMatchIndex(-1);
-      return;
-    }
-
-    // We'll search in JsonTreeView, but for now set empty
-    // The actual search will happen in JsonTreeView component
-    setMatchedPaths([]);
-    setCurrentMatchIndex(-1);
+    setMatchedPaths((prev) => (prev.length === 0 ? prev : []));
+    setCurrentMatchIndex((prev) => (prev === -1 ? prev : -1));
   }, [searchQuery, data]);
 
   // Auto-expand collapsed sections containing matches
@@ -186,8 +193,8 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
     }
   }, [data]);
 
-  const handleToggleTypes = useCallback(() => setShowTypes(prev => !prev), []);
-  const handleToggleFormatDates = useCallback(() => setFormatDates(prev => !prev), []);
+  const handleToggleTypes = useCallback(() => setShowTypes(!showTypes), [showTypes, setShowTypes]);
+  const handleToggleFormatDates = useCallback(() => setFormatDates(!formatDates), [formatDates, setFormatDates]);
 
   const handleCopyValue = useCallback(() => {
     // Handled by CopyValueButton component
@@ -247,13 +254,17 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
     return matches;
   }, [data, searchQuery]);
 
+  // Sync searchMatches to state only when content actually changed (avoid loop when searchMatches is new array ref).
   useEffect(() => {
-    setMatchedPaths(searchMatches);
-    if (searchMatches.length > 0 && currentMatchIndex < 0) {
-      setCurrentMatchIndex(0);
-    } else if (searchMatches.length === 0) {
-      setCurrentMatchIndex(-1);
-    }
+    setMatchedPaths((prev) => {
+      if (prev.length !== searchMatches.length || searchMatches.some((p, i) => prev[i] !== p)) return searchMatches;
+      return prev;
+    });
+    setCurrentMatchIndex((prev) => {
+      if (searchMatches.length > 0 && prev < 0) return 0;
+      if (searchMatches.length === 0 && prev !== -1) return -1;
+      return prev;
+    });
   }, [searchMatches]);
 
   // Expose toolbar actions (including search) to parent when decoded tab renders header in panel

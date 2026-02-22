@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { BodyField, MessageField, MessageSchemaMeta } from '../lib/types';
 import { cn } from '../lib/cn';
@@ -26,6 +26,10 @@ type JsonSkinBodyEditorProps = {
   onSend?: () => void;
   /** If provided, the toolbar will be rendered into this DOM element via portal */
   toolbarPortalRef?: React.RefObject<HTMLElement | null>;
+  /** Optional content to show on the right side of the status bar (e.g. stream status) */
+  footerRight?: React.ReactNode;
+  /** Optional content to show in the toolbar row, after the Types/Map buttons (e.g. Send for streaming) */
+  toolbarExtraRight?: React.ReactNode;
 };
 
 const isEditableElement = (el: Element | null): boolean => {
@@ -84,16 +88,25 @@ const getParentPath = (path: string): string => {
   return lastDot === -1 ? '' : path.slice(0, lastDot);
 };
 
-export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
+const shortcutMod = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac') ? '⌘' : 'Ctrl';
+
+export interface JsonSkinBodyEditorHandle {
+  focusSearch: () => void;
+}
+
+export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, JsonSkinBodyEditorProps>(({
   protoMessage,
   fields,
   values,
   onChange,
   schema,
-  onSend,
+  onSend: _onSend,
   toolbarPortalRef,
-}) => {
+  footerRight,
+  toolbarExtraRight,
+}, ref) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [requestSearchExpanded, setRequestSearchExpanded] = useState(false);
   const [filledOnly, setFilledOnly] = useState(false);
   const [showTypes, setShowTypes] = useState(true);
   const [showMinimap, setShowMinimap] = useState(true);
@@ -105,6 +118,21 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
   const [flashLineId, setFlashLineId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const editorScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useImperativeHandle(ref, () => ({
+    focusSearch: () => {
+      setRequestSearchExpanded(true);
+      // Always focus the input after expand; when already expanded, useEffect won't run so we must focus here
+      setTimeout(() => searchRef.current?.focus(), 0);
+    },
+  }), []);
+
+  useEffect(() => {
+    if (requestSearchExpanded) {
+      const t = setTimeout(() => searchRef.current?.focus(), 0);
+      return () => clearTimeout(t);
+    }
+  }, [requestSearchExpanded]);
   const lineElByIdRef = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const minimapContentRef = useRef<HTMLDivElement | null>(null);
   const minimapLinesRef = useRef<HTMLDivElement | null>(null);
@@ -145,7 +173,6 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
           try {
             const nestedSchema = await protoApi.getMessageSchema(field.messageFqmn);
             cache.set(field.messageFqmn, nestedSchema);
-            // Recursively fetch nested schemas
             await fetchNestedSchemas(nestedSchema);
           } catch (err) {
             console.warn('Failed to fetch nested schema:', field.messageFqmn, err);
@@ -188,6 +215,100 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
       }),
     [nodes, values, collapsedPaths, searchQuery, filledOnly, showTypes, oneofSelections],
   );
+
+  // Map path -> first enum value (proto3 default) from fields, schema, and schemaCache (nested), for seeding and display
+  const firstEnumByPath = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const f of fields || []) {
+      const p = (f.path || f.name)?.trim();
+      if (!p) continue;
+      const ev = (f as { enumValues?: unknown[] }).enumValues;
+      if (Array.isArray(ev) && ev.length > 0) {
+        const first = ev[0];
+        m.set(p, typeof first === 'string' ? first : (first as { name?: string })?.name ?? '');
+      }
+    }
+    const walkSchema = (s: MessageSchemaMeta | null | undefined, prefix: string) => {
+      if (!s?.fields?.length) return;
+      for (const f of s.fields) {
+        const seg = (f.jsonName ?? f.name)?.trim();
+        if (!seg) continue;
+        const p = prefix ? `${prefix}.${seg}` : seg;
+        const vals = f.enum?.values;
+        if (Array.isArray(vals) && vals.length > 0 && vals[0]) {
+          const name = (vals[0] as { name?: string }).name;
+          if (name) m.set(p, name);
+        }
+        if ((f.kind === 'message' || f.messageFqmn) && f.messageFqmn) {
+          const nested = schemaCache.get(f.messageFqmn);
+          if (nested) walkSchema(nested, p);
+        }
+      }
+    };
+    for (const f of schema?.fields || []) {
+      const p = (f.jsonName || f.name)?.trim();
+      if (!p || m.has(p)) continue;
+      const vals = f.enum?.values;
+      if (Array.isArray(vals) && vals.length > 0 && vals[0]) {
+        const name = (vals[0] as { name?: string }).name;
+        if (name) m.set(p, name);
+      }
+      if ((f.kind === 'message' || f.messageFqmn) && f.messageFqmn) {
+        const nested = schemaCache.get(f.messageFqmn);
+        if (nested) walkSchema(nested, p);
+      }
+    }
+    return m;
+  }, [fields, schema, schemaCache]);
+
+  // Seed body with 'false' for boolean fields that are displayed but unset (UI shows "false" selected when value is '')
+  // so that what the user sees is what gets sent. Only when we have a proto schema. Must run after fullLines is defined.
+  useEffect(() => {
+    if (!schema?.fields?.length || !fullLines.length) return;
+    try {
+      const valueMap = getBodyValueMap(values);
+      const boolPathsToAdd: string[] = [];
+      for (const line of fullLines) {
+        if (line.kind === 'field' && line.primitiveType === 'bool') {
+          const v = valueMap[line.path];
+          if (v === undefined || v === '') boolPathsToAdd.push(line.path);
+        }
+      }
+      if (boolPathsToAdd.length === 0) return;
+      let next = values;
+      for (const path of boolPathsToAdd) {
+        next = withBodyValue(next, path, 'false');
+      }
+      if (!bodySemanticallyEqual(next, values)) onChange(next);
+    } catch (_) {
+      // avoid breaking the app if seeding fails
+    }
+  }, [schema, fullLines, values, onChange]);
+
+  // Seed body with first enum value for enum fields that are displayed but unset (proto3 default)
+  useEffect(() => {
+    if (!schema?.fields?.length || !fullLines.length || firstEnumByPath.size === 0) return;
+    try {
+      const valueMap = getBodyValueMap(values);
+      const enumPathsToAdd: string[] = [];
+      for (const line of fullLines) {
+        if (line.kind === 'field' && line.primitiveType === 'enum') {
+          const v = valueMap[line.path];
+          const firstVal = firstEnumByPath.get(line.path);
+          if ((v === undefined || v === '') && firstVal) enumPathsToAdd.push(line.path);
+        }
+      }
+      if (enumPathsToAdd.length === 0) return;
+      let next = values;
+      for (const path of enumPathsToAdd) {
+        const firstVal = firstEnumByPath.get(path);
+        if (firstVal) next = withBodyValue(next, path, firstVal);
+      }
+      if (!bodySemanticallyEqual(next, values)) onChange(next);
+    } catch (_) {
+      // avoid breaking the app if seeding fails
+    }
+  }, [schema, fullLines, values, onChange, firstEnumByPath]);
 
   const displayLines = useMemo(() => {
     if (!focusPath) return fullLines;
@@ -298,14 +419,6 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
         }
       }
 
-      // Cmd+Enter = send request
-      if (cmd && e.key === 'Enter') {
-        if (!isEditableElement(document.activeElement) || editorScrollRef.current?.contains(document.activeElement)) {
-          e.preventDefault();
-          onSend?.();
-        }
-      }
-
       // Tab navigation between fields
       if (e.key === 'Tab') {
         const root = editorScrollRef.current;
@@ -365,7 +478,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [searchQuery, focusPath, onSend, focused, displayLines]);
+  }, [searchQuery, focusPath, focused, displayLines]);
 
   const requiredByPath = useMemo(() => {
     const m = new Map<string, boolean>();
@@ -790,40 +903,37 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
     );
   };
 
-  const breadcrumbParts = useMemo(() => {
-    if (!focusPath) return ['root'];
-    return ['root', ...splitDotPath(focusPath)];
-  }, [focusPath]);
-
-  const handleBreadcrumbClick = (idx: number) => {
-    if (idx <= 0) {
-      setFocusPath(null);
-      return;
-    }
-    const parts = breadcrumbParts.slice(1, idx + 1);
-    setFocusPath(joinDotPath(parts));
-  };
-
-  /* Same layout as response header: absolute-centered search + right-aligned buttons */
+  /* Toolbar: right-aligned — search (expandable) + Filled only, Types, Map */
   const toolbarContent = (
-    <div className="w-full h-full flex items-center justify-center">
-      {/* Search request — centered in the full row overlay */}
-      <div className="flex items-center gap-2 max-w-xs w-full pointer-events-auto">
-        <div className="relative flex-1 min-w-0">
-          <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted pointer-events-none" />
-          <input
-            ref={searchRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search request..."
-            className="w-full pl-8 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
-            aria-label="Search request body"
-          />
+    <div className="w-full h-full flex items-center justify-end">
+      <div className="flex items-center gap-1.5 pointer-events-auto pr-8">
+        {/* Search: icon button; expands left to show input on click or Cmd+F */}
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          {requestSearchExpanded && (
+            <input
+              ref={searchRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search request..."
+              className="min-w-[120px] max-w-[220px] w-52 pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+              aria-label="Search request body"
+            />
+          )}
+          <Tooltip content={requestSearchExpanded ? 'Close search' : `Search request (${shortcutMod}F)`}>
+            <button
+              type="button"
+              onClick={() => setRequestSearchExpanded((v) => !v)}
+              className={cn(
+                'p-1.5 border rounded transition-colors flex-shrink-0',
+                requestSearchExpanded ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
+              )}
+              aria-label={requestSearchExpanded ? 'Close search' : 'Search request'}
+            >
+              <Search className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
         </div>
-      </div>
-      {/* Right: Filled only, Types, Map — right-aligned within the overlay */}
-      <div className="absolute right-0 top-0 h-full flex items-center gap-1.5 pointer-events-auto pr-8">
         <Tooltip content="Filled only">
           <button
             type="button"
@@ -865,6 +975,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
             Map
           </button>
         </Tooltip>
+        {toolbarExtraRight ? <div className="ml-5 flex-shrink-0">{toolbarExtraRight}</div> : null}
       </div>
     </div>
   );
@@ -1549,7 +1660,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
                         ? (fieldsEnumValues as string[])
                         : []);
                   
-                  const current = v && optionNames.includes(v) ? v : '';
+                  const current = (v && optionNames.includes(v)) ? v : (optionNames[0] || '');
                   const typeLabel = schemaEnumMeta?.name || line.typeHint || '';
 
                   const dropdownOptions = optionNames.map((name) => ({ label: name, value: name }));
@@ -1778,7 +1889,7 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
       </div>
 
       {/* Status bar */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-t border-border bg-card text-xs">
+      <div className="flex items-center justify-between px-3 py-1.5 border-t border-border bg-card text-xs gap-2">
         <div className="flex items-center gap-4 min-w-0">
           <div className="flex items-center gap-2 text-muted">
             <span className={cn('w-2 h-2 rounded-full', errorCount > 0 ? 'bg-danger-fg' : 'bg-success-fg')} />
@@ -1792,9 +1903,10 @@ export const JsonSkinBodyEditor: React.FC<JsonSkinBodyEditorProps> = ({
             <span className="text-fg font-semibold">{focused ? cursorCol : 0}</span>
           </div>
         </div>
+        {footerRight != null ? <div className="flex items-center gap-2 flex-shrink-0 text-muted">{footerRight}</div> : null}
       </div>
     </div>
   );
-};
-
+});
+JsonSkinBodyEditor.displayName = 'JsonSkinBodyEditor';
 

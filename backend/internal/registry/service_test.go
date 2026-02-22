@@ -2,6 +2,8 @@ package registry
 
 import (
 	"testing"
+
+	"github.com/datahopper/backend/internal/types"
 )
 
 func TestRegistryService(t *testing.T) {
@@ -373,6 +375,217 @@ message DisbursementDetails {
 	}
 	if activeDeprecated == nil || *activeDeprecated {
 		t.Fatalf("Expected ActiveField to be deprecated=false")
+	}
+}
+
+func TestListRPCMethodsEmpty(t *testing.T) {
+	service := NewService()
+
+	methods, err := service.ListRPCMethods()
+	if err != nil {
+		t.Fatalf("ListRPCMethods failed: %v", err)
+	}
+	if len(methods) != 0 {
+		t.Errorf("Expected 0 RPC methods initially, got %d", len(methods))
+	}
+}
+
+func TestListRPCMethodsFromVirtualFS(t *testing.T) {
+	service := NewService()
+
+	testProto := `
+syntax = "proto3";
+package test.v1;
+
+message CreateRequest { string name = 1; }
+message CreateResponse { string id = 1; }
+message ListRequest { int32 page_size = 1; }
+message Item { string id = 1; string name = 2; }
+message ChatMsg { string text = 1; }
+message BulkRequest { repeated string ids = 1; }
+message BulkResponse { int32 count = 1; }
+
+service TestService {
+  rpc Create (CreateRequest) returns (CreateResponse);
+  rpc ListItems (ListRequest) returns (stream Item);
+  rpc BulkCreate (stream BulkRequest) returns (BulkResponse);
+  rpc Chat (stream ChatMsg) returns (stream ChatMsg);
+}
+`
+
+	fileContents := map[string][]byte{
+		"test_service.proto": []byte(testProto),
+	}
+
+	if err := service.RegisterFromVirtualFS(fileContents); err != nil {
+		t.Fatalf("RegisterFromVirtualFS failed: %v", err)
+	}
+
+	methods, err := service.ListRPCMethods()
+	if err != nil {
+		t.Fatalf("ListRPCMethods failed: %v", err)
+	}
+
+	if len(methods) != 4 {
+		t.Fatalf("Expected 4 RPC methods, got %d", len(methods))
+	}
+
+	// Build a map for easy lookup
+	byName := make(map[string]*types.RPCMethod)
+	for _, m := range methods {
+		byName[m.MethodName] = m
+	}
+
+	// Test Unary
+	m := byName["Create"]
+	if m == nil {
+		t.Fatal("Expected to find method Create")
+	}
+	if m.ServiceName != "TestService" {
+		t.Errorf("Expected ServiceName TestService, got %s", m.ServiceName)
+	}
+	if m.FullMethod != "test.v1.TestService/Create" {
+		t.Errorf("Expected FullMethod test.v1.TestService/Create, got %s", m.FullMethod)
+	}
+	if m.InputType != "test.v1.CreateRequest" {
+		t.Errorf("Expected InputType test.v1.CreateRequest, got %s", m.InputType)
+	}
+	if m.OutputType != "test.v1.CreateResponse" {
+		t.Errorf("Expected OutputType test.v1.CreateResponse, got %s", m.OutputType)
+	}
+	if m.MethodType != "UNARY" {
+		t.Errorf("Expected MethodType UNARY, got %s", m.MethodType)
+	}
+	if m.IsClientStream || m.IsServerStream {
+		t.Error("Unary method should not be streaming")
+	}
+	if m.SourceProto != "test_service.proto" {
+		t.Errorf("Expected SourceProto test_service.proto, got %s", m.SourceProto)
+	}
+
+	// Test Server Streaming
+	m = byName["ListItems"]
+	if m == nil {
+		t.Fatal("Expected to find method ListItems")
+	}
+	if m.MethodType != "SERVER_STREAMING" {
+		t.Errorf("Expected MethodType SERVER_STREAMING, got %s", m.MethodType)
+	}
+	if m.IsClientStream {
+		t.Error("Server streaming should not have client stream")
+	}
+	if !m.IsServerStream {
+		t.Error("Server streaming should have server stream")
+	}
+
+	// Test Client Streaming
+	m = byName["BulkCreate"]
+	if m == nil {
+		t.Fatal("Expected to find method BulkCreate")
+	}
+	if m.MethodType != "CLIENT_STREAMING" {
+		t.Errorf("Expected MethodType CLIENT_STREAMING, got %s", m.MethodType)
+	}
+	if !m.IsClientStream {
+		t.Error("Client streaming should have client stream")
+	}
+	if m.IsServerStream {
+		t.Error("Client streaming should not have server stream")
+	}
+
+	// Test Bidirectional Streaming
+	m = byName["Chat"]
+	if m == nil {
+		t.Fatal("Expected to find method Chat")
+	}
+	if m.MethodType != "BIDI_STREAMING" {
+		t.Errorf("Expected MethodType BIDI_STREAMING, got %s", m.MethodType)
+	}
+	if !m.IsClientStream || !m.IsServerStream {
+		t.Error("Bidi streaming should have both client and server stream")
+	}
+}
+
+func TestListRPCMethodsMultipleServices(t *testing.T) {
+	service := NewService()
+
+	testProto := `
+syntax = "proto3";
+package multi;
+
+message Req { string name = 1; }
+message Resp { string id = 1; }
+
+service ServiceA {
+  rpc MethodA (Req) returns (Resp);
+}
+
+service ServiceB {
+  rpc MethodB (Req) returns (Resp);
+  rpc MethodC (Req) returns (stream Resp);
+}
+`
+
+	fileContents := map[string][]byte{
+		"multi_service.proto": []byte(testProto),
+	}
+
+	if err := service.RegisterFromVirtualFS(fileContents); err != nil {
+		t.Fatalf("RegisterFromVirtualFS failed: %v", err)
+	}
+
+	methods, err := service.ListRPCMethods()
+	if err != nil {
+		t.Fatalf("ListRPCMethods failed: %v", err)
+	}
+
+	if len(methods) != 3 {
+		t.Fatalf("Expected 3 RPC methods, got %d", len(methods))
+	}
+
+	// Verify each method has the correct service name
+	serviceNames := make(map[string]string)
+	for _, m := range methods {
+		serviceNames[m.MethodName] = m.ServiceName
+	}
+
+	if serviceNames["MethodA"] != "ServiceA" {
+		t.Errorf("MethodA should belong to ServiceA, got %s", serviceNames["MethodA"])
+	}
+	if serviceNames["MethodB"] != "ServiceB" {
+		t.Errorf("MethodB should belong to ServiceB, got %s", serviceNames["MethodB"])
+	}
+	if serviceNames["MethodC"] != "ServiceB" {
+		t.Errorf("MethodC should belong to ServiceB, got %s", serviceNames["MethodC"])
+	}
+}
+
+func TestListRPCMethodsNoServices(t *testing.T) {
+	service := NewService()
+
+	// Proto with only messages, no services
+	testProto := `
+syntax = "proto3";
+package nosvc;
+
+message Msg { string name = 1; }
+`
+
+	fileContents := map[string][]byte{
+		"no_service.proto": []byte(testProto),
+	}
+
+	if err := service.RegisterFromVirtualFS(fileContents); err != nil {
+		t.Fatalf("RegisterFromVirtualFS failed: %v", err)
+	}
+
+	methods, err := service.ListRPCMethods()
+	if err != nil {
+		t.Fatalf("ListRPCMethods failed: %v", err)
+	}
+
+	if len(methods) != 0 {
+		t.Errorf("Expected 0 RPC methods for proto without services, got %d", len(methods))
 	}
 }
 

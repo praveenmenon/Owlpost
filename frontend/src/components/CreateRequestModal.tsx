@@ -138,12 +138,12 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
                 usePortal={false}
                 itemClassNameFn={(opt) => (
                   opt.value === 'GET' ? 'text-success-fg' :
-                  opt.value === 'POST' ? 'text-accent' :
+                  opt.value === 'POST' ? 'text-info-fg' :
                   opt.value === 'PUT' ? 'text-warning-fg' :
-                  opt.value === 'PATCH' ? 'text-info-fg' :
+                  opt.value === 'PATCH' ? 'text-grpc-fg' :
                   opt.value === 'DELETE' ? 'text-danger-fg' :
-                  opt.value === 'HEAD' ? 'text-muted' :
-                  opt.value === 'OPTIONS' ? 'text-muted' :
+                  opt.value === 'HEAD' ? 'text-grpc-server-stream-fg' :
+                  opt.value === 'OPTIONS' ? 'text-grpc-bidi-fg' :
                   'text-fg'
                 )}
               />

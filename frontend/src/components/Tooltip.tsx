@@ -18,46 +18,62 @@ function useTooltipPosition(
   useEffect(() => {
     if (!isVisible || !triggerRef.current || !tooltipRef.current) return;
 
-    const triggerRect = triggerRef.current.getBoundingClientRect();
-    const tooltipRect = tooltipRef.current.getBoundingClientRect();
-    const gap = 8;
+    const updatePosition = () => {
+      const trigger = triggerRef.current;
+      const tooltip = tooltipRef.current;
+      if (!trigger || !tooltip) return;
 
-    let top = 0;
-    let left = 0;
+      const triggerRect = trigger.getBoundingClientRect();
+      const tooltipRect = tooltip.getBoundingClientRect();
+      const gap = 8;
 
-    switch (position) {
-      case 'top':
-        top = triggerRect.top - tooltipRect.height - gap;
-        left = triggerRect.left + triggerRect.width / 2 - tooltipRect.width / 2;
-        break;
-      case 'bottom':
-        top = triggerRect.bottom + gap;
-        left = triggerRect.left + triggerRect.width / 2 - tooltipRect.width / 2;
-        break;
-      case 'left':
-        top = triggerRect.top + triggerRect.height / 2 - tooltipRect.height / 2;
-        left = triggerRect.left - tooltipRect.width - gap;
-        break;
-      case 'right':
-        top = triggerRect.top + triggerRect.height / 2 - tooltipRect.height / 2;
-        left = triggerRect.right + gap;
-        break;
-    }
+      let top = 0;
+      let left = 0;
 
-    // Keep tooltip within viewport
-    const viewportWidth = window.innerWidth;
-    const viewportHeight = window.innerHeight;
+      switch (position) {
+        case 'top':
+          top = triggerRect.top - tooltipRect.height - gap;
+          left = triggerRect.left + triggerRect.width / 2 - tooltipRect.width / 2;
+          break;
+        case 'bottom':
+          top = triggerRect.bottom + gap;
+          left = triggerRect.left + triggerRect.width / 2 - tooltipRect.width / 2;
+          break;
+        case 'left':
+          top = triggerRect.top + triggerRect.height / 2 - tooltipRect.height / 2;
+          left = triggerRect.left - tooltipRect.width - gap;
+          break;
+        case 'right':
+          top = triggerRect.top + triggerRect.height / 2 - tooltipRect.height / 2;
+          left = triggerRect.right + gap;
+          break;
+      }
 
-    if (left < 8) left = 8;
-    if (left + tooltipRect.width > viewportWidth - 8) {
-      left = viewportWidth - tooltipRect.width - 8;
-    }
-    if (top < 8) top = 8;
-    if (top + tooltipRect.height > viewportHeight - 8) {
-      top = viewportHeight - tooltipRect.height - 8;
-    }
+      // Keep tooltip within viewport
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
 
-    setTooltipPosition({ top, left });
+      if (left < 8) left = 8;
+      if (left + tooltipRect.width > viewportWidth - 8) {
+        left = viewportWidth - tooltipRect.width - 8;
+      }
+      if (top < 8) top = 8;
+      if (top + tooltipRect.height > viewportHeight - 8) {
+        top = viewportHeight - tooltipRect.height - 8;
+      }
+
+      setTooltipPosition({ top, left });
+    };
+
+    updatePosition();
+    const rafId = requestAnimationFrame(updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('resize', updatePosition);
+    };
   }, [isVisible, position]);
 
   return tooltipPosition;
@@ -101,9 +117,11 @@ interface RichTooltipProps {
   content: React.ReactNode;
   children: React.ReactElement;
   position?: 'top' | 'bottom' | 'left' | 'right';
+  /** When true, use compact styling (no minWidth, small padding) for short content like shortcut hints */
+  compact?: boolean;
 }
 
-export const RichTooltip: React.FC<RichTooltipProps> = ({ content, children, position = 'bottom' }) => {
+export const RichTooltip: React.FC<RichTooltipProps> = ({ content, children, position = 'bottom', compact = false }) => {
   const [isVisible, setIsVisible] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
@@ -122,11 +140,13 @@ export const RichTooltip: React.FC<RichTooltipProps> = ({ content, children, pos
       {isVisible && (
         <div
           ref={tooltipRef}
-          className="fixed z-[100] p-3 text-xs text-fg bg-card border border-border rounded-lg shadow-lg pointer-events-none"
+          className={compact
+            ? 'fixed z-[100] px-2 py-1 text-xs font-medium text-fg bg-card border border-border rounded-md shadow-lg pointer-events-none whitespace-nowrap'
+            : 'fixed z-[100] p-3 text-xs text-fg bg-card border border-border rounded-lg shadow-lg pointer-events-none'}
           style={{
             top: `${tooltipPosition.top}px`,
             left: `${tooltipPosition.left}px`,
-            minWidth: '220px',
+            ...(compact ? {} : { minWidth: '220px' }),
           }}
           role="tooltip"
         >

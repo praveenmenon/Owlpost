@@ -265,15 +265,14 @@ export const protoApi = {
     });
   },
     
-  getMessageFields: (fqn: string, collectionId?: string): Promise<MessageFieldsResponse> => {
-    const url = `/api/registry/messages/${encodeURIComponent(fqn)}/fields`;
-    const query = collectionId ? `?collectionId=${encodeURIComponent(collectionId)}` : '';
-    return apiRequest(`${url}${query}`);
+  getMessageFields: (fqn: string): Promise<MessageFieldsResponse> => {
+    return apiRequest(`/api/registry/messages/${encodeURIComponent(fqn)}/fields`);
   },
 
-  // Optional advanced schema endpoint (backend may or may not expose it)
-  getMessageSchema: async (fqn: string): Promise<MessageSchemaMeta> =>
-    apiRequest(`/api/registry/messages/${encodeURIComponent(fqn)}/schema`),
+  // Optional advanced schema endpoint (backend may or may not expose it). Pass collectionId so backend loads collection protos before resolving.
+  getMessageSchema: async (fqn: string): Promise<MessageSchemaMeta> => {
+    return apiRequest(`/api/registry/messages/${encodeURIComponent(fqn)}/schema`);
+  },
 
   validateFiles: (files: File[], extra?: Record<string, string>): Promise<ValidationResponse> => {
     const formData = new FormData();
@@ -418,6 +417,507 @@ function buildObjectFromDotPaths(fields: { path: string; value: any }[]): any {
   return root;
 }
 
+/**
+ * Desktop-only: execute a gRPC unary call via Electron's main process (@grpc/grpc-js).
+ * Encoding and decoding still use the backend (/api/encode, /api/decode) because that's
+ * where proto files are registered. Only the actual network call goes through Electron,
+ * eliminating the backend hop for the gRPC round-trip.
+ */
+async function runGrpcViaElectron(
+  data: RunRequest,
+  resolvedUrl: string,
+  resolvedHeaders: Record<string, string>,
+  resolvedFields: { path: string; value: any }[],
+  resolvedBodyMessages?: { path: string; value: any }[][]
+): Promise<RunResponse> {
+  // 1. Parse target (host:port) from URL and derive TLS from protocol
+  let rawUrl = resolvedUrl.trim();
+  if (!rawUrl.includes('://')) rawUrl = 'http://' + rawUrl;
+  const useTls = rawUrl.toLowerCase().startsWith('https:');
+  let target: string;
+  try {
+    const u = new URL(rawUrl);
+    target = u.host;
+  } catch {
+    target = rawUrl.replace(/^https?:\/\//, '').split('/')[0];
+  }
+  if (!target) throw new Error('gRPC target (server:port) is empty');
+
+  // 2. Derive gRPC method path from requestId
+  const fullMethod = '/' + String(data.requestId || '').replace(/^rpc::/, '');
+
+  const methodType = (data as any).methodType || 'UNARY';
+  const timeoutMs = (data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : 30) * 1000;
+
+  // 3a. Client streaming: encode each message and send as stream
+  if (methodType === 'CLIENT_STREAMING' && resolvedBodyMessages && resolvedBodyMessages.length > 0 && data.protoMessage) {
+    const encodeStart = performance.now();
+    const requestBase64s: string[] = [];
+    for (const fields of resolvedBodyMessages) {
+      const enc = await apiRequest<{ contentType: string; bodyBase64: string }>('/api/encode', {
+        method: 'POST',
+        body: JSON.stringify({
+          messageType: data.protoMessage,
+          fields,
+          errorResponseType: data.errorResponseType || undefined,
+        }),
+      });
+      if (enc.bodyBase64) requestBase64s.push(enc.bodyBase64);
+    }
+    const encodeDurationMs = Math.round(performance.now() - encodeStart);
+    const grpcRes = await window.dh!.grpcInvoke({
+      target,
+      fullMethod,
+      requestBase64s,
+      timeoutMs,
+      metadata: resolvedHeaders,
+      methodType,
+      useTls,
+    });
+    const networkDurationMs = grpcRes.networkDurationMs;
+    const isOk = grpcRes.grpcStatus === 0;
+    let decoded = '';
+    let decodeError = '';
+    let decodeDurationMs: number | undefined;
+    if (grpcRes.responseBase64 && data.responseType) {
+      const decodeStart = performance.now();
+      const decType = isOk ? (data.responseType || '') : (data.errorResponseType || data.responseType || '');
+      const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
+        method: 'POST',
+        body: JSON.stringify({
+          responseType: decType,
+          errorResponseType: data.errorResponseType || '',
+          status: isOk ? 200 : 500,
+          bodyBase64: grpcRes.responseBase64,
+        }),
+      });
+      decodeDurationMs = Math.round(performance.now() - decodeStart);
+      decoded = dec.decoded || '';
+      decodeError = dec.decodeError || '';
+    } else if (!isOk && grpcRes.grpcMessage) {
+      decoded = grpcRes.grpcMessage;
+    }
+    const requestBodyBytes = requestBase64s.reduce((sum, b64) => sum + Math.floor((b64.length * 3) / 4), 0);
+    const runRes: RunResponse = {
+      status: isOk ? 200 : grpcStatusToHttp(grpcRes.grpcStatus),
+      headers: { 'Content-Type': 'application/grpc', ...(grpcRes.trailerMetadata || {}) },
+      decoded: decoded || undefined,
+      decodeError: decodeError || undefined,
+      raw: grpcRes.responseBase64 ? `base64:${grpcRes.responseBase64}` : (grpcRes.grpcMessage || ''),
+      networkDurationMs,
+      encodeDurationMs,
+      decodeDurationMs,
+      requestHeaderBytes: fullMethod.length + 32,
+      requestBodyBytes,
+      grpcStatus: grpcRes.grpcStatus,
+      grpcMessage: grpcRes.grpcMessage || undefined,
+    };
+    try {
+      const collectionId = String((data as any)?.collectionId || '');
+      const requestId = String(data.requestId || '');
+      if (collectionId && requestId) {
+        const MAX_PERSIST_SIZE = 1 * 1024 * 1024;
+        let serialized = JSON.stringify(runRes);
+        if (serialized.length > MAX_PERSIST_SIZE) {
+          serialized = JSON.stringify({ ...runRes, raw: '[Response too large to persist]' });
+        }
+        await apiRequest(`/api/collections/${encodeURIComponent(collectionId)}/requests/${encodeURIComponent(requestId)}/last-response`, {
+          method: 'POST',
+          body: serialized,
+        });
+      }
+    } catch { /* best-effort */ }
+    return runRes;
+  }
+
+  // 3b. Unary / server streaming: encode single request body
+  let requestBase64 = '';
+  let encodeDurationMs: number | undefined;
+  if (data.protoMessage && resolvedFields.length > 0) {
+    const encodeStart = performance.now();
+    const enc = await apiRequest<{ contentType: string; bodyBase64: string }>('/api/encode', {
+      method: 'POST',
+      body: JSON.stringify({
+        messageType: data.protoMessage,
+        fields: resolvedFields,
+        errorResponseType: data.errorResponseType || undefined,
+      }),
+    });
+    encodeDurationMs = Math.round(performance.now() - encodeStart);
+    requestBase64 = enc.bodyBase64 || '';
+  }
+
+  // 4. Call gRPC via Electron main process (no backend hop for the actual network call)
+  const grpcRes = await window.dh!.grpcInvoke({
+    target,
+    fullMethod,
+    requestBase64,
+    timeoutMs,
+    metadata: resolvedHeaders,
+    methodType,
+    useTls,
+  });
+
+  const networkDurationMs = grpcRes.networkDurationMs;
+  const isOk = grpcRes.grpcStatus === 0; // grpc.status.OK
+  const isStreaming = !!(grpcRes.streamResponsesBase64 && grpcRes.streamResponsesBase64.length > 0);
+
+  // 5. Decode response via backend /api/decode (proto files are registered there)
+  let decoded = '';
+  let decodeError = '';
+  let decodeDurationMs: number | undefined;
+  if (isStreaming && data.responseType) {
+    // Decode each streamed message separately and combine into a JSON array
+    const decodeStart = performance.now();
+    const decType = isOk ? (data.responseType || '') : (data.errorResponseType || data.responseType || '');
+    const decodedMessages: string[] = [];
+    for (const msgBase64 of grpcRes.streamResponsesBase64!) {
+      try {
+        const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
+          method: 'POST',
+          body: JSON.stringify({
+            responseType: decType,
+            errorResponseType: data.errorResponseType || '',
+            status: isOk ? 200 : 500,
+            bodyBase64: msgBase64,
+          }),
+        });
+        if (dec.decoded) decodedMessages.push(dec.decoded);
+        if (dec.decodeError && !decodeError) decodeError = dec.decodeError;
+      } catch (e) {
+        if (!decodeError) decodeError = String(e);
+      }
+    }
+    decodeDurationMs = Math.round(performance.now() - decodeStart);
+    // Combine decoded JSON messages into an array
+    if (decodedMessages.length > 0) {
+      try {
+        const parsed = decodedMessages.map(m => JSON.parse(m));
+        decoded = JSON.stringify(parsed, null, 2);
+      } catch {
+        // Fallback: join with newlines
+        decoded = decodedMessages.join('\n');
+      }
+    }
+  } else if (grpcRes.responseBase64 && data.responseType) {
+    const decodeStart = performance.now();
+    const decType = isOk ? (data.responseType || '') : (data.errorResponseType || data.responseType || '');
+    const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
+      method: 'POST',
+      body: JSON.stringify({
+        responseType: decType,
+        errorResponseType: data.errorResponseType || '',
+        status: isOk ? 200 : 500,
+        bodyBase64: grpcRes.responseBase64,
+      }),
+    });
+    decodeDurationMs = Math.round(performance.now() - decodeStart);
+    decoded = dec.decoded || '';
+    decodeError = dec.decodeError || '';
+  } else if (!isOk && grpcRes.grpcMessage) {
+    decoded = grpcRes.grpcMessage;
+  }
+
+  // 6. Map gRPC status to HTTP-like status for UI
+  const httpStatus = isOk ? 200 : grpcStatusToHttp(grpcRes.grpcStatus);
+  const requestBodyBytes = requestBase64
+    ? Math.floor((requestBase64.length * 3) / 4)
+    : 0;
+
+  const runRes: RunResponse = {
+    status: httpStatus,
+    headers: { 'Content-Type': 'application/grpc', ...(grpcRes.trailerMetadata || {}) },
+    decoded: decoded || undefined,
+    decodeError: decodeError || undefined,
+    raw: grpcRes.responseBase64 ? `base64:${grpcRes.responseBase64}` : (grpcRes.grpcMessage || ''),
+    networkDurationMs,
+    encodeDurationMs,
+    decodeDurationMs,
+    requestHeaderBytes: fullMethod.length + 32,
+    requestBodyBytes,
+    grpcStatus: grpcRes.grpcStatus,
+    grpcMessage: grpcRes.grpcMessage || undefined,
+  };
+
+  // Persist last response for saved RPC requests (best-effort)
+  try {
+    const collectionId = String((data as any)?.collectionId || '');
+    const requestId = String(data.requestId || '');
+    if (collectionId && requestId) {
+      const MAX_PERSIST_SIZE = 1 * 1024 * 1024;
+      let serialized = JSON.stringify(runRes);
+      if (serialized.length > MAX_PERSIST_SIZE) {
+        serialized = JSON.stringify({ ...runRes, raw: '[Response too large to persist]' });
+      }
+      await apiRequest(`/api/collections/${encodeURIComponent(collectionId)}/requests/${encodeURIComponent(requestId)}/last-response`, {
+        method: 'POST',
+        body: serialized,
+      });
+    }
+  } catch { /* best-effort */ }
+
+  return runRes;
+}
+
+/** Desktop-only: open a client streaming gRPC stream. Returns streamId for send/end/cancel. */
+export async function openClientStream(opts: {
+  resolvedUrl: string;
+  resolvedHeaders: Record<string, string>;
+  requestId: string;
+  timeoutSeconds?: number;
+  useTls?: boolean;
+}): Promise<{ streamId: string }> {
+  if (!window.dh?.grpcStreamOpen) throw new Error('grpcStreamOpen is not available (desktop only)');
+  let rawUrl = opts.resolvedUrl.trim();
+  if (!rawUrl.includes('://')) rawUrl = 'http://' + rawUrl;
+  const useTls = opts.useTls ?? rawUrl.toLowerCase().startsWith('https:');
+  let target: string;
+  try {
+    const u = new URL(rawUrl);
+    target = u.host;
+  } catch {
+    target = rawUrl.replace(/^https?:\/\//, '').split('/')[0];
+  }
+  if (!target) throw new Error('gRPC target (server:port) is empty');
+  const fullMethod = '/' + String(opts.requestId || '').replace(/^rpc::/, '');
+  const timeoutMs =
+    opts.timeoutSeconds != null && opts.timeoutSeconds > 0
+      ? opts.timeoutSeconds * 1000
+      : 24 * 60 * 60 * 1000;
+  return window.dh.grpcStreamOpen({
+    target,
+    fullMethod,
+    timeoutMs,
+    metadata: opts.resolvedHeaders,
+    useTls,
+  });
+}
+
+/** Desktop-only: encode one message via /api/encode and send it on the open stream. */
+export async function sendStreamMessage(
+  streamId: string,
+  protoMessage: string,
+  fields: { path: string; value: any }[],
+  errorResponseType?: string
+): Promise<{ ok: boolean; sentAt: number; error?: string }> {
+  if (!window.dh?.grpcStreamSend) throw new Error('grpcStreamSend is not available (desktop only)');
+  const enc = await apiRequest<{ bodyBase64: string }>('/api/encode', {
+    method: 'POST',
+    body: JSON.stringify({
+      messageType: protoMessage,
+      fields,
+      errorResponseType: errorResponseType || undefined,
+    }),
+  });
+  const requestBase64 = enc.bodyBase64 || '';
+  return window.dh.grpcStreamSend({ streamId, requestBase64 });
+}
+
+/** Desktop-only: end the client stream and decode the single response. */
+export async function endClientStream(
+  streamId: string,
+  responseType: string,
+  errorResponseType: string
+): Promise<RunResponse> {
+  if (!window.dh?.grpcStreamEnd) throw new Error('grpcStreamEnd is not available (desktop only)');
+  const grpcRes = await window.dh.grpcStreamEnd({ streamId });
+  const isOk = grpcRes.grpcStatus === 0;
+  let decoded = '';
+  let decodeError = '';
+  let decodeDurationMs: number | undefined;
+  if (grpcRes.responseBase64 && responseType) {
+    const decodeStart = performance.now();
+    const decType = isOk ? responseType : (errorResponseType || responseType);
+    const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
+      method: 'POST',
+      body: JSON.stringify({
+        responseType: decType,
+        errorResponseType: errorResponseType || '',
+        status: isOk ? 200 : 500,
+        bodyBase64: grpcRes.responseBase64,
+      }),
+    });
+    decodeDurationMs = Math.round(performance.now() - decodeStart);
+    decoded = dec.decoded || '';
+    decodeError = dec.decodeError || '';
+  } else if (!isOk && grpcRes.grpcMessage) {
+    decoded = grpcRes.grpcMessage;
+  }
+  return {
+    status: isOk ? 200 : grpcStatusToHttp(grpcRes.grpcStatus),
+    headers: { 'Content-Type': 'application/grpc', ...(grpcRes.trailerMetadata || {}) },
+    decoded: decoded || undefined,
+    decodeError: decodeError || undefined,
+    raw: grpcRes.responseBase64 ? `base64:${grpcRes.responseBase64}` : (grpcRes.grpcMessage || ''),
+    networkDurationMs: grpcRes.networkDurationMs,
+    decodeDurationMs,
+    grpcStatus: grpcRes.grpcStatus,
+    grpcMessage: grpcRes.grpcMessage || undefined,
+  };
+}
+
+/** Desktop-only: cancel an open client stream. */
+export async function cancelClientStream(streamId: string): Promise<{ cancelled: boolean }> {
+  if (!window.dh?.grpcStreamCancel) throw new Error('grpcStreamCancel is not available (desktop only)');
+  return window.dh.grpcStreamCancel({ streamId });
+}
+
+/** Desktop-only: start a server stream; returns streamId. Encode request via /api/encode. */
+export async function startServerStream(opts: {
+  resolvedUrl: string;
+  resolvedHeaders: Record<string, string>;
+  requestId: string;
+  protoMessage: string;
+  fields: { path: string; value: any }[];
+  errorResponseType?: string;
+  timeoutSeconds?: number;
+}): Promise<{ streamId: string }> {
+  if (!window.dh?.grpcServerStreamStart) throw new Error('grpcServerStreamStart is not available (desktop only)');
+  let rawUrl = opts.resolvedUrl.trim();
+  if (!rawUrl.includes('://')) rawUrl = 'http://' + rawUrl;
+  const useTls = rawUrl.toLowerCase().startsWith('https:');
+  let target: string;
+  try {
+    const u = new URL(rawUrl);
+    target = u.host;
+  } catch {
+    target = rawUrl.replace(/^https?:\/\//, '').split('/')[0];
+  }
+  if (!target) throw new Error('gRPC target is empty');
+  const fullMethod = '/' + String(opts.requestId || '').replace(/^rpc::/, '');
+  const timeoutMs = (opts.timeoutSeconds && opts.timeoutSeconds > 0 ? opts.timeoutSeconds : 30) * 1000;
+  const enc = await apiRequest<{ bodyBase64: string }>('/api/encode', {
+    method: 'POST',
+    body: JSON.stringify({
+      messageType: opts.protoMessage,
+      fields: opts.fields,
+      errorResponseType: opts.errorResponseType || undefined,
+    }),
+  });
+  const requestBase64 = enc.bodyBase64 || '';
+  return window.dh.grpcServerStreamStart({
+    target,
+    fullMethod,
+    requestBase64,
+    timeoutMs,
+    metadata: opts.resolvedHeaders,
+    useTls,
+  });
+}
+
+/** Desktop-only: cancel an open server stream. */
+export async function cancelServerStream(streamId: string): Promise<{ cancelled: boolean }> {
+  if (!window.dh?.grpcServerStreamCancel) throw new Error('grpcServerStreamCancel is not available (desktop only)');
+  return window.dh.grpcServerStreamCancel({ streamId });
+}
+
+/** Desktop-only: open a BIDI stream (no request body yet). */
+export async function openBidiStream(opts: {
+  resolvedUrl: string;
+  resolvedHeaders: Record<string, string>;
+  requestId: string;
+  timeoutSeconds?: number;
+  useTls?: boolean;
+}): Promise<{ streamId: string }> {
+  if (!window.dh?.grpcBidiStreamOpen) throw new Error('grpcBidiStreamOpen is not available (desktop only)');
+  let rawUrl = opts.resolvedUrl.trim();
+  if (!rawUrl.includes('://')) rawUrl = 'http://' + rawUrl;
+  const useTls = opts.useTls ?? rawUrl.toLowerCase().startsWith('https:');
+  let target: string;
+  try {
+    const u = new URL(rawUrl);
+    target = u.host;
+  } catch {
+    target = rawUrl.replace(/^https?:\/\//, '').split('/')[0];
+  }
+  if (!target) throw new Error('gRPC target is empty');
+  const fullMethod = '/' + String(opts.requestId || '').replace(/^rpc::/, '');
+  const timeoutMs =
+    opts.timeoutSeconds != null && opts.timeoutSeconds > 0
+      ? opts.timeoutSeconds * 1000
+      : 24 * 60 * 60 * 1000;
+  return window.dh.grpcBidiStreamOpen({
+    target,
+    fullMethod,
+    timeoutMs,
+    metadata: opts.resolvedHeaders,
+    useTls,
+  });
+}
+
+/** Desktop-only: send one message on an open BIDI stream (encode via /api/encode). Returns requestBase64 for Raw Proto display. */
+export async function sendBidiStreamMessage(
+  streamId: string,
+  protoMessage: string,
+  fields: { path: string; value: any }[],
+  errorResponseType?: string
+): Promise<{ ok: boolean; sentAt: number; requestBase64?: string; error?: string }> {
+  if (!window.dh?.grpcBidiStreamSend) throw new Error('grpcBidiStreamSend is not available (desktop only)');
+  const enc = await apiRequest<{ bodyBase64: string }>('/api/encode', {
+    method: 'POST',
+    body: JSON.stringify({
+      messageType: protoMessage,
+      fields,
+      errorResponseType: errorResponseType || undefined,
+    }),
+  });
+  const requestBase64 = enc.bodyBase64 || '';
+  const result = await window.dh.grpcBidiStreamSend({ streamId, requestBase64 });
+  return { ...result, requestBase64 };
+}
+
+/** Desktop-only: end the write side of the BIDI stream (server may still send more). */
+export async function endBidiStream(streamId: string): Promise<{ ok: boolean }> {
+  if (!window.dh?.grpcBidiStreamEnd) throw new Error('grpcBidiStreamEnd is not available (desktop only)');
+  return window.dh.grpcBidiStreamEnd({ streamId });
+}
+
+/** Desktop-only: cancel the BIDI stream. */
+export async function cancelBidiStream(streamId: string): Promise<{ cancelled: boolean }> {
+  if (!window.dh?.grpcBidiStreamCancel) throw new Error('grpcBidiStreamCancel is not available (desktop only)');
+  return window.dh.grpcBidiStreamCancel({ streamId });
+}
+
+/** Decode a single protobuf message (e.g. server-stream chunk) via /api/decode. */
+export async function decodeProtobufChunk(opts: {
+  responseType: string;
+  errorResponseType?: string;
+  bodyBase64: string;
+  status?: number;
+}): Promise<{ decoded: string; decodeError?: string }> {
+  return apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
+    method: 'POST',
+    body: JSON.stringify({
+      responseType: opts.responseType,
+      errorResponseType: opts.errorResponseType || '',
+      status: opts.status ?? 200,
+      bodyBase64: opts.bodyBase64,
+    }),
+  });
+}
+
+/** Map gRPC status codes to HTTP-like status for the UI (all 17 codes). */
+function grpcStatusToHttp(code: number): number {
+  switch (code) {
+    case 0: return 200;   // OK
+    case 1: return 499;   // CANCELLED
+    case 2: return 500;   // UNKNOWN
+    case 3: case 9: return 400; // INVALID_ARGUMENT, FAILED_PRECONDITION
+    case 4: return 504;   // DEADLINE_EXCEEDED
+    case 5: return 404;   // NOT_FOUND
+    case 6: case 10: return 409; // ALREADY_EXISTS, ABORTED
+    case 7: return 403;   // PERMISSION_DENIED
+    case 8: return 429;   // RESOURCE_EXHAUSTED
+    case 11: return 400;  // OUT_OF_RANGE
+    case 12: return 501;  // UNIMPLEMENTED
+    case 13: return 500;  // INTERNAL
+    case 14: return 503;  // UNAVAILABLE
+    case 15: return 500;  // DATA_LOSS
+    case 16: return 401;  // UNAUTHENTICATED
+    default: return 500;
+  }
+}
+
 export const runnerApi = {
   run: async (data: RunRequest): Promise<RunResponse> => {
     // Resolve {{variable}} placeholders in URL, headers and body using provided variables
@@ -445,9 +945,22 @@ export const runnerApi = {
       value: resolveText(value),
     }));
 
-    const shouldLocal = isDesktop() && localExecEnabled() && !isDemoURL(resolvedUrl);
+    const isRpcRequest = !!(data.requestId && String(data.requestId).startsWith('rpc::'));
+    const isDesktopApp = isDesktop() && localExecEnabled();
+
+    // Resolved body messages for client streaming (each message = array of fields)
+    const resolvedBodyMessages = (data.bodyMessages || []).map((msg) =>
+      msg.map(({ path, value }) => ({ path, value: resolveText(value) }))
+    );
+
+    // Desktop + RPC → use Electron's native gRPC path (fastest: no backend hop for the call)
+    if (isDesktopApp && isRpcRequest && window.dh?.grpcInvoke) {
+      return runGrpcViaElectron(data, resolvedUrl, resolvedHeaders, resolvedFields, resolvedBodyMessages);
+    }
+
+    const shouldLocal = isDesktopApp && !isDemoURL(resolvedUrl) && !isRpcRequest;
     if (!shouldLocal) {
-      // Web version or local execution disabled — proxy through backend
+      // Web version, local execution disabled, or web RPC — proxy through backend
       const resolvedPayload: RunRequest = {
         ...data,
         url: resolvedUrl,
@@ -597,6 +1110,7 @@ export type SaveRequestPayload = {
     name: string;
     verb: string;
     url: string;
+    grpcFullMethod?: string;
     headers: Record<string, any>;
     bodyModel: Record<string, any>;
     protoMessageFqmn?: string;
@@ -679,6 +1193,10 @@ export const collectionProtobufApi = {
   // Delete a collection-specific protobuf descriptor
   delete: async (collectionId: string, protoId: string) =>
     apiRequest(`/api/collections/${collectionId}/protobufs/${protoId}`, { method: 'DELETE' }),
+
+  // List RPC methods discovered from proto files in a collection
+  listRPCMethods: async (collectionId: string) =>
+    apiRequest<import('./types').RPCMethod[]>(`/api/collections/${collectionId}/rpc-methods`),
 };
 
 // Canny SSO token

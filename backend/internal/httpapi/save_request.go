@@ -24,6 +24,7 @@ type SaveRequestPayload struct {
 		Name                     string         `json:"name"`
 		Verb                     string         `json:"verb"`
 		URL                      string         `json:"url"`
+		GrpcFullMethod           *string        `json:"grpcFullMethod"`
 		Headers                  map[string]any `json:"headers"`
 		BodyModel                map[string]any `json:"bodyModel"`
 		ProtoMessageFQMN         *string        `json:"protoMessageFqmn"`
@@ -149,7 +150,35 @@ func (api *API) saveRequest(c *gin.Context) {
 
 	// 2) Upsert request under collection (owner already verified)
 	var reqID uuid.UUID
-	if payload.Request.ID != nil {
+	var grpcMethod string
+	if payload.Request.GrpcFullMethod != nil {
+		grpcMethod = strings.TrimSpace(*payload.Request.GrpcFullMethod)
+	}
+	if grpcMethod != "" {
+		// Option C: upsert by (collection_id, grpc_full_method)
+		row := tx.QueryRow(ctx, `SELECT id FROM requests WHERE collection_id=$1 AND grpc_full_method=$2`, colID, grpcMethod)
+		if err := row.Scan(&reqID); err != nil {
+			if err == pgx.ErrNoRows {
+				reqID = uuid.New()
+				_, err := tx.Exec(ctx, `INSERT INTO requests (id, collection_id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, timeout_ms, grpc_full_method) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+					reqID, colID, payload.Request.Name, verb, payload.Request.URL, payload.Request.Headers, payload.Request.BodyModel, payload.Request.ProtoMessageFQMN, payload.Request.ResponseMessageFQMN, payload.Request.ErrorResponseMessageFQMN, payload.Request.TimeoutMS, grpcMethod,
+				)
+				if err != nil {
+					if pgErr, ok := err.(*pgconn.PgError); ok && pgErr.ConstraintName == "idx_requests_collection_grpc" { c.JSON(http.StatusConflict, gin.H{"error": "request for this gRPC method already exists in this collection"}); return }
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create request"}); return
+				}
+			} else {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch request by grpc method"}); return
+			}
+		} else {
+			_, err := tx.Exec(ctx, `UPDATE requests SET name=$2, verb=$3, url=$4, headers=$5, body_model=$6, proto_message_fqmn=$7, response_message_fqmn=$8, error_response_message_fqmn=$9, timeout_ms=$10, updated_at=NOW() WHERE id=$1`,
+				reqID, payload.Request.Name, verb, payload.Request.URL, payload.Request.Headers, payload.Request.BodyModel, payload.Request.ProtoMessageFQMN, payload.Request.ResponseMessageFQMN, payload.Request.ErrorResponseMessageFQMN, payload.Request.TimeoutMS,
+			)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update request"}); return
+			}
+		}
+	} else if payload.Request.ID != nil {
 		var existingColID uuid.UUID
 		row := tx.QueryRow(ctx, `SELECT id, collection_id FROM requests WHERE id=$1`, payload.Request.ID)
 		if err := row.Scan(&reqID, &existingColID); err != nil {
@@ -185,7 +214,9 @@ func (api *API) saveRequest(c *gin.Context) {
 		}
 	}
 
-	if err := tx.Commit(ctx); err != nil { c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to commit transaction"}); return }
+	if err := tx.Commit(ctx); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to commit transaction"}); return
+	}
 
 	resp := SaveRequestResponse{
 		Collection: map[string]any{ "id": colID },

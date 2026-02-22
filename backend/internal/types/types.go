@@ -22,20 +22,36 @@ type BodyField struct {
 
 // Request represents an HTTP request configuration
 type Request struct {
-	ID              string       `json:"id"`
-	Name            string       `json:"name"`
-	Method          string       `json:"method"`
-	URL             string       `json:"url"`
-	ProtoMessage    string       `json:"protoMessage,omitempty"`    // FQN of request message type
-    ResponseType    string       `json:"responseType,omitempty"`    // FQN of success response message type
-    ErrorResponseType string     `json:"errorResponseType,omitempty"` // FQN of error response message type
-	Headers         []HeaderKV   `json:"headers"`
-	Body            []BodyField  `json:"body"`
-	TimeoutSeconds  int          `json:"timeoutSeconds"`
-	CreatedAt       time.Time    `json:"createdAt"`
-	UpdatedAt       time.Time    `json:"updatedAt"`
-	LastResponse    map[string]any `json:"lastResponse,omitempty"`
-	LastResponseAt  *time.Time      `json:"lastResponseAt,omitempty"`
+	ID                string         `json:"id"`
+	Name              string         `json:"name"`
+	Method            string         `json:"method"`
+	URL               string         `json:"url"`
+	GrpcFullMethod    string         `json:"grpcFullMethod,omitempty"` // Full gRPC method e.g. pkg.Service/Method; set for gRPC-backed saved requests
+	ProtoMessage      string         `json:"protoMessage,omitempty"`    // FQN of request message type
+	ResponseType      string         `json:"responseType,omitempty"`    // FQN of success response message type
+	ErrorResponseType string         `json:"errorResponseType,omitempty"` // FQN of error response message type
+	Headers           []HeaderKV     `json:"headers"`
+	Body              []BodyField     `json:"body"`
+	TimeoutSeconds    int            `json:"timeoutSeconds"`
+	CreatedAt         time.Time      `json:"createdAt"`
+	UpdatedAt         time.Time      `json:"updatedAt"`
+	LastResponse      map[string]any `json:"lastResponse,omitempty"`
+	LastResponseAt    *time.Time     `json:"lastResponseAt,omitempty"`
+}
+
+// RPCMethod represents an RPC method discovered from a .proto file
+type RPCMethod struct {
+	ServiceName    string `json:"serviceName"`              // e.g. "UserService"
+	MethodName     string `json:"methodName"`               // e.g. "CreateUser"
+	FullMethod     string `json:"fullMethod"`               // "package.Service/Method"
+	InputType      string `json:"inputType"`                // FQN of request message
+	OutputType     string `json:"outputType"`               // FQN of response message
+	IsClientStream bool   `json:"isClientStream"`
+	IsServerStream bool   `json:"isServerStream"`
+	MethodType     string `json:"methodType"`               // UNARY, SERVER_STREAMING, CLIENT_STREAMING, BIDI_STREAMING
+	SourceProto    string `json:"sourceProto"`              // Proto filename it came from
+	HttpMethod     string `json:"httpMethod,omitempty"`     // From custom options, if present
+	HttpUri        string `json:"httpUri,omitempty"`        // From custom options, if present
 }
 
 // Collection represents a group of related requests
@@ -47,6 +63,7 @@ type Collection struct {
 	ProtoRoots  []string          `json:"protoRoots"`  // Paths to .proto files
 	Variables   map[string]string `json:"variables"`   // Collection-scoped variables
 	Requests    []*Request        `json:"requests"`
+	RPCMethods  []*RPCMethod      `json:"rpcMethods,omitempty"` // RPC methods from proto files
 	CreatedAt   time.Time         `json:"createdAt"`
 	UpdatedAt   time.Time         `json:"updatedAt"`
 }
