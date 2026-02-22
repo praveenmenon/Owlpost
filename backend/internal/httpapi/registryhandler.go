@@ -8,6 +8,7 @@ import (
 
 	"github.com/datahopper/backend/internal/types"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 // listMessages returns available message types
@@ -253,8 +254,38 @@ func (api *API) listCollectionRPCMethods(c *gin.Context) {
 		return
 	}
 
+	collectionUUID, err := uuid.Parse(collectionID)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
+		return
+	}
+
 	if api.pool == nil {
 		c.JSON(http.StatusOK, []*types.RPCMethod{})
+		return
+	}
+
+	// Enforce collection ownership before returning RPC surface (cross-tenant disclosure)
+	ctx := c.Request.Context()
+	uid, hasUID := api.getUserID(c)
+	var okOwner bool
+	if hasUID {
+		_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_id=$2)`, collectionUUID, uid).Scan(&okOwner)
+	} else {
+		var ownerSub string
+		if sp, ok := c.Get("session_profile"); ok {
+			if m, ok := sp.(map[string]any); ok {
+				if s, ok := m["sub"].(string); ok {
+					ownerSub = strings.TrimSpace(s)
+				}
+			}
+		}
+		if ownerSub != "" {
+			_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_sub=$2)`, collectionUUID, ownerSub).Scan(&okOwner)
+		}
+	}
+	if !okOwner {
+		c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
 		return
 	}
 
@@ -271,7 +302,7 @@ func (api *API) listCollectionRPCMethods(c *gin.Context) {
 	}
 
 	// Load global protos for import resolution
-	uid, hasUID := api.getUserID(c)
+	uid, hasUID = api.getUserID(c)
 	if hasUID {
 		if rows, err := api.pool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); err == nil {
 			defer rows.Close()

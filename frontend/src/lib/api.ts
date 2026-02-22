@@ -515,7 +515,8 @@ async function runGrpcViaElectron(
     try {
       const collectionId = String((data as any)?.collectionId || '');
       const requestId = String(data.requestId || '');
-      if (collectionId && requestId) {
+      const isRealRequestId = requestId && !requestId.startsWith('rpc::');
+      if (collectionId && isRealRequestId) {
         const MAX_PERSIST_SIZE = 1 * 1024 * 1024;
         let serialized = JSON.stringify(runRes);
         if (serialized.length > MAX_PERSIST_SIZE) {
@@ -639,11 +640,12 @@ async function runGrpcViaElectron(
     grpcMessage: grpcRes.grpcMessage || undefined,
   };
 
-  // Persist last response for saved RPC requests (best-effort)
+  // Persist last response for saved requests only (backend expects real request UUID; skip for synthetic rpc:: ids)
   try {
     const collectionId = String((data as any)?.collectionId || '');
     const requestId = String(data.requestId || '');
-    if (collectionId && requestId) {
+    const isRealRequestId = requestId && !requestId.startsWith('rpc::');
+    if (collectionId && isRealRequestId) {
       const MAX_PERSIST_SIZE = 1 * 1024 * 1024;
       let serialized = JSON.stringify(runRes);
       if (serialized.length > MAX_PERSIST_SIZE) {
@@ -1067,12 +1069,13 @@ export const runnerApi = {
     Object.entries(respHeaders).forEach(([k, v]) => { flatHeaders[k] = Array.isArray(v) ? String(v[0]) : String(v as any); });
     const runRes: RunResponse = { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw, networkDurationMs, encodeDurationMs, decodeDurationMs, requestHeaderBytes, requestBodyBytes };
 
-    // Persist last response for saved requests even when we locally execute (desktop).
+    // Persist last response for saved requests only (backend expects real request UUID; skip for synthetic rpc:: ids).
     // Cap at 1MB to avoid bloating the database with oversized payloads.
     try {
       const collectionId = String((data as any)?.collectionId || '');
       const requestId = String((data as any)?.requestId || '');
-      if (collectionId && requestId) {
+      const isRealRequestId = requestId && !requestId.startsWith('rpc::');
+      if (collectionId && isRealRequestId) {
         const MAX_PERSIST_SIZE = 1 * 1024 * 1024; // 1 MB
         let serialized = JSON.stringify(runRes);
         if (serialized.length > MAX_PERSIST_SIZE) {

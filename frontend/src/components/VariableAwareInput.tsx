@@ -174,7 +174,7 @@ export const VariableAwareInput: React.FC<Props> = ({
               const val = known ? variables[n] : '';
               return (
                 <div key={n} className="grid grid-cols-12 gap-2 items-center text-fg">
-                  <code className="col-span-4 font-mono text-xs text-fg">{{}.constructor === Object ? `{{${n}}}` : `{{${n}}}`}</code>
+                  <code className="col-span-4 font-mono text-xs text-fg">{`{{${n}}}`}</code>
                   <div className="col-span-6 break-all">{known ? <code className="font-mono text-fg">{val}</code> : <span className="text-muted">—</span>}</div>
                   <div className="col-span-2">{known ? <span className="text-success">known</span> : <span className="text-warning">missing</span>}</div>
                 </div>
