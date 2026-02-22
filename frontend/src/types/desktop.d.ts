@@ -16,6 +16,75 @@ declare global {
         timeoutMs?: number;
       }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
 
+      // gRPC unary/streaming call (desktop only — runs directly from Electron main process)
+      grpcInvoke: (opts: {
+        target: string;
+        fullMethod: string;
+        requestBase64?: string;
+        requestBase64s?: string[];
+        timeoutMs?: number;
+        metadata?: Record<string, string>;
+        useTls?: boolean;
+        methodType?: string;
+      }) => Promise<{
+        grpcStatus: number;
+        grpcMessage: string;
+        responseBase64: string;
+        streamResponsesBase64?: string[];
+        trailerMetadata?: Record<string, string>;
+        networkDurationMs: number;
+      }>;
+
+      // Client streaming session (open stream, send messages one-by-one, end or cancel)
+      grpcStreamOpen: (opts: {
+        target: string;
+        fullMethod: string;
+        timeoutMs?: number;
+        metadata?: Record<string, string>;
+        useTls?: boolean;
+      }) => Promise<{ streamId: string }>;
+      grpcStreamSend: (opts: { streamId: string; requestBase64: string }) => Promise<{
+        ok: boolean;
+        sentAt: number;
+        error?: string;
+      }>;
+      grpcStreamEnd: (opts: { streamId: string }) => Promise<{
+        grpcStatus: number;
+        grpcMessage: string;
+        responseBase64: string;
+        trailerMetadata?: Record<string, string>;
+        networkDurationMs: number;
+      }>;
+      grpcStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;
+      onClientStreamError: (callback: (data: { streamId: string; code: number; message: string }) => void) => () => void;
+
+      grpcServerStreamStart: (opts: {
+        target: string;
+        fullMethod: string;
+        requestBase64: string;
+        timeoutMs?: number;
+        metadata?: Record<string, string>;
+        useTls?: boolean;
+      }) => Promise<{ streamId: string }>;
+      grpcServerStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;
+      onServerStreamChunk: (callback: (data: { streamId: string; chunkBase64: string; index: number }) => void) => () => void;
+      onServerStreamEnd: (callback: (data: { streamId: string }) => void) => () => void;
+      onServerStreamError: (callback: (data: { streamId: string; code: number; message: string }) => void) => () => void;
+
+      grpcBidiStreamOpen: (opts: {
+        target: string;
+        fullMethod: string;
+        timeoutMs?: number;
+        metadata?: Record<string, string>;
+        useTls?: boolean;
+      }) => Promise<{ streamId: string }>;
+      grpcBidiStreamSend: (opts: { streamId: string; requestBase64: string }) => Promise<{ ok: boolean; sentAt: number; error?: string }>;
+      grpcBidiStreamEnd: (opts: { streamId: string }) => Promise<{ ok: boolean }>;
+      grpcBidiStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;
+      onBidiStreamChunk: (callback: (data: { streamId: string; chunkBase64: string; index: number }) => void) => () => void;
+      onBidiStreamEnd: (callback: (data: { streamId: string }) => void) => () => void;
+      onBidiStreamError: (callback: (data: { streamId: string; code: number; message: string }) => void) => () => void;
+
       // OAuth deep-link support
       openAuthWindow: (url: string) => Promise<void>;
       // Open external links in system browser (desktop only)

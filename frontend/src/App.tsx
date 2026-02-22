@@ -5,7 +5,7 @@ import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
-import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount } from './lib/useData';
+import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods } from './lib/useData';
 import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
@@ -198,6 +198,8 @@ function MainArea({ userKey }: { userKey: string }) {
   const [variablesPanelWidth, setVariablesPanelWidth] = useState<number>(320);
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
+  const hasRestoredFromStorageRef = useRef(false);
+  const [hasAttemptedRestore, setHasAttemptedRestore] = useState(false);
 
   // Data fetching (always enabled here; we are past auth gate)
   const { data: collections = [], isLoading: collectionsLoading } = useCollections(true);
@@ -312,14 +314,20 @@ function MainArea({ userKey }: { userKey: string }) {
   // When collection changes, ensure selectedRequest belongs to it; otherwise clear or pick first (fix: empty collection kept previous request)
   const collectionRequests = selectedCollection?.requests || [];
   const collectionRequestsSignature = collectionRequests.map((r: { id: string }) => r.id).join(',');
+  const { data: selectedCollectionRpcMethods } = useCollectionRPCMethods(selectedCollection?.id);
   useEffect(() => {
     if (!selectedCollection) return;
     const requests = collectionRequests;
-    const requestInCollection = selectedRequest && requests.some((r: { id: string }) => r.id === selectedRequest);
-    if (selectedRequest && !requestInCollection) {
-      setSelectedRequest(requests.length > 0 ? requests[0].id : null);
+    const isRpcId = selectedRequest && String(selectedRequest).startsWith('rpc::');
+    const rpcInThisCollection = isRpcId && selectedCollectionRpcMethods?.some((m: { fullMethod: string }) => 'rpc::' + m.fullMethod === selectedRequest);
+    const requestInCollection = selectedRequest && (rpcInThisCollection || requests.some((r: { id: string }) => r.id === selectedRequest));
+    // Don't overwrite an RPC id until RPC methods have loaded; otherwise we'd replace it with first HTTP request.
+    const rpcMethodsNotLoadedYet = isRpcId && selectedCollectionRpcMethods === undefined;
+    // Only correct selection when we have a non-empty request list and current selection is not in it.
+    if (selectedRequest && !requestInCollection && requests.length > 0 && !rpcMethodsNotLoadedYet) {
+      setSelectedRequest(requests[0].id);
     }
-  }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest]);
+  }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedCollectionRpcMethods]);
 
   // Keep selected collection reference in sync with refreshed query data
   useEffect(() => {
@@ -327,16 +335,15 @@ function MainArea({ userKey }: { userKey: string }) {
       const updated = collections.find(c => c.id === selectedCollection.id);
       if (updated && updated !== selectedCollection) {
         setSelectedCollection(updated);
-        // Check if selected request still exists in updated collection
-        if (selectedRequest && updated.requests) {
-          const requestExists = updated.requests.some(r => r.id === selectedRequest);
+        // Check if selected request still exists in updated collection (RPC ids are always valid per collection)
+        // Only clear when we have a non-empty request list and the selection is not in it; when requests are empty (e.g. not loaded yet), leave selectedRequest so restore can keep it
+        if (selectedRequest && updated.requests && updated.requests.length > 0) {
+          const isRpcSelection = String(selectedRequest).startsWith('rpc::');
+          const requestExists = isRpcSelection || updated.requests.some(r => r.id === selectedRequest);
           if (!requestExists) {
-            // Request was deleted, clear it and optionally select first request
             setSelectedRequest(null);
             try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
-            if (updated.requests.length > 0) {
-              setSelectedRequest(updated.requests[0].id);
-            }
+            setSelectedRequest(updated.requests[0].id);
           }
         }
       }
@@ -363,8 +370,8 @@ function MainArea({ userKey }: { userKey: string }) {
   useEffect(() => {
     if (selectedCollection && selectedRequest) {
       try { localStorage.setItem(`lastRequestId:${userKey}`, selectedRequest); } catch {}
-    } else if (!selectedRequest) {
-      // Clear if no request is selected
+    } else if (selectedCollection && !selectedRequest) {
+      // Clear only when we have a collection but no request (user cleared selection). Do not clear when both are null (initial load before restore).
       try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
     }
   }, [selectedCollection, selectedRequest, userKey]);
@@ -379,57 +386,72 @@ function MainArea({ userKey }: { userKey: string }) {
   // Restore last-opened collection and request, or auto-select when only one exists
   useEffect(() => {
     if (collectionsLoading) return;
-    if (!selectedCollection) {
-      let lastCollectionId = '';
-      try { lastCollectionId = localStorage.getItem(`lastCollectionId:${userKey}`) || ''; } catch {}
-      const fromLast = lastCollectionId ? collections.find(c => c.id === lastCollectionId) : null;
-      if (fromLast) {
-        setSelectedCollection(fromLast);
-        // Track collection restoration
-        trackCollectionSelection(
-          fromLast.id,
-          fromLast.name,
-          fromLast.requests?.length || 0,
-          'restore'
-        );
-        // Restore last request if available
-        let lastRequestId = '';
-        try { lastRequestId = localStorage.getItem(`lastRequestId:${userKey}`) || ''; } catch {}
-        if (lastRequestId && fromLast.requests && fromLast.requests.length > 0) {
+    let lastCollectionId = '';
+    try { lastCollectionId = localStorage.getItem(`lastCollectionId:${userKey}`) || ''; } catch {}
+    const fromLast = lastCollectionId ? collections.find(c => c.id === lastCollectionId) : null;
+
+    const applyRestore = () => {
+      if (!fromLast) return;
+      hasRestoredFromStorageRef.current = true;
+      let lastRequestId = '';
+      try { lastRequestId = localStorage.getItem(`lastRequestId:${userKey}`) || ''; } catch {}
+      setSelectedCollection(fromLast);
+      trackCollectionSelection(
+        fromLast.id,
+        fromLast.name,
+        fromLast.requests?.length || 0,
+        'restore'
+      );
+      if (lastRequestId) {
+        const isRpcId = String(lastRequestId).startsWith('rpc::');
+        if (isRpcId) {
+          setSelectedRequest(lastRequestId);
+        } else if (fromLast.requests && fromLast.requests.length > 0) {
           const restoredRequest = fromLast.requests.find(r => r.id === lastRequestId);
           if (restoredRequest) {
             setSelectedRequest(lastRequestId);
-          } else if (fromLast.requests.length > 0) {
-            // Request not found in collection, select first request
+          } else {
             setSelectedRequest(fromLast.requests[0].id);
           }
-        } else if (fromLast.requests && fromLast.requests.length > 0) {
-          // No last request stored, select first request
-          setSelectedRequest(fromLast.requests[0].id);
         }
+      } else if (fromLast.requests && fromLast.requests.length > 0) {
+        setSelectedRequest(fromLast.requests[0].id);
+      }
+    };
+
+    // Case 1: No selection yet — try restore from localStorage, or pick first
+    if (!selectedCollection) {
+      if (fromLast) {
+        applyRestore();
+        setHasAttemptedRestore(true);
         return;
       }
       if (collections.length === 1) {
         setSelectedCollection(collections[0]);
-        // Track auto-selection when only one collection exists
         trackCollectionSelection(
           collections[0].id,
           collections[0].name,
           collections[0].requests?.length || 0,
           'auto_select'
         );
-        // Select first request if collection has requests
         if (collections[0].requests && collections[0].requests.length > 0) {
           setSelectedRequest(collections[0].requests[0].id);
         }
       } else if (collections.length > 0) {
-        // No previous selection, select first collection and first request
         setSelectedCollection(collections[0]);
         if (collections[0].requests && collections[0].requests.length > 0) {
           setSelectedRequest(collections[0].requests[0].id);
         }
       }
+      setHasAttemptedRestore(true);
+      return;
     }
+
+    // Case 2: We already have a selection but never restored from storage (e.g. collections were empty on first run)
+    if (!hasRestoredFromStorageRef.current && fromLast) {
+      applyRestore();
+    }
+    setHasAttemptedRestore(true);
   }, [collectionsLoading, collections, selectedCollection, userKey]);
 
   const handleRequestSelect = (collectionId: string, requestId: string) => {
@@ -454,7 +476,7 @@ function MainArea({ userKey }: { userKey: string }) {
   // Listen to checklist events to update visual statuses
   // (First-run checklist banner removed in favor of the onboarding tour.)
 
-  if (collectionsLoading || environmentsLoading || messageTypesLoading) {
+  if (collectionsLoading || environmentsLoading || messageTypesLoading || !hasAttemptedRestore) {
     return (
       <div className="h-screen bg-bg text-fg flex items-center justify-center overflow-hidden">
         <div className="text-center">
@@ -506,6 +528,7 @@ function MainArea({ userKey }: { userKey: string }) {
             </div>
           ) : (
             <Sidebar 
+              userKey={userKey}
               collections={collections}
               selectedCollection={selectedCollection}
               selectedRequest={selectedRequest}

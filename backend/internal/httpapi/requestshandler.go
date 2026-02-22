@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -592,6 +594,38 @@ func (api *API) generateMockDemoResponse(req *runner.RunReq) (*runner.RunRes, er
 		requestProtoB64 = base64.StdEncoding.EncodeToString(encodedReq)
 	}
 
+	// Validate that the request proto message type matches what the demo endpoint expects.
+	// If the user cleared the type (empty), we skip validation so they can freely experiment.
+	if expected := expectedRequestType(req.URL, req.Method); expected != "" && req.ProtoMessage != "" && req.ProtoMessage != expected {
+		errFields := []types.BodyField{
+			{Path: "message", Value: fmt.Sprintf("This endpoint expects %s but received %s", expected, req.ProtoMessage)},
+			{Path: "code", Value: "INVALID_REQUEST_TYPE"},
+			{Path: "details", Value: []any{
+				fmt.Sprintf("Expected: %s", expected),
+				fmt.Sprintf("Got: %s", req.ProtoMessage),
+				"Change the Request Message Type in the Protobuf Configuration tab",
+			}},
+			{Path: "metadata.demo", Value: "true"},
+		}
+		errorType := "demo.v1.ErrorResponse"
+		encodedErr, encErr := api.runner.EncodeBody(errorType, errFields)
+		if encErr == nil {
+			errB64 := base64.StdEncoding.EncodeToString(encodedErr)
+			decoded, _ := api.runner.DecodeBody(errorType, encodedErr)
+			return &runner.RunRes{
+				Status: 400,
+				Headers: map[string]string{
+					"Content-Type":     "application/x-protobuf",
+					"X-Demo-Response":  "true",
+					"X-Error-Response": "true",
+				},
+				Decoded: decoded,
+				Raw:     "base64:" + errB64,
+			}, nil
+		}
+		// If encoding fails, fall through to the normal path
+	}
+
 	status := 200
 	respType := strings.TrimSpace(req.ResponseType)
 	if respType == "" {
@@ -642,62 +676,180 @@ func defaultDemoResponseType(rawURL string) string {
 	return "demo.v1.CreateUserResponse"
 }
 
+// ---------------------------------------------------------------------------
+// Body-reflection helpers: read values from the request body with fallback
+// ---------------------------------------------------------------------------
+
+// extractBodyValue returns the value of a field from the request body by path.
+func extractBodyValue(body []types.BodyField, path string) (interface{}, bool) {
+	for _, f := range body {
+		if f.Path == path {
+			return f.Value, true
+		}
+	}
+	return nil, false
+}
+
+// bodyStringOr returns the string value at path from body, or the fallback.
+func bodyStringOr(body []types.BodyField, path, fallback string) string {
+	if v, ok := extractBodyValue(body, path); ok {
+		if s, ok := v.(string); ok && s != "" {
+			return s
+		}
+	}
+	return fallback
+}
+
+// bodyNumericOr returns the numeric value at path from body as an interface{},
+// preserving the original type (float64 from JSON, int, int64, etc.), or the fallback.
+func bodyNumericOr(body []types.BodyField, path string, fallback interface{}) interface{} {
+	if v, ok := extractBodyValue(body, path); ok {
+		switch v.(type) {
+		case float64, int, int64, int32, uint32, uint64:
+			return v
+		case string:
+			// ignore strings for numeric fields
+		}
+	}
+	return fallback
+}
+
+// bodyBoolOr returns the bool value at path from body, or the fallback.
+func bodyBoolOr(body []types.BodyField, path string, fallback bool) bool {
+	if v, ok := extractBodyValue(body, path); ok {
+		if b, ok := v.(bool); ok {
+			return b
+		}
+	}
+	return fallback
+}
+
+// bodySliceOr returns the []any value at path from body, or the fallback.
+func bodySliceOr(body []types.BodyField, path string, fallback []any) []any {
+	if v, ok := extractBodyValue(body, path); ok {
+		if s, ok := v.([]any); ok && len(s) > 0 {
+			return s
+		}
+	}
+	return fallback
+}
+
+// bodyHas returns true if the body contains a field with the given path.
+func bodyHas(body []types.BodyField, path string) bool {
+	_, ok := extractBodyValue(body, path)
+	return ok
+}
+
+// bodyIntOr returns an int value at path from body, or the fallback.
+// JSON numbers arrive as float64, so we convert.
+func bodyIntOr(body []types.BodyField, path string, fallback int) int {
+	if v, ok := extractBodyValue(body, path); ok {
+		switch n := v.(type) {
+		case float64:
+			return int(math.Round(n))
+		case int:
+			return n
+		case int64:
+			return int(n)
+		case int32:
+			return int(n)
+		}
+	}
+	return fallback
+}
+
+// ---------------------------------------------------------------------------
+// Request proto message validation for demo endpoints
+// ---------------------------------------------------------------------------
+
+// expectedRequestType returns the expected request proto message for a demo URL,
+// or "" if no request body is expected (e.g. GET).
+func expectedRequestType(rawURL, method string) string {
+	u, _ := url.Parse(strings.TrimSpace(rawURL))
+	if u == nil {
+		return ""
+	}
+	p := u.Path
+	switch {
+	case strings.Contains(p, "/api/demo/users/list"):
+		return "demo.v1.ListUsersRequest"
+	case strings.Contains(p, "/api/demo/users/") && strings.EqualFold(method, "PUT"):
+		return "demo.v1.UpdateUserRequest"
+	case strings.Contains(p, "/api/demo/users") && strings.EqualFold(method, "POST"):
+		return "demo.v1.CreateUserRequest"
+	default:
+		return ""
+	}
+}
+
 func generateMockFieldsForType(responseType string, req *runner.RunReq, requestProtoB64 string) []types.BodyField {
 	nowSec := time.Now().Unix()
 
 	// The demo types are stable; keep the switch explicit so it's easy to evolve.
 	switch strings.TrimSpace(responseType) {
 	case "demo.v1.CreateUserResponse":
+		// Reflect request body fields (under "user.*") back into the response.
+		// Every field falls back to a sensible default when not provided.
+		b := req.Body
+		userID := bodyStringOr(b, "user.id", "user-123")
 		fields := []types.BodyField{
-			{Path: "user_id", Value: "user-123"},
+			{Path: "user_id", Value: userID},
 			{Path: "status", Value: "success"},
-			{Path: "created_user.id", Value: "user-123"},
-			{Path: "created_user.first_name", Value: "John"},
-			{Path: "created_user.last_name", Value: "Doe"},
-			{Path: "created_user.email", Value: "john@example.com"},
-			{Path: "created_user.age", Value: 30},
-			{Path: "created_user.user_id", Value: int64(9007199254740991)},
-			{Path: "created_user.score", Value: 1337},
-			{Path: "created_user.points", Value: int64(9007199254740990)},
-			{Path: "created_user.signed_score", Value: -42},
-			{Path: "created_user.signed_points", Value: int64(-1234567)},
-			{Path: "created_user.fixed_id", Value: 4294967295},
-			{Path: "created_user.fixed_ts", Value: int64(9007199254740991)},
-			{Path: "created_user.sfixed_value", Value: 2147483647},
-			{Path: "created_user.sfixed_large", Value: int64(9007199254740991)},
-			{Path: "created_user.rating", Value: 4.5},
-			{Path: "created_user.balance", Value: 1234.5678},
-			{Path: "created_user.is_active", Value: true},
-			{Path: "created_user.is_verified", Value: false},
-			{Path: "created_user.avatar", Value: "aGVsbG8="},
-			{Path: "created_user.signature", Value: "ZGF0YWhvcHBlcg=="},
-			{Path: "created_user.status", Value: "USER_STATUS_ACTIVE"},
+			// UserProfile fields — reflected from request body
+			{Path: "created_user.id", Value: userID},
+			{Path: "created_user.first_name", Value: bodyStringOr(b, "user.first_name", "John")},
+			{Path: "created_user.last_name", Value: bodyStringOr(b, "user.last_name", "Doe")},
+			{Path: "created_user.email", Value: bodyStringOr(b, "user.email", "john@example.com")},
+			{Path: "created_user.age", Value: bodyNumericOr(b, "user.age", 30)},
+			{Path: "created_user.user_id", Value: bodyNumericOr(b, "user.user_id", int64(9007199254740991))},
+			{Path: "created_user.score", Value: bodyNumericOr(b, "user.score", 1337)},
+			{Path: "created_user.points", Value: bodyNumericOr(b, "user.points", int64(9007199254740990))},
+			{Path: "created_user.signed_score", Value: bodyNumericOr(b, "user.signed_score", -42)},
+			{Path: "created_user.signed_points", Value: bodyNumericOr(b, "user.signed_points", int64(-1234567))},
+			{Path: "created_user.fixed_id", Value: bodyNumericOr(b, "user.fixed_id", 4294967295)},
+			{Path: "created_user.fixed_ts", Value: bodyNumericOr(b, "user.fixed_ts", int64(9007199254740991))},
+			{Path: "created_user.sfixed_value", Value: bodyNumericOr(b, "user.sfixed_value", 2147483647)},
+			{Path: "created_user.sfixed_large", Value: bodyNumericOr(b, "user.sfixed_large", int64(9007199254740991))},
+			{Path: "created_user.rating", Value: bodyNumericOr(b, "user.rating", 4.5)},
+			{Path: "created_user.balance", Value: bodyNumericOr(b, "user.balance", 1234.5678)},
+			{Path: "created_user.is_active", Value: bodyBoolOr(b, "user.is_active", true)},
+			{Path: "created_user.is_verified", Value: bodyBoolOr(b, "user.is_verified", false)},
+			{Path: "created_user.avatar", Value: bodyStringOr(b, "user.avatar", "aGVsbG8=")},
+			{Path: "created_user.signature", Value: bodyStringOr(b, "user.signature", "ZGF0YWhvcHBlcg==")},
+			{Path: "created_user.status", Value: bodyStringOr(b, "user.status", "USER_STATUS_ACTIVE")},
+			// Timestamps — always server-generated
 			{Path: "created_user.created_at.seconds", Value: nowSec - 60},
 			{Path: "created_user.created_at.nanos", Value: 0},
 			{Path: "created_user.updated_at.seconds", Value: nowSec},
 			{Path: "created_user.updated_at.nanos", Value: 0},
-			{Path: "created_user.session_duration", Value: "3600s"},
-			{Path: "created_user.address.street", Value: "123 Main St"},
-			{Path: "created_user.address.city", Value: "San Francisco"},
-			{Path: "created_user.address.state", Value: "CA"},
-			{Path: "created_user.address.zip_code", Value: "94102"},
-			{Path: "created_user.address.country", Value: "USA"},
-			{Path: "created_user.tags", Value: []any{"developer", "premium"}},
-			{Path: "created_user.scores", Value: []any{95, 87, 92}},
-			{Path: "created_user.previous_addresses[0].street", Value: "1 Old Rd"},
-			{Path: "created_user.previous_addresses[0].city", Value: "Austin"},
-			{Path: "created_user.previous_addresses[0].state", Value: "TX"},
-			{Path: "created_user.previous_addresses[0].zip_code", Value: "73301"},
-			{Path: "created_user.previous_addresses[0].country", Value: "USA"},
-			{Path: "created_user.metadata.plan", Value: "pro"},
-			{Path: "created_user.metadata.source", Value: "demo"},
-			{Path: "created_user.address_book.home.street", Value: "10 Home St"},
-			{Path: "created_user.address_book.home.city", Value: "Seattle"},
-			{Path: "created_user.address_book.home.state", Value: "WA"},
-			{Path: "created_user.address_book.home.zip_code", Value: "98101"},
-			{Path: "created_user.address_book.home.country", Value: "USA"},
-			{Path: "created_user.nickname", Value: "JD"},
-			{Path: "created_user.optional_age", Value: 31},
+			{Path: "created_user.session_duration", Value: bodyStringOr(b, "user.session_duration", "3600s")},
+			// Address — reflected
+			{Path: "created_user.address.street", Value: bodyStringOr(b, "user.address.street", "123 Main St")},
+			{Path: "created_user.address.city", Value: bodyStringOr(b, "user.address.city", "San Francisco")},
+			{Path: "created_user.address.state", Value: bodyStringOr(b, "user.address.state", "CA")},
+			{Path: "created_user.address.zip_code", Value: bodyStringOr(b, "user.address.zip_code", "94102")},
+			{Path: "created_user.address.country", Value: bodyStringOr(b, "user.address.country", "USA")},
+			// Repeated fields — reflected
+			{Path: "created_user.tags", Value: bodySliceOr(b, "user.tags", []any{"developer", "premium"})},
+			{Path: "created_user.scores", Value: bodySliceOr(b, "user.scores", []any{95, 87, 92})},
+			// Nested repeated — use defaults (complex structure)
+			{Path: "created_user.previous_addresses[0].street", Value: bodyStringOr(b, "user.previous_addresses[0].street", "1 Old Rd")},
+			{Path: "created_user.previous_addresses[0].city", Value: bodyStringOr(b, "user.previous_addresses[0].city", "Austin")},
+			{Path: "created_user.previous_addresses[0].state", Value: bodyStringOr(b, "user.previous_addresses[0].state", "TX")},
+			{Path: "created_user.previous_addresses[0].zip_code", Value: bodyStringOr(b, "user.previous_addresses[0].zip_code", "73301")},
+			{Path: "created_user.previous_addresses[0].country", Value: bodyStringOr(b, "user.previous_addresses[0].country", "USA")},
+			// Maps — reflected
+			{Path: "created_user.metadata.plan", Value: bodyStringOr(b, "user.metadata.plan", "pro")},
+			{Path: "created_user.metadata.source", Value: bodyStringOr(b, "user.metadata.source", "demo")},
+			{Path: "created_user.address_book.home.street", Value: bodyStringOr(b, "user.address_book.home.street", "10 Home St")},
+			{Path: "created_user.address_book.home.city", Value: bodyStringOr(b, "user.address_book.home.city", "Seattle")},
+			{Path: "created_user.address_book.home.state", Value: bodyStringOr(b, "user.address_book.home.state", "WA")},
+			{Path: "created_user.address_book.home.zip_code", Value: bodyStringOr(b, "user.address_book.home.zip_code", "98101")},
+			{Path: "created_user.address_book.home.country", Value: bodyStringOr(b, "user.address_book.home.country", "USA")},
+			// Optional fields — reflected
+			{Path: "created_user.nickname", Value: bodyStringOr(b, "user.nickname", "JD")},
+			{Path: "created_user.optional_age", Value: bodyNumericOr(b, "user.optional_age", 31)},
+			// Response-level fields — always server-generated
 			{Path: "created_at.seconds", Value: nowSec},
 			{Path: "created_at.nanos", Value: 0},
 			{Path: "warnings", Value: []any{"This is demo data", "Edit fields to explore types"}},
@@ -750,48 +902,157 @@ func generateMockFieldsForType(responseType string, req *runner.RunReq, requestP
 
 	case "demo.v1.UpdateUserResponse":
 		id := extractDemoUserID(req.URL)
+		b := req.Body
+
+		// Reflect fields from "updates.*" in the request body.
+		// Track which fields were actually provided so we can build changed_fields dynamically.
+		type fieldDef struct {
+			respPath string
+			reqPath  string
+			fallback interface{}
+		}
+		updateFields := []fieldDef{
+			{"updated_user.first_name", "updates.first_name", "Jane"},
+			{"updated_user.last_name", "updates.last_name", "Doe"},
+			{"updated_user.email", "updates.email", "jane.updated@example.com"},
+			{"updated_user.age", "updates.age", 28},
+			{"updated_user.status", "updates.status", "USER_STATUS_ACTIVE"},
+			{"updated_user.is_active", "updates.is_active", true},
+			{"updated_user.rating", "updates.rating", 4.2},
+			{"updated_user.balance", "updates.balance", 42.01},
+			{"updated_user.nickname", "updates.nickname", ""},
+		}
+
 		fields := []types.BodyField{
 			{Path: "updated_user.id", Value: id},
-			{Path: "updated_user.first_name", Value: "Jane"},
-			{Path: "updated_user.last_name", Value: "Doe"},
-			{Path: "updated_user.email", Value: "jane.updated@example.com"},
-			{Path: "updated_user.status", Value: "USER_STATUS_ACTIVE"},
-			{Path: "updated_user.updated_at.seconds", Value: nowSec},
-			{Path: "updated_user.updated_at.nanos", Value: 0},
-			{Path: "updated_at.seconds", Value: nowSec},
-			{Path: "updated_at.nanos", Value: 0},
-			{Path: "changed_fields", Value: []any{"first_name", "email", "status"}},
-			{Path: "metadata.demo", Value: "true"},
 		}
+		var changedFields []any
+		for _, fd := range updateFields {
+			val := fd.fallback
+			if v, ok := extractBodyValue(b, fd.reqPath); ok {
+				val = v
+				// Extract the field name from the path (e.g. "updates.first_name" -> "first_name")
+				parts := strings.SplitN(fd.reqPath, ".", 2)
+				if len(parts) == 2 {
+					changedFields = append(changedFields, parts[1])
+				}
+			}
+			// Skip empty-string optional fields that weren't provided
+			if s, ok := val.(string); ok && s == "" && !bodyHas(b, fd.reqPath) {
+				continue
+			}
+			fields = append(fields, types.BodyField{Path: fd.respPath, Value: val})
+		}
+
+		// Reflect address sub-fields if any updates.address.* are present
+		addrFields := []struct{ field, fallback string }{
+			{"street", "456 Oak Ave"}, {"city", "San Francisco"}, {"state", "CA"},
+			{"zip_code", "94103"}, {"country", "USA"},
+		}
+		addrChanged := false
+		for _, af := range addrFields {
+			reqPath := "updates.address." + af.field
+			val := bodyStringOr(b, reqPath, af.fallback)
+			fields = append(fields, types.BodyField{Path: "updated_user.address." + af.field, Value: val})
+			if bodyHas(b, reqPath) {
+				addrChanged = true
+			}
+		}
+		if addrChanged {
+			changedFields = append(changedFields, "address")
+		}
+
+		// If no fields were explicitly changed, fall back to a reasonable default list
+		if len(changedFields) == 0 {
+			changedFields = []any{"first_name", "email", "status"}
+		}
+
+		// Timestamps — always server-generated
+		fields = append(fields,
+			types.BodyField{Path: "updated_user.updated_at.seconds", Value: nowSec},
+			types.BodyField{Path: "updated_user.updated_at.nanos", Value: 0},
+			types.BodyField{Path: "updated_at.seconds", Value: nowSec},
+			types.BodyField{Path: "updated_at.nanos", Value: 0},
+			types.BodyField{Path: "changed_fields", Value: changedFields},
+			types.BodyField{Path: "metadata.demo", Value: "true"},
+		)
 		if requestProtoB64 != "" {
 			fields = append(fields, types.BodyField{Path: "metadata.request_proto_base64", Value: requestProtoB64})
 		}
 		return fields
 
 	case "demo.v1.ListUsersResponse":
-		return []types.BodyField{
-			{Path: "users[0].id", Value: "user-1"},
-			{Path: "users[0].first_name", Value: "Alice"},
-			{Path: "users[0].last_name", Value: "Anderson"},
-			{Path: "users[0].email", Value: "alice@example.com"},
-			{Path: "users[0].age", Value: 25},
-			{Path: "users[0].status", Value: "USER_STATUS_ACTIVE"},
-			{Path: "users[0].tags", Value: []any{"developer"}},
+		b := req.Body
 
-			{Path: "users[1].id", Value: "user-2"},
-			{Path: "users[1].first_name", Value: "Bob"},
-			{Path: "users[1].last_name", Value: "Brown"},
-			{Path: "users[1].email", Value: "bob@example.com"},
-			{Path: "users[1].age", Value: 31},
-			{Path: "users[1].status", Value: "USER_STATUS_INACTIVE"},
-			{Path: "users[1].tags", Value: []any{"premium"}},
-
-			{Path: "next_page_token", Value: "token-123"},
-			{Path: "total_count", Value: 42},
-			{Path: "retrieved_at.seconds", Value: nowSec},
-			{Path: "retrieved_at.nanos", Value: 0},
-			{Path: "metadata.demo", Value: "true"},
+		// Mock user pool for the list response
+		type mockUser struct {
+			id, firstName, lastName, email, status string
+			age                                    int
+			tags                                   []any
 		}
+		allUsers := []mockUser{
+			{"user-1", "Alice", "Anderson", "alice@example.com", "USER_STATUS_ACTIVE", 25, []any{"developer"}},
+			{"user-2", "Bob", "Brown", "bob@example.com", "USER_STATUS_INACTIVE", 31, []any{"premium"}},
+			{"user-3", "Charlie", "Chen", "charlie@example.com", "USER_STATUS_ACTIVE", 29, []any{"admin"}},
+			{"user-4", "Diana", "Davis", "diana@example.com", "USER_STATUS_SUSPENDED", 34, []any{"beta"}},
+			{"user-5", "Eve", "Evans", "eve@example.com", "USER_STATUS_ACTIVE", 22, []any{"developer", "premium"}},
+		}
+
+		// Respect page_size from request body (capped at 5, default 2)
+		pageSize := bodyIntOr(b, "page_size", 2)
+		if pageSize < 1 {
+			pageSize = 1
+		}
+		if pageSize > 5 {
+			pageSize = 5
+		}
+
+		// Optionally filter by status_filter
+		statusFilter := bodyStringOr(b, "status_filter", "")
+		var filtered []mockUser
+		for _, u := range allUsers {
+			if statusFilter != "" && statusFilter != "USER_STATUS_UNSPECIFIED" && u.status != statusFilter {
+				continue
+			}
+			filtered = append(filtered, u)
+		}
+		// If filter produces no results, use all users
+		if len(filtered) == 0 {
+			filtered = allUsers
+		}
+
+		// Limit to pageSize
+		if pageSize < len(filtered) {
+			filtered = filtered[:pageSize]
+		}
+
+		var fields []types.BodyField
+		for i, u := range filtered {
+			prefix := fmt.Sprintf("users[%d].", i)
+			fields = append(fields,
+				types.BodyField{Path: prefix + "id", Value: u.id},
+				types.BodyField{Path: prefix + "first_name", Value: u.firstName},
+				types.BodyField{Path: prefix + "last_name", Value: u.lastName},
+				types.BodyField{Path: prefix + "email", Value: u.email},
+				types.BodyField{Path: prefix + "age", Value: u.age},
+				types.BodyField{Path: prefix + "status", Value: u.status},
+				types.BodyField{Path: prefix + "tags", Value: u.tags},
+			)
+		}
+
+		nextToken := ""
+		if pageSize < len(allUsers) {
+			nextToken = fmt.Sprintf("token-page2-size%d", pageSize)
+		}
+
+		fields = append(fields,
+			types.BodyField{Path: "next_page_token", Value: nextToken},
+			types.BodyField{Path: "total_count", Value: len(allUsers)},
+			types.BodyField{Path: "retrieved_at.seconds", Value: nowSec},
+			types.BodyField{Path: "retrieved_at.nanos", Value: 0},
+			types.BodyField{Path: "metadata.demo", Value: "true"},
+		)
+		return fields
 	default:
 		// Generic fallback for any other message types
 		return []types.BodyField{

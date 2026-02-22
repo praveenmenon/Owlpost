@@ -103,12 +103,6 @@ export const Features: React.FC = () => {
     <section id="features" className="py-24 px-8">
       <div className="mx-auto max-w-[1200px]">
         <div className="text-center mb-16">
-          <div
-            className="text-[0.85rem] font-semibold mb-4 uppercase tracking-[1.5px]"
-            style={{ color: '#22A7F2' }}
-          >
-            Features
-          </div>
           <h2
             className="text-[2.75rem] font-extrabold mb-4 tracking-[-0.02em]"
             style={{ fontSize: 'clamp(2rem, 5vw, 2.75rem)' }}

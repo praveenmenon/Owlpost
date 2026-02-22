@@ -17,3 +17,39 @@ message CreateUserRequest {
 message CreateUserResponse {
   string status = 1;
 }
+
+message ListUsersRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message UpdateUserRequest {
+  User user = 1;
+  string update_mask = 2;
+}
+
+message UpdateUserResponse {
+  User user = 1;
+}
+
+message ChatMessage {
+  string sender = 1;
+  string text = 2;
+}
+
+// Service definition for testing RPC method discovery
+service UserService {
+  // Unary RPC
+  rpc CreateUser (CreateUserRequest) returns (CreateUserResponse);
+  // Server streaming RPC
+  rpc ListUsers (ListUsersRequest) returns (stream User);
+  // Client streaming RPC
+  rpc BulkCreateUsers (stream CreateUserRequest) returns (CreateUserResponse);
+  // Bidirectional streaming RPC
+  rpc Chat (stream ChatMessage) returns (stream ChatMessage);
+}
+
+// Second service for testing multi-service extraction
+service UserAdminService {
+  rpc UpdateUser (UpdateUserRequest) returns (UpdateUserResponse);
+}

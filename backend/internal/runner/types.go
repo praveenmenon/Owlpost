@@ -17,6 +17,7 @@ type RunReq struct {
 	Variables         map[string]string `json:"variables"`
 	CollectionId      string            `json:"collectionId,omitempty"`
 	RequestId         string            `json:"requestId,omitempty"`
+	MethodType        string            `json:"methodType,omitempty"` // UNARY, SERVER_STREAMING, CLIENT_STREAMING, BIDI_STREAMING
 }
 
 // RunRes represents the response from executing an HTTP request

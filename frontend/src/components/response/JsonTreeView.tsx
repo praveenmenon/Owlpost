@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef, useEffect } from 'react';
 import type { MessageSchemaMeta, FieldSchemaMeta } from '../../lib/types';
 import { JsonLine } from './JsonLine';
 import { isTimestamp } from './timestamp';
@@ -22,6 +22,8 @@ interface JsonTreeViewProps {
   data: any;
   schema?: MessageSchemaMeta | null;
   schemaCache?: Map<string, MessageSchemaMeta>;
+  /** When set, shown as root label before opening brace (e.g. demo.v1.CreateUserResponse) */
+  responseType?: string;
   collapsedPaths: Set<string>;
   searchQuery: string;
   showTypes: boolean;
@@ -246,6 +248,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
   data,
   schema,
   schemaCache = new Map(),
+  responseType,
   collapsedPaths,
   searchQuery,
   showTypes,
@@ -259,6 +262,13 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
   const treeNodes = useMemo(() => {
     return parseJsonToTree(data, schema, [], 0, collapsedPaths, searchQuery, matchedPaths, schemaCache);
   }, [data, schema, schemaCache, collapsedPaths, searchQuery, matchedPaths]);
+
+  const currentMatchRowRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (matchedPaths.length === 0 || currentMatchIndex < 0) return;
+    currentMatchRowRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [currentMatchIndex, matchedPaths.length]);
   
   let lineNumber = 0;
   
@@ -287,12 +297,14 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
           showTypes={showTypes}
           formatDates={false}
           isMatch={nodeIsMatch}
+          isCurrentMatch={isCurrentMatch}
           onToggleCollapse={() => onToggleCollapse(node.path)}
           onCopyValue={onCopyValue}
           isOpeningBrace={true}
           isCollapsed={isCollapsed}
           childCount={node.childCount}
           isLast={isLast}
+          scrollRef={isCurrentMatch ? currentMatchRowRef : undefined}
         />
       );
       
@@ -322,6 +334,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
           showTypes={false}
           formatDates={false}
           isMatch={false}
+          isCurrentMatch={false}
           onToggleCollapse={() => {}}
           onCopyValue={onCopyValue}
           isClosingBrace={true}
@@ -340,9 +353,11 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
           showTypes={showTypes}
           formatDates={formatDates}
           isMatch={nodeIsMatch}
+          isCurrentMatch={isCurrentMatch}
           onToggleCollapse={() => {}}
           onCopyValue={onCopyValue}
           isLast={isLast}
+          scrollRef={isCurrentMatch ? currentMatchRowRef : undefined}
         />
       );
     }
@@ -364,7 +379,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
       isCollapsed: false,
     };
     return (
-      <div className="font-mono text-xs leading-relaxed">
+      <div className="font-mono text-sm leading-8">
         <JsonLine
           key="root-primitive"
           node={rootNode}
@@ -413,6 +428,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
       isCollapsed={rootIsCollapsed}
       childCount={treeNodes.length}
       isLast={false}
+      rootTypeName={responseType}
     />
   );
   
@@ -451,7 +467,7 @@ export const JsonTreeView: React.FC<JsonTreeViewProps> = ({
   );
   
   return (
-    <div className="font-mono text-xs leading-relaxed">
+    <div className="font-mono text-sm leading-8">
       {allElements}
     </div>
   );
