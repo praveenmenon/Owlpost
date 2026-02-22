@@ -27,7 +27,7 @@ help:
 	@echo "  check        - Run all pre-commit checks (typecheck, lint, build) - RECOMMENDED before push"
 	@echo "  check-frontend - TypeScript and ESLint checks for frontend"
 	@echo "  check-desktop - TypeScript check for desktop"
-	@echo "  check-desktop-pack - Verify desktop electron-builder pack (schema/deps); skipped if frontend/desktop not built"
+	@echo "  check-desktop-pack - Verify desktop electron-builder pack (schema/deps); builds frontend+desktop if needed"
 	@echo "  check-backend - Go vet and build check for backend"
 	@echo ""
 	@echo "Security:"
@@ -226,15 +226,20 @@ check-desktop:
 	@echo ""
 
 # Desktop pack check (electron-builder --dir): catches schema/dep issues e.g. ajv/ajv-keywords
+# Builds frontend and desktop if missing so this check always runs in make check (not silently skipped).
 check-desktop-pack:
 	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 	@echo "🔍 Checking desktop pack (electron-builder)..."
 	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-	@if [ ! -f frontend/dist/index.html ] || [ ! -f desktop/dist/main.js ]; then \
-		echo "⚠️  Skipping desktop pack check (frontend or desktop not built). Run 'make build' then 'make check' to verify."; \
-	else \
-		cd desktop && SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false CSC_LINK= CSC_KEY_PASSWORD= APPLE_ID= APPLE_APP_SPECIFIC_PASSWORD= APPLE_TEAM_ID= DH_APPLE_ID= DH_APPLE_APP_SPECIFIC_PASSWORD= DH_APPLE_TEAM_ID= node scripts/run-electron-builder.js --dir --config.mac.identity=null && echo "✓ Desktop pack check passed"; \
+	@if [ ! -f frontend/dist/index.html ]; then \
+		echo "Building frontend for desktop pack check..."; \
+		$(MAKE) -s build-frontend; \
 	fi
+	@if [ ! -f desktop/dist/main.js ]; then \
+		echo "Building desktop for pack check..."; \
+		cd desktop && npm run build; \
+	fi
+	@cd desktop && SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false CSC_LINK= CSC_KEY_PASSWORD= APPLE_ID= APPLE_APP_SPECIFIC_PASSWORD= APPLE_TEAM_ID= DH_APPLE_ID= DH_APPLE_APP_SPECIFIC_PASSWORD= DH_APPLE_TEAM_ID= node scripts/run-electron-builder.js --dir --config.mac.identity=null && echo "✓ Desktop pack check passed"
 	@echo ""
 
 # Backend checks (Go vet + build)
