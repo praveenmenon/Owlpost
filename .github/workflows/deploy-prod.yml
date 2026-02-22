@@ -592,6 +592,13 @@ jobs:
             echo "✗ ERROR: backendBase.js does NOT contain the API URL"
           fi
 
+      - name: Verify desktop pack (electron-builder schema/deps)
+        working-directory: ./desktop
+        env:
+          SKIP_SIGNING_ASSETS: "1"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: node scripts/run-electron-builder.js --dir
+
       - name: Set desktop/package.json version (prod - no suffix)
         working-directory: ./desktop
         run: npm version "${{ env.VERSION }}" --no-git-tag-version
@@ -882,6 +889,13 @@ jobs:
           else
             echo "✗ ERROR: backendBase.js does NOT contain the API URL"
           fi
+
+      - name: Verify desktop pack (electron-builder schema/deps)
+        working-directory: ./desktop
+        env:
+          SKIP_SIGNING_ASSETS: "1"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: node scripts/run-electron-builder.js --dir
 
       - name: Prepare Apple signing assets
         if: ${{ matrix.os == 'macos-latest' }}
