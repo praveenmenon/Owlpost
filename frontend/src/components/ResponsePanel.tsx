@@ -176,12 +176,14 @@ function mergeWithRequestSchema(
   const out = { ...data };
   for (const f of schema.fields) {
     const name = f.jsonName ?? f.name;
-    if (name && !(name in out)) {
-      if (f.cardinality === 'repeated') out[name] = [];
-      else if (f.kind === 'message' || f.messageFqmn) out[name] = {};
-      else if (f.kind === 'enum' || f.enum) out[name] = '';
-      else out[name] = '';
-    }
+    if (!name || name in out) continue;
+    // Don't add jsonName key if data already has proto name (same logical field) — avoids duplicate messageId/message_id in "Message sent"
+    const otherKey = f.jsonName && f.jsonName !== f.name ? f.name : null;
+    if (otherKey && otherKey in out) continue;
+    if (f.cardinality === 'repeated') out[name] = [];
+    else if (f.kind === 'message' || f.messageFqmn) out[name] = {};
+    else if (f.kind === 'enum' || f.enum) out[name] = '';
+    else out[name] = '';
   }
   return out;
 }
