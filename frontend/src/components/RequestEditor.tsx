@@ -15,6 +15,7 @@ import { useBidiStream } from '../hooks/useBidiStream';
 
 import { useRunRequest, useCollectionMessageTypes, useCollectionRPCMethods } from '../lib/useData';
 import { protoApi, saveRequest as saveRequestApi, startServerStream, cancelServerStream, decodeProtobufChunk } from '../lib/api';
+import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from '../lib/constants';
 import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
 import { Dropdown } from './Dropdown';
@@ -62,7 +63,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [protoMessage, setProtoMessage] = useState('');
   const [responseType, setResponseType] = useState('');
   const [errorResponseType, setErrorResponseType] = useState('');
-  const [timeoutSeconds, setTimeoutSeconds] = useState(30);
+  const [timeoutSeconds, setTimeoutSeconds] = useState(DEFAULT_REQUEST_TIMEOUT_SECONDS);
   const [headers, setHeaders] = useState<HeaderKV[]>([]);
   const [body, setBody] = useState<BodyField[]>([]);
   /** For client-streaming RPC: array of request messages (each message = BodyField[]). Used to init hook when switching to CLIENT_STREAMING. */
@@ -253,7 +254,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setProtoMessage(savedReq?.protoMessage || rpc.inputType || '');
         setResponseType(savedReq?.responseType || rpc.outputType || '');
         setErrorResponseType(savedReq?.errorResponseType || '');
-        setTimeoutSeconds(savedReq?.timeoutSeconds ?? 30);
+        setTimeoutSeconds(savedReq?.timeoutSeconds ?? DEFAULT_REQUEST_TIMEOUT_SECONDS);
         setHeaders(savedReq?.headers ?? []);
         const cloneBody = (arr: BodyField[]) => arr.map((b) => ({ path: b.path, value: b.value }));
         if (isFirstLoadForRequest) {
@@ -316,7 +317,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setProtoMessage(request.protoMessage || '');
         setResponseType(request.responseType || '');
         setErrorResponseType(request.errorResponseType || '');
-        setTimeoutSeconds(request.timeoutSeconds || 30);
+        setTimeoutSeconds(request.timeoutSeconds || DEFAULT_REQUEST_TIMEOUT_SECONDS);
         setHeaders(request.headers || []);
         setBody(request.body || []);
         setIsSaved(true); // Existing request is saved
@@ -369,7 +370,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setProtoMessage('');
         setResponseType('');
         setErrorResponseType('');
-        setTimeoutSeconds(30);
+        setTimeoutSeconds(DEFAULT_REQUEST_TIMEOUT_SECONDS);
         setHeaders([]);
         setBody([]);
         setMessageFields([]);
@@ -391,7 +392,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setProtoMessage('');
       setResponseType('');
       setErrorResponseType('');
-      setTimeoutSeconds(30);
+      setTimeoutSeconds(DEFAULT_REQUEST_TIMEOUT_SECONDS);
       setHeaders([]);
       setBody([]);
       setMessageFields([]);
