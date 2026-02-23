@@ -175,7 +175,7 @@ func (s *Service) buildRequestContext(req *RunReq) (*RequestContext, error) {
 	// Set timeout
 	timeout := req.TimeoutSeconds
 	if timeout <= 0 {
-		timeout = 30 // Default 30 seconds
+		timeout = DefaultRequestTimeoutSec
 	}
 
 	return &RequestContext{

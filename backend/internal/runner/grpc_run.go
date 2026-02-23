@@ -95,7 +95,7 @@ func (s *Service) runGrpc(req *RunReq) (*RunRes, error) {
 	// Dial gRPC server; use TLS when URL scheme is https
 	timeout := req.TimeoutSeconds
 	if timeout <= 0 {
-		timeout = 30
+		timeout = DefaultRequestTimeoutSec
 	}
 	runCtx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
 	defer cancel()

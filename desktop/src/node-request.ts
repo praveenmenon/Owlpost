@@ -1,6 +1,7 @@
 import { ipcMain, BrowserWindow, net, session } from "electron";
 import { getBackendBase } from './backendBase.js';
 import log from 'electron-log';
+import { DEFAULT_REQUEST_TIMEOUT_MS } from './constants';
 import { syncBackendSetCookie } from "./session.js";
 
 type NodeReq = {
@@ -121,8 +122,8 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   const fullUrl = resolveUrl(req.url);
   const init: any = { method: req.method, headers: { ...(req.headers || {}) } };
 
-  // Per-request timeout via AbortSignal (default 30s, matching backend runner)
-  const timeoutMs = req.timeoutMs && req.timeoutMs > 0 ? req.timeoutMs : 30_000;
+  // Per-request timeout via AbortSignal (default 5 min, matching backend runner)
+  const timeoutMs = req.timeoutMs && req.timeoutMs > 0 ? req.timeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
   const abortController = new AbortController();
   const timeoutId = setTimeout(() => abortController.abort(), timeoutMs);
   init.signal = abortController.signal;
