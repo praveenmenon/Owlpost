@@ -108,6 +108,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
   useEffect(() => {
     if (requestIdRef.current !== opts.requestId) {
       requestIdRef.current = opts.requestId;
+      setTimeline([]);
       if (streamIdRef.current) {
         unsubscribeRef.current.forEach((un) => un());
         unsubscribeRef.current = [];
