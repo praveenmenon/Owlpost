@@ -3,6 +3,8 @@ import { Header } from './Header';
 import { Hero } from './Hero';
 import { ValueProps } from './ValueProps';
 import { Features } from './Features';
+import { GrpcSidebarSection } from './GrpcSidebarSection';
+import { GrpcStreamingSection } from './GrpcStreamingSection';
 import { HowItWorks } from './HowItWorks';
 import { Comparison } from './Comparison';
 import { UseCases } from './UseCases';
@@ -17,6 +19,8 @@ export const Home: React.FC = () => {
         <Hero />
         <ValueProps />
         <Features />
+        <GrpcSidebarSection />
+        <GrpcStreamingSection />
         <HowItWorks />
         <Comparison />
         <UseCases />
