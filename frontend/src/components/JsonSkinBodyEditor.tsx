@@ -30,6 +30,8 @@ type JsonSkinBodyEditorProps = {
   footerRight?: React.ReactNode;
   /** Optional content to show in the toolbar row, after the Types/Map buttons (e.g. Send for streaming) */
   toolbarExtraRight?: React.ReactNode;
+  /** When set, nested schema fetches use this collection so backend loads collection protos */
+  collectionId?: string | null;
 };
 
 const isEditableElement = (el: Element | null): boolean => {
@@ -104,6 +106,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   toolbarPortalRef,
   footerRight,
   toolbarExtraRight,
+  collectionId,
 }, ref) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [requestSearchExpanded, setRequestSearchExpanded] = useState(false);
@@ -171,7 +174,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
           }
           
           try {
-            const nestedSchema = await protoApi.getMessageSchema(field.messageFqmn);
+            const nestedSchema = await protoApi.getMessageSchema(field.messageFqmn, collectionId ?? undefined);
             cache.set(field.messageFqmn, nestedSchema);
             await fetchNestedSchemas(nestedSchema);
           } catch (err) {
@@ -184,7 +187,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     fetchNestedSchemas(schema).then(() => {
       setSchemaCache(cache);
     });
-  }, [schema]);
+  }, [schema, collectionId]);
 
   const nodes = useMemo(() => buildJsonSkinNodes(fields, schemaCache), [fields, schemaCache]);
 

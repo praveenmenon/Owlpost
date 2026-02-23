@@ -1859,6 +1859,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                                 setBody(newVal);
                               }}
                               schema={schema || undefined}
+                              collectionId={collection?.id}
                               toolbarPortalRef={jsonSkinToolbarRef}
                               toolbarExtraRight={(bidiStream.streamState.status === 'connected' || bidiStream.streamState.status === 'streaming' || bidiStream.streamState.status === 'write_ended') && (() => {
                                 const msg = bidiStream.messages[0];
@@ -1918,6 +1919,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                                 setBody(newVal);
                               }}
                               schema={schema || undefined}
+                              collectionId={collection?.id}
                               toolbarPortalRef={jsonSkinToolbarRef}
                               toolbarExtraRight={(clientStream.streamState.status === 'connected' || clientStream.streamState.status === 'streaming') && (() => {
                                 const msg = clientStream.messages[0];
@@ -1973,6 +1975,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         fields={messageFields}
                         values={body}
                         schema={schema || undefined}
+                        collectionId={collection?.id}
                         onChange={setBody}
                         onSend={handleSend}
                         toolbarPortalRef={jsonSkinToolbarRef}
@@ -2137,6 +2140,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           isSavedRequest={isSaved}
           responseType={responseType}
           requestType={protoMessage || undefined}
+          collectionId={collection?.id}
           serverStreamEntries={isServerStreaming ? {
             entries: serverStreamResponses.map((e) => ({
               index: e.index + 1,
