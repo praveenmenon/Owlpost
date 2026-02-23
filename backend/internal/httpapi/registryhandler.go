@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -10,6 +11,77 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
+
+var (
+	ErrInvalidCollectionID = errors.New("invalid collection id")
+	ErrCollectionNotFound  = errors.New("collection not found")
+)
+
+// loadCollectionAndGlobalProtos checks collection ownership, loads that collection's protos
+// and the user's global protos, and returns the combined file contents. Caller must call
+// api.registry.RegisterFromVirtualFS(fileContents) when len(fileContents) > 0 and fail the
+// request on registration error. Returns (nil, nil) when collectionID is empty or pool is nil.
+func (api *API) loadCollectionAndGlobalProtos(c *gin.Context, collectionID string) (map[string][]byte, error) {
+	collectionID = strings.TrimSpace(collectionID)
+	if collectionID == "" || api.pool == nil {
+		return nil, nil
+	}
+	collectionUUID, err := uuid.Parse(collectionID)
+	if err != nil {
+		return nil, ErrInvalidCollectionID
+	}
+	ctx := c.Request.Context()
+	uid, hasUID := api.getUserID(c)
+	var okOwner bool
+	if hasUID {
+		_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_id=$2)`, collectionUUID, uid).Scan(&okOwner)
+	} else {
+		var ownerSub string
+		if sp, ok := c.Get("session_profile"); ok {
+			if m, ok := sp.(map[string]any); ok {
+				if s, ok := m["sub"].(string); ok {
+					ownerSub = strings.TrimSpace(s)
+				}
+			}
+		}
+		if ownerSub != "" {
+			_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_sub=$2)`, collectionUUID, ownerSub).Scan(&okOwner)
+		}
+	}
+	if !okOwner {
+		return nil, ErrCollectionNotFound
+	}
+	fileContents := make(map[string][]byte)
+	if rows, err := api.pool.Query(ctx, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var name, content string
+			if scanErr := rows.Scan(&name, &content); scanErr == nil {
+				fileContents[filepath.ToSlash(name)] = []byte(content)
+			}
+		}
+	}
+	uid, hasUID = api.getUserID(c)
+	if hasUID {
+		if rows, err := api.pool.Query(ctx, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, content string
+				var importPath *string
+				if scanErr := rows.Scan(&name, &content, &importPath); scanErr == nil {
+					key := filepath.ToSlash(name)
+					if importPath != nil && strings.TrimSpace(*importPath) != "" {
+						key = filepath.ToSlash(strings.TrimSpace(*importPath))
+					}
+					if _, exists := fileContents[key]; !exists {
+						fileContents[key] = []byte(content)
+					}
+				}
+			}
+		}
+	}
+	return fileContents, nil
+}
 
 // listMessages returns available message types
 func (api *API) listMessages(c *gin.Context) {
@@ -31,12 +103,36 @@ func (api *API) listMessages(c *gin.Context) {
 	c.JSON(http.StatusOK, messages)
 }
 
-// getMessageFields returns the fields of a message type
+// getMessageFields returns the fields of a message type.
+// Optional query param collectionId: when set, loads that collection's protos (and user's global protos) into the registry first so collection-scoped message types resolve.
 func (api *API) getMessageFields(c *gin.Context) {
 	fqn := c.Param("fqn")
 	if fqn == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Message FQN is required"})
 		return
+	}
+
+	collectionID := strings.TrimSpace(c.Query("collectionId"))
+	fileContents, err := api.loadCollectionAndGlobalProtos(c, collectionID)
+	if err != nil {
+		if errors.Is(err, ErrInvalidCollectionID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
+			return
+		}
+		if errors.Is(err, ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
+			return
+		}
+		api.logger.Error().Err(err).Str("collectionId", collectionID).Msg("Failed to load collection protos for getMessageFields")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load protos"})
+		return
+	}
+	if len(fileContents) > 0 {
+		if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+			api.logger.Error().Err(err).Str("collectionId", collectionID).Msg("Failed to register protos for getMessageFields")
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "failed to load proto descriptors"})
+			return
+		}
 	}
 
 	// Build flattened list of fields including nested paths
@@ -55,12 +151,36 @@ func (api *API) getMessageFields(c *gin.Context) {
 	})
 }
 
-// getMessageSchema returns comprehensive schema metadata for a message
+// getMessageSchema returns comprehensive schema metadata for a message.
+// Optional query param collectionId: when set, loads that collection's protos (and user's global protos) into the registry first so collection-scoped message types resolve.
 func (api *API) getMessageSchema(c *gin.Context) {
 	fqn := c.Param("fqn")
 	if fqn == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "message FQN is required"})
 		return
+	}
+
+	collectionID := strings.TrimSpace(c.Query("collectionId"))
+	fileContents, err := api.loadCollectionAndGlobalProtos(c, collectionID)
+	if err != nil {
+		if errors.Is(err, ErrInvalidCollectionID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
+			return
+		}
+		if errors.Is(err, ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
+			return
+		}
+		api.logger.Error().Err(err).Str("collectionId", collectionID).Msg("Failed to load collection protos for getMessageSchema")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load protos"})
+		return
+	}
+	if len(fileContents) > 0 {
+		if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+			api.logger.Error().Err(err).Str("collectionId", collectionID).Msg("Failed to register protos for getMessageSchema")
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "failed to load proto descriptors"})
+			return
+		}
 	}
 
 	schema, err := api.registry.GetSchemaService().GetMessageSchema(fqn)
@@ -254,8 +374,7 @@ func (api *API) listCollectionRPCMethods(c *gin.Context) {
 		return
 	}
 
-	collectionUUID, err := uuid.Parse(collectionID)
-	if err != nil {
+	if _, err := uuid.Parse(collectionID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
 		return
 	}
@@ -265,61 +384,19 @@ func (api *API) listCollectionRPCMethods(c *gin.Context) {
 		return
 	}
 
-	// Enforce collection ownership before returning RPC surface (cross-tenant disclosure)
-	ctx := c.Request.Context()
-	uid, hasUID := api.getUserID(c)
-	var okOwner bool
-	if hasUID {
-		_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_id=$2)`, collectionUUID, uid).Scan(&okOwner)
-	} else {
-		var ownerSub string
-		if sp, ok := c.Get("session_profile"); ok {
-			if m, ok := sp.(map[string]any); ok {
-				if s, ok := m["sub"].(string); ok {
-					ownerSub = strings.TrimSpace(s)
-				}
-			}
+	fileContents, err := api.loadCollectionAndGlobalProtos(c, collectionID)
+	if err != nil {
+		if errors.Is(err, ErrInvalidCollectionID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
+			return
 		}
-		if ownerSub != "" {
-			_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_sub=$2)`, collectionUUID, ownerSub).Scan(&okOwner)
+		if errors.Is(err, ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
+			return
 		}
-	}
-	if !okOwner {
-		c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
+		api.logger.Error().Err(err).Str("collectionId", collectionID).Msg("Failed to load collection protos for listCollectionRPCMethods")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load protos"})
 		return
-	}
-
-	// Load collection protos
-	fileContents := make(map[string][]byte)
-	if rows, err := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var name, content string
-			if scanErr := rows.Scan(&name, &content); scanErr == nil {
-				fileContents[filepath.ToSlash(name)] = []byte(content)
-			}
-		}
-	}
-
-	// Load global protos for import resolution
-	uid, hasUID = api.getUserID(c)
-	if hasUID {
-		if rows, err := api.pool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var name, content string
-				var importPath *string
-				if scanErr := rows.Scan(&name, &content, &importPath); scanErr == nil {
-					key := filepath.ToSlash(name)
-					if importPath != nil && strings.TrimSpace(*importPath) != "" {
-						key = filepath.ToSlash(strings.TrimSpace(*importPath))
-					}
-					if _, exists := fileContents[key]; !exists {
-						fileContents[key] = []byte(content)
-					}
-				}
-			}
-		}
 	}
 
 	if len(fileContents) == 0 {
@@ -327,11 +404,9 @@ func (api *API) listCollectionRPCMethods(c *gin.Context) {
 		return
 	}
 
-	// Register files into the registry so descriptors are available
 	if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
-		api.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to load protos for RPC method discovery")
-		// Return empty list rather than error -- partial protos may not compile
-		c.JSON(http.StatusOK, []*types.RPCMethod{})
+		api.logger.Error().Err(err).Str("collectionId", collectionID).Msg("Failed to register protos for RPC method discovery")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "failed to load proto descriptors"})
 		return
 	}
 

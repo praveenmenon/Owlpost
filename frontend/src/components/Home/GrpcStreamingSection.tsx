@@ -148,12 +148,14 @@ export const GrpcStreamingSection: React.FC = () => {
             <div className="flex items-center gap-2 px-3 py-2 border-t border-[#27272a]" style={{ background: '#161618' }}>
               <button
                 type="button"
+                aria-label="End current stream"
                 className="inline-flex items-center justify-center px-3 py-1.5 text-sm font-medium rounded-md border border-[#27272a] text-fg hover:bg-[#27272a]/50 transition-colors"
               >
                 End Stream
               </button>
               <button
                 type="button"
+                aria-label="Send message on current stream"
                 className="inline-flex items-center justify-center px-3 py-1.5 text-sm font-medium rounded-md border border-[#27272a] text-fg hover:bg-[#27272a]/50 transition-colors"
               >
                 Send Message
