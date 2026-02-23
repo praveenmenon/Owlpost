@@ -108,6 +108,7 @@ export function useClientStream(
   useEffect(() => {
     if (requestIdRef.current !== opts.requestId) {
       requestIdRef.current = opts.requestId;
+      setTimeline([]);
       if (streamIdRef.current) {
         cancelClientStream(streamIdRef.current).catch(() => {});
         streamIdRef.current = null;
