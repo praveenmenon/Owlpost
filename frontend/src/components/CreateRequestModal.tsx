@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { CreateRequestRequest } from '../lib/types';
 import { Dropdown } from './Dropdown';
 import { useScrollLock } from '../lib/useScrollLock';
-import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from '../lib/constants';
+import { DEFAULT_REQUEST_TIMEOUT_SECONDS, MAX_REQUEST_TIMEOUT_SECONDS } from '../lib/constants';
 import { trackRequestCreation, trackActivationMilestone } from '../analytics';
 
 interface CreateRequestModalProps {
@@ -228,7 +228,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
               value={timeoutSeconds}
               onChange={(e) => setTimeoutSeconds(parseInt(e.target.value) || DEFAULT_REQUEST_TIMEOUT_SECONDS)}
               min="1"
-              max={DEFAULT_REQUEST_TIMEOUT_SECONDS}
+              max={MAX_REQUEST_TIMEOUT_SECONDS}
               className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
             />
           </div>
