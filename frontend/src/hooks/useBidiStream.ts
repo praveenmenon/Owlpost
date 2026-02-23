@@ -103,6 +103,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
   const messagesSentRef = useRef(0);
   const streamIdRef = useRef<string | null>(null);
   const unsubscribeRef = useRef<(() => void)[]>([]);
+  const streamOwnerRequestIdRef = useRef<string | null>(null);
 
   const requestIdRef = useRef(opts.requestId);
   useEffect(() => {
@@ -110,6 +111,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
       requestIdRef.current = opts.requestId;
       setTimeline([]);
       if (streamIdRef.current) {
+        streamOwnerRequestIdRef.current = null;
         unsubscribeRef.current.forEach((un) => un());
         unsubscribeRef.current = [];
         cancelBidiStream(streamIdRef.current).catch(() => {});
@@ -121,6 +123,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
 
   const addTimelineEntry = useCallback(
     (type: UnifiedTimelineEntryType, messageId: string | null, description: string, metadata: Record<string, unknown> = {}) => {
+      if (streamOwnerRequestIdRef.current !== requestIdRef.current) return;
       setTimeline((prev) => [
         { id: nextId(), timestamp: Date.now(), type, messageId, description, metadata },
         ...prev,
@@ -162,6 +165,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
       });
       messagesSentRef.current = 0;
       streamIdRef.current = streamId;
+      streamOwnerRequestIdRef.current = opts.requestId;
       setStreamState({ status: "connected", streamId, startTime: new Date(), endTime: null, messagesSent: 0, error: null });
       addTimelineEntry("stream_opened", null, "Stream opened", { streamId });
 
