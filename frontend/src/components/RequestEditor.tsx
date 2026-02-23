@@ -503,13 +503,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setIsLoadingMessageFields(true);
       (async () => {
         try {
-          const r = await protoApi.getMessageFields(protoMessage);
+          const r = await protoApi.getMessageFields(protoMessage, collection?.id);
           setMessageFields(r.fields ?? []);
         } catch {
           setMessageFields([]);
         }
         try {
-          setSchema(await protoApi.getMessageSchema(protoMessage));
+          setSchema(await protoApi.getMessageSchema(protoMessage, collection?.id));
         } catch {
           setSchema(null);
         } finally {

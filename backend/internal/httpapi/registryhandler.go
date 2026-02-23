@@ -31,12 +31,51 @@ func (api *API) listMessages(c *gin.Context) {
 	c.JSON(http.StatusOK, messages)
 }
 
-// getMessageFields returns the fields of a message type
+// getMessageFields returns the fields of a message type.
+// Optional query param collectionId: when set, loads that collection's protos (and user's global protos) into the registry first so collection-scoped message types resolve.
 func (api *API) getMessageFields(c *gin.Context) {
 	fqn := c.Param("fqn")
 	if fqn == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Message FQN is required"})
 		return
+	}
+
+	collectionID := strings.TrimSpace(c.Query("collectionId"))
+	if collectionID != "" && api.pool != nil {
+		fileContents := make(map[string][]byte)
+		if rows, err := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, content string
+				if scanErr := rows.Scan(&name, &content); scanErr == nil {
+					fileContents[filepath.ToSlash(name)] = []byte(content)
+				}
+			}
+		}
+		uid, hasUID := api.getUserID(c)
+		if hasUID {
+			if rows, err := api.pool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); err == nil {
+				defer rows.Close()
+				for rows.Next() {
+					var name, content string
+					var importPath *string
+					if scanErr := rows.Scan(&name, &content, &importPath); scanErr == nil {
+						key := filepath.ToSlash(name)
+						if importPath != nil && strings.TrimSpace(*importPath) != "" {
+							key = filepath.ToSlash(strings.TrimSpace(*importPath))
+						}
+						if _, exists := fileContents[key]; !exists {
+							fileContents[key] = []byte(content)
+						}
+					}
+				}
+			}
+		}
+		if len(fileContents) > 0 {
+			if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+				api.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to load protos for getMessageFields")
+			}
+		}
 	}
 
 	// Build flattened list of fields including nested paths
@@ -55,12 +94,51 @@ func (api *API) getMessageFields(c *gin.Context) {
 	})
 }
 
-// getMessageSchema returns comprehensive schema metadata for a message
+// getMessageSchema returns comprehensive schema metadata for a message.
+// Optional query param collectionId: when set, loads that collection's protos (and user's global protos) into the registry first so collection-scoped message types resolve.
 func (api *API) getMessageSchema(c *gin.Context) {
 	fqn := c.Param("fqn")
 	if fqn == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "message FQN is required"})
 		return
+	}
+
+	collectionID := strings.TrimSpace(c.Query("collectionId"))
+	if collectionID != "" && api.pool != nil {
+		fileContents := make(map[string][]byte)
+		if rows, err := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, content string
+				if scanErr := rows.Scan(&name, &content); scanErr == nil {
+					fileContents[filepath.ToSlash(name)] = []byte(content)
+				}
+			}
+		}
+		uid, hasUID := api.getUserID(c)
+		if hasUID {
+			if rows, err := api.pool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); err == nil {
+				defer rows.Close()
+				for rows.Next() {
+					var name, content string
+					var importPath *string
+					if scanErr := rows.Scan(&name, &content, &importPath); scanErr == nil {
+						key := filepath.ToSlash(name)
+						if importPath != nil && strings.TrimSpace(*importPath) != "" {
+							key = filepath.ToSlash(strings.TrimSpace(*importPath))
+						}
+						if _, exists := fileContents[key]; !exists {
+							fileContents[key] = []byte(content)
+						}
+					}
+				}
+			}
+		}
+		if len(fileContents) > 0 {
+			if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+				api.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to load protos for getMessageSchema")
+			}
+		}
 	}
 
 	schema, err := api.registry.GetSchemaService().GetMessageSchema(fqn)
