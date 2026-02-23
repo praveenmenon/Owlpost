@@ -102,6 +102,7 @@ export function useClientStream(
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const messagesSentRef = useRef(0);
   const streamIdRef = useRef<string | null>(null);
+  const streamOwnerRequestIdRef = useRef<string | null>(null);
 
   // Cancel stream when requestId changes (user switched request) so we don't leave a hanging connection
   const requestIdRef = useRef(opts.requestId);
@@ -110,6 +111,7 @@ export function useClientStream(
       requestIdRef.current = opts.requestId;
       setTimeline([]);
       if (streamIdRef.current) {
+        streamOwnerRequestIdRef.current = null;
         cancelClientStream(streamIdRef.current).catch(() => {});
         streamIdRef.current = null;
         setStreamState((s) => ({ ...s, status: "idle", streamId: null, startTime: null, endTime: null, messagesSent: 0, error: null }));
@@ -119,6 +121,7 @@ export function useClientStream(
 
   const addTimelineEntry = useCallback(
     (type: TimelineEntryType, messageId: string | null, description: string, metadata: Record<string, unknown> = {}) => {
+      if (streamOwnerRequestIdRef.current !== requestIdRef.current) return;
       setTimeline((prev) => [
         { id: nextId(), timestamp: new Date(), type, messageId, description, metadata },
         ...prev,
@@ -178,6 +181,7 @@ export function useClientStream(
       });
       messagesSentRef.current = 0;
       streamIdRef.current = streamId;
+      streamOwnerRequestIdRef.current = opts.requestId;
       setStreamState({
         status: "connected",
         streamId,
