@@ -139,6 +139,8 @@ interface ResponsePanelProps {
   bidiStreamTimeline?: { entries: UnifiedTimelineEntry[]; getMessageBody: (messageId: string) => string };
   /** When this changes (e.g. switching request), decoded response search is reset so search is scoped per request */
   requestKey?: string | null;
+  /** When set, schema fetches (response/request and nested) use this collection so backend loads collection protos */
+  collectionId?: string | null;
 }
 
 /** Convert flat path-key object (e.g. {"paymentMethod.paymentMethodID": "x"}) to nested (e.g. { paymentMethod: { paymentMethodID: "x" } }) */
@@ -322,6 +324,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
   bidiStreamTimeline,
   requestKey,
   requestType,
+  collectionId,
 }, ref) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'decoded' | 'rawProto'>('decoded');
@@ -478,24 +481,24 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
   // Fetch proto schema when responseType changes
   useEffect(() => {
     if (responseType) {
-      protoApi.getMessageSchema(responseType)
+      protoApi.getMessageSchema(responseType, collectionId ?? undefined)
         .then(setResponseSchema)
         .catch(() => setResponseSchema(null));
     } else {
       setResponseSchema(null);
     }
-  }, [responseType]);
+  }, [responseType, collectionId]);
 
   // Fetch request message schema when requestType changes (for bidi/client stream sent entry label + schema)
   useEffect(() => {
     if (requestType) {
-      protoApi.getMessageSchema(requestType)
+      protoApi.getMessageSchema(requestType, collectionId ?? undefined)
         .then(setRequestSchema)
         .catch(() => setRequestSchema(null));
     } else {
       setRequestSchema(null);
     }
-  }, [requestType]);
+  }, [requestType, collectionId]);
 
   // Clear decoded toolbar actions when switching away from decoded tab
   useEffect(() => {
@@ -1309,6 +1312,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                           controlledFormatDates={serverStreamFormatDates}
                                           onShowTypesChange={setServerStreamShowTypes}
                                           onFormatDatesChange={setServerStreamFormatDates}
+                                          collectionId={collectionId}
                                         />
                                       ) : (
                                         <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
@@ -1490,6 +1494,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                           controlledFormatDates={serverStreamFormatDates}
                                           onShowTypesChange={setServerStreamShowTypes}
                                           onFormatDatesChange={setServerStreamFormatDates}
+                                          collectionId={collectionId}
                                         />
                                       ) : (
                                         <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
@@ -1648,6 +1653,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                                 controlledFormatDates={serverStreamFormatDates}
                                                 onShowTypesChange={setServerStreamShowTypes}
                                                 onFormatDatesChange={setServerStreamFormatDates}
+                                                collectionId={collectionId}
                                               />
                                             ) : (
                                               <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
@@ -1677,6 +1683,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                                 controlledFormatDates={serverStreamFormatDates}
                                                 onShowTypesChange={setServerStreamShowTypes}
                                                 onFormatDatesChange={setServerStreamFormatDates}
+                                                collectionId={collectionId}
                                               />
                                             ) : (
                                               <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
@@ -1750,6 +1757,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                         responseType={responseType}
                         showLineNumbers={true}
                         onToolbarActionsReady={setDecodedToolbarActions}
+                        collectionId={collectionId}
                       />
                     </div>
                   ) : (clientStreamTimeline || bidiStreamTimeline) ? (
@@ -1772,6 +1780,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                         responseType={responseType}
                         showLineNumbers={true}
                         onToolbarActionsReady={setDecodedToolbarActions}
+                        collectionId={collectionId}
                       />
                     </div>
                   ) : (
