@@ -265,13 +265,18 @@ export const protoApi = {
     });
   },
     
-  getMessageFields: (fqn: string): Promise<MessageFieldsResponse> => {
-    return apiRequest(`/api/registry/messages/${encodeURIComponent(fqn)}/fields`);
+  /** Get message fields. Pass collectionId when resolving collection-scoped message types so the backend loads that collection's protos first. */
+  getMessageFields: (fqn: string, collectionId?: string | null): Promise<MessageFieldsResponse> => {
+    const path = `/api/registry/messages/${encodeURIComponent(fqn)}/fields`;
+    const url = collectionId ? `${path}?collectionId=${encodeURIComponent(collectionId)}` : path;
+    return apiRequest(url);
   },
 
-  // Optional advanced schema endpoint (backend may or may not expose it). Pass collectionId so backend loads collection protos before resolving.
-  getMessageSchema: async (fqn: string): Promise<MessageSchemaMeta> => {
-    return apiRequest(`/api/registry/messages/${encodeURIComponent(fqn)}/schema`);
+  /** Get message schema. Pass collectionId when resolving collection-scoped message types so the backend loads that collection's protos first. */
+  getMessageSchema: (fqn: string, collectionId?: string | null): Promise<MessageSchemaMeta> => {
+    const path = `/api/registry/messages/${encodeURIComponent(fqn)}/schema`;
+    const url = collectionId ? `${path}?collectionId=${encodeURIComponent(collectionId)}` : path;
+    return apiRequest(url);
   },
 
   validateFiles: (files: File[], extra?: Record<string, string>): Promise<ValidationResponse> => {

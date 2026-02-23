@@ -36,6 +36,8 @@ interface EnhancedJsonViewerProps {
   controlledFormatDates?: boolean;
   onShowTypesChange?: (value: boolean) => void;
   onFormatDatesChange?: (value: boolean) => void;
+  /** When set, nested schema fetches use this collection so backend loads collection protos */
+  collectionId?: string | null;
 }
 
 export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
@@ -49,6 +51,7 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
   controlledFormatDates,
   onShowTypesChange,
   onFormatDatesChange,
+  collectionId,
 }) => {
   const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
@@ -86,7 +89,7 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
           }
           
           try {
-            const nestedSchema = await protoApi.getMessageSchema(field.messageFqmn);
+            const nestedSchema = await protoApi.getMessageSchema(field.messageFqmn, collectionId ?? undefined);
             cache.set(field.messageFqmn, nestedSchema);
             // Recursively fetch nested schemas
             await fetchNestedSchemas(nestedSchema);
@@ -100,7 +103,7 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
     fetchNestedSchemas(schema).then(() => {
       setSchemaCache(cache);
     });
-  }, [schema]);
+  }, [schema, collectionId]);
 
   // Search functionality: reset match state when query or data changes.
   // Use functional updates so we don't trigger re-renders when state is already empty (avoids
