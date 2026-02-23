@@ -14,6 +14,7 @@ import {
   ValidationResponse 
 } from './types';
 import { getApiBase } from './config';
+import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from './constants';
 import { crossFetch } from '../platform/transport';
 import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, trackProtobufError } from '../analytics';
 
@@ -452,7 +453,7 @@ async function runGrpcViaElectron(
   const fullMethod = '/' + String(data.requestId || '').replace(/^rpc::/, '');
 
   const methodType = (data as any).methodType || 'UNARY';
-  const timeoutMs = (data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : 30) * 1000;
+  const timeoutMs = (data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : DEFAULT_REQUEST_TIMEOUT_SECONDS) * 1000;
 
   // 3a. Client streaming: encode each message and send as stream
   if (methodType === 'CLIENT_STREAMING' && resolvedBodyMessages && resolvedBodyMessages.length > 0 && data.protoMessage) {
@@ -792,7 +793,7 @@ export async function startServerStream(opts: {
   }
   if (!target) throw new Error('gRPC target is empty');
   const fullMethod = '/' + String(opts.requestId || '').replace(/^rpc::/, '');
-  const timeoutMs = (opts.timeoutSeconds && opts.timeoutSeconds > 0 ? opts.timeoutSeconds : 30) * 1000;
+  const timeoutMs = (opts.timeoutSeconds && opts.timeoutSeconds > 0 ? opts.timeoutSeconds : DEFAULT_REQUEST_TIMEOUT_SECONDS) * 1000;
   const enc = await apiRequest<{ bodyBase64: string }>('/api/encode', {
     method: 'POST',
     body: JSON.stringify({
@@ -1031,8 +1032,8 @@ export const runnerApi = {
       ? (Math.floor((bodyBase64.length * 3) / 4) - (bodyBase64.endsWith('==') ? 2 : bodyBase64.endsWith('=') ? 1 : 0))
       : (textBody != null ? new TextEncoder().encode(textBody).length : 0);
 
-    // Pass per-request timeout (default 30s, matching backend runner)
-    const timeoutSec = data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : 30;
+    // Pass per-request timeout (default 5 min, matching backend runner)
+    const timeoutSec = data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : DEFAULT_REQUEST_TIMEOUT_SECONDS;
     const networkStart = performance.now();
     const res = await window.dh!.request({
       url: resolvedUrl,

@@ -1,5 +1,6 @@
 import * as grpc from "@grpc/grpc-js";
 import log from "electron-log";
+import { DEFAULT_REQUEST_TIMEOUT_MS } from "./constants";
 
 export interface GrpcInvokeRequest {
   /** Target server, e.g. "localhost:50051" */
@@ -10,7 +11,7 @@ export interface GrpcInvokeRequest {
   requestBase64?: string;
   /** For client streaming: array of protobuf-encoded request messages as base64 */
   requestBase64s?: string[];
-  /** Timeout in milliseconds (default 30000) */
+  /** Timeout in milliseconds (default: DEFAULT_REQUEST_TIMEOUT_MS) */
   timeoutMs?: number;
   /** Optional metadata / headers */
   metadata?: Record<string, string>;
@@ -46,7 +47,7 @@ export async function handleGrpcInvoke(
 ): Promise<GrpcInvokeResponse> {
   const target = req.target;
   const fullMethod = req.fullMethod;
-  const timeoutMs = req.timeoutMs && req.timeoutMs > 0 ? req.timeoutMs : 30_000;
+  const timeoutMs = req.timeoutMs && req.timeoutMs > 0 ? req.timeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
   const methodType = (req.methodType || "UNARY").toUpperCase();
 
   log.info(`[grpc-request] Invoking ${fullMethod} on ${target} (${methodType})`);

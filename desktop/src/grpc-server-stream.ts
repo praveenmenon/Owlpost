@@ -1,8 +1,7 @@
 import * as grpc from "@grpc/grpc-js";
 import type { WebContents } from "electron";
 import log from "electron-log";
-
-const DEFAULT_TIMEOUT_MS = 30_000;
+import { DEFAULT_REQUEST_TIMEOUT_MS } from "./constants";
 
 export interface ServerStreamStartOptions {
   target: string;
@@ -46,7 +45,7 @@ export async function handleGrpcServerStreamStart(
     throw new Error("grpc-server-stream-start: target and fullMethod are required");
   }
 
-  const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS;
+  const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
   const deadline = new Date(Date.now() + timeoutMs);
   const creds = opts.useTls
     ? grpc.credentials.createSsl()

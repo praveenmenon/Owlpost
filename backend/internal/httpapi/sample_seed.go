@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/datahopper/backend/internal/runner"
 )
 
 const (
@@ -303,7 +305,7 @@ func sampleRequests() []sampleRequestSpec {
 				"requested_at.seconds": nowSec,
 				"requested_at.nanos":   0,
 			},
-			TimeoutMS: 30_000,
+			TimeoutMS: runner.DefaultRequestTimeoutMs,
 		},
 		{
 			Name:        "Get User (Decoded Response)",
@@ -315,7 +317,7 @@ func sampleRequests() []sampleRequestSpec {
 				"Accept": "application/x-protobuf",
 			},
 			BodyModel:  map[string]any{},
-			TimeoutMS:  30_000,
+			TimeoutMS:  runner.DefaultRequestTimeoutMs,
 		},
 		{
 			Name:            "Update User (Oneof)",
@@ -339,7 +341,7 @@ func sampleRequests() []sampleRequestSpec {
 				"additional_data.version": "1",
 				"partial_update":       true, // oneof update_type
 			},
-			TimeoutMS: 30_000,
+			TimeoutMS: runner.DefaultRequestTimeoutMs,
 		},
 		{
 			Name:            "List Users (Repeated + Map)",
@@ -360,7 +362,7 @@ func sampleRequests() []sampleRequestSpec {
 				"query_params.sort":  "first_name",
 				"query_params.order": "asc",
 			},
-			TimeoutMS: 30_000,
+			TimeoutMS: runner.DefaultRequestTimeoutMs,
 		},
 	}
 }
