@@ -144,11 +144,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
   const [showProtobufManager, setShowProtobufManager] = useState<string | null>(null);
 
-  // Fetch RPC methods for all expanded collections so multiple collections can show RPC lists.
-  const expandedCollectionIds = collections
-    .filter((c) => expandedCollections.has(c.id))
-    .map((c) => c.id);
-  const rpcMethodsByCollectionId = useCollectionsRPCMethods(expandedCollectionIds);
+  // Fetch RPC methods for all collections so the request count (manual + auto-loaded gRPC)
+  // is correct in the collection badge both when expanded and when collapsed.
+  const allCollectionIds = collections.map((c) => c.id);
+  const rpcMethodsByCollectionId = useCollectionsRPCMethods(allCollectionIds);
 
   // Delete confirmation modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
