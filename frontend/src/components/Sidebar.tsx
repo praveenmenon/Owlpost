@@ -144,11 +144,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
   const [showProtobufManager, setShowProtobufManager] = useState<string | null>(null);
 
-  // Fetch RPC methods for all expanded collections so multiple collections can show RPC lists.
-  const expandedCollectionIds = collections
-    .filter((c) => expandedCollections.has(c.id))
-    .map((c) => c.id);
-  const rpcMethodsByCollectionId = useCollectionsRPCMethods(expandedCollectionIds);
+  // Fetch RPC methods for all collections so the request count (manual + auto-loaded gRPC)
+  // is correct in the collection badge both when expanded and when collapsed.
+  const allCollectionIds = collections.map((c) => c.id);
+  const rpcMethodsByCollectionId = useCollectionsRPCMethods(allCollectionIds);
 
   // Delete confirmation modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -505,6 +504,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         ...plainRequests.map((request): SidebarItem => ({ kind: 'request', request })),
                       ];
                       const totalItems = items.length;
+
+                      if (totalItems === 0) {
+                        return (
+                          <div className="ml-6 mt-1 flex items-stretch gap-2">
+                            <div className="relative w-4 shrink-0">
+                              <div className="absolute left-1/2 top-0 bottom-1/2 w-px bg-border" />
+                              <div className="absolute left-1/2 top-1/2 w-2 h-px bg-border" />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCreateRequest(collection.id);
+                              }}
+                              className={cn(
+                                'flex-1 min-w-0 rounded-lg border-2 border-dashed border-border bg-card/50 py-6 px-4',
+                                'flex flex-col items-center justify-center gap-3 text-center',
+                                'text-sm text-muted transition-all duration-150',
+                                'hover:border-accent/50 hover:bg-accent/5 hover:text-fg hover:ring-2 hover:ring-accent/25 hover:ring-inset',
+                                'focus:outline-none focus:ring-2 focus:ring-accent/40 focus:ring-offset-2 focus:ring-offset-card'
+                              )}
+                            >
+                              <span className="font-medium">No requests yet</span>
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-accent/10 text-accent text-xs font-medium">
+                                <Plus className="h-3.5 w-3.5" />
+                                Add request
+                              </span>
+                            </button>
+                          </div>
+                        );
+                      }
 
                       return (
                         <div className="ml-6 mt-1">

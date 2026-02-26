@@ -45,6 +45,36 @@ function getGrpcMethodTypeBadgeClass(methodType: string): string {
   }
 }
 
+const COLLAPSE_STORAGE_KEY_PREFIX = 'requestEditorCollapse:';
+
+export interface StoredCollapseState {
+  requestBodyCollapsed: boolean;
+  responseCollapsed: boolean;
+  configSectionCollapsed: boolean;
+}
+
+function getStoredCollapseState(collectionId: string, requestId: string): StoredCollapseState | null {
+  if (!collectionId || !requestId) return null;
+  try {
+    const raw = localStorage.getItem(`${COLLAPSE_STORAGE_KEY_PREFIX}${collectionId}:${requestId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredCollapseState;
+    if (typeof parsed?.requestBodyCollapsed !== 'boolean' || typeof parsed?.responseCollapsed !== 'boolean' || typeof parsed?.configSectionCollapsed !== 'boolean') {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function setStoredCollapseState(collectionId: string, requestId: string, state: StoredCollapseState): void {
+  if (!collectionId || !requestId) return;
+  try {
+    localStorage.setItem(`${COLLAPSE_STORAGE_KEY_PREFIX}${collectionId}:${requestId}`, JSON.stringify(state));
+  } catch {}
+}
+
 export const RequestEditor: React.FC<RequestEditorProps> = ({
   collection,
   requestId,
@@ -112,6 +142,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
   const lastRequestIdRef = useRef<string | null>(null);
+  const lastCollectionIdRef = useRef<string>('');
   const lastLoadedRequestKeyRef = useRef<string>('');
   /** When the load effect seeds the bidi/client stream, we set this so the stream effect does not overwrite with stale clientStreamMessages. */
   const lastSeededBidiKeyRef = useRef<string | null>(null);
@@ -189,6 +220,17 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   useEffect(() => {
     const lastId = lastRequestIdRef.current;
+
+    // Save collapse state for the request we're leaving (so returning to it restores position).
+    // Use previous collection id so we don't save under the wrong collection when switching collections.
+    const prevCollectionId = lastCollectionIdRef.current;
+    if (prevCollectionId && lastId) {
+      setStoredCollapseState(prevCollectionId, lastId, {
+        requestBodyCollapsed,
+        responseCollapsed,
+        configSectionCollapsed,
+      });
+    }
 
     if (collection && requestId) {
       // When selection is a gRPC method, restore saved body/response as soon as we have collection
@@ -280,7 +322,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           setClientStreamMessages([[]]);
         }
         setIsSaved(!!savedReq);
-        setRequestBodyCollapsed(false);
+        const storedCollapse = getStoredCollapseState(collection.id, requestId);
+        setRequestBodyCollapsed(storedCollapse?.requestBodyCollapsed ?? false);
+        setResponseCollapsed(storedCollapse?.responseCollapsed ?? false);
+        setConfigSectionCollapsed(storedCollapse?.configSectionCollapsed ?? false);
         const currentProtoMessage = originalRef.current?.protoMessage || '';
         const newProtoMessage = savedReq?.protoMessage || rpc.inputType || '';
         const protoMessageChanged = currentProtoMessage !== newProtoMessage;
@@ -304,6 +349,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           }
         }
         lastRequestIdRef.current = requestId;
+        lastCollectionIdRef.current = collection.id;
         return;
       }
 
@@ -321,7 +367,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setHeaders(request.headers || []);
         setBody(request.body || []);
         setIsSaved(true); // Existing request is saved
-        setRequestBodyCollapsed(false);
+        const storedCollapse = getStoredCollapseState(collection.id, requestId);
+        setRequestBodyCollapsed(storedCollapse?.requestBodyCollapsed ?? false);
+        setResponseCollapsed(storedCollapse?.responseCollapsed ?? false);
+        setConfigSectionCollapsed(storedCollapse?.configSectionCollapsed ?? false);
         // Only set loading state to true if the protoMessage is DIFFERENT from what's currently loaded.
         // This handles two cases:
         // 1. Reloading the same request after save (same protoMessage) - don't reload fields
@@ -353,13 +402,21 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           }
         }
         lastRequestIdRef.current = requestId;
+        lastCollectionIdRef.current = collection.id;
         return;
       }
     }
     if (collection && !requestId) {
       lastLoadedRequestKeyRef.current = '';
+      // New request: always start with all sections expanded and reset layout so split position is not inherited.
+      setRequestBodyCollapsed(false);
+      setResponseCollapsed(false);
+      setConfigSectionCollapsed(false);
+      setHasUserResized(false);
+      setRequestHeight(400);
       if (lastId == null) {
         lastRequestIdRef.current = '';
+        lastCollectionIdRef.current = collection?.id ?? '';
         return;
       }
       if (lastId !== requestId) {
@@ -377,10 +434,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setSchema(null);
         setResponse(null);
         setIsSaved(false); // New request is not saved yet
-        setRequestBodyCollapsed(false);
         setIsLoadingMessageFields(false);
         originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
         lastRequestIdRef.current = '';
+        lastCollectionIdRef.current = collection?.id ?? '';
       }
     }
     if (!collection) {
@@ -400,10 +457,23 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setResponse(null);
       setIsSaved(false); // No collection means no saved request
       setRequestBodyCollapsed(false);
+      setResponseCollapsed(false);
+      setConfigSectionCollapsed(false);
       setIsLoadingMessageFields(false);
       originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
     }
   }, [collection, requestId, activeRpcMethod]);
+
+  // Persist collapse state when user toggles a section on a saved request (so we don't rely only on save-on-leave).
+  useEffect(() => {
+    if (collection?.id && requestId) {
+      setStoredCollapseState(collection.id, requestId, {
+        requestBodyCollapsed,
+        responseCollapsed,
+        configSectionCollapsed,
+      });
+    }
+  }, [collection?.id, requestId, requestBodyCollapsed, responseCollapsed, configSectionCollapsed]);
 
   const handleMethodChange = (nextMethod: string) => {
     const prev = method;
