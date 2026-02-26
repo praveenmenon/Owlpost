@@ -142,6 +142,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const runRequest = useRunRequest();
   const queryClient = useQueryClient();
   const lastRequestIdRef = useRef<string | null>(null);
+  const lastCollectionIdRef = useRef<string>('');
   const lastLoadedRequestKeyRef = useRef<string>('');
   /** When the load effect seeds the bidi/client stream, we set this so the stream effect does not overwrite with stale clientStreamMessages. */
   const lastSeededBidiKeyRef = useRef<string | null>(null);
@@ -221,8 +222,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     const lastId = lastRequestIdRef.current;
 
     // Save collapse state for the request we're leaving (so returning to it restores position).
-    if (collection?.id && lastId) {
-      setStoredCollapseState(collection.id, lastId, {
+    // Use previous collection id so we don't save under the wrong collection when switching collections.
+    const prevCollectionId = lastCollectionIdRef.current;
+    if (prevCollectionId && lastId) {
+      setStoredCollapseState(prevCollectionId, lastId, {
         requestBodyCollapsed,
         responseCollapsed,
         configSectionCollapsed,
@@ -346,6 +349,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           }
         }
         lastRequestIdRef.current = requestId;
+        lastCollectionIdRef.current = collection.id;
         return;
       }
 
@@ -398,6 +402,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           }
         }
         lastRequestIdRef.current = requestId;
+        lastCollectionIdRef.current = collection.id;
         return;
       }
     }
@@ -411,6 +416,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setRequestHeight(400);
       if (lastId == null) {
         lastRequestIdRef.current = '';
+        lastCollectionIdRef.current = collection?.id ?? '';
         return;
       }
       if (lastId !== requestId) {
@@ -431,6 +437,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setIsLoadingMessageFields(false);
         originalRef.current = { name: 'Untitled Request', method: 'GET', url: '', protoMessage: '', responseType: '', errorResponseType: '', headers: [], body: [] };
         lastRequestIdRef.current = '';
+        lastCollectionIdRef.current = collection?.id ?? '';
       }
     }
     if (!collection) {
