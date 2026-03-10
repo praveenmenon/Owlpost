@@ -170,3 +170,187 @@ func TestEncodeProtobufBody_StringCoercionForNumbers(t *testing.T) {
 		t.Fatalf("expected numeric contractID to be coerced to string, got: %s", jsonStr)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Category F: Runner integration tests for encode/decode round-trips
+// ---------------------------------------------------------------------------
+
+func setupSimpleRegistry(t *testing.T, protoContent string) *registry.Service {
+	t.Helper()
+	reg := registry.NewService()
+	if err := reg.RegisterFromVirtualFS(map[string][]byte{
+		"test.proto": []byte(protoContent),
+	}); err != nil {
+		t.Fatalf("failed to register proto: %v", err)
+	}
+	return reg
+}
+
+func TestEncodeDecodeProtobuf_EmptyMessage(t *testing.T) {
+	reg := setupSimpleRegistry(t, `syntax = "proto3"; package rt; message Empty {}`)
+	svc := NewService(reg)
+
+	encoded, err := svc.encodeProtobufBody("rt.Empty", map[string]interface{}{}, nil)
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
+
+	decoded, err := svc.decodeProtobufResponse("rt.Empty", encoded)
+	if err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if !strings.Contains(decoded, "{") {
+		t.Errorf("Expected JSON object, got: %s", decoded)
+	}
+}
+
+func TestEncodeDecodeProtobuf_RepeatedField(t *testing.T) {
+	reg := setupSimpleRegistry(t, `syntax = "proto3"; package rt; message M { repeated string items = 1; }`)
+	svc := NewService(reg)
+
+	body := map[string]interface{}{
+		"items": []interface{}{"a", "b", "c"},
+	}
+	encoded, err := svc.encodeProtobufBody("rt.M", body, nil)
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
+
+	decoded, err := svc.decodeProtobufResponse("rt.M", encoded)
+	if err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if !strings.Contains(decoded, "\"a\"") || !strings.Contains(decoded, "\"b\"") || !strings.Contains(decoded, "\"c\"") {
+		t.Errorf("Expected array items in decoded JSON, got: %s", decoded)
+	}
+}
+
+func TestEncodeDecodeProtobuf_NestedMessage(t *testing.T) {
+	reg := setupSimpleRegistry(t, `
+syntax = "proto3";
+package rt;
+message Inner { string val = 1; }
+message Outer { Inner child = 1; }
+`)
+	svc := NewService(reg)
+
+	body := map[string]interface{}{
+		"child": map[string]interface{}{"val": "hello"},
+	}
+	encoded, err := svc.encodeProtobufBody("rt.Outer", body, nil)
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
+
+	decoded, err := svc.decodeProtobufResponse("rt.Outer", encoded)
+	if err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if !strings.Contains(decoded, "hello") {
+		t.Errorf("Expected nested value in decoded JSON, got: %s", decoded)
+	}
+}
+
+func TestEncodeDecodeProtobuf_EnumField(t *testing.T) {
+	reg := setupSimpleRegistry(t, `
+syntax = "proto3";
+package rt;
+enum Color { RED = 0; GREEN = 1; BLUE = 2; }
+message M { Color color = 1; }
+`)
+	svc := NewService(reg)
+
+	body := map[string]interface{}{
+		"color": "GREEN",
+	}
+	encoded, err := svc.encodeProtobufBody("rt.M", body, nil)
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
+
+	decoded, err := svc.decodeProtobufResponse("rt.M", encoded)
+	if err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if !strings.Contains(decoded, "GREEN") {
+		t.Errorf("Expected enum name GREEN in decoded JSON, got: %s", decoded)
+	}
+}
+
+func TestEncodeDecodeProtobuf_OneofField(t *testing.T) {
+	reg := setupSimpleRegistry(t, `
+syntax = "proto3";
+package rt;
+message M {
+  oneof contact { string email = 1; string phone = 2; }
+}
+`)
+	svc := NewService(reg)
+
+	body := map[string]interface{}{
+		"email": "test@example.com",
+	}
+	encoded, err := svc.encodeProtobufBody("rt.M", body, nil)
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
+
+	decoded, err := svc.decodeProtobufResponse("rt.M", encoded)
+	if err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if !strings.Contains(decoded, "test@example.com") {
+		t.Errorf("Expected oneof email in decoded JSON, got: %s", decoded)
+	}
+	if strings.Contains(decoded, "phone") {
+		t.Errorf("phone should not appear when email is set, got: %s", decoded)
+	}
+}
+
+func TestEncodeDecodeProtobuf_BoolAndBytes(t *testing.T) {
+	reg := setupSimpleRegistry(t, `syntax = "proto3"; package rt; message M { bool flag = 1; bytes data = 2; }`)
+	svc := NewService(reg)
+
+	body := map[string]interface{}{
+		"flag": true,
+		"data": "aGVsbG8=", // base64 of "hello"
+	}
+	encoded, err := svc.encodeProtobufBody("rt.M", body, nil)
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
+
+	decoded, err := svc.decodeProtobufResponse("rt.M", encoded)
+	if err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if !strings.Contains(decoded, "true") {
+		t.Errorf("Expected bool true in decoded JSON, got: %s", decoded)
+	}
+}
+
+func TestEncodeDecodeProtobuf_Duration(t *testing.T) {
+	reg := setupSimpleRegistry(t, `
+syntax = "proto3";
+package rt;
+import "google/protobuf/duration.proto";
+message M { google.protobuf.Duration timeout = 1; }
+`)
+	svc := NewService(reg)
+
+	body := map[string]interface{}{
+		"timeout": "5s",
+	}
+	encoded, err := svc.encodeProtobufBody("rt.M", body, nil)
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
+
+	decoded, err := svc.decodeProtobufResponse("rt.M", encoded)
+	if err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if !strings.Contains(decoded, "5s") {
+		t.Errorf("Expected duration string in decoded JSON, got: %s", decoded)
+	}
+}

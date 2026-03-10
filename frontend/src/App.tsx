@@ -323,9 +323,14 @@ function MainArea({ userKey }: { userKey: string }) {
     const requestInCollection = selectedRequest && (rpcInThisCollection || requests.some((r: { id: string }) => r.id === selectedRequest));
     // Don't overwrite an RPC id until RPC methods have loaded; otherwise we'd replace it with first HTTP request.
     const rpcMethodsNotLoadedYet = isRpcId && selectedCollectionRpcMethods === undefined;
-    // Only correct selection when we have a non-empty request list and current selection is not in it.
-    if (selectedRequest && !requestInCollection && requests.length > 0 && !rpcMethodsNotLoadedYet) {
-      setSelectedRequest(requests[0].id);
+    if (selectedRequest && !requestInCollection && !rpcMethodsNotLoadedYet) {
+      if (requests.length > 0) {
+        setSelectedRequest(requests[0].id);
+      } else if (selectedCollectionRpcMethods?.length) {
+        setSelectedRequest('rpc::' + selectedCollectionRpcMethods[0].fullMethod);
+      } else if (selectedCollectionRpcMethods !== undefined) {
+        setSelectedRequest(null);
+      }
     }
   }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedCollectionRpcMethods]);
 

@@ -497,6 +497,15 @@ func (api *API) authLogin(c *gin.Context) {
 // stores a compact user JSON and user_id in the session, and finally redirects back to the SPA.
 // On DB errors, it logs but continues to keep login UX resilient.
 func (api *API) authCallback(c *gin.Context) {
+	// If Auth0 redirected with an error (e.g. IdP misconfigured), surface it instead of generic "invalid callback"
+	auth0Err := strings.TrimSpace(c.Request.FormValue("error"))
+	auth0ErrDesc := strings.TrimSpace(c.Request.FormValue("error_description"))
+	if auth0Err != "" || auth0ErrDesc != "" {
+		api.logger.Warn().Str("error", auth0Err).Str("error_description", auth0ErrDesc).Msg("IdP returned error on callback")
+		c.JSON(http.StatusBadGateway, gin.H{"error": auth0Err, "error_description": auth0ErrDesc})
+		return
+	}
+
 	domain := strings.TrimSpace(os.Getenv("AUTH0_DOMAIN"))
 	clientID := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_ID"))
 	clientSecret := strings.TrimSpace(os.Getenv("AUTH0_CLIENT_SECRET"))

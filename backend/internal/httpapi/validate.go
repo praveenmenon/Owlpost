@@ -1,17 +1,19 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 
+	"github.com/bufbuild/protocompile"
+	"github.com/bufbuild/protocompile/reporter"
 	"github.com/gin-gonic/gin"
 )
 
@@ -44,7 +46,6 @@ type ValidationResponse struct {
 
 // validateProtos handles protobuf file validation
 func (api *API) validateProtos(c *gin.Context) {
-	// Get multipart form
 	form, err := c.MultipartForm()
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to get multipart form: " + err.Error()})
@@ -62,7 +63,6 @@ func (api *API) validateProtos(c *gin.Context) {
 		FileValidations: make([]FileValidationResult, 0, len(files)),
 	}
 
-	// Create temporary directory for validation
 	tempDir, err := os.MkdirTemp("", "proto_validation_*")
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create temp directory"})
@@ -70,7 +70,6 @@ func (api *API) validateProtos(c *gin.Context) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	// Extract files to temp directory
 	fileContents := make(map[string][]byte)
 	for idx, fileHeader := range files {
 		file, err := fileHeader.Open()
@@ -84,7 +83,6 @@ func (api *API) validateProtos(c *gin.Context) {
 			continue
 		}
 
-		// Use explicit relative path if provided via 'relativePaths' form value
 		name := fileHeader.Filename
 		if vals, ok := form.Value["relativePaths"]; ok && len(vals) > 0 {
 			var rels []string
@@ -97,10 +95,8 @@ func (api *API) validateProtos(c *gin.Context) {
 		fileContents[name] = content
 	}
 
-
-	// If DB available, seed validation workspace with globals and optional collection protos
+	// Seed validation workspace with globals and optional collection protos from DB
 	if api.pool != nil {
-		// Merge global protos (only active, non-deleted)
 		rows, err := api.pool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL AND active=TRUE ORDER BY name`)
 		if err == nil {
 			for rows.Next() {
@@ -114,7 +110,6 @@ func (api *API) validateProtos(c *gin.Context) {
 			}
 			rows.Close()
 		}
-		// Merge collection-scoped protos if collectionId provided
 		if vals, ok := form.Value["collectionId"]; ok && len(vals) > 0 && strings.TrimSpace(vals[0]) != "" {
 			collectionID := strings.TrimSpace(vals[0])
 			crows, err := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID)
@@ -133,7 +128,6 @@ func (api *API) validateProtos(c *gin.Context) {
 		}
 	}
 
-	// Use existing virtual filesystem validation from registry
 	validationResults, err := api.validateProtoContents(fileContents, tempDir)
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Validation failed")
@@ -159,7 +153,6 @@ func (api *API) validateProtoContents(fileContents map[string][]byte, tempDir st
 
 	// Write files to temp directory
 	var protoFiles []string
-	// Collect required imports across all files to support aliasing when users upload flat files
 	requiredImports := make(map[string]struct{})
 	for n, b := range fileContents {
 		if !strings.HasSuffix(n, ".proto") {
@@ -179,7 +172,6 @@ func (api *API) validateProtoContents(fileContents map[string][]byte, tempDir st
 		}
 
 		tempFilePath := filepath.Join(tempDir, filename)
-		// Ensure directory exists for nested relative paths
 		if err := os.MkdirAll(filepath.Dir(tempFilePath), 0755); err != nil {
 			return nil, fmt.Errorf("failed to create temp dir for %s: %w", filename, err)
 		}
@@ -190,7 +182,7 @@ func (api *API) validateProtoContents(fileContents map[string][]byte, tempDir st
 		baseToName[filepath.Base(filename)] = filename
 	}
 
-	// Create alias copies for missing import paths when only flat files were uploaded.
+	// Create alias copies for missing import paths when only flat files were uploaded
 	for imp := range requiredImports {
 		if _, present := fileContents[imp]; present {
 			continue
@@ -211,7 +203,6 @@ func (api *API) validateProtoContents(fileContents map[string][]byte, tempDir st
 		}
 	}
 
-	// Validate each file
 	for _, filename := range protoFiles {
 		result := api.validateSingleProtoFile(filename, tempDir)
 		results = append(results, result)
@@ -220,7 +211,7 @@ func (api *API) validateProtoContents(fileContents map[string][]byte, tempDir st
 	return results, nil
 }
 
-// validateSingleProtoFile validates a single protobuf file using protoc
+// validateSingleProtoFile validates a single protobuf file using protocompile
 func (api *API) validateSingleProtoFile(filename, tempDir string) FileValidationResult {
 	result := FileValidationResult{
 		FileName: filename,
@@ -229,33 +220,21 @@ func (api *API) validateSingleProtoFile(filename, tempDir string) FileValidation
 		Issues:   make([]ValidationIssue, 0),
 	}
 
-	// Get file size
 	if info, err := os.Stat(filepath.Join(tempDir, filename)); err == nil {
 		result.FileSize = info.Size()
 	}
 
-	// Check if protoc is available
-	if _, err := exec.LookPath("protoc"); err != nil {
-		result.Status = "error"
-		result.Issues = append(result.Issues, ValidationIssue{
-			Type:    "error",
-			Message: "protoc not found in PATH",
-			Action:  "Install Protocol Buffer Compiler",
-		})
-		return result
+	compiler := protocompile.Compiler{
+		Resolver: protocompile.WithStandardImports(
+			&protocompile.SourceResolver{
+				ImportPaths: []string{tempDir},
+			},
+		),
 	}
 
-	// Run protoc validation
-	cmd := exec.Command("protoc",
-		"--proto_path="+tempDir,
-		"--descriptor_set_out=/dev/null",
-		filename)
-
-	output, err := cmd.CombinedOutput()
-
+	_, err := compiler.Compile(context.Background(), filename)
 	if err != nil {
-		// Parse protoc error output
-		issues := api.parseProtocErrors(string(output))
+		issues := api.extractProtocompileErrors(err)
 		result.Issues = append(result.Issues, issues...)
 
 		hasErrors := false
@@ -273,7 +252,6 @@ func (api *API) validateSingleProtoFile(filename, tempDir string) FileValidation
 		}
 	}
 
-	// If successful, try to extract symbols and dependencies
 	if result.Status == "success" {
 		content, err := os.ReadFile(filepath.Join(tempDir, filename))
 		if err == nil {
@@ -285,47 +263,48 @@ func (api *API) validateSingleProtoFile(filename, tempDir string) FileValidation
 	return result
 }
 
-// parseProtocErrors parses protoc error output into structured issues
-func (api *API) parseProtocErrors(output string) []ValidationIssue {
+// extractProtocompileErrors extracts structured validation issues from protocompile errors
+func (api *API) extractProtocompileErrors(err error) []ValidationIssue {
 	var issues []ValidationIssue
-	lines := strings.Split(output, "\n")
 
+	var ewp reporter.ErrorWithPos
+	if errors.As(err, &ewp) {
+		pos := ewp.GetPosition()
+		message := ewp.Unwrap().Error()
+		action := api.generateActionSuggestion(message)
+		issues = append(issues, ValidationIssue{
+			Type:     "error",
+			Message:  message,
+			Location: fmt.Sprintf("line %d:%d", pos.Line, pos.Col),
+			Line:     pos.Line,
+			Column:   pos.Col,
+			Action:   action,
+		})
+		return issues
+	}
+
+	// Fall back to parsing error string for multi-error scenarios
+	errMsg := err.Error()
+	lines := strings.Split(errMsg, "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
+		action := api.generateActionSuggestion(line)
+		issues = append(issues, ValidationIssue{
+			Type:    "error",
+			Message: line,
+			Action:  action,
+		})
+	}
 
-		// Parse protoc error format: filename:line:column: message
-		parts := strings.SplitN(line, ":", 4)
-		if len(parts) >= 4 {
-			lineNum, _ := strconv.Atoi(parts[1])
-			colNum, _ := strconv.Atoi(parts[2])
-			message := strings.TrimSpace(parts[3])
-
-			issueType := "error"
-			if strings.Contains(strings.ToLower(message), "warning") {
-				issueType = "warning"
-			}
-
-			// Generate helpful actions based on common error patterns
-			action := api.generateActionSuggestion(message)
-
-			issues = append(issues, ValidationIssue{
-				Type:     issueType,
-				Message:  message,
-				Location: fmt.Sprintf("line %d:%d", lineNum, colNum),
-				Line:     lineNum,
-				Column:   colNum,
-				Action:   action,
-			})
-		} else {
-			// Handle other error formats
-			issues = append(issues, ValidationIssue{
-				Type:    "error",
-				Message: line,
-			})
-		}
+	if len(issues) == 0 {
+		issues = append(issues, ValidationIssue{
+			Type:    "error",
+			Message: errMsg,
+			Action:  "Fix validation issue",
+		})
 	}
 
 	return issues
@@ -358,7 +337,6 @@ func (api *API) generateActionSuggestion(message string) string {
 func (api *API) extractSymbols(content string) []string {
 	var symbols []string
 
-	// Extract messages
 	messageRegex := regexp.MustCompile(`message\s+(\w+)`)
 	matches := messageRegex.FindAllStringSubmatch(content, -1)
 	for _, match := range matches {
@@ -367,7 +345,6 @@ func (api *API) extractSymbols(content string) []string {
 		}
 	}
 
-	// Extract services
 	serviceRegex := regexp.MustCompile(`service\s+(\w+)`)
 	matches = serviceRegex.FindAllStringSubmatch(content, -1)
 	for _, match := range matches {
@@ -376,7 +353,6 @@ func (api *API) extractSymbols(content string) []string {
 		}
 	}
 
-	// Extract enums
 	enumRegex := regexp.MustCompile(`enum\s+(\w+)`)
 	matches = enumRegex.FindAllStringSubmatch(content, -1)
 	for _, match := range matches {
