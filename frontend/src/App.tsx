@@ -16,6 +16,7 @@ import { crossFetch } from './platform/transport';
 import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
+import { RegisterProtoWorkspace } from './components/RegisterProtoWorkspace';
 import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
 import { X } from 'lucide-react';
 
@@ -249,7 +250,20 @@ function MainArea({ userKey }: { userKey: string }) {
   }, [collectionsDone, selectedCollection, collectionProtoLists, globalProtoCount]);
   const isProfileOpen = location.pathname === '/profile';
   const [showSettings, setShowSettings] = useState(false);
-  
+  const [protoRegistryOpen, setProtoRegistryOpen] = useState(false);
+  const [protoRegistryCollectionId, setProtoRegistryCollectionId] = useState<string | null>(null);
+
+  const handleOpenProtoRegistry = useCallback((collectionId?: string) => {
+    setProtoRegistryCollectionId(collectionId ?? null);
+    setProtoRegistryOpen(true);
+  }, []);
+
+  const handleCloseProtoRegistry = useCallback(() => {
+    setProtoRegistryOpen(false);
+    setProtoRegistryCollectionId(null);
+    try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
+  }, []);
+
   // Listen for settings modal open event
   useEffect(() => {
     const handleOpenSettings = () => {
@@ -510,7 +524,7 @@ function MainArea({ userKey }: { userKey: string }) {
           }}
           showEnvironmentSelector={hasRestoredEnv}
           hasProtos={protosDone}
-          currentCollectionId={selectedCollection?.id}
+          onOpenProtoRegistry={() => handleOpenProtoRegistry()}
         />
       
       {/* Main row; reserve space for fixed footer to prevent overlap */}
@@ -546,6 +560,7 @@ function MainArea({ userKey }: { userKey: string }) {
                 try { preferencesApi.update({ activeEnvironment: name }); } catch {}
               }}
               onCollapse={() => setSidebarCollapsed(true)}
+              onOpenProtoRegistry={handleOpenProtoRegistry}
             />
           )}
         </div>
@@ -690,6 +705,13 @@ function MainArea({ userKey }: { userKey: string }) {
       <SettingsModal
         isOpen={showSettings}
         onClose={() => setShowSettings(false)}
+      />
+
+      {/* Protobuf Registry Modal - single instance for both TopBar and Sidebar */}
+      <RegisterProtoWorkspace
+        isOpen={protoRegistryOpen}
+        onClose={handleCloseProtoRegistry}
+        currentCollectionId={protoRegistryCollectionId ?? selectedCollection?.id}
       />
       </div>
     </OnboardingProvider>
