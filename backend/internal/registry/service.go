@@ -92,28 +92,41 @@ func (s *Service) registerSingleFile(filePath string) error {
 }
 
 // registerDirectory registers all .proto files in a directory recursively.
+// It also includes proto files from s.includePaths so imports can be resolved.
 // Caller must hold s.mu.Lock().
 func (s *Service) registerDirectory(dirPath string) error {
 	fileContents := make(map[string][]byte)
-	err := filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.IsDir() && strings.HasSuffix(path, ".proto") {
-			rel, relErr := filepath.Rel(dirPath, path)
-			if relErr != nil {
-				return relErr
+	walkProtos := func(root string) error {
+		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
 			}
-			content, readErr := os.ReadFile(path)
-			if readErr != nil {
-				return readErr
+			if !d.IsDir() && strings.HasSuffix(path, ".proto") {
+				rel, relErr := filepath.Rel(root, path)
+				if relErr != nil {
+					return relErr
+				}
+				key := filepath.ToSlash(rel)
+				if _, exists := fileContents[key]; !exists {
+					content, readErr := os.ReadFile(path)
+					if readErr != nil {
+						return readErr
+					}
+					fileContents[key] = content
+				}
 			}
-			fileContents[filepath.ToSlash(rel)] = content
-		}
-		return nil
-	})
-	if err != nil {
+			return nil
+		})
+	}
+
+	if err := walkProtos(dirPath); err != nil {
 		return fmt.Errorf("failed to walk directory %s: %w", dirPath, err)
+	}
+
+	for _, incPath := range s.includePaths {
+		if err := walkProtos(incPath); err != nil {
+			s.logger.Warn().Err(err).Str("includePath", incPath).Msg("Failed to walk include path, skipping")
+		}
 	}
 
 	if len(fileContents) == 0 {
@@ -764,11 +777,6 @@ func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, erro
 		}
 	}
 	return out, nil
-}
-
-// extractMessageTypesFromContent extracts message types from protobuf content
-func (s *Service) extractMessageTypesFromContent(content string) ([]string, error) {
-	return []string{}, nil
 }
 
 func extractImports(content string) []string {
