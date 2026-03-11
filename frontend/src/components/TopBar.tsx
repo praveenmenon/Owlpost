@@ -2,7 +2,6 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Settings, Pencil, Trash2, User, HelpCircle, LogOut } from 'lucide-react';
 import { Environment } from '../lib/types';
-import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { type ThemeMode, getStoredTheme, applyTheme } from '../lib/theme';
 import { EnvironmentModal } from './EnvironmentModal';
 import { useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment } from '../lib/useData';
@@ -30,7 +29,7 @@ interface TopBarProps {
   onEnvironmentChange: (env: string) => void;
   showEnvironmentSelector?: boolean;
   hasProtos?: boolean;
-  currentCollectionId?: string; // Pass current collection context
+  onOpenProtoRegistry?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -39,12 +38,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   onEnvironmentChange,
   showEnvironmentSelector = true,
   hasProtos = false,
-  currentCollectionId,
+  onOpenProtoRegistry,
 }) => {
   const navigate = useNavigate();
   const isDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop';
   const isMacDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.dh?.os === 'darwin';
-  const [showRegisterModal, setShowRegisterModal] = useState(false);
   // Listen for theme changes from SettingsModal
   useEffect(() => {
     const handleThemeChanged = (e: CustomEvent) => {
@@ -301,9 +299,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             {/* Register/Manage protos Button (style can be downgraded by app when checklist is expanded) */}
             <button
               onClick={() => {
-                // Notify tour overlay to pause when modal opens
                 try { window.dispatchEvent(new CustomEvent('dh:open:register-protos')); } catch {}
-                setShowRegisterModal(true);
+                onOpenProtoRegistry?.();
               }}
               data-tour="register-protos-btn"
               data-dh-register-protos
@@ -380,12 +377,6 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </header>
 
-      {/* Register Proto Workspace */}
-      <RegisterProtoWorkspace
-        isOpen={showRegisterModal}
-        onClose={() => setShowRegisterModal(false)}
-        currentCollectionId={currentCollectionId}
-      />
       <EnvironmentModal
         isOpen={showEnvModal}
         mode={editingEnvironment ? "edit" : "create"}

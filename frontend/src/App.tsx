@@ -13,9 +13,10 @@ import { UpdateNotification } from './components/UpdateNotification';
 import { ReleaseNotesModal } from './components/ReleaseNotesModal';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
-import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties } from './analytics';
+import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties, trackProtobufManagement } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
+import { RegisterProtoWorkspace } from './components/RegisterProtoWorkspace';
 import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
 import { X } from 'lucide-react';
 
@@ -249,7 +250,22 @@ function MainArea({ userKey }: { userKey: string }) {
   }, [collectionsDone, selectedCollection, collectionProtoLists, globalProtoCount]);
   const isProfileOpen = location.pathname === '/profile';
   const [showSettings, setShowSettings] = useState(false);
-  
+  const [protoRegistryOpen, setProtoRegistryOpen] = useState(false);
+  const [protoRegistryCollectionId, setProtoRegistryCollectionId] = useState<string | null>(null);
+
+  const handleOpenProtoRegistry = useCallback((collectionId?: string) => {
+    setProtoRegistryCollectionId(collectionId ?? null);
+    setProtoRegistryOpen(true);
+  }, []);
+
+  const handleCloseProtoRegistry = useCallback(() => {
+    const scope = protoRegistryCollectionId ? 'collection' : 'global';
+    trackProtobufManagement('close_workspace', scope, protoRegistryCollectionId ?? undefined);
+    setProtoRegistryOpen(false);
+    setProtoRegistryCollectionId(null);
+    try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
+  }, [protoRegistryCollectionId]);
+
   // Listen for settings modal open event
   useEffect(() => {
     const handleOpenSettings = () => {
@@ -323,9 +339,14 @@ function MainArea({ userKey }: { userKey: string }) {
     const requestInCollection = selectedRequest && (rpcInThisCollection || requests.some((r: { id: string }) => r.id === selectedRequest));
     // Don't overwrite an RPC id until RPC methods have loaded; otherwise we'd replace it with first HTTP request.
     const rpcMethodsNotLoadedYet = isRpcId && selectedCollectionRpcMethods === undefined;
-    // Only correct selection when we have a non-empty request list and current selection is not in it.
-    if (selectedRequest && !requestInCollection && requests.length > 0 && !rpcMethodsNotLoadedYet) {
-      setSelectedRequest(requests[0].id);
+    if (selectedRequest && !requestInCollection && !rpcMethodsNotLoadedYet) {
+      if (requests.length > 0) {
+        setSelectedRequest(requests[0].id);
+      } else if (selectedCollectionRpcMethods?.length) {
+        setSelectedRequest('rpc::' + selectedCollectionRpcMethods[0].fullMethod);
+      } else if (selectedCollectionRpcMethods !== undefined) {
+        setSelectedRequest(null);
+      }
     }
   }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedCollectionRpcMethods]);
 
@@ -505,7 +526,7 @@ function MainArea({ userKey }: { userKey: string }) {
           }}
           showEnvironmentSelector={hasRestoredEnv}
           hasProtos={protosDone}
-          currentCollectionId={selectedCollection?.id}
+          onOpenProtoRegistry={() => handleOpenProtoRegistry()}
         />
       
       {/* Main row; reserve space for fixed footer to prevent overlap */}
@@ -541,6 +562,7 @@ function MainArea({ userKey }: { userKey: string }) {
                 try { preferencesApi.update({ activeEnvironment: name }); } catch {}
               }}
               onCollapse={() => setSidebarCollapsed(true)}
+              onOpenProtoRegistry={handleOpenProtoRegistry}
             />
           )}
         </div>
@@ -685,6 +707,13 @@ function MainArea({ userKey }: { userKey: string }) {
       <SettingsModal
         isOpen={showSettings}
         onClose={() => setShowSettings(false)}
+      />
+
+      {/* Protobuf Registry Modal - single instance for both TopBar and Sidebar */}
+      <RegisterProtoWorkspace
+        isOpen={protoRegistryOpen}
+        onClose={handleCloseProtoRegistry}
+        currentCollectionId={protoRegistryCollectionId ?? selectedCollection?.id}
       />
       </div>
     </OnboardingProvider>

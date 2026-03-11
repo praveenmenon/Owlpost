@@ -95,7 +95,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
   const [cursor, setCursor] = React.useState<string | null>(null);
   const [hasMore, setHasMore] = React.useState<boolean>(true);
   const sentinelRef = React.useRef<HTMLDivElement | null>(null);
-  const [collectionSearch, setCollectionSearch] = React.useState('');
   const [depStatus, setDepStatus] = React.useState<{
     ok: boolean;
     missing?: string[];
@@ -689,56 +688,42 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="space-y-2" ref={collectionDropdownRef}>
-                  <label className="block text-sm font-medium text-fg">Collection</label>
-                  <input
-                    type="text"
-                    placeholder="Choose a collection…"
-                    value={collectionSearch}
-                    onChange={e => setCollectionSearch(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-border rounded bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
-                  />
-                  <div className="max-h-48 overflow-y-auto custom-scrollbar border border-border rounded">
-                    {collections
-                      .filter(c => c.name.toLowerCase().includes(collectionSearch.toLowerCase()))
-                      .map(collection => (
-                        <button
-                          key={collection.id}
-                          type="button"
-                          className={`w-full text-left px-3 py-2 text-sm flex items-center justify-between hover:bg-accent/10 ${selectedCollectionId === collection.id ? 'bg-accent/10' : ''}`}
-                          onClick={async () => {
-                            if (selectedCollectionId === collection.id) return;
-                            setSelectedCollectionId(collection.id);
-                            await refreshRegisteredProtos(collection.id);
-                            try {
-                              pushActivity('info', 'Checking dependencies…');
-                              const res: any = await collectionProtobufApi.checkForCollection(collection.id);
-                              setDepStatus(
-                                res && typeof res.ok === 'boolean'
-                                  ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals }
-                                  : null
-                              );
-                              if (res && res.ok === false && res.missing && res.missing.length) {
-                                pushActivity('error', `Missing: ${res.missing.join(', ')}`);
-                              }
-                            } catch {
-                              setDepStatus(null);
-                            }
-                          }}
-                        >
-                          <div className="min-w-0 flex-1 truncate" title={collection.name}>
-                            <div className="text-fg truncate">{collection.name}</div>
-                            {selectedCollectionId === collection.id && (
-                              <div className="text-xs text-muted truncate">{registeredProtos.length} files</div>
-                            )}
-                          </div>
-                          {selectedCollectionId === collection.id && <span className="flex-shrink-0 text-xs text-muted">Selected</span>}
-                        </button>
-                      ))}
-                    {collections.filter(c => c.name.toLowerCase().includes(collectionSearch.toLowerCase())).length === 0 && (
-                      <div className="px-3 py-2 text-sm text-muted">No matches</div>
-                    )}
-                  </div>
+                <div className="space-y-0.5" ref={collectionDropdownRef}>
+                  {collections.map(collection => (
+                    <button
+                      key={collection.id}
+                      type="button"
+                      className={`w-full text-left px-3 py-2 text-sm rounded transition-colors flex items-center justify-between gap-2 ${
+                        selectedCollectionId === collection.id
+                          ? 'bg-accent/15 text-accent font-medium'
+                          : 'text-fg hover:bg-accent/10'
+                      }`}
+                      onClick={async () => {
+                        if (selectedCollectionId === collection.id) return;
+                        setSelectedCollectionId(collection.id);
+                        await refreshRegisteredProtos(collection.id);
+                        try {
+                          pushActivity('info', 'Checking dependencies…');
+                          const res: any = await collectionProtobufApi.checkForCollection(collection.id);
+                          setDepStatus(
+                            res && typeof res.ok === 'boolean'
+                              ? { ok: !!res.ok, missing: res.missing, issues: res.issues, referencedGlobals: res.referencedGlobals }
+                              : null
+                          );
+                          if (res && res.ok === false && res.missing && res.missing.length) {
+                            pushActivity('error', `Missing: ${res.missing.join(', ')}`);
+                          }
+                        } catch {
+                          setDepStatus(null);
+                        }
+                      }}
+                    >
+                      <span className="truncate min-w-0 flex-1" title={collection.name}>{collection.name}</span>
+                      {selectedCollectionId === collection.id && (
+                        <span className="flex-shrink-0 text-xs text-muted ml-2">{registeredProtos.length} files</span>
+                      )}
+                    </button>
+                  ))}
                   {collections.length === 0 && <div className="text-sm text-muted">No collections available. Create a collection first.</div>}
                 </div>
               )}

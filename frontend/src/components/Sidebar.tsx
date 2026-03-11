@@ -17,7 +17,6 @@ import {
 import { EnvironmentModal } from './EnvironmentModal';
 import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
-import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { preferencesApi } from '../lib/api';
 import { useScrollLock } from '../lib/useScrollLock';
 import { 
@@ -28,7 +27,6 @@ import {
   trackCollectionProtobufManagement,
   trackCollectionUsage,
   trackEnvironmentCreation,
-  trackProtobufManagement,
   trackActivationMilestone
 } from '../analytics';
 
@@ -92,6 +90,7 @@ interface SidebarProps {
   environments?: Environment[];
   onEnvironmentCreated?: (name: string) => void;
   onCollapse?: () => void;
+  onOpenProtoRegistry?: (collectionId: string) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -103,6 +102,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCollectionSelect,
   onEnvironmentCreated,
   onCollapse,
+  onOpenProtoRegistry,
 }) => {
   const navigate = useNavigate();
   const [expandedCollections, setExpandedCollections] = useState<Set<string>>(new Set());
@@ -142,7 +142,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [showEnvModal, setShowEnvModal] = useState(false);
   const [editingEnv, setEditingEnv] = useState<Environment | null>(null);
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
-  const [showProtobufManager, setShowProtobufManager] = useState<string | null>(null);
 
   // Fetch RPC methods for all collections so the request count (manual + auto-loaded gRPC)
   // is correct in the collection badge both when expanded and when collapsed.
@@ -720,7 +719,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent/10"
                 onClick={() => {
                   closeCollectionMenu();
-                  setShowProtobufManager(col.id);
+                  onOpenProtoRegistry?.(col.id);
                   trackCollectionProtobufManagement(col.id, col.name, 'open');
                 }}
               >
@@ -859,30 +858,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               await updateCollection.mutateAsync({ id: editingCollectionId, data: { name: data.name, description: data.description } as any });
               setEditingCollectionId(null);
             }}
-          />
-        );
-      })()}
-
-      {/* Collection Protobuf Manager Modal (no wrapper) */}
-      {showProtobufManager !== null && (() => {
-        const managingCollection = collections.find(c => c.id === showProtobufManager);
-        if (!managingCollection && showProtobufManager) return null;
-
-        return (
-          <RegisterProtoWorkspace
-            isOpen
-            onClose={() => {
-              setShowProtobufManager(null);
-              if (managingCollection) {
-                trackProtobufManagement('close_workspace', 'collection', managingCollection.id);
-              }
-              // Notify checklist to clear any transient in-progress status
-              try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
-            }}
-            {...(managingCollection ? { fixedScope: { type: 'collection', id: managingCollection.id } as any } : {})}
-            showScopeSidebar={!managingCollection}
-            readOnlyGlobalRows
-            allowUploads
           />
         );
       })()}
