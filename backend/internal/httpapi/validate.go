@@ -246,7 +246,10 @@ func (api *API) validateSingleProtoFile(filename, tempDir string) FileValidation
 	if err != nil {
 		for _, ewp := range collected {
 			pos := ewp.GetPosition()
-			message := ewp.Unwrap().Error()
+			message := ewp.Error()
+			if underlying := ewp.Unwrap(); underlying != nil {
+				message = underlying.Error()
+			}
 			action := api.generateActionSuggestion(message)
 			result.Issues = append(result.Issues, ValidationIssue{
 				Type:     "error",
@@ -298,7 +301,10 @@ func (api *API) extractProtocompileErrors(err error) []ValidationIssue {
 		var ewp reporter.ErrorWithPos
 		if errors.As(e, &ewp) {
 			pos := ewp.GetPosition()
-			message := ewp.Unwrap().Error()
+			message := ewp.Error()
+			if underlying := ewp.Unwrap(); underlying != nil {
+				message = underlying.Error()
+			}
 			action := api.generateActionSuggestion(message)
 			issues = append(issues, ValidationIssue{
 				Type:     "error",

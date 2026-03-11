@@ -645,6 +645,7 @@ func (s *Service) LoadFromDatabase(ctx context.Context, name string) error {
 	s.mu.Lock()
 	if cached, ok := s.parsedCache[rec.DescriptorSHA256]; ok && cached != nil {
 		s.files = cached
+		s.descFiles = nil
 		s.lastSHA = rec.DescriptorSHA256
 		s.mu.Unlock()
 		return nil
@@ -662,6 +663,7 @@ func (s *Service) LoadFromDatabase(ctx context.Context, name string) error {
 
 	s.mu.Lock()
 	s.files = newFiles
+	s.descFiles = nil
 	s.parsedCache[rec.DescriptorSHA256] = newFiles
 	s.lastSHA = rec.DescriptorSHA256
 	s.mu.Unlock()
@@ -841,6 +843,7 @@ func (s *Service) LoadRegistriesForCollection(ctx context.Context, collectionID 
 	s.mu.Lock()
 	if cached, ok := s.parsedCache[latest.DescriptorSHA256]; ok && cached != nil {
 		s.files = cached
+		s.descFiles = nil
 		s.lastSHA = latest.DescriptorSHA256
 		s.mu.Unlock()
 		return nil
@@ -859,6 +862,7 @@ func (s *Service) LoadRegistriesForCollection(ctx context.Context, collectionID 
 
 	s.mu.Lock()
 	s.files = newFiles
+	s.descFiles = nil
 	s.parsedCache[latest.DescriptorSHA256] = newFiles
 	s.lastSHA = latest.DescriptorSHA256
 	s.mu.Unlock()
