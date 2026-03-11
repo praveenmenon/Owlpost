@@ -187,6 +187,16 @@ func (s *Service) ListMessageTypes() ([]string, error) {
 	return messageTypes, nil
 }
 
+// messageFQN returns a consistent fully-qualified name for a message descriptor,
+// using "default" as the package name when the proto file has no package declaration.
+func messageFQN(fd protoreflect.FileDescriptor, msg protoreflect.MessageDescriptor) string {
+	pkg := string(fd.Package())
+	if pkg == "" {
+		pkg = "default"
+	}
+	return pkg + "." + string(msg.Name())
+}
+
 // classifyMethodType returns the RPC method type string based on streaming flags
 func classifyMethodType(clientStream, serverStream bool) string {
 	switch {
@@ -288,7 +298,7 @@ func (s *Service) ListRPCMethods() ([]*types.RPCMethod, error) {
 					IsClientStream: clientStream,
 					IsServerStream: serverStream,
 					MethodType:     classifyMethodType(clientStream, serverStream),
-					SourceProto:    filepath.Base(string(fd.Path())),
+					SourceProto:    string(fd.Path()),
 				}
 
 				methods = append(methods, rpcMethod)
@@ -335,8 +345,7 @@ func (s *Service) GetMessageDescriptor(fqn string) (protoreflect.MessageDescript
 		messages := fd.Messages()
 		for i := 0; i < messages.Len(); i++ {
 			msg := messages.Get(i)
-			fullName := string(fd.Package()) + "." + string(msg.Name())
-			if fullName == fqn {
+			if messageFQN(fd, msg) == fqn {
 				foundMsg = msg
 				return false
 			}
@@ -352,12 +361,7 @@ func (s *Service) GetMessageDescriptor(fqn string) (protoreflect.MessageDescript
 		msgs := fd.Messages()
 		for i := 0; i < msgs.Len(); i++ {
 			msg := msgs.Get(i)
-			pkg := string(fd.Package())
-			if pkg == "" {
-				pkg = "default"
-			}
-			fullName := pkg + "." + string(msg.Name())
-			if fullName == fqn {
+			if messageFQN(fd, msg) == fqn {
 				return msg, nil
 			}
 		}
@@ -374,19 +378,12 @@ func (s *Service) GetMessageFields(fqn string) ([]map[string]interface{}, error)
 	defer s.mu.RUnlock()
 
 	// Search through descFiles (protocompile descriptors)
-	if len(s.descFiles) > 0 {
-		for _, fd := range s.descFiles {
-			packageName := string(fd.Package())
-			if packageName == "" {
-				packageName = "default"
-			}
-			msgs := fd.Messages()
-			for i := 0; i < msgs.Len(); i++ {
-				msg := msgs.Get(i)
-				msgFqn := fmt.Sprintf("%s.%s", packageName, msg.Name())
-				if msgFqn == fqn {
-					return s.buildMessageFields(msg), nil
-				}
+	for _, fd := range s.descFiles {
+		msgs := fd.Messages()
+		for i := 0; i < msgs.Len(); i++ {
+			msg := msgs.Get(i)
+			if messageFQN(fd, msg) == fqn {
+				return s.buildMessageFields(msg), nil
 			}
 		}
 	}
@@ -397,8 +394,7 @@ func (s *Service) GetMessageFields(fqn string) ([]map[string]interface{}, error)
 		messages := fd.Messages()
 		for i := 0; i < messages.Len(); i++ {
 			msg := messages.Get(i)
-			fullName := string(fd.Package()) + "." + string(msg.Name())
-			if fullName == fqn {
+			if messageFQN(fd, msg) == fqn {
 				foundMsg = msg
 				return false
 			}
@@ -472,15 +468,10 @@ func (s *Service) GetComprehensiveMessageFields(fqn string) ([]map[string]interf
 
 	// Search through descFiles
 	for _, fd := range s.descFiles {
-		packageName := string(fd.Package())
-		if packageName == "" {
-			packageName = "default"
-		}
 		msgs := fd.Messages()
 		for i := 0; i < msgs.Len(); i++ {
 			msg := msgs.Get(i)
-			msgFqn := fmt.Sprintf("%s.%s", packageName, msg.Name())
-			if msgFqn == fqn {
+			if messageFQN(fd, msg) == fqn {
 				return s.extractComprehensiveFieldsFromProtoreflect(msg, "", make(map[string]bool))
 			}
 		}
@@ -492,8 +483,7 @@ func (s *Service) GetComprehensiveMessageFields(fqn string) ([]map[string]interf
 		messages := fd.Messages()
 		for i := 0; i < messages.Len(); i++ {
 			msg := messages.Get(i)
-			fullName := string(fd.Package()) + "." + string(msg.Name())
-			if fullName == fqn {
+			if messageFQN(fd, msg) == fqn {
 				foundMsg = msg
 				return false
 			}
