@@ -63,14 +63,22 @@ func (s *Service) RegisterRoot(path string, include []string) error {
 	}
 
 	if strings.HasSuffix(path, ".proto") {
-		return s.RegisterSingleFile(path)
+		return s.registerSingleFile(path)
 	}
 
 	return s.registerDirectory(path)
 }
 
-// RegisterSingleFile registers a single .proto file
+// RegisterSingleFile registers a single .proto file.
+// Safe for external callers; acquires s.mu internally.
 func (s *Service) RegisterSingleFile(filePath string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.registerSingleFile(filePath)
+}
+
+// registerSingleFile is the lock-free core. Caller must hold s.mu.
+func (s *Service) registerSingleFile(filePath string) error {
 	content, err := os.ReadFile(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to read file %s: %w", filePath, err)
@@ -633,22 +641,32 @@ func (s *Service) LoadFromDatabase(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+
+	s.mu.Lock()
 	if cached, ok := s.parsedCache[rec.DescriptorSHA256]; ok && cached != nil {
-		s.mu.Lock()
 		s.files = cached
 		s.lastSHA = rec.DescriptorSHA256
 		s.mu.Unlock()
 		return nil
 	}
+	s.mu.Unlock()
+
 	var descriptorSet descriptorpb.FileDescriptorSet
 	if err := proto.Unmarshal(rec.DescriptorBytes, &descriptorSet); err != nil {
 		return fmt.Errorf("failed to unmarshal descriptor set from DB: %w", err)
 	}
-	if err := s.registerDescriptorSet(&descriptorSet); err != nil {
-		return err
+	newFiles, err := protodesc.NewFiles(&descriptorSet)
+	if err != nil {
+		return fmt.Errorf("failed to create new files registry: %w", err)
 	}
-	s.parsedCache[rec.DescriptorSHA256] = s.files
+
+	s.mu.Lock()
+	s.files = newFiles
+	s.parsedCache[rec.DescriptorSHA256] = newFiles
 	s.lastSHA = rec.DescriptorSHA256
+	s.mu.Unlock()
+
+	s.logger.Info().Int("fileCount", len(descriptorSet.File)).Msg("Successfully registered Protobuf files")
 	return nil
 }
 
@@ -722,15 +740,19 @@ func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, erro
 		}
 	}
 
-	if err := s.RegisterFromVirtualFS(fileContents); err != nil {
+	localFDs, err := s.compileVirtualFS(fileContents)
+	if err != nil {
 		s.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to parse union of collection+global protobufs for message listing")
 		return []string{}, nil
 	}
 
 	out := make([]string, 0)
 	seen := make(map[string]bool)
-	for _, fd := range s.descFiles {
+	for _, fd := range localFDs {
 		name := filepath.ToSlash(fd.Path())
+		if strings.HasPrefix(name, "google/") {
+			continue
+		}
 		base := filepath.Base(name)
 		if !(collectionPathSet[name] || collectionBaseSet[base]) {
 			continue
@@ -816,24 +838,32 @@ func (s *Service) LoadRegistriesForCollection(ctx context.Context, collectionID 
 
 	latest := registries[0]
 
+	s.mu.Lock()
 	if cached, ok := s.parsedCache[latest.DescriptorSHA256]; ok && cached != nil {
-		s.mu.Lock()
 		s.files = cached
 		s.lastSHA = latest.DescriptorSHA256
 		s.mu.Unlock()
 		return nil
 	}
+	s.mu.Unlock()
 
 	var descriptorSet descriptorpb.FileDescriptorSet
 	if err := proto.Unmarshal(latest.DescriptorBytes, &descriptorSet); err != nil {
 		return fmt.Errorf("failed to unmarshal descriptor set from DB: %w", err)
 	}
 
-	if err := s.registerDescriptorSet(&descriptorSet); err != nil {
-		return err
+	newFiles, err := protodesc.NewFiles(&descriptorSet)
+	if err != nil {
+		return fmt.Errorf("failed to create new files registry: %w", err)
 	}
-	s.parsedCache[latest.DescriptorSHA256] = s.files
+
+	s.mu.Lock()
+	s.files = newFiles
+	s.parsedCache[latest.DescriptorSHA256] = newFiles
 	s.lastSHA = latest.DescriptorSHA256
+	s.mu.Unlock()
+
+	s.logger.Info().Int("fileCount", len(descriptorSet.File)).Msg("Successfully registered Protobuf files")
 	return nil
 }
 

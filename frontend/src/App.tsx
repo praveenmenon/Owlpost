@@ -13,7 +13,7 @@ import { UpdateNotification } from './components/UpdateNotification';
 import { ReleaseNotesModal } from './components/ReleaseNotesModal';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
-import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties } from './analytics';
+import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties, trackProtobufManagement } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { RegisterProtoWorkspace } from './components/RegisterProtoWorkspace';
@@ -259,10 +259,12 @@ function MainArea({ userKey }: { userKey: string }) {
   }, []);
 
   const handleCloseProtoRegistry = useCallback(() => {
+    const scope = protoRegistryCollectionId ? 'collection' : 'global';
+    trackProtobufManagement('close_workspace', scope, protoRegistryCollectionId ?? undefined);
     setProtoRegistryOpen(false);
     setProtoRegistryCollectionId(null);
     try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
-  }, []);
+  }, [protoRegistryCollectionId]);
 
   // Listen for settings modal open event
   useEffect(() => {

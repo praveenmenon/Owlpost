@@ -211,7 +211,9 @@ func (api *API) validateProtoContents(fileContents map[string][]byte, tempDir st
 	return results, nil
 }
 
-// validateSingleProtoFile validates a single protobuf file using protocompile
+// validateSingleProtoFile validates a single protobuf file using protocompile.
+// It uses a collecting reporter so that compilation continues past the first
+// error, surfacing every issue in the file rather than just the first one.
 func (api *API) validateSingleProtoFile(filename, tempDir string) FileValidationResult {
 	result := FileValidationResult{
 		FileName: filename,
@@ -224,21 +226,44 @@ func (api *API) validateSingleProtoFile(filename, tempDir string) FileValidation
 		result.FileSize = info.Size()
 	}
 
+	var collected []reporter.ErrorWithPos
 	compiler := protocompile.Compiler{
 		Resolver: protocompile.WithStandardImports(
 			&protocompile.SourceResolver{
 				ImportPaths: []string{tempDir},
 			},
 		),
+		Reporter: reporter.NewReporter(
+			func(ewp reporter.ErrorWithPos) error {
+				collected = append(collected, ewp)
+				return nil
+			},
+			nil,
+		),
 	}
 
 	_, err := compiler.Compile(context.Background(), filename)
 	if err != nil {
-		issues := api.extractProtocompileErrors(err)
-		result.Issues = append(result.Issues, issues...)
+		for _, ewp := range collected {
+			pos := ewp.GetPosition()
+			message := ewp.Unwrap().Error()
+			action := api.generateActionSuggestion(message)
+			result.Issues = append(result.Issues, ValidationIssue{
+				Type:     "error",
+				Message:  message,
+				Location: fmt.Sprintf("line %d:%d", pos.Line, pos.Col),
+				Line:     pos.Line,
+				Column:   pos.Col,
+				Action:   action,
+			})
+		}
+
+		if len(result.Issues) == 0 {
+			result.Issues = append(result.Issues, api.extractProtocompileErrors(err)...)
+		}
 
 		hasErrors := false
-		for _, issue := range issues {
+		for _, issue := range result.Issues {
 			if issue.Type == "error" {
 				hasErrors = true
 				break
@@ -247,7 +272,7 @@ func (api *API) validateSingleProtoFile(filename, tempDir string) FileValidation
 
 		if hasErrors {
 			result.Status = "error"
-		} else if len(issues) > 0 {
+		} else if len(result.Issues) > 0 {
 			result.Status = "warning"
 		}
 	}
@@ -263,51 +288,67 @@ func (api *API) validateSingleProtoFile(filename, tempDir string) FileValidation
 	return result
 }
 
-// extractProtocompileErrors extracts structured validation issues from protocompile errors
+// extractProtocompileErrors extracts structured validation issues from
+// protocompile errors. It flattens joined/multi-errors so that every
+// ErrorWithPos in the tree is surfaced with position info.
 func (api *API) extractProtocompileErrors(err error) []ValidationIssue {
 	var issues []ValidationIssue
 
-	var ewp reporter.ErrorWithPos
-	if errors.As(err, &ewp) {
-		pos := ewp.GetPosition()
-		message := ewp.Unwrap().Error()
-		action := api.generateActionSuggestion(message)
-		issues = append(issues, ValidationIssue{
-			Type:     "error",
-			Message:  message,
-			Location: fmt.Sprintf("line %d:%d", pos.Line, pos.Col),
-			Line:     pos.Line,
-			Column:   pos.Col,
-			Action:   action,
-		})
-		return issues
-	}
-
-	// Fall back to parsing error string for multi-error scenarios
-	errMsg := err.Error()
-	lines := strings.Split(errMsg, "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+	for _, e := range flattenErrors(err) {
+		var ewp reporter.ErrorWithPos
+		if errors.As(e, &ewp) {
+			pos := ewp.GetPosition()
+			message := ewp.Unwrap().Error()
+			action := api.generateActionSuggestion(message)
+			issues = append(issues, ValidationIssue{
+				Type:     "error",
+				Message:  message,
+				Location: fmt.Sprintf("line %d:%d", pos.Line, pos.Col),
+				Line:     pos.Line,
+				Column:   pos.Col,
+				Action:   action,
+			})
+		} else {
+			for _, line := range strings.Split(e.Error(), "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" {
+					continue
+				}
+				action := api.generateActionSuggestion(line)
+				issues = append(issues, ValidationIssue{
+					Type:    "error",
+					Message: line,
+					Action:  action,
+				})
+			}
 		}
-		action := api.generateActionSuggestion(line)
-		issues = append(issues, ValidationIssue{
-			Type:    "error",
-			Message: line,
-			Action:  action,
-		})
 	}
 
 	if len(issues) == 0 {
 		issues = append(issues, ValidationIssue{
 			Type:    "error",
-			Message: errMsg,
+			Message: err.Error(),
 			Action:  "Fix validation issue",
 		})
 	}
 
 	return issues
+}
+
+// flattenErrors recursively unwraps joined/multi-errors (errors.Join, etc.)
+// into individual leaf errors.
+func flattenErrors(err error) []error {
+	if err == nil {
+		return nil
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		var result []error
+		for _, e := range multi.Unwrap() {
+			result = append(result, flattenErrors(e)...)
+		}
+		return result
+	}
+	return []error{err}
 }
 
 // generateActionSuggestion generates action suggestions based on error messages

@@ -25,21 +25,20 @@ func (s *Service) RegisterFromVirtualFS(fileContents map[string][]byte) error {
 	return s.registerFromVirtualFSLocked(fileContents)
 }
 
-// registerFromVirtualFSLocked is the lock-free core called by both RegisterFromVirtualFS
-// (which acquires the lock) and registerDirectory / ReloadDescriptors (already under lock).
-func (s *Service) registerFromVirtualFSLocked(fileContents map[string][]byte) error {
+// compileVirtualFS compiles proto files from in-memory contents without mutating
+// any service state. Returns all compiled file descriptors (including WKTs).
+// Safe to call without holding s.mu.
+func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protoreflect.FileDescriptor, error) {
 	if len(fileContents) == 0 {
-		return fmt.Errorf("no .proto files found")
+		return nil, fmt.Errorf("no .proto files found")
 	}
 
-	// Reject user-uploaded overrides of built-in WKTs.
 	for filename := range fileContents {
 		if strings.HasPrefix(filepath.ToSlash(filename), "google/protobuf/") {
-			return fmt.Errorf("overrides of built-in WKTs are not allowed: %s", filename)
+			return nil, fmt.Errorf("overrides of built-in WKTs are not allowed: %s", filename)
 		}
 	}
 
-	// Build source map (string keys, string values) for protocompile.
 	sourceMap := make(map[string]string, len(fileContents))
 	var protoFiles []string
 	basenameToPath := make(map[string]string)
@@ -56,13 +55,11 @@ func (s *Service) registerFromVirtualFSLocked(fileContents map[string][]byte) er
 	}
 
 	if len(protoFiles) == 0 {
-		return fmt.Errorf("no .proto files found")
+		return nil, fmt.Errorf("no .proto files found")
 	}
 
 	s.logger.Info().Int("fileCount", len(protoFiles)).Strs("files", protoFiles).Msg("Compiling proto files with protocompile")
 
-	// Rewrite import statements in source to use actual filenames we have,
-	// so that protocompile sees a single canonical path for each file.
 	for filename, src := range sourceMap {
 		sourceMap[filename] = rewriteImportPaths(src, basenameToPath)
 	}
@@ -80,17 +77,26 @@ func (s *Service) registerFromVirtualFSLocked(fileContents map[string][]byte) er
 	compiled, err := compiler.Compile(context.Background(), protoFiles...)
 	if err != nil {
 		s.logger.Error().Err(err).Strs("files", protoFiles).Msg("Failed to compile proto files with protocompile")
-		return fmt.Errorf("failed to parse proto files: %w", err)
+		return nil, fmt.Errorf("failed to parse proto files: %w", err)
 	}
 
 	s.logger.Info().Int("compiledCount", len(compiled)).Msg("Successfully compiled proto files")
 
-	// Convert compiled results (linker.Files -> []protoreflect.FileDescriptor)
 	var allFDs []protoreflect.FileDescriptor
 	for _, f := range compiled {
 		allFDs = append(allFDs, f)
 	}
 
+	return allFDs, nil
+}
+
+// registerFromVirtualFSLocked compiles and stores proto file descriptors.
+// Caller must hold s.mu.Lock().
+func (s *Service) registerFromVirtualFSLocked(fileContents map[string][]byte) error {
+	allFDs, err := s.compileVirtualFS(fileContents)
+	if err != nil {
+		return err
+	}
 	return s.storeCompiledDescriptors(allFDs)
 }
 
