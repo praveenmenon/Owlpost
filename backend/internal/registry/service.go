@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 
@@ -312,6 +311,10 @@ func (s *Service) ListRPCMethods() ([]*types.RPCMethod, error) {
 					IsServerStream: serverStream,
 					MethodType:     classifyMethodType(clientStream, serverStream),
 					SourceProto:    string(fd.Path()),
+				}
+
+				if opts, ok := mtd.Options().(*descriptorpb.MethodOptions); ok && opts != nil {
+					s.extractCustomOptions(rpcMethod, opts)
 				}
 
 				methods = append(methods, rpcMethod)
@@ -777,18 +780,6 @@ func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, erro
 		}
 	}
 	return out, nil
-}
-
-func extractImports(content string) []string {
-	re := regexp.MustCompile(`(?m)^\s*import\s+"([^"]+)"\s*;`)
-	matches := re.FindAllStringSubmatch(content, -1)
-	out := make([]string, 0, len(matches))
-	for _, m := range matches {
-		if len(m) > 1 {
-			out = append(out, m[1])
-		}
-	}
-	return out
 }
 
 // ReloadDescriptors reloads descriptors from persisted global protobuf sources.
