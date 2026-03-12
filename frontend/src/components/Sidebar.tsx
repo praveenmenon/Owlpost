@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive, MoreHorizontal, Save } from 'lucide-react';
 import { Collection, Environment, RPCMethod } from '../lib/types';
@@ -143,10 +143,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingEnv, setEditingEnv] = useState<Environment | null>(null);
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
 
-  // Fetch RPC methods for all collections so the request count (manual + auto-loaded gRPC)
-  // is correct in the collection badge both when expanded and when collapsed.
-  const allCollectionIds = collections.map((c) => c.id);
-  const rpcMethodsByCollectionId = useCollectionsRPCMethods(allCollectionIds);
+  // Only fetch RPC methods for expanded or selected collections to avoid N requests on load.
+  // react-query caches results (5 min staleTime), so collapsed collections retain their data.
+  const activeCollectionIds = useMemo(() => {
+    const ids = new Set(expandedCollections);
+    if (selectedCollection?.id) ids.add(selectedCollection.id);
+    return Array.from(ids);
+  }, [expandedCollections, selectedCollection?.id]);
+  const rpcMethodsByCollectionId = useCollectionsRPCMethods(activeCollectionIds);
 
   // Delete confirmation modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);

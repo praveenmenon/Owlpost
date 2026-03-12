@@ -27,8 +27,11 @@ func (s *Service) RegisterFromVirtualFS(fileContents map[string][]byte) error {
 
 // compileVirtualFS compiles proto files from in-memory contents without mutating
 // any service state. Returns all compiled file descriptors (including WKTs).
+// If compileTargets is non-nil, only those files are compiled as top-level
+// targets; the remaining files in fileContents are available for import
+// resolution only. When compileTargets is nil, all .proto files are compiled.
 // Safe to call without holding s.mu.
-func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protoreflect.FileDescriptor, error) {
+func (s *Service) compileVirtualFS(fileContents map[string][]byte, compileTargets map[string]bool) ([]protoreflect.FileDescriptor, error) {
 	if len(fileContents) == 0 {
 		return nil, fmt.Errorf("no .proto files found")
 	}
@@ -47,7 +50,9 @@ func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protorefle
 			continue
 		}
 		sourceMap[filename] = string(content)
-		protoFiles = append(protoFiles, filename)
+		if compileTargets == nil || compileTargets[filename] {
+			protoFiles = append(protoFiles, filename)
+		}
 		bn := filepath.Base(filename)
 		if _, exists := basenameToPath[bn]; !exists {
 			basenameToPath[bn] = filename
@@ -93,7 +98,14 @@ func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protorefle
 // registerFromVirtualFSLocked compiles and stores proto file descriptors.
 // Caller must hold s.mu.Lock().
 func (s *Service) registerFromVirtualFSLocked(fileContents map[string][]byte) error {
-	allFDs, err := s.compileVirtualFS(fileContents)
+	return s.registerFromVirtualFSLockedWithTargets(fileContents, nil)
+}
+
+// registerFromVirtualFSLockedWithTargets compiles and stores proto file descriptors.
+// If compileTargets is non-nil, only those files are compiled; the rest are
+// available for import resolution only. Caller must hold s.mu.Lock().
+func (s *Service) registerFromVirtualFSLockedWithTargets(fileContents map[string][]byte, compileTargets map[string]bool) error {
+	allFDs, err := s.compileVirtualFS(fileContents, compileTargets)
 	if err != nil {
 		return err
 	}
