@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive, MoreHorizontal, Save } from 'lucide-react';
 import { Collection, Environment, RPCMethod } from '../lib/types';
@@ -17,7 +17,6 @@ import {
 import { EnvironmentModal } from './EnvironmentModal';
 import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
-import { RegisterProtoWorkspace } from './RegisterProtoWorkspace';
 import { preferencesApi } from '../lib/api';
 import { useScrollLock } from '../lib/useScrollLock';
 import { 
@@ -28,7 +27,6 @@ import {
   trackCollectionProtobufManagement,
   trackCollectionUsage,
   trackEnvironmentCreation,
-  trackProtobufManagement,
   trackActivationMilestone
 } from '../analytics';
 
@@ -92,6 +90,7 @@ interface SidebarProps {
   environments?: Environment[];
   onEnvironmentCreated?: (name: string) => void;
   onCollapse?: () => void;
+  onOpenProtoRegistry?: (collectionId: string) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -103,6 +102,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCollectionSelect,
   onEnvironmentCreated,
   onCollapse,
+  onOpenProtoRegistry,
 }) => {
   const navigate = useNavigate();
   const [expandedCollections, setExpandedCollections] = useState<Set<string>>(new Set());
@@ -142,13 +142,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [showEnvModal, setShowEnvModal] = useState(false);
   const [editingEnv, setEditingEnv] = useState<Environment | null>(null);
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
-  const [showProtobufManager, setShowProtobufManager] = useState<string | null>(null);
 
-  // Fetch RPC methods for all expanded collections so multiple collections can show RPC lists.
-  const expandedCollectionIds = collections
-    .filter((c) => expandedCollections.has(c.id))
-    .map((c) => c.id);
-  const rpcMethodsByCollectionId = useCollectionsRPCMethods(expandedCollectionIds);
+  // Only fetch RPC methods for expanded or selected collections to avoid N requests on load.
+  // react-query's cache settings ensure previously fetched data can be reused, so
+  // collapsed collections retain their data.
+  const activeCollectionIds = useMemo(() => {
+    const ids = new Set(expandedCollections);
+    if (selectedCollection?.id) ids.add(selectedCollection.id);
+    return Array.from(ids);
+  }, [expandedCollections, selectedCollection?.id]);
+  const rpcMethodsByCollectionId = useCollectionsRPCMethods(activeCollectionIds);
 
   // Delete confirmation modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -506,6 +509,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       ];
                       const totalItems = items.length;
 
+                      if (totalItems === 0) {
+                        return (
+                          <div className="ml-6 mt-1 flex items-stretch gap-2">
+                            <div className="relative w-4 shrink-0">
+                              <div className="absolute left-1/2 top-0 bottom-1/2 w-px bg-border" />
+                              <div className="absolute left-1/2 top-1/2 w-2 h-px bg-border" />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCreateRequest(collection.id);
+                              }}
+                              className={cn(
+                                'flex-1 min-w-0 rounded-lg border-2 border-dashed border-border bg-card/50 py-6 px-4',
+                                'flex flex-col items-center justify-center gap-3 text-center',
+                                'text-sm text-muted transition-all duration-150',
+                                'hover:border-accent/50 hover:bg-accent/5 hover:text-fg hover:ring-2 hover:ring-accent/25 hover:ring-inset',
+                                'focus:outline-none focus:ring-2 focus:ring-accent/40 focus:ring-offset-2 focus:ring-offset-card'
+                              )}
+                            >
+                              <span className="font-medium">No requests yet</span>
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-accent/10 text-accent text-xs font-medium">
+                                <Plus className="h-3.5 w-3.5" />
+                                Add request
+                              </span>
+                            </button>
+                          </div>
+                        );
+                      }
+
                       return (
                         <div className="ml-6 mt-1">
                           {items.map((item, idx) => {
@@ -690,7 +724,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent/10"
                 onClick={() => {
                   closeCollectionMenu();
-                  setShowProtobufManager(col.id);
+                  onOpenProtoRegistry?.(col.id);
                   trackCollectionProtobufManagement(col.id, col.name, 'open');
                 }}
               >
@@ -829,30 +863,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               await updateCollection.mutateAsync({ id: editingCollectionId, data: { name: data.name, description: data.description } as any });
               setEditingCollectionId(null);
             }}
-          />
-        );
-      })()}
-
-      {/* Collection Protobuf Manager Modal (no wrapper) */}
-      {showProtobufManager !== null && (() => {
-        const managingCollection = collections.find(c => c.id === showProtobufManager);
-        if (!managingCollection && showProtobufManager) return null;
-
-        return (
-          <RegisterProtoWorkspace
-            isOpen
-            onClose={() => {
-              setShowProtobufManager(null);
-              if (managingCollection) {
-                trackProtobufManagement('close_workspace', 'collection', managingCollection.id);
-              }
-              // Notify checklist to clear any transient in-progress status
-              try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
-            }}
-            {...(managingCollection ? { fixedScope: { type: 'collection', id: managingCollection.id } as any } : {})}
-            showScopeSidebar={!managingCollection}
-            readOnlyGlobalRows
-            allowUploads
           />
         );
       })()}

@@ -1,9 +1,8 @@
 # ---- Build stage ----
-FROM golang:1.24-alpine AS builder
+FROM golang:1.25-alpine AS builder
 WORKDIR /src
 
-# Optional build tools (protoc only needed if you generate code at build time)
-RUN apk add --no-cache ca-certificates git protobuf
+RUN apk add --no-cache ca-certificates git
 
 # 1) Copy only go.mod first (go.sum might not exist yet) and download deps
 COPY go.mod ./
