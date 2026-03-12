@@ -144,7 +144,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
 
   // Only fetch RPC methods for expanded or selected collections to avoid N requests on load.
-  // react-query caches results (5 min staleTime), so collapsed collections retain their data.
+  // react-query's cache settings ensure previously fetched data can be reused, so
+  // collapsed collections retain their data.
   const activeCollectionIds = useMemo(() => {
     const ids = new Set(expandedCollections);
     if (selectedCollection?.id) ids.add(selectedCollection.id);

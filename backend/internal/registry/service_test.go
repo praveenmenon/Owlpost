@@ -500,6 +500,86 @@ func TestRegisterDirectoryNonProtoFiles(t *testing.T) {
 	}
 }
 
+func TestRegisterDirectoryWithIncludePaths(t *testing.T) {
+	service := NewService()
+
+	mainDir := t.TempDir()
+	includeDir := t.TempDir()
+
+	writeProto(t, includeDir, "dep.proto", `syntax = "proto3"; package dep; message Dep { string v = 1; }`)
+	writeProto(t, includeDir, "unused.proto", `syntax = "proto3"; package unused; message Unused { int32 n = 1; }`)
+
+	writeProto(t, mainDir, "main.proto", `
+syntax = "proto3";
+package main;
+import "dep.proto";
+message Main { dep.Dep d = 1; }
+`)
+
+	if err := service.RegisterRoot(mainDir, []string{includeDir}); err != nil {
+		t.Fatalf("RegisterRoot with include paths failed: %v", err)
+	}
+
+	types, _ := service.ListMessageTypes()
+	assertContains(t, types, "main.Main")
+
+	for _, tp := range types {
+		if tp == "unused.Unused" {
+			t.Errorf("Include-path-only proto 'unused.Unused' should not appear in ListMessageTypes")
+		}
+	}
+}
+
+func TestListRPCMethods_CustomOptions(t *testing.T) {
+	service := NewService()
+
+	proto := `
+syntax = "proto3";
+package opttest;
+message Req {}
+message Resp {}
+service Svc {
+  rpc DoIt(Req) returns (Resp);
+}
+`
+	err := service.RegisterFromVirtualFS(map[string][]byte{
+		"opts.proto": []byte(proto),
+	})
+	if err != nil {
+		t.Fatalf("RegisterFromVirtualFS failed: %v", err)
+	}
+
+	methods, err := service.ListRPCMethods()
+	if err != nil {
+		t.Fatalf("ListRPCMethods failed: %v", err)
+	}
+	if len(methods) == 0 {
+		t.Fatal("Expected at least 1 RPC method")
+	}
+
+	found := false
+	for _, m := range methods {
+		if m.MethodName == "DoIt" && m.ServiceName == "Svc" {
+			found = true
+			if m.FullMethod != "opttest.Svc/DoIt" {
+				t.Errorf("Expected fullMethod 'opttest.Svc/DoIt', got '%s'", m.FullMethod)
+			}
+			if m.InputType != "opttest.Req" {
+				t.Errorf("Expected inputType 'opttest.Req', got '%s'", m.InputType)
+			}
+			if m.OutputType != "opttest.Resp" {
+				t.Errorf("Expected outputType 'opttest.Resp', got '%s'", m.OutputType)
+			}
+			if m.MethodType != "UNARY" {
+				t.Errorf("Expected methodType 'UNARY', got '%s'", m.MethodType)
+			}
+		}
+	}
+	if !found {
+		t.Error("RPC method 'DoIt' not found in ListRPCMethods results")
+	}
+}
+
 func TestReloadDescriptors_NilRepo(t *testing.T) {
 	service := NewService()
 	err := service.ReloadDescriptors()

@@ -27,11 +27,11 @@ func (s *Service) RegisterFromVirtualFS(fileContents map[string][]byte) error {
 
 // compileVirtualFS compiles proto files from in-memory contents without mutating
 // any service state. Returns all compiled file descriptors (including WKTs).
-// If compileTargets is non-nil, only those files are compiled as top-level
-// targets; the remaining files in fileContents are available for import
-// resolution only. When compileTargets is nil, all .proto files are compiled.
+// All .proto files in fileContents are compiled so that dependencies are fully
+// resolved; callers use compileTargets in storeCompiledDescriptors to control
+// which files are surfaced via ListMessageTypes etc.
 // Safe to call without holding s.mu.
-func (s *Service) compileVirtualFS(fileContents map[string][]byte, compileTargets map[string]bool) ([]protoreflect.FileDescriptor, error) {
+func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protoreflect.FileDescriptor, error) {
 	if len(fileContents) == 0 {
 		return nil, fmt.Errorf("no .proto files found")
 	}
@@ -42,17 +42,23 @@ func (s *Service) compileVirtualFS(fileContents map[string][]byte, compileTarget
 		}
 	}
 
+	// Sort filenames so basenameToPath first-wins resolution is deterministic
+	// when multiple files share the same basename.
+	sortedNames := make([]string, 0, len(fileContents))
+	for filename := range fileContents {
+		sortedNames = append(sortedNames, filename)
+	}
+	sort.Strings(sortedNames)
+
 	sourceMap := make(map[string]string, len(fileContents))
 	var protoFiles []string
 	basenameToPath := make(map[string]string)
-	for filename, content := range fileContents {
+	for _, filename := range sortedNames {
 		if !strings.HasSuffix(filename, ".proto") {
 			continue
 		}
-		sourceMap[filename] = string(content)
-		if compileTargets == nil || compileTargets[filename] {
-			protoFiles = append(protoFiles, filename)
-		}
+		sourceMap[filename] = string(fileContents[filename])
+		protoFiles = append(protoFiles, filename)
 		bn := filepath.Base(filename)
 		if _, exists := basenameToPath[bn]; !exists {
 			basenameToPath[bn] = filename
@@ -102,14 +108,16 @@ func (s *Service) registerFromVirtualFSLocked(fileContents map[string][]byte) er
 }
 
 // registerFromVirtualFSLockedWithTargets compiles and stores proto file descriptors.
-// If compileTargets is non-nil, only those files are compiled; the rest are
-// available for import resolution only. Caller must hold s.mu.Lock().
+// If compileTargets is non-nil, only those files are compiled as top-level
+// targets; the rest are available for import resolution only and included in
+// the FileDescriptorSet but not surfaced via ListMessageTypes etc.
+// Caller must hold s.mu.Lock().
 func (s *Service) registerFromVirtualFSLockedWithTargets(fileContents map[string][]byte, compileTargets map[string]bool) error {
-	allFDs, err := s.compileVirtualFS(fileContents, compileTargets)
+	allFDs, err := s.compileVirtualFS(fileContents)
 	if err != nil {
 		return err
 	}
-	return s.storeCompiledDescriptors(allFDs)
+	return s.storeCompiledDescriptors(allFDs, compileTargets)
 }
 
 // rewriteImportPaths rewrites import statements to use canonical paths that match
@@ -152,23 +160,30 @@ func basenameAwareAccessor(sourceMap map[string]string, basenameToPath map[strin
 }
 
 // storeCompiledDescriptors stores protocompile results ([]protoreflect.FileDescriptor).
-func (s *Service) storeCompiledDescriptors(allFDs []protoreflect.FileDescriptor) error {
-	// Filter to user files (exclude google/* WKTs)
+// If compileTargets is non-nil, only those files are surfaced via s.descFiles
+// for ListMessageTypes etc.; all user files are still included in the
+// FileDescriptorSet so protodesc.NewFiles can resolve cross-references.
+func (s *Service) storeCompiledDescriptors(allFDs []protoreflect.FileDescriptor, compileTargets map[string]bool) error {
 	var userFDs []protoreflect.FileDescriptor
+	var targetFDs []protoreflect.FileDescriptor
 	for _, fd := range allFDs {
 		path := fd.Path()
-		if !strings.HasPrefix(path, "google/") {
-			userFDs = append(userFDs, fd)
-			s.logger.Debug().Str("filename", path).Msg("Stored user proto file descriptor")
+		if strings.HasPrefix(path, "google/") {
+			continue
+		}
+		userFDs = append(userFDs, fd)
+		s.logger.Debug().Str("filename", path).Msg("Stored user proto file descriptor")
+		if compileTargets == nil || compileTargets[path] {
+			targetFDs = append(targetFDs, fd)
 		}
 	}
 
-	if len(userFDs) == 0 {
+	if len(targetFDs) == 0 {
 		return fmt.Errorf("no user proto files found (only Google well-known types)")
 	}
 
-	// Store descriptors for direct lookups
-	s.descFiles = userFDs
+	// Only surface compile targets for lookups (ListMessageTypes, GetMessageDescriptor, etc.)
+	s.descFiles = targetFDs
 
 	for _, fd := range userFDs {
 		pkg := string(fd.Package())
@@ -220,8 +235,43 @@ func (s *Service) storeCompiledDescriptors(allFDs []protoreflect.FileDescriptor)
 		wktFiles = append(wktFiles, protodesc.ToFileDescriptorProto(gfd))
 	}
 
-	// Scan user files for google/protobuf/* imports
+	// Build the transitive closure of user-file dependencies starting from
+	// target files. This ensures include-path-only files that are not imported
+	// by any target are excluded from the FileDescriptorSet / protoregistry.
+	userFDsByPath := make(map[string]protoreflect.FileDescriptor, len(userFDs))
 	for _, fd := range userFDs {
+		userFDsByPath[fd.Path()] = fd
+	}
+
+	includedUserPaths := make(map[string]bool)
+	var addUserDepRecursive func(path string)
+	addUserDepRecursive = func(path string) {
+		if includedUserPaths[path] || strings.HasPrefix(path, "google/") {
+			return
+		}
+		if _, ok := userFDsByPath[path]; !ok {
+			return
+		}
+		includedUserPaths[path] = true
+		fd := userFDsByPath[path]
+		imports := fd.Imports()
+		for i := 0; i < imports.Len(); i++ {
+			addUserDepRecursive(imports.Get(i).Path())
+		}
+	}
+	for _, fd := range targetFDs {
+		addUserDepRecursive(fd.Path())
+	}
+
+	var includedUserFDs []protoreflect.FileDescriptor
+	for _, fd := range userFDs {
+		if includedUserPaths[fd.Path()] {
+			includedUserFDs = append(includedUserFDs, fd)
+		}
+	}
+
+	// Scan included user files for google/protobuf/* imports
+	for _, fd := range includedUserFDs {
 		imports := fd.Imports()
 		for i := 0; i < imports.Len(); i++ {
 			depPath := imports.Get(i).Path()
@@ -241,9 +291,9 @@ func (s *Service) storeCompiledDescriptors(allFDs []protoreflect.FileDescriptor)
 		s.logger.Info().Int("count", len(deps)).Strs("dependencies", deps).Msg("Added WKT dependencies to FileDescriptorSet")
 	}
 
-	set := &descriptorpb.FileDescriptorSet{File: make([]*descriptorpb.FileDescriptorProto, 0, len(wktFiles)+len(userFDs))}
+	set := &descriptorpb.FileDescriptorSet{File: make([]*descriptorpb.FileDescriptorProto, 0, len(wktFiles)+len(includedUserFDs))}
 	set.File = append(set.File, wktFiles...)
-	for _, fd := range userFDs {
+	for _, fd := range includedUserFDs {
 		set.File = append(set.File, protodesc.ToFileDescriptorProto(fd))
 	}
 	if err := s.registerDescriptorSet(set); err != nil {

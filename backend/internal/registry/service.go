@@ -754,7 +754,7 @@ func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, erro
 		}
 	}
 
-	localFDs, err := s.compileVirtualFS(fileContents, nil)
+	localFDs, err := s.compileVirtualFS(fileContents)
 	if err != nil {
 		s.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to parse union of collection+global protobufs for message listing")
 		return []string{}, nil
