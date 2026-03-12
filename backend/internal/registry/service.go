@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 
@@ -92,11 +91,14 @@ func (s *Service) registerSingleFile(filePath string) error {
 }
 
 // registerDirectory registers all .proto files in a directory recursively.
-// It also includes proto files from s.includePaths so imports can be resolved.
+// Files from s.includePaths are available for import resolution but are not
+// compiled as top-level targets (mirroring protoc -I behaviour).
 // Caller must hold s.mu.Lock().
 func (s *Service) registerDirectory(dirPath string) error {
 	fileContents := make(map[string][]byte)
-	walkProtos := func(root string) error {
+	compileTargets := make(map[string]bool)
+
+	walkProtos := func(root string, isTarget bool) error {
 		return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -113,29 +115,32 @@ func (s *Service) registerDirectory(dirPath string) error {
 						return readErr
 					}
 					fileContents[key] = content
+					if isTarget {
+						compileTargets[key] = true
+					}
 				}
 			}
 			return nil
 		})
 	}
 
-	if err := walkProtos(dirPath); err != nil {
+	if err := walkProtos(dirPath, true); err != nil {
 		return fmt.Errorf("failed to walk directory %s: %w", dirPath, err)
 	}
 
 	for _, incPath := range s.includePaths {
-		if err := walkProtos(incPath); err != nil {
+		if err := walkProtos(incPath, false); err != nil {
 			s.logger.Warn().Err(err).Str("includePath", incPath).Msg("Failed to walk include path, skipping")
 		}
 	}
 
-	if len(fileContents) == 0 {
+	if len(compileTargets) == 0 {
 		return fmt.Errorf("no .proto files found in directory: %s", dirPath)
 	}
 
-	s.logger.Info().Str("dirPath", dirPath).Int("fileCount", len(fileContents)).Msg("Found proto files in directory")
+	s.logger.Info().Str("dirPath", dirPath).Int("fileCount", len(compileTargets)).Msg("Found proto files in directory")
 
-	return s.registerFromVirtualFSLocked(fileContents)
+	return s.registerFromVirtualFSLockedWithTargets(fileContents, compileTargets)
 }
 
 // registerDescriptorSet registers a FileDescriptorSet
@@ -312,6 +317,10 @@ func (s *Service) ListRPCMethods() ([]*types.RPCMethod, error) {
 					IsServerStream: serverStream,
 					MethodType:     classifyMethodType(clientStream, serverStream),
 					SourceProto:    string(fd.Path()),
+				}
+
+				if opts, ok := mtd.Options().(*descriptorpb.MethodOptions); ok && opts != nil {
+					s.extractCustomOptions(rpcMethod, opts)
 				}
 
 				methods = append(methods, rpcMethod)
@@ -777,18 +786,6 @@ func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, erro
 		}
 	}
 	return out, nil
-}
-
-func extractImports(content string) []string {
-	re := regexp.MustCompile(`(?m)^\s*import\s+"([^"]+)"\s*;`)
-	matches := re.FindAllStringSubmatch(content, -1)
-	out := make([]string, 0, len(matches))
-	for _, m := range matches {
-		if len(m) > 1 {
-			out = append(out, m[1])
-		}
-	}
-	return out
 }
 
 // ReloadDescriptors reloads descriptors from persisted global protobuf sources.
