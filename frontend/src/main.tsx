@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from 'react-query'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import App from './App.tsx'
 import './index.css'
-import { initThemeEarly, applyTheme } from './lib/theme'
+import { initThemeEarly, applyTheme, getStoredTheme, setTheme, type ThemeMode } from './lib/theme'
+import { syncLocalExecFromDesktop } from './lib/config'
 import { Home } from './components/Home/Home'
 import { DesktopHome } from './components/DesktopHome'
 import { DemoPage } from './components/Home/DemoPage'
@@ -47,6 +48,19 @@ const RootRouter: React.FC = () => {
     if (!isDesktop) {
       // Apply only (do not persist)
       applyTheme('dark');
+    } else if (window.dh?.getThemePreference) {
+      // Desktop: sync theme from main process (source of truth across quit/relaunch)
+      // so the selected theme persists after full quit, not just window close.
+      window.dh.getThemePreference().then((mainTheme: string) => {
+        const valid: string[] = ['light', 'dark', 'system', 'sky-sand', 'sky-ember'];
+        if (mainTheme && valid.includes(mainTheme)) {
+          const stored = getStoredTheme();
+          if (stored !== mainTheme) setTheme(mainTheme as ThemeMode);
+        }
+      }).catch(() => {});
+    }
+    if (isDesktop) {
+      syncLocalExecFromDesktop();
     }
     // Initialize GA4 for both web and desktop (prod only — controlled by
     // measurement ID presence at build time, plus user opt-out check).

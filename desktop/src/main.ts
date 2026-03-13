@@ -48,6 +48,10 @@ type ThemeMode = 'light' | 'dark' | 'system' | 'sky-sand' | 'sky-ember';
 
 interface DesktopSettings {
   theme: ThemeMode;
+  variablesPanelCollapsed?: boolean;
+  sidebarCollapsed?: boolean;
+  sidebarWidth?: number;
+  localExec?: boolean;
 }
 
 const DEFAULT_SETTINGS: DesktopSettings = { theme: 'dark' };
@@ -117,14 +121,28 @@ function readDesktopSettings(): DesktopSettings {
     if (fs.existsSync(settingsPath)) {
       const raw = fs.readFileSync(settingsPath, 'utf-8');
       const parsed = JSON.parse(raw);
+      const out: DesktopSettings = { ...DEFAULT_SETTINGS };
       if (parsed && typeof parsed.theme === 'string' && ['light', 'dark', 'system', 'sky-sand', 'sky-ember'].includes(parsed.theme)) {
-        return { theme: parsed.theme as ThemeMode };
+        out.theme = parsed.theme as ThemeMode;
       }
+      if (parsed && typeof parsed.variablesPanelCollapsed === 'boolean') {
+        out.variablesPanelCollapsed = parsed.variablesPanelCollapsed;
+      }
+      if (parsed && typeof parsed.sidebarCollapsed === 'boolean') {
+        out.sidebarCollapsed = parsed.sidebarCollapsed;
+      }
+      if (parsed && typeof parsed.sidebarWidth === 'number' && parsed.sidebarWidth >= 200 && parsed.sidebarWidth <= 600) {
+        out.sidebarWidth = parsed.sidebarWidth;
+      }
+      if (parsed && typeof parsed.localExec === 'boolean') {
+        out.localExec = parsed.localExec;
+      }
+      return out;
     }
   } catch (err) {
     log.warn('[SETTINGS] Failed to read settings.json:', err);
   }
-  return DEFAULT_SETTINGS;
+  return { ...DEFAULT_SETTINGS };
 }
 
 function writeDesktopSettings(settings: DesktopSettings): boolean {
@@ -841,6 +859,47 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   ipcMain.handle("dh:get-theme-preference", () => {
     const settings = readDesktopSettings();
     return settings.theme;
+  });
+
+  // Variables panel collapsed state (persists across quit; renderer localStorage may not)
+  ipcMain.handle("dh:get-variables-panel-collapsed", () => {
+    const settings = readDesktopSettings();
+    return settings.variablesPanelCollapsed === true;
+  });
+  ipcMain.handle("dh:save-variables-panel-collapsed", (_evt, collapsed: boolean) => {
+    const settings = readDesktopSettings();
+    settings.variablesPanelCollapsed = collapsed;
+    return writeDesktopSettings(settings);
+  });
+
+  // Sidebar layout state
+  ipcMain.handle("dh:get-sidebar-collapsed", () => {
+    return readDesktopSettings().sidebarCollapsed === true;
+  });
+  ipcMain.handle("dh:save-sidebar-collapsed", (_evt, collapsed: boolean) => {
+    const settings = readDesktopSettings();
+    settings.sidebarCollapsed = collapsed;
+    return writeDesktopSettings(settings);
+  });
+  ipcMain.handle("dh:get-sidebar-width", () => {
+    return readDesktopSettings().sidebarWidth ?? 320;
+  });
+  ipcMain.handle("dh:save-sidebar-width", (_evt, width: number) => {
+    if (typeof width !== 'number' || width < 200 || width > 600) return false;
+    const settings = readDesktopSettings();
+    settings.sidebarWidth = width;
+    return writeDesktopSettings(settings);
+  });
+
+  // Local exec preference (desktop-only: route requests through Electron main process)
+  ipcMain.handle("dh:get-local-exec", () => {
+    const v = readDesktopSettings().localExec;
+    return v === undefined ? true : v;
+  });
+  ipcMain.handle("dh:save-local-exec", (_evt, enabled: boolean) => {
+    const settings = readDesktopSettings();
+    settings.localExec = enabled;
+    return writeDesktopSettings(settings);
   });
 
   // Clear any stale update notifications on startup
