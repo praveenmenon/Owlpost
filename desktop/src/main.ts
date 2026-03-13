@@ -55,6 +55,9 @@ interface DesktopSettings {
 }
 
 const DEFAULT_SETTINGS: DesktopSettings = { theme: 'dark' };
+const DESKTOP_SETTINGS_FLUSH_DELAY_MS = 200;
+let desktopSettingsCache: DesktopSettings | null = null;
+let desktopSettingsFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Background colors matching CSS tokens in frontend/src/index.css
 // Light: --bg: 255 255 255 → #ffffff
@@ -115,7 +118,7 @@ function getSettingsPath(): string {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
-function readDesktopSettings(): DesktopSettings {
+function readDesktopSettingsFromDisk(): DesktopSettings {
   try {
     const settingsPath = getSettingsPath();
     if (fs.existsSync(settingsPath)) {
@@ -145,7 +148,7 @@ function readDesktopSettings(): DesktopSettings {
   return { ...DEFAULT_SETTINGS };
 }
 
-function writeDesktopSettings(settings: DesktopSettings): boolean {
+function writeDesktopSettingsToDisk(settings: DesktopSettings): boolean {
   try {
     const settingsPath = getSettingsPath();
     fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf-8');
@@ -155,6 +158,45 @@ function writeDesktopSettings(settings: DesktopSettings): boolean {
     log.error('[SETTINGS] Failed to write settings.json:', err);
     return false;
   }
+}
+
+function getDesktopSettingsCached(): DesktopSettings {
+  if (!desktopSettingsCache) {
+    desktopSettingsCache = readDesktopSettingsFromDisk();
+  }
+  return desktopSettingsCache;
+}
+
+function flushDesktopSettingsNow(): boolean {
+  if (desktopSettingsFlushTimer) {
+    clearTimeout(desktopSettingsFlushTimer);
+    desktopSettingsFlushTimer = null;
+  }
+  if (!desktopSettingsCache) return true;
+  return writeDesktopSettingsToDisk(desktopSettingsCache);
+}
+
+function scheduleDesktopSettingsFlush(): void {
+  if (desktopSettingsFlushTimer) return;
+  desktopSettingsFlushTimer = setTimeout(() => {
+    desktopSettingsFlushTimer = null;
+    if (!desktopSettingsCache) return;
+    const ok = writeDesktopSettingsToDisk(desktopSettingsCache);
+    if (!ok) {
+      // Flushing settings is non-critical; failure is logged in writer.
+    }
+  }, DESKTOP_SETTINGS_FLUSH_DELAY_MS);
+}
+
+function readDesktopSettings(): DesktopSettings {
+  return { ...getDesktopSettingsCached() };
+}
+
+function writeDesktopSettings(settings: DesktopSettings): boolean {
+  desktopSettingsCache = { ...settings };
+  scheduleDesktopSettingsFlush();
+  // We report success for queuing the update; disk write is debounced.
+  return true;
 }
 
 function getBackgroundColorForTheme(): string {
@@ -1837,6 +1879,7 @@ app.on("window-all-closed", () => {
 // exits, guaranteeing we clean up.
 app.on("will-quit", () => {
   clearPeriodicUpdateInterval();
+  flushDesktopSettingsNow();
 });
 
 app.on("activate", async () => {
