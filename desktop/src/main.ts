@@ -48,9 +48,17 @@ type ThemeMode = 'light' | 'dark' | 'system' | 'sky-sand' | 'sky-ember';
 
 interface DesktopSettings {
   theme: ThemeMode;
+  variablesPanelCollapsed?: boolean;
+  variablesPanelCollapsedByUser?: Record<string, boolean>;
+  sidebarCollapsed?: boolean;
+  sidebarWidth?: number;
+  localExec?: boolean;
 }
 
 const DEFAULT_SETTINGS: DesktopSettings = { theme: 'dark' };
+const DESKTOP_SETTINGS_FLUSH_DELAY_MS = 200;
+let desktopSettingsCache: DesktopSettings | null = null;
+let desktopSettingsFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Background colors matching CSS tokens in frontend/src/index.css
 // Light: --bg: 255 255 255 → #ffffff
@@ -111,23 +119,46 @@ function getSettingsPath(): string {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
-function readDesktopSettings(): DesktopSettings {
+function readDesktopSettingsFromDisk(): DesktopSettings {
   try {
     const settingsPath = getSettingsPath();
     if (fs.existsSync(settingsPath)) {
       const raw = fs.readFileSync(settingsPath, 'utf-8');
       const parsed = JSON.parse(raw);
+      const out: DesktopSettings = { ...DEFAULT_SETTINGS };
       if (parsed && typeof parsed.theme === 'string' && ['light', 'dark', 'system', 'sky-sand', 'sky-ember'].includes(parsed.theme)) {
-        return { theme: parsed.theme as ThemeMode };
+        out.theme = parsed.theme as ThemeMode;
       }
+      if (parsed && typeof parsed.variablesPanelCollapsed === 'boolean') {
+        out.variablesPanelCollapsed = parsed.variablesPanelCollapsed;
+      }
+      if (parsed && parsed.variablesPanelCollapsedByUser && typeof parsed.variablesPanelCollapsedByUser === 'object' && !Array.isArray(parsed.variablesPanelCollapsedByUser)) {
+        const byUser: Record<string, boolean> = {};
+        for (const [key, value] of Object.entries(parsed.variablesPanelCollapsedByUser as Record<string, unknown>)) {
+          if (typeof key === 'string' && key.length > 0 && typeof value === 'boolean') {
+            byUser[key] = value;
+          }
+        }
+        out.variablesPanelCollapsedByUser = byUser;
+      }
+      if (parsed && typeof parsed.sidebarCollapsed === 'boolean') {
+        out.sidebarCollapsed = parsed.sidebarCollapsed;
+      }
+      if (parsed && typeof parsed.sidebarWidth === 'number' && parsed.sidebarWidth >= 200 && parsed.sidebarWidth <= 600) {
+        out.sidebarWidth = parsed.sidebarWidth;
+      }
+      if (parsed && typeof parsed.localExec === 'boolean') {
+        out.localExec = parsed.localExec;
+      }
+      return out;
     }
   } catch (err) {
     log.warn('[SETTINGS] Failed to read settings.json:', err);
   }
-  return DEFAULT_SETTINGS;
+  return { ...DEFAULT_SETTINGS };
 }
 
-function writeDesktopSettings(settings: DesktopSettings): boolean {
+function writeDesktopSettingsToDisk(settings: DesktopSettings): boolean {
   try {
     const settingsPath = getSettingsPath();
     fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf-8');
@@ -137,6 +168,45 @@ function writeDesktopSettings(settings: DesktopSettings): boolean {
     log.error('[SETTINGS] Failed to write settings.json:', err);
     return false;
   }
+}
+
+function getDesktopSettingsCached(): DesktopSettings {
+  if (!desktopSettingsCache) {
+    desktopSettingsCache = readDesktopSettingsFromDisk();
+  }
+  return desktopSettingsCache;
+}
+
+function flushDesktopSettingsNow(): boolean {
+  if (desktopSettingsFlushTimer) {
+    clearTimeout(desktopSettingsFlushTimer);
+    desktopSettingsFlushTimer = null;
+  }
+  if (!desktopSettingsCache) return true;
+  return writeDesktopSettingsToDisk(desktopSettingsCache);
+}
+
+function scheduleDesktopSettingsFlush(): void {
+  if (desktopSettingsFlushTimer) return;
+  desktopSettingsFlushTimer = setTimeout(() => {
+    desktopSettingsFlushTimer = null;
+    if (!desktopSettingsCache) return;
+    const ok = writeDesktopSettingsToDisk(desktopSettingsCache);
+    if (!ok) {
+      // Flushing settings is non-critical; failure is logged in writer.
+    }
+  }, DESKTOP_SETTINGS_FLUSH_DELAY_MS);
+}
+
+function readDesktopSettings(): DesktopSettings {
+  return { ...getDesktopSettingsCached() };
+}
+
+function writeDesktopSettings(settings: DesktopSettings): boolean {
+  desktopSettingsCache = { ...settings };
+  scheduleDesktopSettingsFlush();
+  // We report success for queuing the update; disk write is debounced.
+  return true;
 }
 
 function getBackgroundColorForTheme(): string {
@@ -841,6 +911,60 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   ipcMain.handle("dh:get-theme-preference", () => {
     const settings = readDesktopSettings();
     return settings.theme;
+  });
+
+  // Variables panel collapsed state (persists across quit; renderer localStorage may not)
+  ipcMain.handle("dh:get-variables-panel-collapsed", (_evt, userKey?: unknown) => {
+    const settings = readDesktopSettings();
+    if (typeof userKey === 'string' && userKey.length > 0) {
+      return settings.variablesPanelCollapsedByUser?.[userKey] === true;
+    }
+    return settings.variablesPanelCollapsed === true;
+  });
+  ipcMain.handle("dh:save-variables-panel-collapsed", (_evt, collapsed: unknown, userKey?: unknown) => {
+    if (typeof collapsed !== 'boolean') return false;
+    const settings = readDesktopSettings();
+    if (typeof userKey === 'string' && userKey.length > 0) {
+      settings.variablesPanelCollapsedByUser = {
+        ...(settings.variablesPanelCollapsedByUser || {}),
+        [userKey]: collapsed,
+      };
+    } else {
+      settings.variablesPanelCollapsed = collapsed;
+    }
+    return writeDesktopSettings(settings);
+  });
+
+  // Sidebar layout state
+  ipcMain.handle("dh:get-sidebar-collapsed", () => {
+    return readDesktopSettings().sidebarCollapsed === true;
+  });
+  ipcMain.handle("dh:save-sidebar-collapsed", (_evt, collapsed: unknown) => {
+    if (typeof collapsed !== 'boolean') return false;
+    const settings = readDesktopSettings();
+    settings.sidebarCollapsed = collapsed;
+    return writeDesktopSettings(settings);
+  });
+  ipcMain.handle("dh:get-sidebar-width", () => {
+    return readDesktopSettings().sidebarWidth ?? 320;
+  });
+  ipcMain.handle("dh:save-sidebar-width", (_evt, width: number) => {
+    if (typeof width !== 'number' || width < 200 || width > 600) return false;
+    const settings = readDesktopSettings();
+    settings.sidebarWidth = width;
+    return writeDesktopSettings(settings);
+  });
+
+  // Local exec preference (desktop-only: route requests through Electron main process)
+  ipcMain.handle("dh:get-local-exec", () => {
+    const v = readDesktopSettings().localExec;
+    return v === undefined ? true : v;
+  });
+  ipcMain.handle("dh:save-local-exec", (_evt, enabled: unknown) => {
+    if (typeof enabled !== 'boolean') return false;
+    const settings = readDesktopSettings();
+    settings.localExec = enabled;
+    return writeDesktopSettings(settings);
   });
 
   // Clear any stale update notifications on startup
@@ -1778,6 +1902,7 @@ app.on("window-all-closed", () => {
 // exits, guaranteeing we clean up.
 app.on("will-quit", () => {
   clearPeriodicUpdateInterval();
+  flushDesktopSettingsNow();
 });
 
 app.on("activate", async () => {

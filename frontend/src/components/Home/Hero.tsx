@@ -17,7 +17,7 @@ export const Hero: React.FC = () => {
           style={{ color: '#22A7F2' }}
         >
           <span className="w-2 h-2 bg-[#22c55e] rounded-full animate-pulse" />
-          v0.2.0 — Now with 5 themes & dynamic field alignment
+          v0.1.45 — Now with 5 themes & dynamic field alignment
         </div>
 
         <h1

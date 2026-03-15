@@ -65,6 +65,10 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "build/app-update.yml",
+        "to": "app-update.yml"
       }
     ],
     "afterPack": "scripts/clean-xattrs.js",

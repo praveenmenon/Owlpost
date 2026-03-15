@@ -39,6 +39,14 @@ declare global {
       // Theme persistence (for smooth window startup without white flash)
       saveThemePreference?: (theme: string) => Promise<boolean>;
       getThemePreference?: () => Promise<string>;
+      getVariablesPanelCollapsed?: (userKey?: string) => Promise<boolean>;
+      saveVariablesPanelCollapsed?: (collapsed: boolean, userKey?: string) => Promise<boolean>;
+      getSidebarCollapsed?: () => Promise<boolean>;
+      saveSidebarCollapsed?: (collapsed: boolean) => Promise<boolean>;
+      getSidebarWidth?: () => Promise<number>;
+      saveSidebarWidth?: (width: number) => Promise<boolean>;
+      getLocalExec?: () => Promise<boolean>;
+      saveLocalExec?: (enabled: boolean) => Promise<boolean>;
       
       // App info
       getAppVersion?: () => Promise<string>;

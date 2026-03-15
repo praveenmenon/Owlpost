@@ -90,6 +90,18 @@ declare global {
       // Open external links in system browser (desktop only)
       openExternal?: (url: string) => Promise<boolean>;
 
+      // Settings persistence (survives full app quit via main-process settings.json)
+      saveThemePreference?: (theme: string) => Promise<boolean>;
+      getThemePreference?: () => Promise<string>;
+      getVariablesPanelCollapsed?: (userKey?: string) => Promise<boolean>;
+      saveVariablesPanelCollapsed?: (collapsed: boolean, userKey?: string) => Promise<boolean>;
+      getSidebarCollapsed?: () => Promise<boolean>;
+      saveSidebarCollapsed?: (collapsed: boolean) => Promise<boolean>;
+      getSidebarWidth?: () => Promise<number>;
+      saveSidebarWidth?: (width: number) => Promise<boolean>;
+      getLocalExec?: () => Promise<boolean>;
+      saveLocalExec?: (enabled: boolean) => Promise<boolean>;
+
       // Auto-update methods
       checkForUpdates: () => Promise<any>;
       restartAndInstall: (updateInfo?: { version: string; releaseNotes?: string }) => void;

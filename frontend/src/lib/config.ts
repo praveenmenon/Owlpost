@@ -87,12 +87,30 @@ export const getLocalExecPrivateHosts = getLocalExecEnabled;
 export function setLocalExecEnabled(enabled: boolean): void {
   try {
     localStorage.setItem('dh.localExec', enabled ? '1' : '0');
-    // Clean up legacy key
     localStorage.removeItem('dh.localExecPrivateHosts');
   } catch {}
+  if ((window as any).dh?.saveLocalExec) {
+    (window as any).dh.saveLocalExec(enabled).catch(() => {});
+  }
 }
 /** @deprecated Use setLocalExecEnabled() */
 export const setLocalExecPrivateHosts = setLocalExecEnabled;
+
+/**
+ * On desktop boot, sync the localExec value from main-process settings.json
+ * into localStorage so synchronous readers (api.ts) see the persisted value.
+ */
+export function syncLocalExecFromDesktop(): void {
+  if (!(window as any).dh?.getLocalExec) return;
+  (window as any).dh.getLocalExec().then((mainEnabled: boolean) => {
+    const current = getLocalExecEnabled();
+    if (current !== mainEnabled) {
+      try {
+        localStorage.setItem('dh.localExec', mainEnabled ? '1' : '0');
+      } catch {}
+    }
+  }).catch(() => {});
+}
 
 // Canny configuration
 export function getCannyBoardToken(type: 'bugs' | 'features' | 'contact'): string {
