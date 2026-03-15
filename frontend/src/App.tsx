@@ -424,16 +424,25 @@ function MainArea({ userKey }: { userKey: string }) {
   }, []);
 
   // Persist sidebar collapsed/width to main process (desktop) so it survives quit.
-  // Same skip-first-mount guard as above.
-  const sidebarMountedRef = useRef(false);
+  // Separate effects avoid firing saveSidebarCollapsed continuously during drag.
+  const sidebarCollapsedMountedRef = useRef(false);
+  const sidebarWidthMountedRef = useRef(false);
   const sidebarWidthSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
-    if (!sidebarMountedRef.current) {
-      sidebarMountedRef.current = true;
+    if (!sidebarCollapsedMountedRef.current) {
+      sidebarCollapsedMountedRef.current = true;
       return;
     }
     if ((window as any).dh?.saveSidebarCollapsed) {
       (window as any).dh.saveSidebarCollapsed(sidebarCollapsed).catch(() => {});
+    }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    if (!sidebarWidthMountedRef.current) {
+      sidebarWidthMountedRef.current = true;
+      return;
     }
     if ((window as any).dh?.saveSidebarWidth && !sidebarCollapsed) {
       // Debounce width persistence during drag-resize to reduce IPC traffic.
@@ -452,7 +461,7 @@ function MainArea({ userKey }: { userKey: string }) {
         sidebarWidthSaveTimeoutRef.current = null;
       }
     };
-  }, [sidebarCollapsed, sidebarWidth]);
+  }, [sidebarWidth, sidebarCollapsed]);
 
   // Desktop: restore sidebar state from main process on load (survives full quit)
   useEffect(() => {
