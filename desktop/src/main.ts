@@ -49,6 +49,7 @@ type ThemeMode = 'light' | 'dark' | 'system' | 'sky-sand' | 'sky-ember';
 interface DesktopSettings {
   theme: ThemeMode;
   variablesPanelCollapsed?: boolean;
+  variablesPanelCollapsedByUser?: Record<string, boolean>;
   sidebarCollapsed?: boolean;
   sidebarWidth?: number;
   localExec?: boolean;
@@ -130,6 +131,15 @@ function readDesktopSettingsFromDisk(): DesktopSettings {
       }
       if (parsed && typeof parsed.variablesPanelCollapsed === 'boolean') {
         out.variablesPanelCollapsed = parsed.variablesPanelCollapsed;
+      }
+      if (parsed && parsed.variablesPanelCollapsedByUser && typeof parsed.variablesPanelCollapsedByUser === 'object' && !Array.isArray(parsed.variablesPanelCollapsedByUser)) {
+        const byUser: Record<string, boolean> = {};
+        for (const [key, value] of Object.entries(parsed.variablesPanelCollapsedByUser as Record<string, unknown>)) {
+          if (typeof key === 'string' && key.length > 0 && typeof value === 'boolean') {
+            byUser[key] = value;
+          }
+        }
+        out.variablesPanelCollapsedByUser = byUser;
       }
       if (parsed && typeof parsed.sidebarCollapsed === 'boolean') {
         out.sidebarCollapsed = parsed.sidebarCollapsed;
@@ -904,13 +914,24 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   });
 
   // Variables panel collapsed state (persists across quit; renderer localStorage may not)
-  ipcMain.handle("dh:get-variables-panel-collapsed", () => {
+  ipcMain.handle("dh:get-variables-panel-collapsed", (_evt, userKey?: unknown) => {
     const settings = readDesktopSettings();
+    if (typeof userKey === 'string' && userKey.length > 0) {
+      return settings.variablesPanelCollapsedByUser?.[userKey] === true;
+    }
     return settings.variablesPanelCollapsed === true;
   });
-  ipcMain.handle("dh:save-variables-panel-collapsed", (_evt, collapsed: boolean) => {
+  ipcMain.handle("dh:save-variables-panel-collapsed", (_evt, collapsed: unknown, userKey?: unknown) => {
+    if (typeof collapsed !== 'boolean') return false;
     const settings = readDesktopSettings();
-    settings.variablesPanelCollapsed = collapsed;
+    if (typeof userKey === 'string' && userKey.length > 0) {
+      settings.variablesPanelCollapsedByUser = {
+        ...(settings.variablesPanelCollapsedByUser || {}),
+        [userKey]: collapsed,
+      };
+    } else {
+      settings.variablesPanelCollapsed = collapsed;
+    }
     return writeDesktopSettings(settings);
   });
 
@@ -918,7 +939,8 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   ipcMain.handle("dh:get-sidebar-collapsed", () => {
     return readDesktopSettings().sidebarCollapsed === true;
   });
-  ipcMain.handle("dh:save-sidebar-collapsed", (_evt, collapsed: boolean) => {
+  ipcMain.handle("dh:save-sidebar-collapsed", (_evt, collapsed: unknown) => {
+    if (typeof collapsed !== 'boolean') return false;
     const settings = readDesktopSettings();
     settings.sidebarCollapsed = collapsed;
     return writeDesktopSettings(settings);
@@ -938,7 +960,8 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     const v = readDesktopSettings().localExec;
     return v === undefined ? true : v;
   });
-  ipcMain.handle("dh:save-local-exec", (_evt, enabled: boolean) => {
+  ipcMain.handle("dh:save-local-exec", (_evt, enabled: unknown) => {
+    if (typeof enabled !== 'boolean') return false;
     const settings = readDesktopSettings();
     settings.localExec = enabled;
     return writeDesktopSettings(settings);

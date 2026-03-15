@@ -93,8 +93,8 @@ declare global {
       // Settings persistence (survives full app quit via main-process settings.json)
       saveThemePreference?: (theme: string) => Promise<boolean>;
       getThemePreference?: () => Promise<string>;
-      getVariablesPanelCollapsed?: () => Promise<boolean>;
-      saveVariablesPanelCollapsed?: (collapsed: boolean) => Promise<boolean>;
+      getVariablesPanelCollapsed?: (userKey?: string) => Promise<boolean>;
+      saveVariablesPanelCollapsed?: (collapsed: boolean, userKey?: string) => Promise<boolean>;
       getSidebarCollapsed?: () => Promise<boolean>;
       saveSidebarCollapsed?: (collapsed: boolean) => Promise<boolean>;
       getSidebarWidth?: () => Promise<number>;
