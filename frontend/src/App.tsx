@@ -397,12 +397,85 @@ function MainArea({ userKey }: { userKey: string }) {
     }
   }, [selectedCollection, selectedRequest, userKey]);
 
-  // Persist variables panel collapsed state
+  // Persist variables panel collapsed state (localStorage + desktop main process so it survives quit).
+  // Skip the very first run (mount with default/stale value) to avoid overwriting the main-process
+  // truth before restoration. After that, always persist -- even if restoration hasn't finished yet --
+  // so user actions taken during the async window are never lost.
+  const variablesPanelMountedRef = useRef(false);
   useEffect(() => {
+    if (!variablesPanelMountedRef.current) {
+      variablesPanelMountedRef.current = true;
+      return;
+    }
     try {
       localStorage.setItem(`variablesPanelCollapsed:${userKey}`, String(variablesPanelCollapsed));
     } catch {}
+    if ((window as any).dh?.saveVariablesPanelCollapsed) {
+      (window as any).dh.saveVariablesPanelCollapsed(variablesPanelCollapsed).catch(() => {});
+    }
   }, [variablesPanelCollapsed, userKey]);
+
+  // Desktop: restore variables panel state from main process on load (survives full quit)
+  useEffect(() => {
+    if (!(window as any).dh?.getVariablesPanelCollapsed) return;
+    (window as any).dh.getVariablesPanelCollapsed().then((mainCollapsed: boolean) => {
+      setVariablesPanelCollapsed((prev) => (prev !== mainCollapsed ? mainCollapsed : prev));
+    }).catch(() => {});
+  }, []);
+
+  // Persist sidebar collapsed/width to main process (desktop) so it survives quit.
+  // Separate effects avoid firing saveSidebarCollapsed continuously during drag.
+  const sidebarCollapsedMountedRef = useRef(false);
+  const sidebarWidthMountedRef = useRef(false);
+  const sidebarWidthSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!sidebarCollapsedMountedRef.current) {
+      sidebarCollapsedMountedRef.current = true;
+      return;
+    }
+    if ((window as any).dh?.saveSidebarCollapsed) {
+      (window as any).dh.saveSidebarCollapsed(sidebarCollapsed).catch(() => {});
+    }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    if (!sidebarWidthMountedRef.current) {
+      sidebarWidthMountedRef.current = true;
+      return;
+    }
+    if ((window as any).dh?.saveSidebarWidth && !sidebarCollapsed) {
+      // Debounce width persistence during drag-resize to reduce IPC traffic.
+      if (sidebarWidthSaveTimeoutRef.current !== null) {
+        window.clearTimeout(sidebarWidthSaveTimeoutRef.current);
+      }
+      const widthToSave = sidebarWidth;
+      sidebarWidthSaveTimeoutRef.current = window.setTimeout(() => {
+        (window as any).dh.saveSidebarWidth(widthToSave).catch(() => {});
+        sidebarWidthSaveTimeoutRef.current = null;
+      }, 300);
+    }
+    return () => {
+      if (sidebarWidthSaveTimeoutRef.current !== null) {
+        window.clearTimeout(sidebarWidthSaveTimeoutRef.current);
+        sidebarWidthSaveTimeoutRef.current = null;
+      }
+    };
+  }, [sidebarWidth, sidebarCollapsed]);
+
+  // Desktop: restore sidebar state from main process on load (survives full quit)
+  useEffect(() => {
+    if (!(window as any).dh?.getSidebarCollapsed) return;
+    Promise.all([
+      (window as any).dh.getSidebarCollapsed(),
+      (window as any).dh.getSidebarWidth(),
+    ]).then(([mainCollapsed, mainWidth]: [boolean, number]) => {
+      setSidebarCollapsed((prev) => (prev !== mainCollapsed ? mainCollapsed : prev));
+      if (typeof mainWidth === 'number' && mainWidth >= 200 && mainWidth <= 600) {
+        setSidebarWidth((prev) => (prev !== mainWidth ? mainWidth : prev));
+      }
+    }).catch(() => {});
+  }, []);
 
   // Restore last-opened collection and request, or auto-select when only one exists
   useEffect(() => {

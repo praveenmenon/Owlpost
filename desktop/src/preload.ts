@@ -126,7 +126,15 @@ contextBridge.exposeInMainWorld("dh", {
   // Theme persistence (for smooth window startup without white flash)
   saveThemePreference: (theme: string) => ipcRenderer.invoke("dh:save-theme-preference", theme),
   getThemePreference: () => ipcRenderer.invoke("dh:get-theme-preference"),
-  
+  getVariablesPanelCollapsed: () => ipcRenderer.invoke("dh:get-variables-panel-collapsed"),
+  saveVariablesPanelCollapsed: (collapsed: boolean) => ipcRenderer.invoke("dh:save-variables-panel-collapsed", collapsed),
+  getSidebarCollapsed: () => ipcRenderer.invoke("dh:get-sidebar-collapsed"),
+  saveSidebarCollapsed: (collapsed: boolean) => ipcRenderer.invoke("dh:save-sidebar-collapsed", collapsed),
+  getSidebarWidth: () => ipcRenderer.invoke("dh:get-sidebar-width"),
+  saveSidebarWidth: (width: number) => ipcRenderer.invoke("dh:save-sidebar-width", width),
+  getLocalExec: () => ipcRenderer.invoke("dh:get-local-exec"),
+  saveLocalExec: (enabled: boolean) => ipcRenderer.invoke("dh:save-local-exec", enabled),
+
   // Auto-update methods
   checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
   restartAndInstall: (updateInfo?: { version: string; releaseNotes?: string }) => 
@@ -247,6 +255,14 @@ declare global {
       // Theme persistence (for smooth window startup without white flash)
       saveThemePreference: (theme: string) => Promise<boolean>;
       getThemePreference: () => Promise<string>;
+      getVariablesPanelCollapsed: () => Promise<boolean>;
+      saveVariablesPanelCollapsed: (collapsed: boolean) => Promise<boolean>;
+      getSidebarCollapsed: () => Promise<boolean>;
+      saveSidebarCollapsed: (collapsed: boolean) => Promise<boolean>;
+      getSidebarWidth: () => Promise<number>;
+      saveSidebarWidth: (width: number) => Promise<boolean>;
+      getLocalExec: () => Promise<boolean>;
+      saveLocalExec: (enabled: boolean) => Promise<boolean>;
       
       // Auto-update methods
       checkForUpdates: () => Promise<any>;
