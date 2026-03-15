@@ -411,17 +411,17 @@ function MainArea({ userKey }: { userKey: string }) {
       localStorage.setItem(`variablesPanelCollapsed:${userKey}`, String(variablesPanelCollapsed));
     } catch {}
     if ((window as any).dh?.saveVariablesPanelCollapsed) {
-      (window as any).dh.saveVariablesPanelCollapsed(variablesPanelCollapsed).catch(() => {});
+      (window as any).dh.saveVariablesPanelCollapsed(variablesPanelCollapsed, userKey).catch(() => {});
     }
   }, [variablesPanelCollapsed, userKey]);
 
   // Desktop: restore variables panel state from main process on load (survives full quit)
   useEffect(() => {
     if (!(window as any).dh?.getVariablesPanelCollapsed) return;
-    (window as any).dh.getVariablesPanelCollapsed().then((mainCollapsed: boolean) => {
+    (window as any).dh.getVariablesPanelCollapsed(userKey).then((mainCollapsed: boolean) => {
       setVariablesPanelCollapsed((prev) => (prev !== mainCollapsed ? mainCollapsed : prev));
     }).catch(() => {});
-  }, []);
+  }, [userKey]);
 
   // Persist sidebar collapsed/width to main process (desktop) so it survives quit.
   // Separate effects avoid firing saveSidebarCollapsed continuously during drag.

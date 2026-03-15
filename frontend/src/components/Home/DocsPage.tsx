@@ -71,7 +71,7 @@ export const DocsPage: React.FC = () => {
           <h2 className="text-2xl font-semibold mb-4">Release Notes</h2>
           <div className="space-y-4 text-base">
             <div className="card p-4">
-              <div className="text-xs text-muted mb-1">v0.2.0</div>
+              <div className="text-xs text-muted mb-1">v0.1.45</div>
               <ul className="list-disc pl-5 space-y-1">
                 <li>Added landing page, profile modal, and in‑app Docs.</li>
                 <li>Auth0 session stability (Vite proxy, SameSite handling) and login return to <span className="font-mono">#/app</span>.</li>

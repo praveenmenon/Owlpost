@@ -126,8 +126,8 @@ contextBridge.exposeInMainWorld("dh", {
   // Theme persistence (for smooth window startup without white flash)
   saveThemePreference: (theme: string) => ipcRenderer.invoke("dh:save-theme-preference", theme),
   getThemePreference: () => ipcRenderer.invoke("dh:get-theme-preference"),
-  getVariablesPanelCollapsed: () => ipcRenderer.invoke("dh:get-variables-panel-collapsed"),
-  saveVariablesPanelCollapsed: (collapsed: boolean) => ipcRenderer.invoke("dh:save-variables-panel-collapsed", collapsed),
+  getVariablesPanelCollapsed: (userKey?: string) => ipcRenderer.invoke("dh:get-variables-panel-collapsed", userKey),
+  saveVariablesPanelCollapsed: (collapsed: boolean, userKey?: string) => ipcRenderer.invoke("dh:save-variables-panel-collapsed", collapsed, userKey),
   getSidebarCollapsed: () => ipcRenderer.invoke("dh:get-sidebar-collapsed"),
   saveSidebarCollapsed: (collapsed: boolean) => ipcRenderer.invoke("dh:save-sidebar-collapsed", collapsed),
   getSidebarWidth: () => ipcRenderer.invoke("dh:get-sidebar-width"),
@@ -255,8 +255,8 @@ declare global {
       // Theme persistence (for smooth window startup without white flash)
       saveThemePreference: (theme: string) => Promise<boolean>;
       getThemePreference: () => Promise<string>;
-      getVariablesPanelCollapsed: () => Promise<boolean>;
-      saveVariablesPanelCollapsed: (collapsed: boolean) => Promise<boolean>;
+      getVariablesPanelCollapsed: (userKey?: string) => Promise<boolean>;
+      saveVariablesPanelCollapsed: (collapsed: boolean, userKey?: string) => Promise<boolean>;
       getSidebarCollapsed: () => Promise<boolean>;
       saveSidebarCollapsed: (collapsed: boolean) => Promise<boolean>;
       getSidebarWidth: () => Promise<number>;
