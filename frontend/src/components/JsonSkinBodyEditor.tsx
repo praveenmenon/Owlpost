@@ -139,6 +139,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   const lineElByIdRef = useRef<Map<string, HTMLDivElement | null>>(new Map());
   const minimapContentRef = useRef<HTMLDivElement | null>(null);
   const minimapLinesRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollAnchorPathRef = useRef<string | null>(null);
   const [minimapViewport, setMinimapViewport] = useState<{ top: number; height: number }>({ top: 0, height: 24 });
   const [minimapScale, setMinimapScale] = useState<number>(1);
   const flashTimeoutRef = useRef<number | null>(null);
@@ -334,6 +335,18 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     return out as typeof fullLines;
   }, [fullLines, focusPath]);
 
+  useEffect(() => {
+    const anchorPath = pendingScrollAnchorPathRef.current;
+    if (!anchorPath) return;
+    const objectLineId = `o+:${anchorPath}`;
+    const arrayLineId = `a+:${anchorPath}`;
+    const anchorLine = lineElByIdRef.current.get(objectLineId) || lineElByIdRef.current.get(arrayLineId);
+    if (anchorLine) {
+      anchorLine.scrollIntoView({ block: 'center', behavior: 'auto' });
+    }
+    pendingScrollAnchorPathRef.current = null;
+  }, [focusPath, displayLines]);
+
   const lineNumbers = useMemo(() => {
     const map = new Map<string, number>();
     for (let i = 0; i < displayLines.length; i++) map.set(displayLines[i].id, i + 1);
@@ -417,6 +430,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
         if (searchQuery) setSearchQuery('');
         if (focusPath) {
           const parts = splitDotPath(focusPath);
+          pendingScrollAnchorPathRef.current = focusPath;
           if (parts.length <= 1) setFocusPath(null);
           else setFocusPath(joinDotPath(parts.slice(0, -1)));
         }
@@ -763,6 +777,18 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
 
   const handleSetValue = (path: string, v: string) => {
     onChange(withBodyValue(values, path, v));
+  };
+
+  const handleDoubleClickFocus = (path: string) => {
+    const isZoomingOut = focusPath === path;
+    const nextFocusPath = focusPath === path
+      ? (() => {
+          const parts = splitDotPath(path);
+          return parts.length <= 1 ? null : joinDotPath(parts.slice(0, -1));
+        })()
+      : path;
+    if (isZoomingOut) pendingScrollAnchorPathRef.current = path;
+    setFocusPath(nextFocusPath);
   };
 
   const handleAddArrayItem = (basePath: string, isMessageArray: boolean) => {
@@ -1209,7 +1235,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <button
                         type="button"
-                        onDoubleClick={() => setFocusPath(line.path)}
+                        onDoubleClick={() => handleDoubleClickFocus(line.path)}
                         className={cn(
                           'text-left truncate',
                           'text-json-key',
@@ -1307,7 +1333,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <button
                         type="button"
-                        onDoubleClick={() => setFocusPath(line.path)}
+                        onDoubleClick={() => handleDoubleClickFocus(line.path)}
                         className={cn(
                           'text-left truncate',
                           'text-json-key',
