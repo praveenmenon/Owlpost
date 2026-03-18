@@ -778,6 +778,29 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     onChange(withBodyValue(values, `${basePath}[${nextIndex}]`, ''));
   };
 
+  const handleAddMapItem = (basePath: string, valueKind: 'scalar' | 'object') => {
+    const prefix = `${basePath}.`;
+    const existingKeys = new Set<string>();
+    for (const item of values) {
+      const p = item?.path || '';
+      if (!p.startsWith(prefix)) continue;
+      const rest = p.slice(prefix.length);
+      const firstDot = rest.indexOf('.');
+      if (firstDot > 0) existingKeys.add(rest.slice(0, firstDot));
+      else if (firstDot === -1 && rest) existingKeys.add(rest);
+    }
+
+    let i = 1;
+    let candidate = `key_${i}`;
+    while (existingKeys.has(candidate)) {
+      i += 1;
+      candidate = `key_${i}`;
+    }
+
+    const nextPath = `${basePath}.${candidate}`;
+    onChange(withBodyValue(values, nextPath, valueKind === 'object' ? '{}' : ''));
+  };
+
   const handleRemoveArrayItem = (basePath: string, index: number) => {
     onChange(removeArrayIndexAndReindex(values, basePath, index));
   };
@@ -1370,7 +1393,13 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <button
                         type="button"
-                        onClick={() => handleAddArrayItem(line.basePath, isMessageArray)}
+                        onClick={() => {
+                          if (line.isMap) {
+                            handleAddMapItem(line.basePath, line.mapValueKind === 'object' ? 'object' : 'scalar');
+                            return;
+                          }
+                          handleAddArrayItem(line.basePath, isMessageArray);
+                        }}
                         className="text-xs rounded-md border border-accent/30 text-accent px-2 py-1 hover:bg-accent/10 transition-colors"
                       >
                         + Add item
