@@ -2,7 +2,7 @@ import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from
 import { createPortal } from 'react-dom';
 import type { BodyField, MessageField, MessageSchemaMeta } from '../lib/types';
 import { cn } from '../lib/cn';
-import { AlertTriangle, Search } from 'lucide-react';
+import { AlertTriangle, Check, Search, X } from 'lucide-react';
 import { Dropdown } from './Dropdown';
 import { Tooltip } from './Tooltip';
 import { protoApi } from '../lib/api';
@@ -119,6 +119,13 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   const [focused, setFocused] = useState<FocusMeta | null>(null);
   const [cursorCol, setCursorCol] = useState<number>(1);
   const [flashLineId, setFlashLineId] = useState<string | null>(null);
+  const [pendingMapKey, setPendingMapKey] = useState<{
+    basePath: string;
+    value: string;
+    keyType: string;
+    error?: string;
+  } | null>(null);
+  const pendingMapKeyInputRef = useRef<HTMLInputElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const editorScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -149,6 +156,12 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     const migrated = migrateLegacyRepeatedJsonArrays(fields, values);
     if (!bodySemanticallyEqual(migrated, values)) onChange(migrated);
   }, [fields, values, onChange]);
+
+  useEffect(() => {
+    if (pendingMapKey && pendingMapKeyInputRef.current) {
+      pendingMapKeyInputRef.current.focus();
+    }
+  }, [pendingMapKey?.basePath]);
 
   // Build schema cache for nested message types
   const [schemaCache, setSchemaCache] = useState<Map<string, MessageSchemaMeta>>(new Map());
@@ -335,6 +348,14 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     return out as typeof fullLines;
   }, [fullLines, focusPath]);
 
+  const mapBasePaths = useMemo(
+    () =>
+      displayLines
+        .filter((line) => line.kind === 'addArrayItem' && !!line.isMap)
+        .map((line) => line.basePath),
+    [displayLines],
+  );
+
   useEffect(() => {
     const anchorPath = pendingScrollAnchorPathRef.current;
     if (!anchorPath) return;
@@ -346,6 +367,18 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     }
     pendingScrollAnchorPathRef.current = null;
   }, [focusPath, displayLines]);
+
+  const getDirectMapEntry = (path: string): { mapBasePath: string; mapKey: string } | null => {
+    for (const basePath of mapBasePaths) {
+      const prefix = `${basePath}.`;
+      if (!path.startsWith(prefix)) continue;
+      const rest = path.slice(prefix.length);
+      if (!rest) continue;
+      const firstDot = rest.indexOf('.');
+      if (firstDot === -1) return { mapBasePath: basePath, mapKey: rest };
+    }
+    return null;
+  };
 
   const lineNumbers = useMemo(() => {
     const map = new Map<string, number>();
@@ -490,12 +523,21 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
         if (focused?.kind === 'arrayItemScalar') {
           e.preventDefault();
           handleRemoveArrayItem(focused.basePath, focused.index);
+          return;
+        }
+        if (focused?.kind === 'field') {
+          const mapEntry = getDirectMapEntry(focused.path);
+          if (mapEntry) {
+            e.preventDefault();
+            handleRemoveMapEntry(mapEntry.mapBasePath, mapEntry.mapKey);
+            return;
+          }
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [searchQuery, focusPath, focused, displayLines]);
+  }, [searchQuery, focusPath, focused, displayLines, mapBasePaths]);
 
   const requiredByPath = useMemo(() => {
     const m = new Map<string, boolean>();
@@ -804,7 +846,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     onChange(withBodyValue(values, `${basePath}[${nextIndex}]`, ''));
   };
 
-  const handleAddMapItem = (basePath: string, valueKind: 'scalar' | 'object') => {
+  const getExistingMapKeys = (basePath: string): Set<string> => {
     const prefix = `${basePath}.`;
     const existingKeys = new Set<string>();
     for (const item of values) {
@@ -815,16 +857,54 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
       if (firstDot > 0) existingKeys.add(rest.slice(0, firstDot));
       else if (firstDot === -1 && rest) existingKeys.add(rest);
     }
+    return existingKeys;
+  };
 
-    let i = 1;
-    let candidate = `key_${i}`;
-    while (existingKeys.has(candidate)) {
-      i += 1;
-      candidate = `key_${i}`;
-    }
+  const handleAddMapItem = (basePath: string, valueKind: 'scalar' | 'object', customKey?: string) => {
+    const key = customKey ?? (() => {
+      const existingKeys = getExistingMapKeys(basePath);
+      let i = 1;
+      let candidate = `key_${i}`;
+      while (existingKeys.has(candidate)) {
+        i += 1;
+        candidate = `key_${i}`;
+      }
+      return candidate;
+    })();
 
-    const nextPath = `${basePath}.${candidate}`;
+    const nextPath = `${basePath}.${key}`;
     onChange(withBodyValue(values, nextPath, valueKind === 'object' ? '{}' : ''));
+    setPendingMapKey(null);
+  };
+
+  const isIntegerKeyType = (keyType: string): boolean => {
+    const t = keyType.toLowerCase().replace(/^type_/, '');
+    return ['int32', 'int64', 'uint32', 'uint64', 'sint32', 'sint64', 'fixed32', 'fixed64', 'sfixed32', 'sfixed64'].includes(t);
+  };
+
+  const validateMapKey = (key: string, basePath: string, keyType: string): string | null => {
+    if (!key.trim()) return 'Key cannot be empty';
+    const normalizedType = keyType.toLowerCase().replace(/^type_/, '');
+    if (normalizedType === 'bool') {
+      if (key !== 'true' && key !== 'false') return 'Bool key must be "true" or "false"';
+    } else if (isIntegerKeyType(keyType)) {
+      if (!/^-?\d+$/.test(key.trim())) return 'Key must be a valid integer';
+    }
+    if (key.includes('.')) return 'Key cannot contain "."';
+    const existingKeys = getExistingMapKeys(basePath);
+    if (existingKeys.has(key.trim())) return 'Key already exists';
+    return null;
+  };
+
+  const handleConfirmMapKey = (basePath: string, valueKind: 'scalar' | 'object', keyType: string) => {
+    if (!pendingMapKey) return;
+    const key = pendingMapKey.value.trim();
+    const error = validateMapKey(key, basePath, keyType);
+    if (error) {
+      setPendingMapKey({ ...pendingMapKey, error });
+      return;
+    }
+    handleAddMapItem(basePath, valueKind, key);
   };
 
   const handleRemoveArrayItem = (basePath: string, index: number) => {
@@ -897,6 +977,11 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
       next.push(b);
     }
     return next;
+  };
+
+  const handleRemoveMapEntry = (mapBasePath: string, mapKey: string) => {
+    const prefix = `${mapBasePath}.${mapKey}`;
+    onChange(removeBodyPrefixDeep(prefix));
   };
 
   const handleOneofChange = (groupId: string, option: { key: string; path: string }, allOptions: Array<{ key: string; path: string }>) => {
@@ -1207,6 +1292,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                 const isCollapsed = collapsedPaths.has(line.path);
                 const preview = isCollapsed ? getCollapsedPreview(line.path) : '';
                 const fillCount = isCollapsed ? getFillCount(line.path) : null;
+                const mapEntry = getDirectMapEntry(line.path);
                 
                 return (
                   <div
@@ -1215,7 +1301,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                       lineElByIdRef.current.set(line.id, el);
                     }}
                     className={cn(
-                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors group',
                       flashLineId === line.id && 'bg-accent/10',
                       isCollapsed && 'bg-bg/30',
                     )}
@@ -1267,6 +1353,18 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         </span>
                       )}
                     </div>
+                    {mapEntry && (
+                      <div className="shrink-0 pr-3">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMapEntry(mapEntry.mapBasePath, mapEntry.mapKey)}
+                          className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded px-2 py-1 transition-colors"
+                          aria-label={`Remove map entry ${mapEntry.mapKey}`}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    )}
                     {showTypes && (
                       <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
                         {line.typeHint || ''}
@@ -1403,6 +1501,109 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                 // Best-effort: detect message arrays by checking if any field has message=true and repeated at basePath
                 const selfField = fields.find((f) => (f.path || f.name) === line.basePath && f.repeated);
                 const isMessageArray = !!(selfField && (selfField.message || selfField.messageType));
+                const isPendingKeyInput = line.isMap && pendingMapKey?.basePath === line.basePath;
+                const mapValueKind = line.mapValueKind === 'object' ? 'object' as const : 'scalar' as const;
+                const mapKeyType = line.mapKeyType || 'string';
+                const normalizedKeyType = mapKeyType.toLowerCase().replace(/^type_/, '');
+                const isBoolKey = normalizedKeyType === 'bool';
+
+                if (isPendingKeyInput && pendingMapKey) {
+                  return (
+                    <div
+                      key={line.id}
+                      ref={(el) => {
+                        lineElByIdRef.current.set(line.id, el);
+                      }}
+                      className={cn(
+                        'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                        flashLineId === line.id && 'bg-accent/10',
+                      )}
+                    >
+                      {gutter}
+                      {renderIndentGuides(line.depth)}
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        {isBoolKey ? (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs text-json-subtle">Key:</span>
+                            <div className="inline-flex overflow-hidden rounded-md border border-accent/30 bg-bg/20">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPendingMapKey({ ...pendingMapKey, value: 'false', error: undefined });
+                                }}
+                                className={cn(
+                                  'px-3 py-1 text-xs transition-colors',
+                                  pendingMapKey.value === 'false' ? 'bg-accent text-accent-contrast' : 'text-json-subtle hover:text-fg',
+                                )}
+                              >
+                                false
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPendingMapKey({ ...pendingMapKey, value: 'true', error: undefined });
+                                }}
+                                className={cn(
+                                  'px-3 py-1 text-xs transition-colors',
+                                  pendingMapKey.value === 'true' ? 'bg-accent text-accent-contrast' : 'text-json-subtle hover:text-fg',
+                                )}
+                              >
+                                true
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <input
+                            ref={pendingMapKeyInputRef}
+                            value={pendingMapKey.value}
+                            onChange={(e) => setPendingMapKey({ ...pendingMapKey, value: e.target.value, error: undefined })}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleConfirmMapKey(line.basePath, mapValueKind, mapKeyType);
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                setPendingMapKey(null);
+                              }
+                            }}
+                            placeholder={isIntegerKeyType(mapKeyType) ? 'Enter integer key...' : 'Enter key...'}
+                            className={cn(
+                              'w-[160px] max-w-[200px] rounded-md px-2.5 py-1 font-mono text-sm',
+                              'bg-json-input-bg border border-json-input-border',
+                              'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent focus:bg-json-input-bg-focus',
+                              'text-json-key',
+                              pendingMapKey.error && 'border-danger/60 bg-danger/10',
+                            )}
+                            autoFocus
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmMapKey(line.basePath, mapValueKind, mapKeyType)}
+                          className="p-1 rounded text-accent hover:bg-accent/10 transition-colors"
+                          aria-label="Confirm key"
+                          title="Add entry"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingMapKey(null)}
+                          className="p-1 rounded text-json-subtle hover:text-fg hover:bg-json-row-hover transition-colors"
+                          aria-label="Cancel"
+                          title="Cancel"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                        {pendingMapKey.error && (
+                          <span className="text-xs text-danger-fg">{pendingMapKey.error}</span>
+                        )}
+                      </div>
+                      {showTypes && <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80" />}
+                    </div>
+                  );
+                }
+
                 return (
                   <div
                     key={line.id}
@@ -1421,7 +1622,11 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         type="button"
                         onClick={() => {
                           if (line.isMap) {
-                            handleAddMapItem(line.basePath, line.mapValueKind === 'object' ? 'object' : 'scalar');
+                            setPendingMapKey({
+                              basePath: line.basePath,
+                              value: '',
+                              keyType: mapKeyType,
+                            });
                             return;
                           }
                           handleAddArrayItem(line.basePath, isMessageArray);
@@ -1590,6 +1795,19 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                 const isRequired = requiredByPath.get(line.path) === true;
                 const hasError = isRequired && !v.trim();
                 const isDeprecated = deprecatedByPath.get(line.path) === true;
+                const mapEntry = getDirectMapEntry(line.path);
+                const mapEntryRemoveButton = mapEntry ? (
+                  <div className="shrink-0 pr-3">
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveMapEntry(mapEntry.mapBasePath, mapEntry.mapKey)}
+                      className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded px-2 py-1 transition-colors"
+                      aria-label={`Remove map entry ${mapEntry.mapKey}`}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ) : null;
 
                 const deprecatedBadge = isDeprecated ? (
                   <span
@@ -1611,7 +1829,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         lineElByIdRef.current.set(line.id, el);
                       }}
                       className={cn(
-                        'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                        'flex items-center min-h-10 hover:bg-json-row-hover transition-colors group',
                         hasError && 'bg-danger/10',
                         flashLineId === line.id && 'bg-accent/10',
                       )}
@@ -1675,6 +1893,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         </div>
                         {deprecatedBadge}
                       </div>
+                      {mapEntryRemoveButton}
                       {showTypes && (
                         <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
                           {line.typeHint || ''}
@@ -1729,7 +1948,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         lineElByIdRef.current.set(line.id, el);
                       }}
                       className={cn(
-                        'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                        'flex items-center min-h-10 hover:bg-json-row-hover transition-colors group',
                         hasError && 'bg-danger/10',
                         flashLineId === line.id && 'bg-accent/10',
                       )}
@@ -1804,6 +2023,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         </div>
                         {deprecatedBadge}
                       </div>
+                      {mapEntryRemoveButton}
                       {showTypes && (
                         <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
                           {typeLabel}
@@ -1822,7 +2042,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                       lineElByIdRef.current.set(line.id, el);
                     }}
                     className={cn(
-                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors group',
                       hasError && 'bg-danger/10',
                       flashLineId === line.id && 'bg-accent/10',
                     )}
@@ -1874,6 +2094,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                       />
                       {deprecatedBadge}
                     </div>
+                    {mapEntryRemoveButton}
                     {showTypes && (
                       <div className="shrink-0 pl-3 pr-3 text-xs text-json-subtle/80">
                         {line.typeHint || ''}

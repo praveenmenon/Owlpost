@@ -80,6 +80,7 @@ export type JsonSkinLine =
       basePath: string;
       isMap?: boolean;
       mapValueKind?: 'scalar' | 'object';
+      mapKeyType?: string;
     }
   | {
       kind: 'oneofSelector';
@@ -835,6 +836,8 @@ function buildLinesForNode(
         }
         // Add "+ Add item" button for maps
         if (!filledOnly && !searchQuery) {
+          const keyChild = node.children.find(ch => ch.key === 'key');
+          const keyPrimType = keyChild?.kind === 'field' ? keyChild.field.type : 'string';
           out.push({
             kind: 'addArrayItem',
             id: `add:${node.path}`,
@@ -842,6 +845,7 @@ function buildLinesForNode(
             basePath: node.path,
             isMap: true,
             mapValueKind: valueChild?.kind === 'object' ? 'object' : 'scalar',
+            mapKeyType: keyPrimType,
           });
         }
         out.push({ kind: 'objectClose', id: `o-:${node.path}`, depth: node.depth, path: node.path });
