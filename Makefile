@@ -136,11 +136,11 @@ test: test-backend test-frontend
 
 test-backend:
 	@echo "Running backend tests..."
-	@go test -v ./backend/...
+	@cd backend && go test -v ./...
 
 test-frontend:
 	@echo "Running frontend tests..."
-	@cd frontend && npm test -- --watchAll=false
+	@cd frontend && npx vitest run
 
 # Dependencies
 install-deps:
