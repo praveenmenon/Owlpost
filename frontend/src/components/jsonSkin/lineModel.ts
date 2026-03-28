@@ -73,7 +73,15 @@ export type JsonSkinLine =
       index: number;
       path: string;
     }
-  | { kind: 'addArrayItem'; id: string; depth: number; basePath: string }
+  | {
+      kind: 'addArrayItem';
+      id: string;
+      depth: number;
+      basePath: string;
+      isMap?: boolean;
+      mapValueKind?: 'scalar' | 'object';
+      mapKeyType?: string;
+    }
   | {
       kind: 'oneofSelector';
       id: string;
@@ -122,11 +130,17 @@ export function getPrimitiveType(field: MessageField): JsonSkinPrimitiveType {
 }
 
 export function typeHintForField(field: MessageField): string {
+  const protoType = String(field.type || '').toLowerCase();
+  const numericHint = () => {
+    if (protoType.startsWith('type_')) return protoType.slice('type_'.length);
+    return protoType || 'number';
+  };
+
   if (field.repeated) {
     if (field.message && field.messageType) return `${shortTypeName(field.messageType)}[]`;
     if ((field as any).enum) return `${(field as any).enumName || 'enum'}[]`;
     const prim = getPrimitiveType(field);
-    if (prim === 'number') return 'number[]';
+    if (prim === 'number') return `${numericHint()}[]`;
     if (prim === 'bool') return 'bool[]';
     if (prim === 'bytes') return 'bytes[]';
     if (prim === 'string') return 'string[]';
@@ -136,7 +150,7 @@ export function typeHintForField(field: MessageField): string {
   if (field.message && field.messageType) return shortTypeName(field.messageType);
   if ((field as any).enum) return (field as any).enumName || 'enum';
   const prim = getPrimitiveType(field);
-  if (prim === 'number') return 'number';
+  if (prim === 'number') return numericHint();
   if (prim === 'bool') return 'bool';
   if (prim === 'bytes') return 'bytes';
   if (prim === 'string') return 'string';
@@ -775,6 +789,7 @@ function buildLinesForNode(
           const mapKeyPath = `${node.path}.${mapKey}`;
           // Check if this is a message value type (like address_book.home)
           if (valueChild?.kind === 'object' && valueChild.children.length > 0) {
+            const mapKeyCollapsed = collapsedPaths.has(mapKeyPath);
             // Render as nested object
             out.push({
               kind: 'objectOpen',
@@ -784,15 +799,17 @@ function buildLinesForNode(
               key: mapKey,
               typeHint: showTypes && valueChild.selfField ? typeHintForField(valueChild.selfField) : undefined,
             });
-            // Render nested fields
-            for (const nestedChild of valueChild.children) {
-              const nestedPath = `${mapKeyPath}.${nestedChild.key}`;
-              const virtualNested: JsonSkinNode = {
-                ...nestedChild,
-                path: nestedPath,
-                depth: node.depth + 2,
-              };
-              buildLinesForNode(virtualNested, valueMap, args, out);
+            if (!mapKeyCollapsed) {
+              // Render nested fields only when this map key object is not collapsed
+              for (const nestedChild of valueChild.children) {
+                const nestedPath = `${mapKeyPath}.${nestedChild.key}`;
+                const virtualNested: JsonSkinNode = {
+                  ...nestedChild,
+                  path: nestedPath,
+                  depth: node.depth + 2,
+                };
+                buildLinesForNode(virtualNested, valueMap, args, out);
+              }
             }
             out.push({
               kind: 'objectClose',
@@ -819,7 +836,17 @@ function buildLinesForNode(
         }
         // Add "+ Add item" button for maps
         if (!filledOnly && !searchQuery) {
-          out.push({ kind: 'addArrayItem', id: `add:${node.path}`, depth: node.depth + 1, basePath: node.path });
+          const keyChild = node.children.find(ch => ch.key === 'key');
+          const keyPrimType = keyChild?.kind === 'field' ? keyChild.field.type : 'string';
+          out.push({
+            kind: 'addArrayItem',
+            id: `add:${node.path}`,
+            depth: node.depth + 1,
+            basePath: node.path,
+            isMap: true,
+            mapValueKind: valueChild?.kind === 'object' ? 'object' : 'scalar',
+            mapKeyType: keyPrimType,
+          });
         }
         out.push({ kind: 'objectClose', id: `o-:${node.path}`, depth: node.depth, path: node.path });
         return;
@@ -915,6 +942,8 @@ function buildLinesForNode(
         const vv = valueMap[itemPath] ?? '';
         if (filledOnly && !isNonEmptyValue(vv)) continue;
         if (searchQuery && !shouldIncludeForSearch(itemPath, `[${i}]`, vv, searchQuery)) continue;
+        const itemField: MessageField = { ...node.element.field, repeated: false };
+        const itemTypeHint = showTypes ? typeHintForField(itemField) : undefined;
         out.push({
           kind: 'arrayItemScalar',
           id: `ai:${itemPath}`,
@@ -923,7 +952,7 @@ function buildLinesForNode(
           index: i,
           path: itemPath,
           primitiveType: node.element.primitiveType,
-          typeHint: showTypes ? typeHintForField(node.element.field) : undefined,
+          typeHint: itemTypeHint,
         });
       }
       if (!filledOnly && !searchQuery) {
