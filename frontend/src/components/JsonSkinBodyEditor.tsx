@@ -350,10 +350,10 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
 
   const mapBasePaths = useMemo(
     () =>
-      displayLines
+      fullLines
         .filter((line) => line.kind === 'addArrayItem' && !!line.isMap)
         .map((line) => line.basePath),
-    [displayLines],
+    [fullLines],
   );
 
   useEffect(() => {
@@ -882,17 +882,26 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     return ['int32', 'int64', 'uint32', 'uint64', 'sint32', 'sint64', 'fixed32', 'fixed64', 'sfixed32', 'sfixed64'].includes(t);
   };
 
+  const isUnsignedKeyType = (keyType: string): boolean => {
+    const t = keyType.toLowerCase().replace(/^type_/, '');
+    return ['uint32', 'uint64', 'fixed32', 'fixed64'].includes(t);
+  };
+
   const validateMapKey = (key: string, basePath: string, keyType: string): string | null => {
-    if (!key.trim()) return 'Key cannot be empty';
+    const trimmedKey = key.trim();
+    if (!trimmedKey) return 'Key cannot be empty';
     const normalizedType = keyType.toLowerCase().replace(/^type_/, '');
     if (normalizedType === 'bool') {
-      if (key !== 'true' && key !== 'false') return 'Bool key must be "true" or "false"';
+      if (trimmedKey !== 'true' && trimmedKey !== 'false') return 'Bool key must be "true" or "false"';
     } else if (isIntegerKeyType(keyType)) {
-      if (!/^-?\d+$/.test(key.trim())) return 'Key must be a valid integer';
+      if (!/^-?\d+$/.test(trimmedKey)) return 'Key must be a valid integer';
+      if (isUnsignedKeyType(keyType) && trimmedKey.startsWith('-')) {
+        return 'Key must be a non-negative integer';
+      }
     }
-    if (key.includes('.')) return 'Key cannot contain "."';
+    if (trimmedKey.includes('.')) return 'Key cannot contain "."';
     const existingKeys = getExistingMapKeys(basePath);
-    if (existingKeys.has(key.trim())) return 'Key already exists';
+    if (existingKeys.has(trimmedKey)) return 'Key already exists';
     return null;
   };
 
