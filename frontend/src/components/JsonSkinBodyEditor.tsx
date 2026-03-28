@@ -15,6 +15,7 @@ import {
   migrateLegacyRepeatedJsonArrays,
   removeArrayIndexAndReindex,
   withBodyValue,
+  type JsonSkinLine,
 } from './jsonSkin/lineModel';
 
 type JsonSkinBodyEditorProps = {
@@ -351,7 +352,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   const mapBasePaths = useMemo(
     () =>
       fullLines
-        .filter((line) => line.kind === 'addArrayItem' && !!line.isMap)
+        .filter((line): line is Extract<JsonSkinLine, { kind: 'addArrayItem' }> => line.kind === 'addArrayItem' && !!line.isMap)
         .map((line) => line.basePath),
     [fullLines],
   );
