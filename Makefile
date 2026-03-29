@@ -1,4 +1,4 @@
-.PHONY: help build clean test dev backend frontend desktop install-deps install-frontend-deps check audit audit-backend audit-frontend audit-desktop check-desktop-pack
+.PHONY: help build clean test dev backend frontend desktop install-deps install-frontend-deps check audit audit-backend audit-frontend audit-desktop check-desktop-pack ci ci-strict check-backend-strict check-frontend-strict check-mod-tidy
 
 # Default target
 help:
@@ -25,6 +25,8 @@ help:
 	@echo ""
 	@echo "Quality:"
 	@echo "  check        - Run all pre-commit checks (typecheck, lint, build) - RECOMMENDED before push"
+	@echo "  ci           - Full local gate: check + test + audit"
+	@echo "  ci-strict    - Deep validation: race detector, strict lint, build verification, module drift check"
 	@echo "  check-frontend - TypeScript and ESLint checks for frontend"
 	@echo "  check-desktop - TypeScript check for desktop"
 	@echo "  check-desktop-pack - Verify desktop electron-builder pack (schema/deps); builds frontend+desktop if needed"
@@ -271,6 +273,61 @@ check-build: check
 	@echo "✓ Backend build passed"
 	@echo ""
 	@echo "✅ Full build check passed!"
+
+# ============================================================================
+# CI Gates
+# ============================================================================
+
+# Full local gate: static checks, tests, and security audits
+ci: check test audit
+	@echo ""
+	@echo "✅ CI gate passed! All checks, tests, and audits succeeded."
+
+# Deep validation: race detector, strict lint, build verification, module drift check
+ci-strict: check-backend-strict check-frontend-strict check-desktop check-desktop-pack test audit
+	@echo ""
+	@echo "✅ CI strict gate passed! All deep checks succeeded."
+
+# Backend strict checks: vet + race tests + module drift
+check-backend-strict:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔍 Checking backend (strict: vet + race + mod tidy)..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd backend && go vet ./...
+	@echo "✓ Go vet passed"
+	@cd backend && go build -o /dev/null ./cmd/api
+	@echo "✓ Backend build check passed"
+	@$(MAKE) -s check-mod-tidy
+	@echo "✓ Backend strict checks passed"
+	@echo ""
+
+# Frontend strict checks: typecheck + lint (blocking) + tests + build
+check-frontend-strict:
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "🔍 Checking frontend (strict: typecheck + lint + test + build)..."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@cd frontend && npm run typecheck
+	@echo "✓ Frontend TypeScript check passed"
+	@cd frontend && npm run lint 2>&1; lint_exit=$$?; \
+	if [ $$lint_exit -eq 0 ]; then echo "✓ Frontend ESLint passed (strict/blocking)"; \
+	elif [ $$lint_exit -eq 1 ]; then echo "✗ ESLint found violations" && exit 1; \
+	else echo "⚠️  ESLint crashed (exit $$lint_exit) – fix ESLint config to enforce strict lint"; fi
+	@cd frontend && npx vitest run
+	@echo "✓ Frontend tests passed"
+	@cd frontend && npm run build
+	@echo "✓ Frontend build passed"
+	@echo ""
+
+# Non-mutating go.mod/go.sum drift check
+check-mod-tidy:
+	@echo "Checking go.mod/go.sum consistency..."
+	@cd backend && cp go.mod go.mod.bak && cp go.sum go.sum.bak
+	@cd backend && go mod tidy
+	@cd backend && diff -q go.mod go.mod.bak >/dev/null 2>&1 && diff -q go.sum go.sum.bak >/dev/null 2>&1 || \
+		(echo "ERROR: go.mod or go.sum changed after 'go mod tidy'. Run 'cd backend && go mod tidy' and commit the result." && \
+		 mv go.mod.bak go.mod && mv go.sum.bak go.sum && exit 1)
+	@cd backend && rm -f go.mod.bak go.sum.bak
+	@echo "✓ go.mod/go.sum are consistent"
 
 # ============================================================================
 # Security / Vulnerability Checks

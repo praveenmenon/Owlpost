@@ -29,7 +29,7 @@ export const useCollections = (enabled: boolean = true) => {
       try {
         const data = await collectionsApi.list();
         return data;
-      } catch (error) {
+      } catch (_error) {
         return [];
       }
     },

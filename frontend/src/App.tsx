@@ -54,7 +54,7 @@ function App() {
       if (resp.status === 429) return;
       const data = await resp.json() as { authenticated: boolean; user?: any };
       setSession(data);
-    } catch (err) {
+    } catch (_err) {
       setSession({ authenticated: false });
     }
   }, []);
