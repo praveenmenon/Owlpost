@@ -26,7 +26,7 @@ help:
 	@echo "Quality:"
 	@echo "  check        - Run all pre-commit checks (typecheck, lint, build) - RECOMMENDED before push"
 	@echo "  ci           - Full local gate: check + test + audit"
-	@echo "  ci-strict    - Deep validation: race detector, strict lint, build verification, module drift check"
+	@echo "  ci-strict    - Deep validation: backend race tests + mod tidy, frontend lint/test/build, desktop pack, audits"
 	@echo "  check-frontend - TypeScript and ESLint checks for frontend"
 	@echo "  check-desktop - TypeScript check for desktop"
 	@echo "  check-desktop-pack - Verify desktop electron-builder pack (schema/deps); builds frontend+desktop if needed"
@@ -284,7 +284,8 @@ ci: check test audit
 	@echo "✅ CI gate passed! All checks, tests, and audits succeeded."
 
 # Deep validation: race detector, strict lint, build verification, module drift check
-ci-strict: check-backend-strict check-frontend-strict check-desktop check-desktop-pack test audit
+# (backend + frontend tests run inside check-*-strict; no separate make test to avoid duplicate runs)
+ci-strict: check-backend-strict check-frontend-strict check-desktop check-desktop-pack audit
 	@echo ""
 	@echo "✅ CI strict gate passed! All deep checks succeeded."
 
@@ -298,6 +299,8 @@ check-backend-strict:
 	@cd backend && go build -o /dev/null ./cmd/api
 	@echo "✓ Backend build check passed"
 	@$(MAKE) -s check-mod-tidy
+	@cd backend && go test -race ./...
+	@echo "✓ Backend tests (race detector) passed"
 	@echo "✓ Backend strict checks passed"
 	@echo ""
 
@@ -311,7 +314,7 @@ check-frontend-strict:
 	@cd frontend && npm run lint 2>&1; lint_exit=$$?; \
 	if [ $$lint_exit -eq 0 ]; then echo "✓ Frontend ESLint passed (strict/blocking)"; \
 	elif [ $$lint_exit -eq 1 ]; then echo "✗ ESLint found violations" && exit 1; \
-	else echo "⚠️  ESLint crashed (exit $$lint_exit) – fix ESLint config to enforce strict lint"; fi
+	else echo "✗ ESLint failed (exit $$lint_exit) – fix config or dependencies" && exit 1; fi
 	@cd frontend && npx vitest run
 	@echo "✓ Frontend tests passed"
 	@cd frontend && npm run build
