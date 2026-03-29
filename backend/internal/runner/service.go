@@ -578,6 +578,12 @@ func formatPrimitiveAsString(v interface{}) string {
 // pruneOneofConflicts removes conflicting oneof members from the given map, keeping the last-set one
 // based on the order in originalFields.
 func pruneOneofConflicts(md protoreflect.MessageDescriptor, m map[string]interface{}, basePath string, originalFields []types.BodyField) {
+	type oneofPresentMember struct {
+		mapKey    string
+		jsonName  string
+		protoName string
+	}
+
 	// Build a quick path order index for lookup
 	orderedPaths := make([]string, len(originalFields))
 	for i, bf := range originalFields {
@@ -587,12 +593,26 @@ func pruneOneofConflicts(md protoreflect.MessageDescriptor, m map[string]interfa
 	// For each oneof, find present members and keep the last one
 	for i := 0; i < md.Oneofs().Len(); i++ {
 		od := md.Oneofs().Get(i)
-		present := make([]string, 0)
+		present := make([]oneofPresentMember, 0)
 		for j := 0; j < od.Fields().Len(); j++ {
 			fd := od.Fields().Get(j)
 			jsonName := fd.JSONName()
 			if _, exists := m[jsonName]; exists {
-				present = append(present, jsonName)
+				present = append(present, oneofPresentMember{
+					mapKey:    jsonName,
+					jsonName:  jsonName,
+					protoName: string(fd.Name()),
+				})
+			}
+			protoName := string(fd.Name())
+			if _, exists := m[protoName]; exists {
+				if protoName != jsonName {
+					present = append(present, oneofPresentMember{
+						mapKey:    protoName,
+						jsonName:  jsonName,
+						protoName: protoName,
+					})
+				}
 			}
 		}
 		if len(present) <= 1 {
@@ -600,20 +620,23 @@ func pruneOneofConflicts(md protoreflect.MessageDescriptor, m map[string]interfa
 		}
 
 		// Determine which to keep based on latest occurrence in originalPaths
-		keepKey := present[0]
+		keep := present[0]
 		keepIdx := -1
-		for _, key := range present {
-			candidatePrefix := joinPath(basePath, key)
-			idx := lastIndexWithPrefix(orderedPaths, candidatePrefix)
+		for _, member := range present {
+			idx := lastIndexWithPrefix(orderedPaths, joinPath(basePath, member.jsonName))
+			protoIdx := lastIndexWithPrefix(orderedPaths, joinPath(basePath, member.protoName))
+			if protoIdx > idx {
+				idx = protoIdx
+			}
 			if idx > keepIdx {
 				keepIdx = idx
-				keepKey = key
+				keep = member
 			}
 		}
 
-		for _, key := range present {
-			if key != keepKey {
-				delete(m, key)
+		for _, member := range present {
+			if member.mapKey != keep.mapKey {
+				delete(m, member.mapKey)
 			}
 		}
 	}
