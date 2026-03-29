@@ -353,6 +353,88 @@ message M {
 	}
 }
 
+func TestCleanBodyForProtobufWithDescriptor_OneofSingleFieldPrunesDuplicateKeyVariants(t *testing.T) {
+	reg := setupSimpleRegistry(t, `
+syntax = "proto3";
+package rt;
+message M {
+  oneof choice {
+    string foo_bar = 1;
+    string baz = 2;
+  }
+}
+`)
+	svc := NewService(reg)
+	msgDesc, err := reg.GetMessageDescriptor("rt.M")
+	if err != nil {
+		t.Fatalf("get descriptor failed: %v", err)
+	}
+
+	body := map[string]interface{}{
+		"foo_bar": "older-snake",
+		"fooBar":  "newer-camel",
+	}
+	originalFields := []types.BodyField{
+		{Path: "foo_bar", Value: "older-snake"},
+		{Path: "fooBar", Value: "newer-camel"},
+	}
+
+	cleanedAny := svc.cleanBodyForProtobufWithDescriptor(msgDesc, body, originalFields)
+	cleaned, ok := cleanedAny.(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected cleaned body map, got %T", cleanedAny)
+	}
+
+	if _, exists := cleaned["foo_bar"]; exists {
+		t.Fatalf("expected snake_case variant to be pruned when camelCase is newer, got cleaned=%v", cleaned)
+	}
+	if v, exists := cleaned["fooBar"]; !exists || v != "newer-camel" {
+		t.Fatalf("expected camelCase variant to be kept, got cleaned=%v", cleaned)
+	}
+}
+
+func TestCleanBodyForProtobufWithDescriptor_OneofProtoPathIndexIgnoredWhenProtoKeyAbsent(t *testing.T) {
+	reg := setupSimpleRegistry(t, `
+syntax = "proto3";
+package rt;
+message M {
+  oneof choice {
+    string foo_bar = 1;
+    string baz = 2;
+  }
+}
+`)
+	svc := NewService(reg)
+	msgDesc, err := reg.GetMessageDescriptor("rt.M")
+	if err != nil {
+		t.Fatalf("get descriptor failed: %v", err)
+	}
+
+	body := map[string]interface{}{
+		"fooBar": "older-camel",
+		"baz":    "newer-baz",
+	}
+	originalFields := []types.BodyField{
+		{Path: "fooBar", Value: "older-camel"},
+		{Path: "baz", Value: "newer-baz"},
+		// Unrelated path that only shares proto-name prefix; must NOT bias selection.
+		{Path: "foo_bar_extra", Value: "noise"},
+	}
+
+	cleanedAny := svc.cleanBodyForProtobufWithDescriptor(msgDesc, body, originalFields)
+	cleaned, ok := cleanedAny.(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected cleaned body map, got %T", cleanedAny)
+	}
+
+	if _, exists := cleaned["fooBar"]; exists {
+		t.Fatalf("expected fooBar to be pruned because baz is latest among present oneof fields, got cleaned=%v", cleaned)
+	}
+	if v, exists := cleaned["baz"]; !exists || v != "newer-baz" {
+		t.Fatalf("expected baz to be kept as latest oneof field, got cleaned=%v", cleaned)
+	}
+}
+
 func TestEncodeDecodeProtobuf_BoolAndBytes(t *testing.T) {
 	reg := setupSimpleRegistry(t, `syntax = "proto3"; package rt; message M { bool flag = 1; bytes data = 2; }`)
 	svc := NewService(reg)
