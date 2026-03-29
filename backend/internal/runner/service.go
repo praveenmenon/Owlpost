@@ -615,9 +615,13 @@ func pruneOneofConflicts(md protoreflect.MessageDescriptor, m map[string]interfa
 			}
 
 			fieldIdx := lastIndexWithPrefix(orderedPaths, joinPath(basePath, jsonName))
-			protoFieldIdx := lastIndexWithPrefix(orderedPaths, joinPath(basePath, protoName))
-			if protoFieldIdx > fieldIdx {
-				fieldIdx = protoFieldIdx
+			if protoName != jsonName {
+				if _, exists := m[protoName]; exists {
+					protoFieldIdx := lastIndexWithPrefix(orderedPaths, joinPath(basePath, protoName))
+					if protoFieldIdx > fieldIdx {
+						fieldIdx = protoFieldIdx
+					}
+				}
 			}
 
 			keepMapKey := keys[0]
@@ -639,7 +643,7 @@ func pruneOneofConflicts(md protoreflect.MessageDescriptor, m map[string]interfa
 				keepMapKeyIdx: keepMapKeyIdx,
 			})
 		}
-		if len(present) <= 1 {
+		if len(present) == 0 {
 			continue
 		}
 
