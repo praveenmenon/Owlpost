@@ -336,28 +336,46 @@ jobs:
         id: version
         shell: bash
         run: |
+          set -euo pipefail
           INPUT_VER="${{ github.event.inputs.version }}"
+          LATEST_DEV_TAG=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
+            | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+-dev$/p' \
+            | sed -E 's/-dev$//' \
+            | sort -V \
+            | tail -1 || true)
+          LATEST_DEV_VER="${LATEST_DEV_TAG#v}"
+
           if [ -n "$INPUT_VER" ]; then
+            if ! [[ "$INPUT_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Manual version must be MAJOR.MINOR.PATCH (e.g. 0.1.48)"
+              exit 1
+            fi
+            if [ -n "${LATEST_DEV_VER:-}" ]; then
+              HIGHEST=$(printf '%s\n%s\n' "$INPUT_VER" "$LATEST_DEV_VER" | sort -V | tail -1)
+              if [ "$INPUT_VER" != "$HIGHEST" ] || [ "$INPUT_VER" = "$LATEST_DEV_VER" ]; then
+                echo "::error::Manual version ($INPUT_VER) must be greater than latest dev ($LATEST_DEV_VER)"
+                exit 1
+              fi
+            fi
             VERSION="$INPUT_VER"
           else
-            LATEST_TAG=$(gh release list --limit 100 --json tagName \
-              --jq '.[] | select(.tagName | contains("-dev")) | .tagName' | head -1 || echo "")
-            if [ -n "$LATEST_TAG" ]; then
-              CURR=${LATEST_TAG#v}
-              CURR=${CURR%-dev}
+            if [ -n "${LATEST_DEV_VER:-}" ]; then
+              CURR="$LATEST_DEV_VER"
             else
-              CURR=$(node -p "require('./desktop/package.json').version")
+              CURR=$(node -p "require('./desktop/package.json').version.replace(/-.*$/, '')")
             fi
-            if [[ "$CURR" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(.*)$ ]]; then
+            if [[ "$CURR" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
               MAJOR=${BASH_REMATCH[1]}
               MINOR=${BASH_REMATCH[2]}
               PATCH=${BASH_REMATCH[3]}
               PATCH=$((PATCH + 1))
               VERSION="$MAJOR.$MINOR.$PATCH"
             else
-              VERSION="$CURR"
+              echo "::error::Unable to resolve current dev version from tags/package.json (got '$CURR')"
+              exit 1
             fi
           fi
+          echo "Resolved dev version: $VERSION (latest dev: ${LATEST_DEV_VER:-none})"
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -420,33 +438,43 @@ jobs:
         run: |
           set -euo pipefail
           INPUT_VER="${{ github.event.inputs.version }}"
+          LATEST_DEV_TAG=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
+            | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+-dev$/p' \
+            | sed -E 's/-dev$//' \
+            | sort -V \
+            | tail -1 || true)
+          LATEST_DEV_VER="${LATEST_DEV_TAG#v}"
+
           if [ -n "$INPUT_VER" ]; then
+            if ! [[ "$INPUT_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Manual version must be MAJOR.MINOR.PATCH (e.g. 0.1.48)"
+              exit 1
+            fi
+            if [ -n "${LATEST_DEV_VER:-}" ]; then
+              HIGHEST=$(printf '%s\n%s\n' "$INPUT_VER" "$LATEST_DEV_VER" | sort -V | tail -1)
+              if [ "$INPUT_VER" != "$HIGHEST" ] || [ "$INPUT_VER" = "$LATEST_DEV_VER" ]; then
+                echo "::error::Manual version ($INPUT_VER) must be greater than latest dev ($LATEST_DEV_VER)"
+                exit 1
+              fi
+            fi
             VERSION="$INPUT_VER"
             echo "Using manual version: $VERSION"
           else
-            # Find latest -dev release only
-            if command -v gh >/dev/null 2>&1; then
-              LATEST_TAG=$(gh release list --limit 100 --json tagName \
-                --jq '.[] | select(.tagName | contains("-dev")) | .tagName' | head -1 || echo "")
+            if [ -n "${LATEST_DEV_VER:-}" ]; then
+              CURR="$LATEST_DEV_VER"
             else
-              LATEST_TAG=""
-            fi
-            if [ -n "$LATEST_TAG" ]; then
-              CURR=${LATEST_TAG#v}
-              CURR=${CURR%-dev}
-            else
-              CURR=$(node -p "require('./desktop/package.json').version")
+              CURR=$(node -p "require('./desktop/package.json').version.replace(/-.*$/, '')")
             fi
             echo "Current version: $CURR"
-            if [[ "$CURR" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(.*)$ ]]; then
+            if [[ "$CURR" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
               MAJOR=${BASH_REMATCH[1]}
               MINOR=${BASH_REMATCH[2]}
               PATCH=${BASH_REMATCH[3]}
-              SUFFIX=${BASH_REMATCH[4]}
               PATCH=$((PATCH + 1))
-              VERSION="$MAJOR.$MINOR.$PATCH$SUFFIX"
+              VERSION="$MAJOR.$MINOR.$PATCH"
             else
-              VERSION="$CURR"
+              echo "::error::Unable to resolve current dev version from tags/package.json (got '$CURR')"
+              exit 1
             fi
             echo "Auto-incremented version: $VERSION"
           fi
