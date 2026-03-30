@@ -338,12 +338,12 @@ jobs:
         run: |
           set -euo pipefail
           INPUT_VER="${{ github.event.inputs.version }}"
-          LATEST_DEV_TAG=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
+          LATEST_DEV_BASE_TAG=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
             | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+-dev$/p' \
             | sed -E 's/-dev$//' \
             | sort -V \
             | tail -1 || true)
-          LATEST_DEV_VER="${LATEST_DEV_TAG#v}"
+          LATEST_DEV_VER="${LATEST_DEV_BASE_TAG#v}"
 
           if [ -n "$INPUT_VER" ]; then
             if ! [[ "$INPUT_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -353,8 +353,12 @@ jobs:
             if [ -n "${LATEST_DEV_VER:-}" ]; then
               HIGHEST=$(printf '%s\n%s\n' "$INPUT_VER" "$LATEST_DEV_VER" | sort -V | tail -1)
               if [ "$INPUT_VER" != "$HIGHEST" ] || [ "$INPUT_VER" = "$LATEST_DEV_VER" ]; then
-                echo "::error::Manual version ($INPUT_VER) must be greater than latest dev ($LATEST_DEV_VER)"
-                exit 1
+                if gh release view "v$INPUT_VER-dev" >/dev/null 2>&1; then
+                  echo "Manual version v$INPUT_VER-dev already exists; allowing rerun/republish."
+                else
+                  echo "::error::Manual version ($INPUT_VER) must be greater than latest dev ($LATEST_DEV_VER), unless reusing an existing dev release tag."
+                  exit 1
+                fi
               fi
             fi
             VERSION="$INPUT_VER"
@@ -438,12 +442,12 @@ jobs:
         run: |
           set -euo pipefail
           INPUT_VER="${{ github.event.inputs.version }}"
-          LATEST_DEV_TAG=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
+          LATEST_DEV_BASE_TAG=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
             | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+-dev$/p' \
             | sed -E 's/-dev$//' \
             | sort -V \
             | tail -1 || true)
-          LATEST_DEV_VER="${LATEST_DEV_TAG#v}"
+          LATEST_DEV_VER="${LATEST_DEV_BASE_TAG#v}"
 
           if [ -n "$INPUT_VER" ]; then
             if ! [[ "$INPUT_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -453,8 +457,12 @@ jobs:
             if [ -n "${LATEST_DEV_VER:-}" ]; then
               HIGHEST=$(printf '%s\n%s\n' "$INPUT_VER" "$LATEST_DEV_VER" | sort -V | tail -1)
               if [ "$INPUT_VER" != "$HIGHEST" ] || [ "$INPUT_VER" = "$LATEST_DEV_VER" ]; then
-                echo "::error::Manual version ($INPUT_VER) must be greater than latest dev ($LATEST_DEV_VER)"
-                exit 1
+                if gh release view "v$INPUT_VER-dev" >/dev/null 2>&1; then
+                  echo "Manual version v$INPUT_VER-dev already exists; allowing rerun/republish."
+                else
+                  echo "::error::Manual version ($INPUT_VER) must be greater than latest dev ($LATEST_DEV_VER), unless reusing an existing dev release tag."
+                  exit 1
+                fi
               fi
             fi
             VERSION="$INPUT_VER"

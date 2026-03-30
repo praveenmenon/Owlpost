@@ -382,8 +382,12 @@ jobs:
             if [ -n "${LATEST_VER:-}" ]; then
               HIGHEST=$(printf '%s\n%s\n' "$INPUT_VER" "$LATEST_VER" | sort -V | tail -1)
               if [ "$INPUT_VER" != "$HIGHEST" ] || [ "$INPUT_VER" = "$LATEST_VER" ]; then
-                echo "::error::Manual version ($INPUT_VER) must be greater than latest stable ($LATEST_VER)"
-                exit 1
+                if gh release view "v$INPUT_VER" >/dev/null 2>&1; then
+                  echo "Manual version v$INPUT_VER already exists; allowing rerun/republish."
+                else
+                  echo "::error::Manual version ($INPUT_VER) must be greater than latest stable ($LATEST_VER), unless reusing an existing release tag."
+                  exit 1
+                fi
               fi
             fi
             VERSION="$INPUT_VER"
@@ -482,8 +486,12 @@ jobs:
             if [ -n "${LATEST_VER:-}" ]; then
               HIGHEST=$(printf '%s\n%s\n' "$INPUT_VER" "$LATEST_VER" | sort -V | tail -1)
               if [ "$INPUT_VER" != "$HIGHEST" ] || [ "$INPUT_VER" = "$LATEST_VER" ]; then
-                echo "::error::Manual version ($INPUT_VER) must be greater than latest stable ($LATEST_VER)"
-                exit 1
+                if gh release view "v$INPUT_VER" >/dev/null 2>&1; then
+                  echo "Manual version v$INPUT_VER already exists; allowing rerun/republish."
+                else
+                  echo "::error::Manual version ($INPUT_VER) must be greater than latest stable ($LATEST_VER), unless reusing an existing release tag."
+                  exit 1
+                fi
               fi
             fi
             VERSION="$INPUT_VER"
