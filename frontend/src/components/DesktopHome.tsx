@@ -45,7 +45,7 @@ export function DesktopHome() {
         if (data?.authenticated) {
           navigate('/app', { replace: true });
         }
-      } catch (err) {
+      } catch (_err) {
         if (cancelled) return;
       }
     })();

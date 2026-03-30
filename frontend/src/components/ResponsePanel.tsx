@@ -523,7 +523,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
   const setCollapsed = (v: boolean) => {
     trackResponsePanelInteraction(v ? 'collapse' : 'expand');
     if (typeof collapsed === 'boolean') {
-      onCollapseChange && onCollapseChange(v);
+      onCollapseChange?.(v);
     } else {
       setInternalCollapsed(v);
     }

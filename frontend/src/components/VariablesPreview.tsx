@@ -198,7 +198,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
                 onClick={() => {
                   // Signal to prefill via a lightweight event; modal can read last suggestion
                   try { localStorage.setItem('dh:lastEnvSuggestion', JSON.stringify(row)); } catch {}
-                  onCreateEnvironment && onCreateEnvironment();
+                  onCreateEnvironment?.();
                 }}
                 className="w-full text-left text-xs text-muted hover:text-fg hover:bg-accent/10 rounded px-2 py-1 font-mono"
                 title="Prefill example in new environment"

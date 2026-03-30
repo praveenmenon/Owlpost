@@ -503,7 +503,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
           } else if (res?.missing?.length) {
             pushActivity('error', `Still missing: ${res.missing.join(', ')}`);
           }
-        } catch (error) {
+        } catch (_error) {
           pushActivity('error', 'Dependency check failed');
           trackProtobufError('dependency', 'Dependency check failed', 'collection', selectedCollectionId);
         }

@@ -578,6 +578,15 @@ func formatPrimitiveAsString(v interface{}) string {
 // pruneOneofConflicts removes conflicting oneof members from the given map, keeping the last-set one
 // based on the order in originalFields.
 func pruneOneofConflicts(md protoreflect.MessageDescriptor, m map[string]interface{}, basePath string, originalFields []types.BodyField) {
+	type oneofFieldPresence struct {
+		jsonName      string
+		protoName     string
+		mapKeys       []string
+		fieldIdx      int
+		keepMapKey    string
+		keepMapKeyIdx int
+	}
+
 	// Build a quick path order index for lookup
 	orderedPaths := make([]string, len(originalFields))
 	for i, bf := range originalFields {
@@ -587,33 +596,70 @@ func pruneOneofConflicts(md protoreflect.MessageDescriptor, m map[string]interfa
 	// For each oneof, find present members and keep the last one
 	for i := 0; i < md.Oneofs().Len(); i++ {
 		od := md.Oneofs().Get(i)
-		present := make([]string, 0)
+		present := make([]oneofFieldPresence, 0)
 		for j := 0; j < od.Fields().Len(); j++ {
 			fd := od.Fields().Get(j)
 			jsonName := fd.JSONName()
+			protoName := string(fd.Name())
+			keys := make([]string, 0, 2)
 			if _, exists := m[jsonName]; exists {
-				present = append(present, jsonName)
+				keys = append(keys, jsonName)
 			}
+			if protoName != jsonName {
+				if _, exists := m[protoName]; exists {
+					keys = append(keys, protoName)
+				}
+			}
+			if len(keys) == 0 {
+				continue
+			}
+
+			fieldIdx := lastIndexWithPrefix(orderedPaths, joinPath(basePath, jsonName))
+			if protoName != jsonName {
+				if _, exists := m[protoName]; exists {
+					protoFieldIdx := lastIndexWithPrefix(orderedPaths, joinPath(basePath, protoName))
+					if protoFieldIdx > fieldIdx {
+						fieldIdx = protoFieldIdx
+					}
+				}
+			}
+
+			keepMapKey := keys[0]
+			keepMapKeyIdx := lastIndexWithPrefix(orderedPaths, joinPath(basePath, keepMapKey))
+			for _, key := range keys[1:] {
+				idx := lastIndexWithPrefix(orderedPaths, joinPath(basePath, key))
+				if idx > keepMapKeyIdx {
+					keepMapKey = key
+					keepMapKeyIdx = idx
+				}
+			}
+
+			present = append(present, oneofFieldPresence{
+				jsonName:      jsonName,
+				protoName:     protoName,
+				mapKeys:       keys,
+				fieldIdx:      fieldIdx,
+				keepMapKey:    keepMapKey,
+				keepMapKeyIdx: keepMapKeyIdx,
+			})
 		}
-		if len(present) <= 1 {
+		if len(present) == 0 {
 			continue
 		}
 
 		// Determine which to keep based on latest occurrence in originalPaths
-		keepKey := present[0]
-		keepIdx := -1
-		for _, key := range present {
-			candidatePrefix := joinPath(basePath, key)
-			idx := lastIndexWithPrefix(orderedPaths, candidatePrefix)
-			if idx > keepIdx {
-				keepIdx = idx
-				keepKey = key
+		keep := present[0]
+		for _, member := range present[1:] {
+			if member.fieldIdx > keep.fieldIdx || (member.fieldIdx == keep.fieldIdx && member.keepMapKeyIdx > keep.keepMapKeyIdx) {
+				keep = member
 			}
 		}
 
-		for _, key := range present {
-			if key != keepKey {
-				delete(m, key)
+		for _, member := range present {
+			for _, key := range member.mapKeys {
+				if member.jsonName != keep.jsonName || key != keep.keepMapKey {
+					delete(m, key)
+				}
 			}
 		}
 	}
