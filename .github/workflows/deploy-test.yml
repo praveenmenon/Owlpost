@@ -339,8 +339,11 @@ jobs:
           if [ -n "$INPUT_VER" ]; then
             VERSION="$INPUT_VER"
           else
-            LATEST_TAG=$(gh release list --limit 100 --json tagName \
-              --jq '.[] | select(.tagName | contains("-test")) | .tagName' | head -1 || echo "")
+            git fetch --force --tags
+            LATEST_TAG=$(git tag -l 'v*-test' \
+              | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+-test$/p' \
+              | sort -V \
+              | tail -n1)
             if [ -n "$LATEST_TAG" ]; then
               CURR=${LATEST_TAG#v}
               CURR=${CURR%-test}
@@ -424,13 +427,12 @@ jobs:
             VERSION="$INPUT_VER"
             echo "Using manual version: $VERSION"
           else
-            # Find latest -test release only
-            if command -v gh >/dev/null 2>&1; then
-              LATEST_TAG=$(gh release list --limit 100 --json tagName \
-                --jq '.[] | select(.tagName | contains("-test")) | .tagName' | head -1 || echo "")
-            else
-              LATEST_TAG=""
-            fi
+            # Find latest -test release tag
+            git fetch --force --tags
+            LATEST_TAG=$(git tag -l 'v*-test' \
+              | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+-test$/p' \
+              | sort -V \
+              | tail -n1)
             if [ -n "$LATEST_TAG" ]; then
               CURR=${LATEST_TAG#v}
               CURR=${CURR%-test}
