@@ -64,7 +64,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [currentReleaseNotes, setCurrentReleaseNotes] = useState<string>('');
   const [pendingUpdate, setPendingUpdate] = useState<UpdateInfo | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
-  const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | null>(null);
+  const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | 'initializing' | null>(null);
   const [autoDownloadEnabled, setAutoDownloadEnabled] = useState(true);
   const [appUrlBase, setAppUrlBase] = useState<string>('');
   const [allowBackdropClose, setAllowBackdropClose] = useState(false);
@@ -80,6 +80,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const releasesCancelledRef = useRef(false);
   const [releaseNotesByTag, setReleaseNotesByTag] = useState<Record<string, string>>({});
   const [releaseNotesLoadingTag, setReleaseNotesLoadingTag] = useState<string | null>(null);
+  const checkForUpdatesTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [analyticsOptOut, setAnalyticsOptOutState] = useState<boolean>(() => isAnalyticsOptedOut());
 
@@ -211,34 +212,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Listen for update events
   useEffect(() => {
     if (!isOpen || !window.dh) return;
-    
-    const handleUpdateDownloaded = (info: UpdateInfo) => {
-      setPendingUpdate(info);
-      setUpdateCheckResult('available');
+
+    const clearCheckForUpdatesTimeout = () => {
+      if (checkForUpdatesTimeoutRef.current) {
+        clearTimeout(checkForUpdatesTimeoutRef.current);
+        checkForUpdatesTimeoutRef.current = null;
+      }
     };
     
-    const handleUpdateNotAvailable = () => {
-      setUpdateCheckResult('none');
+    const handleUpdateChecking = () => {
+      clearCheckForUpdatesTimeout();
+      setIsCheckingUpdate(true);
+      setUpdateCheckResult(null);
+    };
+
+    const handleUpdateDownloaded = (info: UpdateInfo) => {
+      clearCheckForUpdatesTimeout();
+      setPendingUpdate(info);
+      setUpdateCheckResult('available');
       setIsCheckingUpdate(false);
     };
     
+    const handleUpdateNotAvailable = () => {
+      clearCheckForUpdatesTimeout();
+      setUpdateCheckResult('none');
+      setIsCheckingUpdate(false);
+    };
+
+    const handleUpdateCheckQueued = () => {
+      clearCheckForUpdatesTimeout();
+      setUpdateCheckResult('initializing');
+      setIsCheckingUpdate(true);
+    };
+    
     const handleUpdateError = (error: string) => {
+      clearCheckForUpdatesTimeout();
       console.error('Update error:', error);
       setUpdateCheckResult('error');
       setIsCheckingUpdate(false);
     };
     
-    window.dh.onUpdateDownloaded?.(handleUpdateDownloaded);
-    window.dh.onUpdateNotAvailable?.(handleUpdateNotAvailable);
-    window.dh.onUpdateError?.(handleUpdateError);
+    const unsubscribeUpdateChecking = window.dh.onUpdateChecking?.(handleUpdateChecking);
+    const unsubscribeUpdateDownloaded = window.dh.onUpdateDownloaded?.(handleUpdateDownloaded);
+    const unsubscribeUpdateNotAvailable = window.dh.onUpdateNotAvailable?.(handleUpdateNotAvailable);
+    const unsubscribeUpdateCheckQueued = window.dh.onUpdateCheckQueued?.(handleUpdateCheckQueued);
+    const unsubscribeUpdateError = window.dh.onUpdateError?.(handleUpdateError);
     
     return () => {
-      window.dh?.removeAllUpdateListeners?.();
+      clearCheckForUpdatesTimeout();
+      unsubscribeUpdateChecking?.();
+      unsubscribeUpdateDownloaded?.();
+      unsubscribeUpdateNotAvailable?.();
+      unsubscribeUpdateCheckQueued?.();
+      unsubscribeUpdateError?.();
     };
   }, [isOpen]);
 
   const handleCheckForUpdates = async () => {
     if (!window.dh?.checkForUpdates) return;
+
+    if (checkForUpdatesTimeoutRef.current) {
+      clearTimeout(checkForUpdatesTimeoutRef.current);
+      checkForUpdatesTimeoutRef.current = null;
+    }
     
     trackUpdateCheck('check');
     setIsCheckingUpdate(true);
@@ -247,9 +283,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     try {
       await window.dh.checkForUpdates();
       // Result will come via event listeners
-      // Set a timeout to show "no updates" if no response
-      setTimeout(() => {
+      // Fallback: stop spinner if no update event arrives in time.
+      checkForUpdatesTimeoutRef.current = setTimeout(() => {
         setIsCheckingUpdate(false);
+        checkForUpdatesTimeoutRef.current = null;
       }, 10000);
     } catch (e) {
       console.error('Failed to check for updates:', e);
@@ -714,6 +751,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex items-center gap-2 text-sm text-success-fg">
                       <Check className="h-4 w-4" />
                       <span>You're on the latest version</span>
+                    </div>
+                  )}
+
+                  {updateCheckResult === 'initializing' && (
+                    <div className="flex items-center gap-2 text-sm text-muted">
+                      <Info className="h-4 w-4" />
+                      <span>Update service is starting. We'll check automatically in a few seconds.</span>
                     </div>
                   )}
 

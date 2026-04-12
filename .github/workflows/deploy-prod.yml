@@ -368,10 +368,11 @@ jobs:
         run: |
           set -euo pipefail
           INPUT_VER="${{ github.event.inputs.version }}"
-          LATEST_TAG=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
+          git fetch --force --tags
+          LATEST_TAG=$(git tag -l 'v*' \
             | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+$/p' \
             | sort -V \
-            | tail -1 || true)
+            | tail -n1)
           LATEST_VER="${LATEST_TAG#v}"
 
           if [ -n "$INPUT_VER" ]; then
@@ -472,10 +473,11 @@ jobs:
         run: |
           set -euo pipefail
           INPUT_VER="${{ github.event.inputs.version }}"
-          LATEST_TAG=$(gh release list --limit 200 --json tagName --jq '.[].tagName' \
+          git fetch --force --tags
+          LATEST_TAG=$(git tag -l 'v*' \
             | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+$/p' \
             | sort -V \
-            | tail -1 || true)
+            | tail -n1)
           LATEST_VER="${LATEST_TAG#v}"
 
           if [ -n "$INPUT_VER" ]; then
