@@ -681,7 +681,7 @@ function registerCoreDesktopIpcHandlers(): void {
     return readDesktopSettings().sidebarWidth ?? 320;
   });
   ipcMain.handle("dh:save-sidebar-width", (_evt, width: number) => {
-    if (typeof width !== 'number' || width < 200 || width > 600) return false;
+    if (typeof width !== 'number' || !Number.isFinite(width) || width < 200 || width > 600) return false;
     const settings = readDesktopSettings();
     settings.sidebarWidth = width;
     return writeDesktopSettings(settings);
@@ -826,59 +826,58 @@ function registerUpdaterIpcHandlers(): void {
 }
 
 function wireAutoUpdate(channel: "dev" | "test" | "prod") {
-  if (autoUpdaterWired) {
+  const shouldWireAutoUpdater = !autoUpdaterWired;
+  if (!shouldWireAutoUpdater) {
     log.info("[AUTO-UPDATE] Auto-updater already wired; skipping duplicate initialization", { channel });
-    autoUpdaterReady = true;
-    return;
-  }
-  autoUpdaterWired = true;
-
-  // Disable code signing validation for dev/test builds
-  // IMPORTANT: Must be set BEFORE any autoUpdater operations
-  // This allows auto-updates to work without Apple Developer certificates
-  // For production (prod), proper code signing should be implemented
-  if (channel === "dev" || channel === "test") {
-    process.env.ELECTRON_UPDATER_ALLOW_UNSIGNED = "1";
-    // Also try the alternative spelling that some versions use
-    process.env.ELECTRON_UPDATER_ALLOW_DOWNGRADE = "true";
-    log.warn("⚠️  Code signature validation disabled for", channel, "channel (dev/test mode)");
-  } else {
-    log.info("✅ Code signature validation enabled for", channel, "channel (production mode)");
-  }
-  
-  // Additional electron-updater configuration for unsigned updates
-  if (channel === "dev" || channel === "test") {
-    // Disable signature verification entirely for dev/test
-    (autoUpdater as any).autoInstallOnAppQuit = false; // Don't auto-install, let user control
   }
 
-  // Override the feed URL to use our backend proxy instead of GitHub directly
-  const backendBase = getBackendBase();
-  const feedURL = `${backendBase}/api/desktop-updates/${channel}`;
-  log.info("🔧 [AUTO-UPDATE] Setting feed URL to backend proxy", { 
-    backendBase, 
-    feedURL, 
-    channel,
-    timestamp: new Date().toISOString()
-  });
-  
-  // For generic provider, electron-updater always looks for "latest-mac.yml", "latest.yml", etc.
-  // We must NOT set channel or allowPrerelease before setFeedURL as it affects the filename
-  autoUpdater.setFeedURL({
-    provider: "generic",
-    url: feedURL
-  });
-  
-  // Set prerelease AFTER setFeedURL to allow dev/test versions but not affect filename
-  autoUpdater.allowPrerelease = channel !== "prod";
-  
-  log.info("🔧 [AUTO-UPDATE] Feed URL has been set successfully", {
-    currentFeedURL: (autoUpdater as any).getFeedURL?.() || "N/A",
-    willRequestFile: `${feedURL}/latest-mac.yml (on macOS)`,
-    allowPrerelease: autoUpdater.allowPrerelease
-  });
+  if (shouldWireAutoUpdater) {
+    // Disable code signing validation for dev/test builds
+    // IMPORTANT: Must be set BEFORE any autoUpdater operations
+    // This allows auto-updates to work without Apple Developer certificates
+    // For production (prod), proper code signing should be implemented
+    if (channel === "dev" || channel === "test") {
+      process.env.ELECTRON_UPDATER_ALLOW_UNSIGNED = "1";
+      // Also try the alternative spelling that some versions use
+      process.env.ELECTRON_UPDATER_ALLOW_DOWNGRADE = "true";
+      log.warn("⚠️  Code signature validation disabled for", channel, "channel (dev/test mode)");
+    } else {
+      log.info("✅ Code signature validation enabled for", channel, "channel (production mode)");
+    }
+    
+    // Additional electron-updater configuration for unsigned updates
+    if (channel === "dev" || channel === "test") {
+      // Disable signature verification entirely for dev/test
+      (autoUpdater as any).autoInstallOnAppQuit = false; // Don't auto-install, let user control
+    }
 
-  autoUpdater.on("error", (e) => {
+    // Override the feed URL to use our backend proxy instead of GitHub directly
+    const backendBase = getBackendBase();
+    const feedURL = `${backendBase}/api/desktop-updates/${channel}`;
+    log.info("🔧 [AUTO-UPDATE] Setting feed URL to backend proxy", { 
+      backendBase, 
+      feedURL, 
+      channel,
+      timestamp: new Date().toISOString()
+    });
+    
+    // For generic provider, electron-updater always looks for "latest-mac.yml", "latest.yml", etc.
+    // We must NOT set channel or allowPrerelease before setFeedURL as it affects the filename
+    autoUpdater.setFeedURL({
+      provider: "generic",
+      url: feedURL
+    });
+    
+    // Set prerelease AFTER setFeedURL to allow dev/test versions but not affect filename
+    autoUpdater.allowPrerelease = channel !== "prod";
+    
+    log.info("🔧 [AUTO-UPDATE] Feed URL has been set successfully", {
+      currentFeedURL: (autoUpdater as any).getFeedURL?.() || "N/A",
+      willRequestFile: `${feedURL}/latest-mac.yml (on macOS)`,
+      allowPrerelease: autoUpdater.allowPrerelease
+    });
+
+    autoUpdater.on("error", (e) => {
     log.error("autoUpdater error:", e);
     // Send to renderer for user notification
     win?.webContents.send("update-error", e.message);
@@ -890,12 +889,12 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     });
   });
 
-  autoUpdater.on("checking-for-update", () => {
+    autoUpdater.on("checking-for-update", () => {
     log.info("Checking for updates...");
     win?.webContents.send("checking-for-update");
   });
 
-  autoUpdater.on("update-available", (info) => {
+    autoUpdater.on("update-available", (info) => {
     const currentVersion = app.getVersion();
     const availableVersion = info.version;
     
@@ -935,17 +934,17 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     });
   });
 
-  autoUpdater.on("update-not-available", () => {
+    autoUpdater.on("update-not-available", () => {
     log.info("Update not available");
     win?.webContents.send("update-not-available");
   });
 
-  autoUpdater.on("download-progress", (progress) => {
+    autoUpdater.on("download-progress", (progress) => {
     log.info(`Download progress: ${progress.percent}%`);
     win?.webContents.send("download-progress", progress);
   });
 
-  autoUpdater.on("update-downloaded", (info) => {
+    autoUpdater.on("update-downloaded", (info) => {
     const currentVersion = app.getVersion();
     const downloadedVersion = info.version;
     
@@ -1001,22 +1000,24 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     // NO automatic quitAndInstall() here - user controls when to install
   });
 
-  // Clear any stale update notifications on startup
-  // Check if there's a cached "update downloaded" state for the current version
-  const currentVersion = app.getVersion();
-  try {
-    const cachedUpdateInfo = (autoUpdater as any).updateInfo;
-    if (cachedUpdateInfo && cachedUpdateInfo.version === currentVersion) {
-      log.info("Clearing stale update notification - already on version", { currentVersion });
-      (autoUpdater as any).updateInfo = null;
+    // Clear any stale update notifications on startup
+    // Check if there's a cached "update downloaded" state for the current version
+    const currentVersion = app.getVersion();
+    try {
+      const cachedUpdateInfo = (autoUpdater as any).updateInfo;
+      if (cachedUpdateInfo && cachedUpdateInfo.version === currentVersion) {
+        log.info("Clearing stale update notification - already on version", { currentVersion });
+        (autoUpdater as any).updateInfo = null;
+      }
+    } catch (e) {
+      // Ignore errors - updateInfo might not be accessible yet
+      log.debug("Could not check for stale updates on startup", e);
     }
-  } catch (e) {
-    // Ignore errors - updateInfo might not be accessible yet
-    log.debug("Could not check for stale updates on startup", e);
-  }
 
-  autoUpdaterReady = true;
-  log.info("[AUTO-UPDATE] Auto-updater is ready to serve renderer requests");
+    autoUpdaterWired = true;
+    autoUpdaterReady = true;
+    log.info("[AUTO-UPDATE] Auto-updater is ready to serve renderer requests");
+  }
 
   // Non-blocking automatic check after startup
   // Backend handles GitHub authentication; desktop app needs no token
