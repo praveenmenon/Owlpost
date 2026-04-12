@@ -283,7 +283,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     try {
       await window.dh.checkForUpdates();
       // Result will come via event listeners
-      // Set a timeout to show "no updates" if no response
+      // Fallback: stop spinner if no update event arrives in time.
       checkForUpdatesTimeoutRef.current = setTimeout(() => {
         setIsCheckingUpdate(false);
         checkForUpdatesTimeoutRef.current = null;
