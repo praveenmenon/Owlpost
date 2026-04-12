@@ -124,6 +124,23 @@ function getSettingsPath(): string {
   return path.join(app.getPath('userData'), 'settings.json');
 }
 
+const RESERVED_SETTINGS_OBJECT_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+
+function isSafeSettingsObjectKey(input: unknown): input is string {
+  return typeof input === 'string' && input.length > 0 && !RESERVED_SETTINGS_OBJECT_KEYS.has(input);
+}
+
+function normalizeCollapsedByUserMap(input: unknown): Record<string, boolean> {
+  const out = Object.create(null) as Record<string, boolean>;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return out;
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    if (isSafeSettingsObjectKey(key) && typeof value === 'boolean') {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 function readDesktopSettingsFromDisk(): DesktopSettings {
   try {
     const settingsPath = getSettingsPath();
@@ -138,12 +155,7 @@ function readDesktopSettingsFromDisk(): DesktopSettings {
         out.variablesPanelCollapsed = parsed.variablesPanelCollapsed;
       }
       if (parsed && parsed.variablesPanelCollapsedByUser && typeof parsed.variablesPanelCollapsedByUser === 'object' && !Array.isArray(parsed.variablesPanelCollapsedByUser)) {
-        const byUser: Record<string, boolean> = {};
-        for (const [key, value] of Object.entries(parsed.variablesPanelCollapsedByUser as Record<string, unknown>)) {
-          if (typeof key === 'string' && key.length > 0 && typeof value === 'boolean') {
-            byUser[key] = value;
-          }
-        }
+        const byUser = normalizeCollapsedByUserMap(parsed.variablesPanelCollapsedByUser);
         out.variablesPanelCollapsedByUser = byUser;
       }
       if (parsed && typeof parsed.sidebarCollapsed === 'boolean') {
@@ -204,11 +216,22 @@ function scheduleDesktopSettingsFlush(): void {
 }
 
 function readDesktopSettings(): DesktopSettings {
-  return { ...getDesktopSettingsCached() };
+  const settings = getDesktopSettingsCached();
+  return {
+    ...settings,
+    variablesPanelCollapsedByUser: settings.variablesPanelCollapsedByUser
+      ? normalizeCollapsedByUserMap(settings.variablesPanelCollapsedByUser)
+      : undefined,
+  };
 }
 
 function writeDesktopSettings(settings: DesktopSettings): boolean {
-  desktopSettingsCache = { ...settings };
+  desktopSettingsCache = {
+    ...settings,
+    variablesPanelCollapsedByUser: settings.variablesPanelCollapsedByUser
+      ? normalizeCollapsedByUserMap(settings.variablesPanelCollapsedByUser)
+      : undefined,
+  };
   scheduleDesktopSettingsFlush();
   // We report success for queuing the update; disk write is debounced.
   return true;
@@ -655,7 +678,7 @@ function registerCoreDesktopIpcHandlers(): void {
   // Variables panel collapsed state (persists across quit; renderer localStorage may not)
   ipcMain.handle("dh:get-variables-panel-collapsed", (_evt, userKey?: unknown) => {
     const settings = readDesktopSettings();
-    if (typeof userKey === 'string' && userKey.length > 0) {
+    if (isSafeSettingsObjectKey(userKey)) {
       return settings.variablesPanelCollapsedByUser?.[userKey] === true;
     }
     return settings.variablesPanelCollapsed === true;
@@ -663,11 +686,13 @@ function registerCoreDesktopIpcHandlers(): void {
   ipcMain.handle("dh:save-variables-panel-collapsed", (_evt, collapsed: unknown, userKey?: unknown) => {
     if (typeof collapsed !== 'boolean') return false;
     const settings = readDesktopSettings();
-    if (typeof userKey === 'string' && userKey.length > 0) {
-      settings.variablesPanelCollapsedByUser = {
-        ...(settings.variablesPanelCollapsedByUser || {}),
-        [userKey]: collapsed,
-      };
+    if (isSafeSettingsObjectKey(userKey)) {
+      const byUser = normalizeCollapsedByUserMap(settings.variablesPanelCollapsedByUser);
+      byUser[userKey] = collapsed;
+      settings.variablesPanelCollapsedByUser = byUser;
+    } else if (typeof userKey === 'string' && userKey.length > 0) {
+      log.warn('[SETTINGS] Rejected unsafe variables panel user key', { userKey });
+      return false;
     } else {
       settings.variablesPanelCollapsed = collapsed;
     }
