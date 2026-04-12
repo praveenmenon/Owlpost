@@ -111,31 +111,31 @@ export function UpdateNotification() {
 
     const { dh } = window;
 
-    dh.onUpdateChecking(() => {
+    const unsubscribeUpdateChecking = dh.onUpdateChecking(() => {
       setUpdateState('checking');
       // Don't show UI during checking
       setIsVisible(false);
     });
 
-    dh.onUpdateAvailable((info: UpdateInfo) => {
+    const unsubscribeUpdateAvailable = dh.onUpdateAvailable((info: UpdateInfo) => {
       setUpdateState('available');
       setUpdateInfo(info);
       // Don't show UI when update is available, let it download silently
       setIsVisible(false);
     });
 
-    dh.onUpdateNotAvailable(() => {
+    const unsubscribeUpdateNotAvailable = dh.onUpdateNotAvailable(() => {
       setUpdateState('idle');
       setIsVisible(false);
     });
 
-    dh.onDownloadProgress(() => {
+    const unsubscribeDownloadProgress = dh.onDownloadProgress(() => {
       setUpdateState('downloading');
       // Don't show UI during download, let it happen silently
       setIsVisible(false);
     });
 
-    dh.onUpdateDownloaded(async (info: UpdateInfo) => {
+    const unsubscribeUpdateDownloaded = dh.onUpdateDownloaded(async (info: UpdateInfo) => {
       // Only show update if it's actually newer than current version
       let newer = false;
       try {
@@ -169,14 +169,19 @@ export function UpdateNotification() {
       localStorage.setItem('dh:pendingUpdate', JSON.stringify(pendingUpdate));
     });
 
-    dh.onUpdateError((errorMsg: string) => {
+    const unsubscribeUpdateError = dh.onUpdateError((errorMsg: string) => {
       setUpdateState('error');
       setError(errorMsg);
       setIsVisible(true);
     });
 
     return () => {
-      dh.removeAllUpdateListeners();
+      unsubscribeUpdateChecking();
+      unsubscribeUpdateAvailable();
+      unsubscribeUpdateNotAvailable();
+      unsubscribeDownloadProgress();
+      unsubscribeUpdateDownloaded();
+      unsubscribeUpdateError();
     };
   }, []);
 

@@ -67,13 +67,13 @@ declare global {
       clearPendingReleaseNotes: () => Promise<boolean>;
       
       // Update event listeners
-      onUpdateChecking: (callback: () => void) => void;
-      onUpdateAvailable: (callback: (info: UpdateInfo) => void) => void;
-      onUpdateNotAvailable: (callback: () => void) => void;
-      onDownloadProgress: (callback: (progress: DownloadProgress) => void) => void;
-      onUpdateDownloaded: (callback: (info: UpdateInfo) => void) => void;
-      onUpdateError: (callback: (error: string) => void) => void;
-      onUpdateCheckQueued: (callback: () => void) => void;
+      onUpdateChecking: (callback: () => void) => () => void;
+      onUpdateAvailable: (callback: (info: UpdateInfo) => void) => () => void;
+      onUpdateNotAvailable: (callback: () => void) => () => void;
+      onDownloadProgress: (callback: (progress: DownloadProgress) => void) => () => void;
+      onUpdateDownloaded: (callback: (info: UpdateInfo) => void) => () => void;
+      onUpdateError: (callback: (error: string) => void) => () => void;
+      onUpdateCheckQueued: (callback: () => void) => () => void;
       
       // Cleanup listeners
       removeAllUpdateListeners: () => void;

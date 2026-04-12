@@ -1036,10 +1036,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
 
   // Non-blocking automatic check after startup
   // Backend handles GitHub authentication; desktop app needs no token
-  const isDevelopment = process.env.NODE_ENV === 'development';
-  const allowAutoUpdateEnv = (process.env.DH_ALLOW_AUTO_UPDATE || "").trim() === "1";
-
-  if (!isDevelopment || allowAutoUpdateEnv) {
+  if (isAutoUpdateAllowedInCurrentRuntime()) {
     setTimeout(() => {
       log.info("Starting auto-update check...");
       triggerUpdateCheckDebounced("startup");

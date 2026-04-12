@@ -147,20 +147,41 @@ contextBridge.exposeInMainWorld("dh", {
   clearPendingReleaseNotes: () => ipcRenderer.invoke("clear-pending-release-notes"),
   
   // Update event listeners
-  onUpdateChecking: (callback: () => void) => 
-    ipcRenderer.on("checking-for-update", callback),
-  onUpdateAvailable: (callback: (info: any) => void) => 
-    ipcRenderer.on("update-available", (_, info) => callback(info)),
-  onUpdateNotAvailable: (callback: () => void) => 
-    ipcRenderer.on("update-not-available", callback),
-  onDownloadProgress: (callback: (progress: any) => void) => 
-    ipcRenderer.on("download-progress", (_, progress) => callback(progress)),
-  onUpdateDownloaded: (callback: (info: any) => void) => 
-    ipcRenderer.on("update-downloaded", (_, info) => callback(info)),
-  onUpdateError: (callback: (error: string) => void) => 
-    ipcRenderer.on("update-error", (_, error) => callback(error)),
-  onUpdateCheckQueued: (callback: () => void) =>
-    ipcRenderer.on("update-check-queued", callback),
+  onUpdateChecking: (callback: () => void) => {
+    const w = () => callback();
+    ipcRenderer.on("checking-for-update", w);
+    return () => ipcRenderer.removeListener("checking-for-update", w);
+  },
+  onUpdateAvailable: (callback: (info: any) => void) => {
+    const w = (_: unknown, info: any) => callback(info);
+    ipcRenderer.on("update-available", w);
+    return () => ipcRenderer.removeListener("update-available", w);
+  },
+  onUpdateNotAvailable: (callback: () => void) => {
+    const w = () => callback();
+    ipcRenderer.on("update-not-available", w);
+    return () => ipcRenderer.removeListener("update-not-available", w);
+  },
+  onDownloadProgress: (callback: (progress: any) => void) => {
+    const w = (_: unknown, progress: any) => callback(progress);
+    ipcRenderer.on("download-progress", w);
+    return () => ipcRenderer.removeListener("download-progress", w);
+  },
+  onUpdateDownloaded: (callback: (info: any) => void) => {
+    const w = (_: unknown, info: any) => callback(info);
+    ipcRenderer.on("update-downloaded", w);
+    return () => ipcRenderer.removeListener("update-downloaded", w);
+  },
+  onUpdateError: (callback: (error: string) => void) => {
+    const w = (_: unknown, error: string) => callback(error);
+    ipcRenderer.on("update-error", w);
+    return () => ipcRenderer.removeListener("update-error", w);
+  },
+  onUpdateCheckQueued: (callback: () => void) => {
+    const w = () => callback();
+    ipcRenderer.on("update-check-queued", w);
+    return () => ipcRenderer.removeListener("update-check-queued", w);
+  },
   
   // Cleanup listeners
   removeAllUpdateListeners: () => {
@@ -285,13 +306,13 @@ declare global {
       clearPendingReleaseNotes: () => Promise<boolean>;
       
       // Update event listeners
-      onUpdateChecking: (callback: () => void) => void;
-      onUpdateAvailable: (callback: (info: any) => void) => void;
-      onUpdateNotAvailable: (callback: () => void) => void;
-      onDownloadProgress: (callback: (progress: any) => void) => void;
-      onUpdateDownloaded: (callback: (info: any) => void) => void;
-      onUpdateError: (callback: (error: string) => void) => void;
-      onUpdateCheckQueued: (callback: () => void) => void;
+      onUpdateChecking: (callback: () => void) => () => void;
+      onUpdateAvailable: (callback: (info: any) => void) => () => void;
+      onUpdateNotAvailable: (callback: () => void) => () => void;
+      onDownloadProgress: (callback: (progress: any) => void) => () => void;
+      onUpdateDownloaded: (callback: (info: any) => void) => () => void;
+      onUpdateError: (callback: (error: string) => void) => () => void;
+      onUpdateCheckQueued: (callback: () => void) => () => void;
       
       // Cleanup listeners
       removeAllUpdateListeners: () => void;
