@@ -35,6 +35,7 @@ let coreDesktopIpcHandlersRegistered = false;
 let updaterIpcHandlersRegistered = false;
 let autoUpdaterWired = false;
 let autoUpdaterReady = false;
+let pendingUpdateCheckRequested = false;
 
 // Debounce update checks to avoid duplicates when multiple close/quit events fire
 let lastUpdateCheckTimestamp = 0;
@@ -789,7 +790,15 @@ function registerUpdaterIpcHandlers(): void {
   // Manual check trigger from renderer
   ipcMain.handle("check-for-updates", () => {
     assertAutoUpdaterReady("check-for-updates");
-    return autoUpdater.checkForUpdates();
+    const isDevelopment = process.env.NODE_ENV === 'development';
+    const allowAutoUpdateEnv = (process.env.DH_ALLOW_AUTO_UPDATE || "").trim() === "1";
+    if (isDevelopment && !allowAutoUpdateEnv) {
+      const err = new Error("Update checks are disabled in development. Set DH_ALLOW_AUTO_UPDATE=1 to enable.");
+      log.info("[AUTO-UPDATE] Skipping manual update check in development mode");
+      throw err;
+    }
+    triggerUpdateCheckDebounced("renderer-check-for-updates", true);
+    return;
   });
 
   // User-triggered restart and install
@@ -1017,6 +1026,11 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     autoUpdaterWired = true;
     autoUpdaterReady = true;
     log.info("[AUTO-UPDATE] Auto-updater is ready to serve renderer requests");
+    if (pendingUpdateCheckRequested) {
+      pendingUpdateCheckRequested = false;
+      log.info("[AUTO-UPDATE] Running update check queued before updater initialization");
+      triggerUpdateCheckDebounced("queued-before-ready", true);
+    }
   }
 
   // Non-blocking automatic check after startup
@@ -1052,7 +1066,8 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
  */
 function triggerUpdateCheckDebounced(source: string, bypassDebounce = false): void {
   if (!autoUpdaterReady) {
-    log.info(`[UPDATE] Skipping update check (${source}) — auto-updater not ready yet`);
+    pendingUpdateCheckRequested = true;
+    log.info(`[UPDATE] Queueing update check (${source}) — auto-updater not ready yet`);
     return;
   }
 
