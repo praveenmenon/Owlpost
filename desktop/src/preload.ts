@@ -159,6 +159,8 @@ contextBridge.exposeInMainWorld("dh", {
     ipcRenderer.on("update-downloaded", (_, info) => callback(info)),
   onUpdateError: (callback: (error: string) => void) => 
     ipcRenderer.on("update-error", (_, error) => callback(error)),
+  onUpdateCheckQueued: (callback: () => void) =>
+    ipcRenderer.on("update-check-queued", callback),
   
   // Cleanup listeners
   removeAllUpdateListeners: () => {
@@ -168,6 +170,7 @@ contextBridge.exposeInMainWorld("dh", {
     ipcRenderer.removeAllListeners("download-progress");
     ipcRenderer.removeAllListeners("update-downloaded");
     ipcRenderer.removeAllListeners("update-error");
+    ipcRenderer.removeAllListeners("update-check-queued");
   },
   
   // Menu command listeners (from native menu bar)
@@ -288,6 +291,7 @@ declare global {
       onDownloadProgress: (callback: (progress: any) => void) => void;
       onUpdateDownloaded: (callback: (info: any) => void) => void;
       onUpdateError: (callback: (error: string) => void) => void;
+      onUpdateCheckQueued: (callback: () => void) => void;
       
       // Cleanup listeners
       removeAllUpdateListeners: () => void;

@@ -128,6 +128,7 @@ declare global {
       onDownloadProgress: (callback: (progress: any) => void) => void;
       onUpdateDownloaded: (callback: (info: any) => void) => void;
       onUpdateError: (callback: (error: string) => void) => void;
+      onUpdateCheckQueued: (callback: () => void) => void;
 
       // Cleanup listeners
       removeAllUpdateListeners: () => void;

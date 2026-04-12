@@ -64,7 +64,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [currentReleaseNotes, setCurrentReleaseNotes] = useState<string>('');
   const [pendingUpdate, setPendingUpdate] = useState<UpdateInfo | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
-  const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | null>(null);
+  const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | 'initializing' | null>(null);
   const [autoDownloadEnabled, setAutoDownloadEnabled] = useState(true);
   const [appUrlBase, setAppUrlBase] = useState<string>('');
   const [allowBackdropClose, setAllowBackdropClose] = useState(false);
@@ -212,14 +212,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!isOpen || !window.dh) return;
     
+    const handleUpdateChecking = () => {
+      setIsCheckingUpdate(true);
+      setUpdateCheckResult(null);
+    };
+
     const handleUpdateDownloaded = (info: UpdateInfo) => {
       setPendingUpdate(info);
       setUpdateCheckResult('available');
+      setIsCheckingUpdate(false);
     };
     
     const handleUpdateNotAvailable = () => {
       setUpdateCheckResult('none');
       setIsCheckingUpdate(false);
+    };
+
+    const handleUpdateCheckQueued = () => {
+      setUpdateCheckResult('initializing');
+      setIsCheckingUpdate(true);
     };
     
     const handleUpdateError = (error: string) => {
@@ -228,8 +239,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setIsCheckingUpdate(false);
     };
     
+    window.dh.onUpdateChecking?.(handleUpdateChecking);
     window.dh.onUpdateDownloaded?.(handleUpdateDownloaded);
     window.dh.onUpdateNotAvailable?.(handleUpdateNotAvailable);
+    window.dh.onUpdateCheckQueued?.(handleUpdateCheckQueued);
     window.dh.onUpdateError?.(handleUpdateError);
     
     return () => {
@@ -714,6 +727,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex items-center gap-2 text-sm text-success-fg">
                       <Check className="h-4 w-4" />
                       <span>You're on the latest version</span>
+                    </div>
+                  )}
+
+                  {updateCheckResult === 'initializing' && (
+                    <div className="flex items-center gap-2 text-sm text-muted">
+                      <Info className="h-4 w-4" />
+                      <span>Update service is starting. We'll check automatically in a few seconds.</span>
                     </div>
                   )}
 

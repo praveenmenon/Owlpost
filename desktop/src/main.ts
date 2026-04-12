@@ -588,6 +588,12 @@ function assertAutoUpdaterReady(action: string): void {
   throw err;
 }
 
+function isAutoUpdateAllowedInCurrentRuntime(): boolean {
+  const isDevelopment = process.env.NODE_ENV === 'development';
+  const allowAutoUpdateEnv = (process.env.DH_ALLOW_AUTO_UPDATE || "").trim() === "1";
+  return !isDevelopment || allowAutoUpdateEnv;
+}
+
 function registerCoreDesktopIpcHandlers(): void {
   if (coreDesktopIpcHandlersRegistered) return;
 
@@ -789,15 +795,12 @@ function registerUpdaterIpcHandlers(): void {
 
   // Manual check trigger from renderer
   ipcMain.handle("check-for-updates", () => {
-    assertAutoUpdaterReady("check-for-updates");
-    const isDevelopment = process.env.NODE_ENV === 'development';
-    const allowAutoUpdateEnv = (process.env.DH_ALLOW_AUTO_UPDATE || "").trim() === "1";
-    if (isDevelopment && !allowAutoUpdateEnv) {
+    if (!isAutoUpdateAllowedInCurrentRuntime()) {
       const err = new Error("Update checks are disabled in development. Set DH_ALLOW_AUTO_UPDATE=1 to enable.");
       log.info("[AUTO-UPDATE] Skipping manual update check in development mode");
       throw err;
     }
-    triggerUpdateCheckDebounced("renderer-check-for-updates", true);
+    triggerUpdateCheckDebounced("renderer-check-for-updates", true, true);
     return;
   });
 
@@ -847,9 +850,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     // For production (prod), proper code signing should be implemented
     if (channel === "dev" || channel === "test") {
       process.env.ELECTRON_UPDATER_ALLOW_UNSIGNED = "1";
-      // Also try the alternative spelling that some versions use
-      process.env.ELECTRON_UPDATER_ALLOW_DOWNGRADE = "true";
-      log.warn("⚠️  Code signature validation disabled for", channel, "channel (dev/test mode)");
+      log.warn("⚠️  Unsigned update checks enabled for", channel, "channel (dev/test mode)");
     } else {
       log.info("✅ Code signature validation enabled for", channel, "channel (production mode)");
     }
@@ -1063,18 +1064,19 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
  * 
  * @param source - Identifier for logging (e.g., "startup", "macos-window-close")
  * @param bypassDebounce - If true, skip the debounce check (useful for window-close events)
+ * @param notifyRendererWhenQueued - If true, emit an IPC event when check is queued during updater init
  */
-function triggerUpdateCheckDebounced(source: string, bypassDebounce = false): void {
+function triggerUpdateCheckDebounced(source: string, bypassDebounce = false, notifyRendererWhenQueued = false): void {
   if (!autoUpdaterReady) {
     pendingUpdateCheckRequested = true;
+    if (notifyRendererWhenQueued) {
+      win?.webContents.send("update-check-queued");
+    }
     log.info(`[UPDATE] Queueing update check (${source}) — auto-updater not ready yet`);
     return;
   }
 
-  const isDevelopment = process.env.NODE_ENV === 'development';
-  const allowAutoUpdateEnv = (process.env.DH_ALLOW_AUTO_UPDATE || "").trim() === "1";
-  
-  if (isDevelopment && !allowAutoUpdateEnv) {
+  if (!isAutoUpdateAllowedInCurrentRuntime()) {
     log.info(`[UPDATE] Skipping update check (${source}) — development mode. Set DH_ALLOW_AUTO_UPDATE=1 to enable.`);
     return;
   }
