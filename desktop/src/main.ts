@@ -31,6 +31,10 @@ let win: BrowserWindow | null = null;
 let authWindow: BrowserWindow | null = null;
 let initialAppPath: string = '/';
 let ipcHandlersRegistered = false;
+let coreDesktopIpcHandlersRegistered = false;
+let updaterIpcHandlersRegistered = false;
+let autoUpdaterWired = false;
+let autoUpdaterReady = false;
 
 // Debounce update checks to avoid duplicates when multiple close/quit events fire
 let lastUpdateCheckTimestamp = 0;
@@ -576,7 +580,259 @@ if (process.env.NODE_ENV !== 'production') {
   log.info("=== End Self-Test ===");
 }
 
+function assertAutoUpdaterReady(action: string): void {
+  if (autoUpdaterReady) return;
+  const err = new Error("Auto-updater is still initializing. Please retry in a few seconds.");
+  log.warn("[AUTO-UPDATE] Renderer requested updater action before ready", { action });
+  throw err;
+}
+
+function registerCoreDesktopIpcHandlers(): void {
+  if (coreDesktopIpcHandlersRegistered) return;
+
+  // Runtime version helpers for renderer (avoid relying on build-time constants)
+  ipcMain.handle("get-app-version", () => {
+    return app.getVersion();
+  });
+  ipcMain.handle("is-update-newer", (_evt, version: string) => {
+    try {
+      return compareVersions(version, app.getVersion()) > 0;
+    } catch {
+      return false;
+    }
+  });
+
+  // Open external links in the system browser (avoid Electron blank popup windows)
+  ipcMain.handle("dh:open-external", async (_evt, url: string) => {
+    try {
+      const raw = String(url || "").trim();
+      if (!raw) return false;
+      // Allow only safe schemes
+      const u = new URL(raw);
+      const allowed = u.protocol === "https:" || u.protocol === "http:" || u.protocol === "mailto:";
+      if (!allowed) {
+        log.warn("[MENU] Blocked openExternal for disallowed protocol", { url: raw, protocol: u.protocol });
+        return false;
+      }
+      await shell.openExternal(raw);
+      return true;
+    } catch (err: any) {
+      log.error("[MENU] Failed to openExternal", { url, error: err?.message });
+      return false;
+    }
+  });
+
+  // Save theme preference to settings file (used for smooth window startup)
+  ipcMain.handle("dh:save-theme-preference", (_evt, theme: string) => {
+    const validThemes: ThemeMode[] = ['light', 'dark', 'system', 'sky-sand', 'sky-ember'];
+    if (!validThemes.includes(theme as ThemeMode)) {
+      log.warn('[SETTINGS] Invalid theme received:', theme);
+      return false;
+    }
+    const settings = readDesktopSettings();
+    settings.theme = theme as ThemeMode;
+    const ok = writeDesktopSettings(settings);
+    // Apply immediately so the titlebar/overlay matches the current theme without restart.
+    if (ok) {
+      applyThemeToWindow(win);
+    }
+    return ok;
+  });
+
+  // Get current stored theme preference
+  ipcMain.handle("dh:get-theme-preference", () => {
+    const settings = readDesktopSettings();
+    return settings.theme;
+  });
+
+  // Variables panel collapsed state (persists across quit; renderer localStorage may not)
+  ipcMain.handle("dh:get-variables-panel-collapsed", (_evt, userKey?: unknown) => {
+    const settings = readDesktopSettings();
+    if (typeof userKey === 'string' && userKey.length > 0) {
+      return settings.variablesPanelCollapsedByUser?.[userKey] === true;
+    }
+    return settings.variablesPanelCollapsed === true;
+  });
+  ipcMain.handle("dh:save-variables-panel-collapsed", (_evt, collapsed: unknown, userKey?: unknown) => {
+    if (typeof collapsed !== 'boolean') return false;
+    const settings = readDesktopSettings();
+    if (typeof userKey === 'string' && userKey.length > 0) {
+      settings.variablesPanelCollapsedByUser = {
+        ...(settings.variablesPanelCollapsedByUser || {}),
+        [userKey]: collapsed,
+      };
+    } else {
+      settings.variablesPanelCollapsed = collapsed;
+    }
+    return writeDesktopSettings(settings);
+  });
+
+  // Sidebar layout state
+  ipcMain.handle("dh:get-sidebar-collapsed", () => {
+    return readDesktopSettings().sidebarCollapsed === true;
+  });
+  ipcMain.handle("dh:save-sidebar-collapsed", (_evt, collapsed: unknown) => {
+    if (typeof collapsed !== 'boolean') return false;
+    const settings = readDesktopSettings();
+    settings.sidebarCollapsed = collapsed;
+    return writeDesktopSettings(settings);
+  });
+  ipcMain.handle("dh:get-sidebar-width", () => {
+    return readDesktopSettings().sidebarWidth ?? 320;
+  });
+  ipcMain.handle("dh:save-sidebar-width", (_evt, width: number) => {
+    if (typeof width !== 'number' || width < 200 || width > 600) return false;
+    const settings = readDesktopSettings();
+    settings.sidebarWidth = width;
+    return writeDesktopSettings(settings);
+  });
+
+  // Local exec preference (desktop-only: route requests through Electron main process)
+  ipcMain.handle("dh:get-local-exec", () => {
+    const v = readDesktopSettings().localExec;
+    return v === undefined ? true : v;
+  });
+  ipcMain.handle("dh:save-local-exec", (_evt, enabled: unknown) => {
+    if (typeof enabled !== 'boolean') return false;
+    const settings = readDesktopSettings();
+    settings.localExec = enabled;
+    return writeDesktopSettings(settings);
+  });
+
+  // Check for pending release notes (shown after auto-update restart)
+  ipcMain.handle("get-pending-release-notes", () => {
+    try {
+      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      const marker = readPendingUpdateMarker(pendingUpdatePath);
+      if (!marker) {
+        return null;
+      }
+
+      const currentVersion = app.getVersion();
+      const targetVersion = String(marker.targetVersion || "").trim();
+
+      // Version mismatch: never show stale modal; clear marker.
+      if (!targetVersion || currentVersion !== targetVersion) {
+        log.warn("[AUTO-UPDATE] Pending update marker targetVersion does not match running version; clearing.", {
+          currentVersion,
+          targetVersion,
+        });
+        try {
+          fs.unlinkSync(pendingUpdatePath);
+        } catch {}
+        return null;
+      }
+
+      // Fresh install / no-op safety: if previous == target, do not show.
+      if (marker.previousVersion === marker.targetVersion) {
+        log.warn("[AUTO-UPDATE] Pending update marker has no version transition; clearing.", {
+          currentVersion,
+        });
+        try {
+          fs.unlinkSync(pendingUpdatePath);
+        } catch {}
+        return null;
+      }
+
+      // Fresh install / stale file safety:
+      // Only show shortly after the updater-triggered relaunch, not days/weeks later.
+      // This prevents old markers from showing up after downloading a "fresh installer".
+      const maxAgeMs = 30 * 60 * 1000; // 30 minutes
+      const ageMs = Date.now() - marker.createdAt;
+      if (!(ageMs >= 0 && ageMs <= maxAgeMs)) {
+        log.warn("[AUTO-UPDATE] Pending update marker is too old; clearing.", {
+          targetVersion,
+          ageMs,
+        });
+        try {
+          fs.unlinkSync(pendingUpdatePath);
+        } catch {}
+        return null;
+      }
+
+      // One-shot consumption: return once, then delete so it won't show on future launches
+      // (prevents leftover modals after reinstalling the same version).
+      const payload = marker;
+      try {
+        fs.unlinkSync(pendingUpdatePath);
+        log.info("[AUTO-UPDATE] Consumed pending release notes marker", { targetVersion });
+      } catch {}
+      return payload;
+    } catch (err: any) {
+      log.error('[AUTO-UPDATE] Failed to read pending update info:', err?.message);
+    }
+    return null;
+  });
+
+  // Clear pending release notes after modal is shown
+  ipcMain.handle("clear-pending-release-notes", () => {
+    try {
+      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      if (fs.existsSync(pendingUpdatePath)) {
+        fs.unlinkSync(pendingUpdatePath);
+        log.info('[AUTO-UPDATE] Cleared pending release notes');
+        return true;
+      }
+    } catch (err: any) {
+      log.error('[AUTO-UPDATE] Failed to clear pending update info:', err?.message);
+    }
+    return false;
+  });
+
+  coreDesktopIpcHandlersRegistered = true;
+  log.info("[IPC] Core desktop IPC handlers registered");
+}
+
+function registerUpdaterIpcHandlers(): void {
+  if (updaterIpcHandlersRegistered) return;
+
+  // Manual check trigger from renderer
+  ipcMain.handle("check-for-updates", () => {
+    assertAutoUpdaterReady("check-for-updates");
+    return autoUpdater.checkForUpdates();
+  });
+
+  // User-triggered restart and install
+  // Store update info before restart so we can show release notes after update
+  ipcMain.handle("restart-and-install", async (_event, updateInfoArg?: { version: string; releaseNotes?: unknown }) => {
+    assertAutoUpdaterReady("restart-and-install");
+    try {
+      // Get update info from argument or from autoUpdater cache
+      const updateInfo = updateInfoArg || (autoUpdater as any).updateInfo;
+      if (updateInfo) {
+        const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+        const pendingData: PendingUpdateMarkerV2 = {
+          schemaVersion: 2,
+          previousVersion: app.getVersion(),
+          targetVersion: String(updateInfo.version || "").trim(),
+          releaseNotes: normalizeReleaseNotes(updateInfo.releaseNotes),
+          createdAt: Date.now(),
+          source: "auto-update",
+        };
+        fs.writeFileSync(pendingUpdatePath, JSON.stringify(pendingData, null, 2));
+        log.info('[AUTO-UPDATE] Saved pending update info for post-restart modal', {
+          previousVersion: pendingData.previousVersion,
+          targetVersion: pendingData.targetVersion,
+        });
+      }
+    } catch (err: any) {
+      log.error('[AUTO-UPDATE] Failed to save pending update info:', err?.message);
+    }
+    autoUpdater.quitAndInstall();
+  });
+
+  updaterIpcHandlersRegistered = true;
+  log.info("[IPC] Auto-updater IPC handlers registered");
+}
+
 function wireAutoUpdate(channel: "dev" | "test" | "prod") {
+  if (autoUpdaterWired) {
+    log.info("[AUTO-UPDATE] Auto-updater already wired; skipping duplicate initialization", { channel });
+    autoUpdaterReady = true;
+    return;
+  }
+  autoUpdaterWired = true;
+
   // Disable code signing validation for dev/test builds
   // IMPORTANT: Must be set BEFORE any autoUpdater operations
   // This allows auto-updates to work without Apple Developer certificates
@@ -745,228 +1001,6 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     // NO automatic quitAndInstall() here - user controls when to install
   });
 
-  // Manual check trigger from renderer
-  ipcMain.handle("check-for-updates", () => {
-    return autoUpdater.checkForUpdates();
-  });
-
-  // User-triggered restart and install
-  // Store update info before restart so we can show release notes after update
-  ipcMain.handle("restart-and-install", async (_event, updateInfoArg?: { version: string; releaseNotes?: unknown }) => {
-    try {
-      // Get update info from argument or from autoUpdater cache
-      const updateInfo = updateInfoArg || (autoUpdater as any).updateInfo;
-      if (updateInfo) {
-        const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
-        const pendingData: PendingUpdateMarkerV2 = {
-          schemaVersion: 2,
-          previousVersion: app.getVersion(),
-          targetVersion: String(updateInfo.version || "").trim(),
-          releaseNotes: normalizeReleaseNotes(updateInfo.releaseNotes),
-          createdAt: Date.now(),
-          source: "auto-update",
-        };
-        fs.writeFileSync(pendingUpdatePath, JSON.stringify(pendingData, null, 2));
-        log.info('[AUTO-UPDATE] Saved pending update info for post-restart modal', {
-          previousVersion: pendingData.previousVersion,
-          targetVersion: pendingData.targetVersion,
-        });
-      }
-    } catch (err: any) {
-      log.error('[AUTO-UPDATE] Failed to save pending update info:', err?.message);
-    }
-    autoUpdater.quitAndInstall();
-  });
-
-  // Check for pending release notes (shown after auto-update restart)
-  ipcMain.handle("get-pending-release-notes", () => {
-    try {
-      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
-      const marker = readPendingUpdateMarker(pendingUpdatePath);
-      if (!marker) {
-        return null;
-      }
-
-      const currentVersion = app.getVersion();
-      const targetVersion = String(marker.targetVersion || "").trim();
-
-      // Version mismatch: never show stale modal; clear marker.
-      if (!targetVersion || currentVersion !== targetVersion) {
-        log.warn("[AUTO-UPDATE] Pending update marker targetVersion does not match running version; clearing.", {
-          currentVersion,
-          targetVersion,
-        });
-        try {
-          fs.unlinkSync(pendingUpdatePath);
-        } catch {}
-        return null;
-      }
-
-      // Fresh install / no-op safety: if previous == target, do not show.
-      if (marker.previousVersion === marker.targetVersion) {
-        log.warn("[AUTO-UPDATE] Pending update marker has no version transition; clearing.", {
-          currentVersion,
-        });
-        try {
-          fs.unlinkSync(pendingUpdatePath);
-        } catch {}
-        return null;
-      }
-
-      // Fresh install / stale file safety:
-      // Only show shortly after the updater-triggered relaunch, not days/weeks later.
-      // This prevents old markers from showing up after downloading a "fresh installer".
-      const maxAgeMs = 30 * 60 * 1000; // 30 minutes
-      const ageMs = Date.now() - marker.createdAt;
-      if (!(ageMs >= 0 && ageMs <= maxAgeMs)) {
-        log.warn("[AUTO-UPDATE] Pending update marker is too old; clearing.", {
-          targetVersion,
-          ageMs,
-        });
-        try {
-          fs.unlinkSync(pendingUpdatePath);
-        } catch {}
-        return null;
-      }
-
-      // One-shot consumption: return once, then delete so it won't show on future launches
-      // (prevents leftover modals after reinstalling the same version).
-      const payload = marker;
-      try {
-        fs.unlinkSync(pendingUpdatePath);
-        log.info("[AUTO-UPDATE] Consumed pending release notes marker", { targetVersion });
-      } catch {}
-      return payload;
-    } catch (err: any) {
-      log.error('[AUTO-UPDATE] Failed to read pending update info:', err?.message);
-    }
-    return null;
-  });
-
-  // Clear pending release notes after modal is shown
-  ipcMain.handle("clear-pending-release-notes", () => {
-    try {
-      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
-      if (fs.existsSync(pendingUpdatePath)) {
-        fs.unlinkSync(pendingUpdatePath);
-        log.info('[AUTO-UPDATE] Cleared pending release notes');
-        return true;
-      }
-    } catch (err: any) {
-      log.error('[AUTO-UPDATE] Failed to clear pending update info:', err?.message);
-    }
-    return false;
-  });
-
-  // Runtime version helpers for renderer (avoid relying on build-time constants)
-  ipcMain.handle("get-app-version", () => {
-    return app.getVersion();
-  });
-  ipcMain.handle("is-update-newer", (_evt, version: string) => {
-    try {
-      return compareVersions(version, app.getVersion()) > 0;
-    } catch {
-      return false;
-    }
-  });
-
-  // Open external links in the system browser (avoid Electron blank popup windows)
-  ipcMain.handle("dh:open-external", async (_evt, url: string) => {
-    try {
-      const raw = String(url || "").trim();
-      if (!raw) return false;
-      // Allow only safe schemes
-      const u = new URL(raw);
-      const allowed = u.protocol === "https:" || u.protocol === "http:" || u.protocol === "mailto:";
-      if (!allowed) {
-        log.warn("[MENU] Blocked openExternal for disallowed protocol", { url: raw, protocol: u.protocol });
-        return false;
-      }
-      await shell.openExternal(raw);
-      return true;
-    } catch (err: any) {
-      log.error("[MENU] Failed to openExternal", { url, error: err?.message });
-      return false;
-    }
-  });
-
-  // Save theme preference to settings file (used for smooth window startup)
-  ipcMain.handle("dh:save-theme-preference", (_evt, theme: string) => {
-    const validThemes: ThemeMode[] = ['light', 'dark', 'system', 'sky-sand', 'sky-ember'];
-    if (!validThemes.includes(theme as ThemeMode)) {
-      log.warn('[SETTINGS] Invalid theme received:', theme);
-      return false;
-    }
-    const settings = readDesktopSettings();
-    settings.theme = theme as ThemeMode;
-    const ok = writeDesktopSettings(settings);
-    // Apply immediately so the titlebar/overlay matches the current theme without restart.
-    if (ok) {
-      applyThemeToWindow(win);
-    }
-    return ok;
-  });
-
-  // Get current stored theme preference
-  ipcMain.handle("dh:get-theme-preference", () => {
-    const settings = readDesktopSettings();
-    return settings.theme;
-  });
-
-  // Variables panel collapsed state (persists across quit; renderer localStorage may not)
-  ipcMain.handle("dh:get-variables-panel-collapsed", (_evt, userKey?: unknown) => {
-    const settings = readDesktopSettings();
-    if (typeof userKey === 'string' && userKey.length > 0) {
-      return settings.variablesPanelCollapsedByUser?.[userKey] === true;
-    }
-    return settings.variablesPanelCollapsed === true;
-  });
-  ipcMain.handle("dh:save-variables-panel-collapsed", (_evt, collapsed: unknown, userKey?: unknown) => {
-    if (typeof collapsed !== 'boolean') return false;
-    const settings = readDesktopSettings();
-    if (typeof userKey === 'string' && userKey.length > 0) {
-      settings.variablesPanelCollapsedByUser = {
-        ...(settings.variablesPanelCollapsedByUser || {}),
-        [userKey]: collapsed,
-      };
-    } else {
-      settings.variablesPanelCollapsed = collapsed;
-    }
-    return writeDesktopSettings(settings);
-  });
-
-  // Sidebar layout state
-  ipcMain.handle("dh:get-sidebar-collapsed", () => {
-    return readDesktopSettings().sidebarCollapsed === true;
-  });
-  ipcMain.handle("dh:save-sidebar-collapsed", (_evt, collapsed: unknown) => {
-    if (typeof collapsed !== 'boolean') return false;
-    const settings = readDesktopSettings();
-    settings.sidebarCollapsed = collapsed;
-    return writeDesktopSettings(settings);
-  });
-  ipcMain.handle("dh:get-sidebar-width", () => {
-    return readDesktopSettings().sidebarWidth ?? 320;
-  });
-  ipcMain.handle("dh:save-sidebar-width", (_evt, width: number) => {
-    if (typeof width !== 'number' || width < 200 || width > 600) return false;
-    const settings = readDesktopSettings();
-    settings.sidebarWidth = width;
-    return writeDesktopSettings(settings);
-  });
-
-  // Local exec preference (desktop-only: route requests through Electron main process)
-  ipcMain.handle("dh:get-local-exec", () => {
-    const v = readDesktopSettings().localExec;
-    return v === undefined ? true : v;
-  });
-  ipcMain.handle("dh:save-local-exec", (_evt, enabled: unknown) => {
-    if (typeof enabled !== 'boolean') return false;
-    const settings = readDesktopSettings();
-    settings.localExec = enabled;
-    return writeDesktopSettings(settings);
-  });
-
   // Clear any stale update notifications on startup
   // Check if there's a cached "update downloaded" state for the current version
   const currentVersion = app.getVersion();
@@ -980,6 +1014,9 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     // Ignore errors - updateInfo might not be accessible yet
     log.debug("Could not check for stale updates on startup", e);
   }
+
+  autoUpdaterReady = true;
+  log.info("[AUTO-UPDATE] Auto-updater is ready to serve renderer requests");
 
   // Non-blocking automatic check after startup
   // Backend handles GitHub authentication; desktop app needs no token
@@ -1013,6 +1050,11 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
  * @param bypassDebounce - If true, skip the debounce check (useful for window-close events)
  */
 function triggerUpdateCheckDebounced(source: string, bypassDebounce = false): void {
+  if (!autoUpdaterReady) {
+    log.info(`[UPDATE] Skipping update check (${source}) — auto-updater not ready yet`);
+    return;
+  }
+
   const isDevelopment = process.env.NODE_ENV === 'development';
   const allowAutoUpdateEnv = (process.env.DH_ALLOW_AUTO_UPDATE || "").trim() === "1";
   
@@ -1856,6 +1898,10 @@ app.whenReady().then(async () => {
     log.info(`[SESSION] Permission requested: ${permission}`);
     callback(true); // Allow all permissions for OAuth flows
   });
+
+  // Register stable desktop IPC handlers before renderer boot to avoid startup races.
+  registerCoreDesktopIpcHandlers();
+  registerUpdaterIpcHandlers();
 
   initialAppPath = await resolveInitialPath();
   
