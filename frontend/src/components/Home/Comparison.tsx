@@ -4,7 +4,7 @@ type ComparisonValue = 'yes' | 'partial' | 'no';
 
 interface ComparisonRow {
   feature: string;
-  datahopper: ComparisonValue | string;
+  owlpost: ComparisonValue | string;
   postman: ComparisonValue | string;
   insomnia: ComparisonValue | string;
   highlight?: boolean;
@@ -13,56 +13,56 @@ interface ComparisonRow {
 const rows: ComparisonRow[] = [
   {
     feature: 'Native Protobuf Support',
-    datahopper: 'Built-in',
+    owlpost: 'Built-in',
     postman: 'partial',
     insomnia: 'partial',
     highlight: true,
   },
   {
     feature: 'Proto Registry',
-    datahopper: 'Built-in',
+    owlpost: 'Built-in',
     postman: 'no',
     insomnia: 'no',
     highlight: true,
   },
   {
     feature: 'Schema-Aware Editor',
-    datahopper: 'Auto-generated fields',
+    owlpost: 'Auto-generated fields',
     postman: 'no',
     insomnia: 'no',
     highlight: true,
   },
   {
     feature: 'Automatic gRPC Discovery',
-    datahopper: 'Built-in',
+    owlpost: 'Built-in',
     postman: 'no',
     insomnia: 'no',
     highlight: true,
   },
   {
     feature: 'Server Streaming',
-    datahopper: 'Built-in',
+    owlpost: 'Built-in',
     postman: 'partial',
     insomnia: 'no',
     highlight: true,
   },
   {
     feature: 'Client + Bidi Streaming',
-    datahopper: 'Built-in',
+    owlpost: 'Built-in',
     postman: 'no',
     insomnia: 'no',
     highlight: true,
   },
   {
     feature: 'Native gRPC Execution (No proxy)',
-    datahopper: 'yes',
+    owlpost: 'yes',
     postman: 'no',
     insomnia: 'no',
     highlight: true,
   },
   {
     feature: 'Environment Variables',
-    datahopper: 'yes',
+    owlpost: 'yes',
     postman: 'yes',
     insomnia: 'yes',
   },
@@ -152,7 +152,7 @@ export const Comparison: React.FC = () => {
                   }}
                 >
                   <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{row.feature}</td>
-                  <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{renderValue(row.datahopper)}</td>
+                  <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{renderValue(row.owlpost)}</td>
                   <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{renderValue(row.postman)}</td>
                   <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{renderValue(row.insomnia)}</td>
                 </tr>

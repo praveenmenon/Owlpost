@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/datahopper/backend/internal/config"
+	"github.com/praveenmenon/Owlpost/backend/internal/config"
 	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog"
 	"golang.org/x/oauth2"
