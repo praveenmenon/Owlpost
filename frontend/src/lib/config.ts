@@ -67,7 +67,8 @@ export function getAppUrlBase(): string {
   }
 
   // Default prod web URL (used by desktop when no VITE_APP_URL was injected).
-  cachedAppUrl = 'https://owlpostapp.com';
+  // Keep this aligned with our canonical production origin.
+  cachedAppUrl = 'https://www.owlpostapp.com';
   return cachedAppUrl;
 }
 
