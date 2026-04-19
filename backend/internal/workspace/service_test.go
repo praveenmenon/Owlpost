@@ -2,7 +2,7 @@ package workspace
 
 import (
 	"testing"
-	"github.com/datahopper/backend/internal/types"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 // NotFoundError represents an error when an entity is not found

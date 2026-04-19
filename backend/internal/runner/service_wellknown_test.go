@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/datahopper/backend/internal/registry"
-	"github.com/datahopper/backend/internal/types"
+	"github.com/praveenmenon/Owlpost/backend/internal/registry"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 // readTestProto reads a proto file from the repository's test_protos directory.

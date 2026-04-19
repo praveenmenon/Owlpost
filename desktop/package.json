@@ -9,7 +9,7 @@
   "author": "Owlpost",
   "repository": {
     "type": "git",
-    "url": "https://github.com/praveenmenon/Datahopper.git"
+    "url": "https://github.com/praveenmenon/Owlpost.git"
   },
   "scripts": {
     "dev": "cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .",
@@ -49,7 +49,7 @@
     "publish": {
       "provider": "github",
       "owner": "praveenmenon",
-      "repo": "Datahopper"
+      "repo": "Owlpost"
     },
     "files": [
       "dist/**",

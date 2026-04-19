@@ -1,4 +1,4 @@
-module github.com/datahopper/backend
+module github.com/praveenmenon/Owlpost/backend
 
 go 1.25.0
 

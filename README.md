@@ -19,7 +19,7 @@ AUTH0_CLIENT_ID=your-auth0-client-id
 AUTH0_CLIENT_SECRET=your-auth0-client-secret
 AUTH0_CALLBACK_URL=http://localhost:8080/callback
 # Optional when protecting APIs with RS256 tokens
-# AUTH0_AUDIENCE=https://datahopper.local/api
+# AUTH0_AUDIENCE=https://owlpost.local/api
 ```
 
 Frontend (.env.local):
@@ -134,7 +134,7 @@ Owlpost consists of two main components:
 1. **Clone and navigate to the project:**
    ```bash
    git clone <repository-url>
-   cd Datahopper
+   cd Owlpost
    ```
 
 2. **Install dependencies:**
@@ -253,7 +253,7 @@ make test
 ```bash
 make build
 # or
-go build -o dist/datahopper ./cmd/api
+go build -o dist/owlpost ./cmd/api
 ```
 
 ### Frontend Build
@@ -411,9 +411,9 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## 📞 Support
 
-- **Issues**: [GitHub Issues](https://github.com/your-username/datahopper/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/your-username/datahopper/discussions)
-- **Documentation**: [Wiki](https://github.com/your-username/datahopper/wiki)
+- **Issues**: [GitHub Issues](https://github.com/praveenmenon/Owlpost/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/praveenmenon/Owlpost/discussions)
+- **Documentation**: [Wiki](https://github.com/praveenmenon/Owlpost/wiki)
 
 ---
 

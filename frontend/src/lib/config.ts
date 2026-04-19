@@ -58,16 +58,16 @@ export function getAppUrlBase(): string {
   // Fallbacks when running in desktop (app://) and no APP_URL was injected.
   const v = String((import.meta as any).env?.VITE_APP_VERSION || '');
   if (v.includes('-dev')) {
-    cachedAppUrl = 'https://dh-web-dev.web.app';
+    cachedAppUrl = 'https://dev.owlpostapp.com';
     return cachedAppUrl;
   }
   if (v.includes('-test')) {
-    cachedAppUrl = 'https://dh-web-test.web.app';
+    cachedAppUrl = 'https://test.owlpostapp.com';
     return cachedAppUrl;
   }
 
   // Default prod web URL (used by desktop when no VITE_APP_URL was injected).
-  cachedAppUrl = 'https://www.owlpostapp.com';
+  cachedAppUrl = 'https://owlpostapp.com';
   return cachedAppUrl;
 }
 

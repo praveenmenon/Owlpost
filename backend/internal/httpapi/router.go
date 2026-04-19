@@ -3,10 +3,10 @@ package httpapi
 import (
 	"fmt"
 
-	"github.com/datahopper/backend/internal/config"
-	"github.com/datahopper/backend/internal/registry"
-	"github.com/datahopper/backend/internal/runner"
-	"github.com/datahopper/backend/internal/workspace"
+	"github.com/praveenmenon/Owlpost/backend/internal/config"
+	"github.com/praveenmenon/Owlpost/backend/internal/registry"
+	"github.com/praveenmenon/Owlpost/backend/internal/runner"
+	"github.com/praveenmenon/Owlpost/backend/internal/workspace"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog"

@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/datahopper/backend/internal/runner"
+	"github.com/praveenmenon/Owlpost/backend/internal/runner"
 )
 
 const (

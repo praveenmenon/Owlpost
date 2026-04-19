@@ -946,7 +946,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/home`)}
+                        onClick={() => openExternal(`${appUrlBase || 'https://owlpostapp.com'}/home`)}
                         className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <span className="text-sm text-fg">Website</span>
@@ -955,7 +955,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/docs`)}
+                        onClick={() => openExternal(`${appUrlBase || 'https://owlpostapp.com'}/docs`)}
                         className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <span className="text-sm text-fg">Documentation</span>
@@ -982,7 +982,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => openExternal('https://dev.owlpost.com/privacy')}
+                        onClick={() => openExternal(`${appUrlBase || 'https://owlpostapp.com'}/privacy`)}
                         className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <span className="text-sm text-fg">Privacy Policy</span>
@@ -991,7 +991,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => openExternal(`${appUrlBase || 'https://dh-web-dev.web.app'}/terms`)}
+                        onClick={() => openExternal(`${appUrlBase || 'https://owlpostapp.com'}/terms`)}
                         className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <span className="text-sm text-fg">Terms & Conditions</span>

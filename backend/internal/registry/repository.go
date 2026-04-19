@@ -7,7 +7,7 @@ import (
     "time"
 
     "github.com/jackc/pgx/v5/pgxpool"
-    "github.com/datahopper/backend/internal/types"
+    "github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 // RegistryRecord represents a row in the registries table
