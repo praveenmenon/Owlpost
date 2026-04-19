@@ -46,7 +46,7 @@ migrate-status:
 
 build:
 	@echo "Building backend..."
-	go build -o bin/datahopper ./cmd/api
+	go build -o bin/owlpost ./cmd/api
 
 run:
 	@echo "Running backend..."
@@ -55,11 +55,11 @@ run:
 # Redis (for rate limiting) - optional for local dev
 redis:
 	@echo "Starting Redis on port 6379..."
-	@docker run -d --name datahopper-redis -p 6379:6379 redis:7-alpine 2>/dev/null || (docker start datahopper-redis 2>/dev/null && echo "Started existing container") || true
+	@docker run -d --name owlpost-redis -p 6379:6379 redis:7-alpine 2>/dev/null || (docker start owlpost-redis 2>/dev/null && echo "Started existing container") || true
 
 redis-stop:
-	@docker stop datahopper-redis 2>/dev/null || true
-	@docker rm datahopper-redis 2>/dev/null || true
+	@docker stop owlpost-redis 2>/dev/null || true
+	@docker rm owlpost-redis 2>/dev/null || true
 	@echo "Redis stopped."
 
 # Run backend with local Redis (start Redis first: make redis; set REDIS_URL in config.dev.env or here)

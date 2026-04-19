@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"net/http"
 
-	"github.com/datahopper/backend/internal/types"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/gin-gonic/gin"
 )
 

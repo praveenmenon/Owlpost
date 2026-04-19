@@ -16,7 +16,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v4
       with:
-        go-version: '1.25.8'
+        go-version: '1.25.9'
 
     - name: Install dependencies
       working-directory: backend
@@ -68,7 +68,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v4
       with:
-        go-version: '1.25.8'
+        go-version: '1.25.9'
 
     - name: Run go vet
       working-directory: backend
@@ -134,13 +134,13 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v4
       with:
-        go-version: '1.25.8'
+        go-version: '1.25.9'
 
     - name: Build backend binary
       working-directory: backend
       run: |
-        go build -o dist/datahopper ./cmd/api
-        tar -czf datahopper-linux-amd64.tar.gz -C dist datahopper
+        go build -o dist/owlpost ./cmd/api
+        tar -czf owlpost-linux-amd64.tar.gz -C dist owlpost
 
     - name: Set up Node.js
       uses: actions/setup-node@v4
@@ -158,7 +158,7 @@ jobs:
     - name: Upload build artifacts
       uses: actions/upload-artifact@v4
       with:
-        name: datahopper-build
+        name: owlpost-build
         path: |
-          datahopper-linux-amd64.tar.gz
+          owlpost-linux-amd64.tar.gz
           frontend/dist/

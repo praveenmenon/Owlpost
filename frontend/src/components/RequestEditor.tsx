@@ -560,6 +560,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const handleProtoMessageChange = (value: string) => {
     setProtoMessage(value);
+    if (!value) {
+      setBody([]);
+      setMessageFields([]);
+      setSchema(null);
+      setIsLoadingMessageFields(false);
+    }
     // Auto-collapse response to give maximum space to request body
     if (!responseCollapsed) {
       setResponseCollapsed(true);

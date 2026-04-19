@@ -1,8 +1,8 @@
-module github.com/datahopper/backend
+module github.com/praveenmenon/Owlpost/backend
 
 go 1.25.0
 
-toolchain go1.25.8
+toolchain go1.25.9
 
 require (
 	github.com/bufbuild/protocompile v0.14.1
