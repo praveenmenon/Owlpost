@@ -83,8 +83,8 @@ build: build-backend build-frontend
 build-backend:
 	@echo "Building Owlpost backend..."
 	@mkdir -p dist
-	@cd backend && go build -o ../dist/datahopper ./cmd/api
-	@echo "Backend binary built: dist/datahopper"
+	@cd backend && go build -o ../dist/owlpost ./cmd/api
+	@echo "Backend binary built: dist/owlpost"
 
 build-frontend:
 	@echo "Building Owlpost frontend..."
@@ -175,11 +175,11 @@ lint:
 # Docker
 docker-build:
 	@echo "Building Docker image..."
-	@docker build -t datahopper .
+	@docker build -t owlpost .
 
 docker-run:
 	@echo "Running Owlpost in Docker..."
-	@docker run -p 8080:8080 datahopper
+	@docker run -p 8080:8080 owlpost
 
 # Install development tools
 install-tools:

@@ -1,7 +1,7 @@
 package runner
 
 import (
-	"github.com/datahopper/backend/internal/types"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 // RunReq represents a request to execute an HTTP request

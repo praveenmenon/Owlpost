@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/datahopper/backend/internal/types"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 // Store defines the interface for data persistence

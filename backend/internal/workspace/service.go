@@ -3,8 +3,8 @@ package workspace
 import (
 	"time"
 
-	"github.com/datahopper/backend/internal/store"
-	"github.com/datahopper/backend/internal/types"
+	"github.com/praveenmenon/Owlpost/backend/internal/store"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 // Service provides workspace management functionality

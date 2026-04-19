@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/datahopper/backend/internal/config"
+	"github.com/praveenmenon/Owlpost/backend/internal/config"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 	"github.com/ulule/limiter/v3"

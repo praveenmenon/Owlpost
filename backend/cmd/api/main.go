@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/datahopper/backend/internal/config"
-	"github.com/datahopper/backend/internal/obs"
-	"github.com/datahopper/backend/internal/server"
+	"github.com/praveenmenon/Owlpost/backend/internal/config"
+	"github.com/praveenmenon/Owlpost/backend/internal/obs"
+	"github.com/praveenmenon/Owlpost/backend/internal/server"
 )
 
 func main() {
