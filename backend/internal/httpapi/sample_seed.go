@@ -252,7 +252,7 @@ func sampleRequests() []sampleRequestSpec {
 				"user.is_verified":   false,
 				// bytes are base64 strings in protojson
 				"user.avatar":    "aGVsbG8=",      // "hello"
-				"user.signature": "ZGF0YWhvcHBlcg==", // "datahopper"
+				"user.signature": "b3dscG9zdA==", // "owlpost"
 				"user.status":    "USER_STATUS_ACTIVE",
 
 				// Timestamps: provide seconds/nanos; runner will transform to RFC3339

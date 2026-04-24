@@ -33,7 +33,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ isOpen, onStart, onS
         <div className="flex flex-col items-center text-center">
           <div className="h-14 w-14 rounded-2xl bg-accent/10 border border-border flex items-center justify-center mb-4">
             <img
-              src="/assets/datahopper_logo/owlpost_logo_32x32.png"
+              src="/assets/owlpost_logo/owlpost_logo_32x32.png"
               alt="Owlpost"
               className="h-9 w-9"
             />
