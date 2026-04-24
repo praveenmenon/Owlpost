@@ -77,7 +77,7 @@ export const Hero: React.FC = () => {
         <div className="flex justify-center gap-6 mb-20 flex-wrap">
           <div className="flex items-center gap-2 text-[#71717a] text-[0.9rem]">
             <img
-              src="/assets/datahopper_logo/mac/mac_brand.svg"
+              src="/assets/owlpost_logo/mac/mac_brand.svg"
               alt="macOS"
               className="h-5 w-5"
             />
@@ -85,7 +85,7 @@ export const Hero: React.FC = () => {
           </div>
           <div className="flex items-center gap-2 text-[#71717a] text-[0.9rem]">
             <img
-              src="/assets/datahopper_logo/win/windows_brand.svg"
+              src="/assets/owlpost_logo/win/windows_brand.svg"
               alt="Windows"
               className="h-5 w-5"
             />
@@ -93,7 +93,7 @@ export const Hero: React.FC = () => {
           </div>
           <div className="flex items-center gap-2 text-[#71717a] text-[0.9rem]">
             <img
-              src="/assets/datahopper_logo/linux/linux_brand.svg"
+              src="/assets/owlpost_logo/linux/linux_brand.svg"
               alt="Linux"
               className="h-5 w-5"
             />

@@ -250,7 +250,7 @@ export const DownloadPage: React.FC = () => {
                   </div>
                   <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
                     <img
-                      src="/assets/datahopper_logo/mac/mac_brand.svg"
+                      src="/assets/owlpost_logo/mac/mac_brand.svg"
                       alt="macOS logo"
                       className="h-6 w-6"
                     />
@@ -277,7 +277,7 @@ export const DownloadPage: React.FC = () => {
                   </div>
                   <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
                     <img
-                      src="/assets/datahopper_logo/win/windows_brand.svg"
+                      src="/assets/owlpost_logo/win/windows_brand.svg"
                       alt="Windows logo"
                       className="h-6 w-6"
                       style={{ filter: 'grayscale(1) brightness(0.7)' }}
@@ -305,7 +305,7 @@ export const DownloadPage: React.FC = () => {
                   </div>
                   <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
                     <img
-                      src="/assets/datahopper_logo/linux/linux_brand.svg"
+                      src="/assets/owlpost_logo/linux/linux_brand.svg"
                       alt="Linux logo"
                       className="h-6 w-6"
                       style={{ filter: 'grayscale(1) brightness(0.7)' }}

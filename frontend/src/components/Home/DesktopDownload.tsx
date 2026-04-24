@@ -14,7 +14,7 @@ interface PlatformInfo {
 const platforms: PlatformInfo[] = [
   {
     name: 'macOS',
-    icon: '/assets/datahopper_logo/mac/mac_brand.svg',
+    icon: '/assets/owlpost_logo/mac/mac_brand.svg',
     subtitle: 'Apple Silicon & Intel',
     version: 'v0.1.45',
     size: '~85 MB',
@@ -23,7 +23,7 @@ const platforms: PlatformInfo[] = [
   },
   {
     name: 'Windows',
-    icon: '/assets/datahopper_logo/win/windows_brand.svg',
+    icon: '/assets/owlpost_logo/win/windows_brand.svg',
     subtitle: 'Windows 10 / 11',
     version: 'v0.1.45',
     size: '~90 MB',
@@ -32,7 +32,7 @@ const platforms: PlatformInfo[] = [
   },
   {
     name: 'Linux',
-    icon: '/assets/datahopper_logo/linux/linux_brand.svg',
+    icon: '/assets/owlpost_logo/linux/linux_brand.svg',
     subtitle: 'All distributions',
     version: 'v0.1.45',
     size: '~85 MB',

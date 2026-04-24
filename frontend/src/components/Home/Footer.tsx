@@ -22,7 +22,7 @@ export const Footer: React.FC = () => {
         <div className="flex flex-col md:flex-row items-center gap-12">
           <Link to="/home" className="flex items-center gap-2.5 font-bold text-xl text-fg no-underline">
             <img
-              src="/assets/datahopper_logo/owlpost_logo_32x32.png"
+              src="/assets/owlpost_logo/owlpost_logo_32x32.png"
               alt="Owlpost"
               className="h-7 w-7"
             />

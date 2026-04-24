@@ -815,7 +815,7 @@ func generateMockFieldsForType(responseType string, req *runner.RunReq, requestP
 			{Path: "created_user.is_active", Value: bodyBoolOr(b, "user.is_active", true)},
 			{Path: "created_user.is_verified", Value: bodyBoolOr(b, "user.is_verified", false)},
 			{Path: "created_user.avatar", Value: bodyStringOr(b, "user.avatar", "aGVsbG8=")},
-			{Path: "created_user.signature", Value: bodyStringOr(b, "user.signature", "ZGF0YWhvcHBlcg==")},
+			{Path: "created_user.signature", Value: bodyStringOr(b, "user.signature", "b3dscG9zdA==")},
 			{Path: "created_user.status", Value: bodyStringOr(b, "user.status", "USER_STATUS_ACTIVE")},
 			// Timestamps — always server-generated
 			{Path: "created_user.created_at.seconds", Value: nowSec - 60},
@@ -877,7 +877,7 @@ func generateMockFieldsForType(responseType string, req *runner.RunReq, requestP
 			{Path: "user.is_active", Value: true},
 			{Path: "user.is_verified", Value: true},
 			{Path: "user.avatar", Value: "aGVsbG8="},
-			{Path: "user.signature", Value: "ZGF0YWhvcHBlcg=="},
+			{Path: "user.signature", Value: "b3dscG9zdA=="},
 			{Path: "user.status", Value: "USER_STATUS_ACTIVE"},
 			{Path: "user.created_at.seconds", Value: nowSec - 3600},
 			{Path: "user.created_at.nanos", Value: 0},
