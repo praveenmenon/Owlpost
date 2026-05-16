@@ -23,6 +23,7 @@ import { trackRequestExecution, trackRequestError, trackRequestPerformance, trac
 import { TransportPlatform } from '../platform/transport';
 import { useScrollLock } from '../lib/useScrollLock';
 import { Tooltip, RichTooltip } from './Tooltip';
+import { buildRealisticSampleBody, clearBodyValues, generateMinimalBody } from '../lib/bodySampleFill';
 
 interface RequestEditorProps {
   collection: Collection | null;
@@ -572,9 +573,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     }
   };
 
-  const isTimestamp = (f: MessageField) =>
-    !!(f.message && f.messageType && f.messageType.includes('google.protobuf.Timestamp'));
-
   useEffect(() => {
     if (protoMessage) {
       setIsLoadingMessageFields(true);
@@ -602,24 +600,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   useEffect(() => {
     if (!protoMessage || (body && body.length > 0) || !messageFields.length) return;
-
-    const oneofPrefixes = new Set<string>();
-    messageFields.forEach((f) => {
-      if ((f as any).oneof && f.message && (f.path || f.name)) {
-        oneofPrefixes.add((f.path || f.name)!);
-      }
-    });
-
-    const generatedFields: BodyField[] = messageFields
-      .filter(f => !isTimestamp(f))
-      .filter(f => {
-        if ((f as any).oneof) return false;
-        const p = (f.path || f.name) || '';
-        for (const pref of oneofPrefixes) if (p.startsWith(pref + '.')) return false;
-        return true;
-      })
-      .map(field => ({ path: field.path || field.name, value: getDefaultValueForField(field) }));
-    setBody(generatedFields);
+    setBody(generateMinimalBody(messageFields));
   }, [protoMessage, messageFields]);
 
   // Auto-name when URL/verb change and the name hasn't been manually edited
@@ -766,44 +747,28 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const [pendingGeneratedFields, setPendingGeneratedFields] = useState<MessageField[] | null>(null);
   const applyGeneratedFields = (fields: MessageField[]) => {
-    const oneofPrefixes = new Set<string>();
-    fields.forEach((f) => {
-      if ((f as any).oneof && f.message && (f.path || f.name)) {
-        oneofPrefixes.add((f.path || f.name)!);
-      }
-    });
-
-    const generated: BodyField[] = fields
-      .filter(f => !isTimestamp(f))
-      .filter(f => {
-        if ((f as any).oneof) return false;
-        const p = (f.path || f.name) || '';
-        for (const pref of oneofPrefixes) if (p.startsWith(pref + '.')) return false;
-        return true;
-      })
-      .map(f => ({ path: f.path || f.name, value: getDefaultValueForField(f) }));
-    setBody(generated);
+    setBody(generateMinimalBody(fields));
   };
 
-  const getDefaultValueForField = (field: MessageField): string => {
-    if (field.repeated) return '[]';
-    if ((field as any).enum && Array.isArray((field as any).enumValues)) {
-      const opts = (field as any).enumValues as string[];
-      return opts[0] || '';
+  const generateRealisticSample = (currentValues: BodyField[]) =>
+    buildRealisticSampleBody(messageFields, schema || undefined, undefined, {
+      currentBody: currentValues,
+    });
+
+  const handleFillSample = (currentValues: BodyField[], update: (next: BodyField[]) => void) => {
+    if ((currentValues?.length || 0) > 0) {
+      const ok = window.confirm('Replace current body with realistic sample values?');
+      if (!ok) return;
     }
-    const t = (field.type || '').toUpperCase();
-    switch (t) {
-      case 'STRING': case 'TYPE_STRING': return '';
-      case 'INT32': case 'INT64': case 'UINT32': case 'UINT64':
-      case 'SINT32': case 'SINT64': case 'FIXED32': case 'FIXED64':
-      case 'SFIXED32': case 'SFIXED64': case 'TYPE_INT32': case 'TYPE_INT64':
-      case 'TYPE_UINT32': case 'TYPE_UINT64': case 'TYPE_SINT32': case 'TYPE_SINT64':
-      case 'TYPE_FIXED32': case 'TYPE_FIXED64': case 'TYPE_SFIXED32': return '0';
-      case 'FLOAT': case 'DOUBLE': case 'TYPE_FLOAT': case 'TYPE_DOUBLE': return '0.0';
-      case 'BOOL': case 'TYPE_BOOL': return 'false';
-      case 'BYTES': case 'TYPE_BYTES': return '';
-      default: return field.message ? '{}' : '';
+    update(generateRealisticSample(currentValues));
+  };
+
+  const handleClearAll = (currentValues: BodyField[], update: (next: BodyField[]) => void) => {
+    if ((currentValues?.length || 0) > 0) {
+      const ok = window.confirm('Clear all request body fields?');
+      if (!ok) return;
     }
+    update(clearBodyValues());
   };
 
   const requiresRequestType = !(method === 'GET' || method === 'HEAD');
@@ -2065,7 +2030,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         protoMessage={protoMessage}
                         messageFields={messageFields}
                         onGenerateFromProto={handleGenerateFromProtoClick}
+                        onFillSample={() => handleFillSample(body, setBody)}
+                        onClearAll={() => handleClearAll(body, setBody)}
                         showHeader={false}
+                        showToolbarWhenHeaderHidden
                       />
                       </div>
                     )}

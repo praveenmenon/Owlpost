@@ -6,6 +6,8 @@ import { AlertTriangle, Check, Search, X } from 'lucide-react';
 import { Dropdown } from './Dropdown';
 import { Tooltip } from './Tooltip';
 import { protoApi } from '../lib/api';
+import { trackBodyEditorInteraction } from '../analytics';
+import { buildRealisticSampleBody, clearBodyValues } from '../lib/bodySampleFill';
 import {
   bodySemanticallyEqual,
   buildJsonSkinLines,
@@ -1050,7 +1052,31 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     );
   };
 
-  /* Toolbar: right-aligned — search (expandable) + Filled only, Types, Map */
+  const handleFillSampleClick = () => {
+    if (values.length > 0) {
+      const ok = window.confirm('Replace current body with realistic sample values?');
+      if (!ok) return;
+    }
+    trackBodyEditorInteraction('fill_sample', values.length, true);
+    onChange(buildRealisticSampleBody(fields, schema, schemaCache, { currentBody: values }));
+  };
+
+  const handleClearAllClick = () => {
+    if (values.length > 0) {
+      const ok = window.confirm('Clear all request body fields?');
+      if (!ok) return;
+    }
+    trackBodyEditorInteraction('clear_all', 0, true);
+    onChange(clearBodyValues());
+    setOneofSelections({});
+    setPendingMapKey(null);
+    setCollapsedPaths(new Set());
+    setFocusPath(null);
+    setFocused(null);
+    setFlashLineId(null);
+  };
+
+  /* Toolbar: right-aligned — search (expandable) + sample actions + view toggles */
   const toolbarContent = (
     <div className="w-full h-full flex items-center justify-end">
       <div className="flex items-center gap-1.5 pointer-events-auto pr-8">
@@ -1078,6 +1104,28 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
               aria-label={requestSearchExpanded ? 'Close search' : 'Search request'}
             >
               <Search className="h-3.5 w-3.5" />
+            </button>
+          </Tooltip>
+        </div>
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          <Tooltip content="Fill with realistic sample values">
+            <button
+              type="button"
+              onClick={handleFillSampleClick}
+              className="text-xs rounded-md border px-2 py-1.5 transition-colors bg-bg/20 border-border text-muted hover:text-fg"
+              aria-label="Fill sample"
+            >
+              Fill sample
+            </button>
+          </Tooltip>
+          <Tooltip content="Clear all request body fields">
+            <button
+              type="button"
+              onClick={handleClearAllClick}
+              className="text-xs rounded-md border px-2 py-1.5 transition-colors bg-bg/20 border-border text-muted hover:text-danger-fg"
+              aria-label="Clear all"
+            >
+              Clear all
             </button>
           </Tooltip>
         </div>

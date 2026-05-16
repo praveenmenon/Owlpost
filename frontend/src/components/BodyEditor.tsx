@@ -9,7 +9,10 @@ interface BodyEditorProps {
   protoMessage?: string;
   messageFields?: MessageField[];
   onGenerateFromProto?: (fields: MessageField[]) => void;
+  onFillSample?: () => void;
+  onClearAll?: () => void;
   showHeader?: boolean;
+  showToolbarWhenHeaderHidden?: boolean;
 }
 
 export const BodyEditor: React.FC<BodyEditorProps> = ({ 
@@ -18,7 +21,10 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
   protoMessage, 
   messageFields, 
   onGenerateFromProto,
+  onFillSample,
+  onClearAll,
   showHeader = true,
+  showToolbarWhenHeaderHidden = false,
 }) => {
   const addField = () => {
     trackBodyEditorInteraction('add_field', body.length + 1, !!protoMessage);
@@ -44,43 +50,74 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
     onChange(newBody);
   };
 
+  const toolbarActions = (
+    <div className="flex space-x-2">
+      {protoMessage && onGenerateFromProto && (
+        <button
+          onClick={() => {
+            if (messageFields && messageFields.length > 0) {
+              trackBodyEditorInteraction('generate_from_proto', messageFields.length, true);
+              onGenerateFromProto(messageFields);
+            }
+          }}
+          disabled={!messageFields || messageFields.length === 0}
+          className={`inline-flex items-center text-xs ${(!messageFields || messageFields.length === 0) ? 'text-muted cursor-not-allowed' : 'text-accent hover:text-accent/90'} transition-colors`}
+          title={!messageFields || messageFields.length === 0 ? 'Loading proto fields…' : 'Generate fields from protobuf message'}
+        >
+          <Zap className="h-3 w-3 mr-1" />
+          Generate from Proto
+        </button>
+      )}
+      {onFillSample && (
+        <button
+          onClick={() => {
+            trackBodyEditorInteraction('fill_sample', body.length, !!protoMessage);
+            onFillSample();
+          }}
+          className="text-xs text-muted hover:text-fg transition-colors"
+          title="Fill request body with realistic sample values"
+        >
+          Fill sample
+        </button>
+      )}
+      {onClearAll && (
+        <button
+          onClick={() => {
+            trackBodyEditorInteraction('clear_all', 0, !!protoMessage);
+            onClearAll();
+          }}
+          className="text-xs text-muted hover:text-danger transition-colors"
+          title="Clear all request body fields"
+        >
+          Clear all
+        </button>
+      )}
+      <button
+        onClick={removeEmptyFields}
+        className="text-xs text-muted hover:text-fg transition-colors"
+      >
+        Clean up
+      </button>
+      <button
+        onClick={addField}
+        className="inline-flex items-center text-xs text-accent hover:text-accent/90 transition-colors"
+      >
+        <Plus className="h-3 w-3 mr-1" />
+        Add Field
+      </button>
+    </div>
+  );
+
   return (
     <div className="space-y-3">
       {showHeader && (
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-medium text-fg">Request Body</h3>
-          <div className="flex space-x-2">
-            {protoMessage && onGenerateFromProto && (
-              <button
-                onClick={() => {
-                  if (messageFields && messageFields.length > 0) {
-                    trackBodyEditorInteraction('generate_from_proto', messageFields.length, true);
-                    onGenerateFromProto(messageFields);
-                  }
-                }}
-                disabled={!messageFields || messageFields.length === 0}
-                className={`inline-flex items-center text-xs ${(!messageFields || messageFields.length === 0) ? 'text-muted cursor-not-allowed' : 'text-accent hover:text-accent/90'} transition-colors`}
-                title={!messageFields || messageFields.length === 0 ? 'Loading proto fields…' : 'Generate fields from protobuf message'}
-              >
-                <Zap className="h-3 w-3 mr-1" />
-                Generate from Proto
-              </button>
-            )}
-            <button
-              onClick={removeEmptyFields}
-              className="text-xs text-muted hover:text-fg transition-colors"
-            >
-              Clean up
-            </button>
-            <button
-              onClick={addField}
-              className="inline-flex items-center text-xs text-accent hover:text-accent/90 transition-colors"
-            >
-              <Plus className="h-3 w-3 mr-1" />
-              Add Field
-            </button>
-          </div>
+          {toolbarActions}
         </div>
+      )}
+      {!showHeader && showToolbarWhenHeaderHidden && (
+        <div className="flex items-center justify-end">{toolbarActions}</div>
       )}
 
       {body.length === 0 ? (
