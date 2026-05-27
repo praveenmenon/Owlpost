@@ -5,7 +5,9 @@ import {
   AlertCircle,
   Clock,
   Globe,
+  Braces,
   Code2,
+  FileText,
   ChevronDown,
   ChevronRight,
   Minimize2,
@@ -26,7 +28,8 @@ import { EnhancedJsonViewer, type DecodedToolbarActions } from './EnhancedJsonVi
 import { Tooltip, RichTooltip } from './Tooltip';
 import { protoApi } from '../lib/api';
 import { getGrpcStatusLabel, getGrpcStatusDescription, grpcCodeToHttpLike } from '../lib/grpc-status';
-import type { MessageSchemaMeta } from '../lib/types';
+import type { MessageSchemaMeta, ResponseFormatTag } from '../lib/types';
+import { deriveResponseViewMode } from '../lib/responseViewMode';
 import clsx from 'clsx';
 import { trackResponsePanelInteraction } from '../analytics';
 
@@ -141,6 +144,7 @@ interface ResponsePanelProps {
   requestKey?: string | null;
   /** When set, schema fetches (response/request and nested) use this collection so backend loads collection protos */
   collectionId?: string | null;
+  isGrpcRequest?: boolean;
 }
 
 /** Convert flat path-key object (e.g. {"paymentMethod.paymentMethodID": "x"}) to nested (e.g. { paymentMethod: { paymentMethodID: "x" } }) */
@@ -325,6 +329,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
   requestKey,
   requestType,
   collectionId,
+  isGrpcRequest,
 }, ref) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'decoded' | 'rawProto'>('decoded');
@@ -340,6 +345,26 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
   const responseSearchInputRef = useRef<HTMLInputElement>(null);
   const [clientStreamDecodedExpanded, setClientStreamDecodedExpanded] = useState<Set<string>>(new Set());
   const [bidiDecodedExpanded, setBidiDecodedExpanded] = useState<Set<string>>(new Set());
+  const hasStreamTimeline = Boolean(serverStreamEntries || clientStreamTimeline || bidiStreamTimeline);
+  const responseFormatTag = useMemo((): ResponseFormatTag | null | undefined => {
+    const r = response as { responseFormat?: ResponseFormatTag; __meta?: { responseFormat?: ResponseFormatTag } } | null;
+    return r?.responseFormat ?? r?.__meta?.responseFormat ?? null;
+  }, [response]);
+  const responseViewMode = useMemo(
+    () => deriveResponseViewMode({
+      response,
+      isGrpcRequest,
+      hasStreamTimeline,
+      responseFormat: responseFormatTag,
+    }),
+    [response, isGrpcRequest, hasStreamTimeline, responseFormatTag],
+  );
+  const useHttpJsonTabs = responseViewMode === 'httpJson';
+  const showRawTab = !useHttpJsonTabs || Boolean(response?.raw);
+  const decodedTabLabel = useHttpJsonTabs ? 'JSON' : 'Decoded Response';
+  const rawTabLabel = useHttpJsonTabs ? 'Raw' : 'Raw Proto Output';
+  const DecodedTabIcon = useHttpJsonTabs ? Braces : Code2;
+  const RawTabIcon = useHttpJsonTabs ? FileText : Code2;
 
   // Reset decoded response search when switching to a different request so search is scoped per request
   useEffect(() => {
@@ -347,6 +372,12 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
     setResponseSearchExpanded(false);
     setDecodedToolbarActions(null); // clear until new EnhancedJsonViewer registers
   }, [requestKey ?? '']);
+
+  useEffect(() => {
+    if (useHttpJsonTabs && !response?.raw && activeTab === 'rawProto') {
+      setActiveTab('decoded');
+    }
+  }, [useHttpJsonTabs, response?.raw, activeTab]);
 
   const _bidiDecodedEntries = useMemo((): ServerStreamEntry[] => {
     if (!bidiStreamTimeline?.entries.length) return [];
@@ -826,23 +857,25 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                         : 'border-transparent text-muted hover:text-fg hover:border-border'
                     )}
                   >
-                    <Code2 className="h-4 w-4 mr-2" /> Decoded Response
+                    <DecodedTabIcon className="h-4 w-4 mr-2" /> {decodedTabLabel}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab('rawProto');
-                      trackResponsePanelInteraction('tab_switch', 'rawProto');
-                    }}
-                    className={clsx(
-                      'pb-3 inline-flex items-center text-sm font-medium border-b-2',
-                      activeTab === 'rawProto'
-                        ? 'border-accent text-accent'
-                        : 'border-transparent text-muted hover:text-fg hover:border-border'
-                    )}
-                  >
-                    <Code2 className="h-4 w-4 mr-2" /> Raw Proto Output
-                  </button>
+                  {showRawTab && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('rawProto');
+                        trackResponsePanelInteraction('tab_switch', 'rawProto');
+                      }}
+                      className={clsx(
+                        'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                        activeTab === 'rawProto'
+                          ? 'border-accent text-accent'
+                          : 'border-transparent text-muted hover:text-fg hover:border-border'
+                      )}
+                    >
+                      <RawTabIcon className="h-4 w-4 mr-2" /> {rawTabLabel}
+                    </button>
+                  )}
                 </nav>
                 {/* Middle area: right-aligned search (expandable) + action buttons + status */}
                 <div className="flex-1 min-w-0 min-h-[34px] flex items-center justify-end">
@@ -881,19 +914,21 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                           </button>
                         </Tooltip>
                       </div>
-                      <Tooltip content="Toggle types (all rows)">
-                        <button
-                          type="button"
-                          onClick={() => setServerStreamShowTypes((v) => !v)}
-                          className={clsx(
-                            'p-1.5 border rounded transition-colors',
-                            serverStreamShowTypes ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
-                          )}
-                          aria-label="Toggle types"
-                        >
-                          <Type className="h-3.5 w-3.5" />
-                        </button>
-                      </Tooltip>
+                      {responseType && (
+                        <Tooltip content="Toggle types (all rows)">
+                          <button
+                            type="button"
+                            onClick={() => setServerStreamShowTypes((v) => !v)}
+                            className={clsx(
+                              'p-1.5 border rounded transition-colors',
+                              serverStreamShowTypes ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
+                            )}
+                            aria-label="Toggle types"
+                          >
+                            <Type className="h-3.5 w-3.5" />
+                          </button>
+                        </Tooltip>
+                      )}
                       <Tooltip content="Format timestamps (all rows)">
                         <button
                           type="button"
@@ -1012,19 +1047,21 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                             )}
                           </button>
                         </Tooltip>
-                        <Tooltip content="Toggle types">
-                          <button
-                            type="button"
-                            onClick={decodedToolbarActions.onToggleTypes}
-                            className={clsx(
-                              'p-1.5 border rounded transition-colors',
-                              decodedToolbarActions.showTypes ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
-                            )}
-                            aria-label="Toggle types"
-                          >
-                            <Type className="h-3.5 w-3.5" />
-                          </button>
-                        </Tooltip>
+                        {decodedToolbarActions.canToggleTypes && (
+                          <Tooltip content="Toggle types">
+                            <button
+                              type="button"
+                              onClick={decodedToolbarActions.onToggleTypes}
+                              className={clsx(
+                                'p-1.5 border rounded transition-colors',
+                                decodedToolbarActions.showTypes ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
+                              )}
+                              aria-label="Toggle types"
+                            >
+                              <Type className="h-3.5 w-3.5" />
+                            </button>
+                          </Tooltip>
+                        )}
                         <Tooltip content="Format timestamps">
                           <button
                             type="button"
@@ -1786,8 +1823,8 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                   ) : (
                     <div className="h-full flex items-center justify-center text-muted">
                       <div className="text-center">
-                        <p className="text-sm">No decoded response</p>
-                        <p className="text-xs">This response could not be decoded</p>
+                        <p className="text-sm">{useHttpJsonTabs ? 'No response body' : 'No decoded response'}</p>
+                        <p className="text-xs">{useHttpJsonTabs ? 'This response has no JSON body' : 'This response could not be decoded'}</p>
                       </div>
                     </div>
                   )}
@@ -2024,15 +2061,20 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                             </pre>
                           </>
                         ) : (
-                          <JsonViewer data={resp.raw} showLineNumbers defaultExpanded />
+                          <>
+                            {useHttpJsonTabs && (
+                              <p className="text-xs text-muted mb-2">Raw body</p>
+                            )}
+                            <JsonViewer data={resp.raw} showLineNumbers defaultExpanded />
+                          </>
                         )}
                       </div>
                     </>
                   ) : (
                     <div className="h-full flex items-center justify-center text-muted">
                       <div className="text-center">
-                        <p className="text-sm">No raw response</p>
-                        <p className="text-xs">This response has no raw content</p>
+                        <p className="text-sm">{useHttpJsonTabs ? 'No raw body' : 'No raw response'}</p>
+                        <p className="text-xs">{useHttpJsonTabs ? 'This response has no raw body' : 'This response has no raw content'}</p>
                       </div>
                     </div>
                   )}

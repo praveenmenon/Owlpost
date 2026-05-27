@@ -5,6 +5,8 @@ import clsx from 'clsx';
 interface ResponseToolbarProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
+  /** When false, hide the Types control (no proto schema). Default true. */
+  canToggleTypes?: boolean;
   showTypes: boolean;
   onToggleTypes: () => void;
   formatDates: boolean;
@@ -24,6 +26,7 @@ interface ResponseToolbarProps {
 export const ResponseToolbar: React.FC<ResponseToolbarProps> = ({
   searchQuery,
   onSearchChange,
+  canToggleTypes = true,
   showTypes,
   onToggleTypes,
   formatDates,
@@ -128,20 +131,22 @@ export const ResponseToolbar: React.FC<ResponseToolbarProps> = ({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={onToggleTypes}
-            className={clsx(
-              'px-2 py-1.5 text-xs border rounded transition-colors flex items-center gap-1.5',
-              showTypes
-                ? 'bg-accent/15 border-accent/30 text-accent'
-                : 'bg-transparent border-border text-muted hover:text-fg hover:bg-json-row-hover'
-            )}
-            title="Toggle type hints"
-          >
-            <Type className="h-3.5 w-3.5" />
-            Types
-          </button>
+          {canToggleTypes && (
+            <button
+              type="button"
+              onClick={onToggleTypes}
+              className={clsx(
+                'px-2 py-1.5 text-xs border rounded transition-colors flex items-center gap-1.5',
+                showTypes
+                  ? 'bg-accent/15 border-accent/30 text-accent'
+                  : 'bg-transparent border-border text-muted hover:text-fg hover:bg-json-row-hover'
+              )}
+              title="Toggle type hints"
+            >
+              <Type className="h-3.5 w-3.5" />
+              Types
+            </button>
+          )}
 
           <button
             type="button"

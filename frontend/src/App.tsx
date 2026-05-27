@@ -340,13 +340,7 @@ function MainArea({ userKey }: { userKey: string }) {
     // Don't overwrite an RPC id until RPC methods have loaded; otherwise we'd replace it with first HTTP request.
     const rpcMethodsNotLoadedYet = isRpcId && selectedCollectionRpcMethods === undefined;
     if (selectedRequest && !requestInCollection && !rpcMethodsNotLoadedYet) {
-      if (requests.length > 0) {
-        setSelectedRequest(requests[0].id);
-      } else if (selectedCollectionRpcMethods?.length) {
-        setSelectedRequest('rpc::' + selectedCollectionRpcMethods[0].fullMethod);
-      } else if (selectedCollectionRpcMethods !== undefined) {
-        setSelectedRequest(null);
-      }
+      setSelectedRequest(null);
     }
   }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedCollectionRpcMethods]);
 
@@ -364,7 +358,6 @@ function MainArea({ userKey }: { userKey: string }) {
           if (!requestExists) {
             setSelectedRequest(null);
             try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
-            setSelectedRequest(updated.requests[0].id);
           }
         }
       }
@@ -503,7 +496,8 @@ function MainArea({ userKey }: { userKey: string }) {
         } else if (fromLast.requests && fromLast.requests.length > 0) {
           const restoredRequest = fromLast.requests.find(r => r.id === lastRequestId);
           if (restoredRequest) {
-            setSelectedRequest(lastRequestId);
+            const grpcFm = (restoredRequest as { grpcFullMethod?: string }).grpcFullMethod;
+            setSelectedRequest(grpcFm ? `rpc::${grpcFm}` : lastRequestId);
           } else {
             setSelectedRequest(fromLast.requests[0].id);
           }
@@ -671,6 +665,7 @@ function MainArea({ userKey }: { userKey: string }) {
               environment={currentEnvironment || null}
               messageTypes={messageTypes}
               onRequestRun={handleRequestRun}
+              onRequestSelect={handleRequestSelect}
               onRequestDataChange={setCurrentRequestData}
               onSaved={(colId, reqId) => {
                 const col = collections.find(c => c.id === colId) || null;

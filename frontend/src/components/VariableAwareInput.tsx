@@ -3,6 +3,7 @@ import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle2, AlertTriangle, Eye } from 'lucide-react';
 import { trackEnvironmentVariableUsage } from '../analytics';
+import { findVariableSpans } from '../lib/variables';
 
 interface Props extends React.InputHTMLAttributes<HTMLInputElement> {
   variables?: Record<string, string>;
@@ -14,8 +15,6 @@ interface Props extends React.InputHTMLAttributes<HTMLInputElement> {
   /** When set (e.g. for gRPC), show Path in the explain popover */
   explainPath?: string;
 }
-
-const VAR_REGEX = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
 
 export const VariableAwareInput: React.FC<Props> = ({
   variables = {},
@@ -31,21 +30,20 @@ export const VariableAwareInput: React.FC<Props> = ({
 
   // Parse into parts and collect var names
   const { hasVars, allKnown, parts, names } = useMemo(() => {
-    const found: string[] = [];
+    const spans = findVariableSpans(str);
+    const found: string[] = spans.map((span) => span.name);
     const out: Array<{ text: string; isVar?: boolean; known?: boolean }> = [];
-    let m: RegExpExecArray | null;
     let last = 0;
 
-    while ((m = VAR_REGEX.exec(str)) !== null) {
-      const name = m[1];
-      found.push(name);
-      if (m.index > last) out.push({ text: str.slice(last, m.index) });
+    for (const span of spans) {
+      const name = span.name;
+      if (span.from > last) out.push({ text: str.slice(last, span.from) });
       out.push({
         text: `{{${name}}}`,
         isVar: true,
         known: Object.prototype.hasOwnProperty.call(variables, name),
       });
-      last = m.index + m[0].length;
+      last = span.to;
     }
     if (last < str.length) out.push({ text: str.slice(last) });
     if (found.length === 0) return { hasVars: false, allKnown: true, parts: [{ text: str }], names: [] as string[] };

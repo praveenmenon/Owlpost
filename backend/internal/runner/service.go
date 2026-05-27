@@ -71,7 +71,7 @@ func (s *Service) Run(req *RunReq) (*RunRes, error) {
 
 	// Process response (includes protobuf decoding if applicable)
 	decodeStart := time.Now()
-	result, err := s.processResponse(resp, req.ResponseType, req.ErrorResponseType)
+	result, err := s.processResponse(resp, req.ResponseType, req.ErrorResponseType, req.HttpBodyMode)
 	decodeDurationMs := time.Since(decodeStart).Milliseconds()
 	if err != nil {
 		return nil, fmt.Errorf("failed to process response: %w", err)
@@ -137,8 +137,22 @@ func (s *Service) buildRequestContext(req *RunReq) (*RequestContext, error) {
 		body = bodyMap
 	}
 
-	// Encode body as Protobuf if specified
-	if req.ProtoMessage != "" && body != nil {
+	mode := strings.ToLower(strings.TrimSpace(req.HttpBodyMode))
+	if mode == "" {
+		mode = "protobuf"
+	}
+
+	if mode == "json" {
+		rawJSON := interpolate.String(req.RawJSONBody, mergedVars)
+		if strings.TrimSpace(rawJSON) != "" {
+			var parsed interface{}
+			if err := json.Unmarshal([]byte(rawJSON), &parsed); err != nil {
+				return nil, fmt.Errorf("invalid raw JSON body: %w", err)
+			}
+			body = rawJSON
+		}
+	} else if req.ProtoMessage != "" && body != nil {
+		// Encode body as Protobuf if specified
 		// Log the body structure for debugging
 		if bodyMap, ok := body.(map[string]interface{}); ok {
 			bodyJSON, _ := json.MarshalIndent(bodyMap, "", "  ")
@@ -161,14 +175,26 @@ func (s *Service) buildRequestContext(req *RunReq) (*RequestContext, error) {
 	}
 
 	// Set Content-Type based on body type
-	if req.ProtoMessage != "" {
+	if mode == "json" && body != nil {
+		if _, ok := interpolatedHeaders["Content-Type"]; !ok {
+			if _, lower := interpolatedHeaders["content-type"]; !lower {
+				interpolatedHeaders["Content-Type"] = "application/json"
+			}
+		}
+	} else if req.ProtoMessage != "" {
 		interpolatedHeaders["Content-Type"] = "application/x-protobuf"
 	} else if body != nil {
 		interpolatedHeaders["Content-Type"] = "application/json"
 	}
 
 	// Set Accept header for protobuf responses
-	if req.ResponseType != "" {
+	if mode == "json" {
+		if _, ok := interpolatedHeaders["Accept"]; !ok {
+			if _, lower := interpolatedHeaders["accept"]; !lower {
+				interpolatedHeaders["Accept"] = "application/json, */*"
+			}
+		}
+	} else if req.ResponseType != "" {
 		interpolatedHeaders["Accept"] = "application/x-protobuf, application/octet-stream"
 	}
 
@@ -781,7 +807,7 @@ func (s *Service) executeRequest(ctx *RequestContext) (*ResponseContext, error) 
 }
 
 // processResponse processes the HTTP response
-func (s *Service) processResponse(resp *ResponseContext, responseType string, errorResponseType string) (*RunRes, error) {
+func (s *Service) processResponse(resp *ResponseContext, responseType string, errorResponseType string, httpBodyMode string) (*RunRes, error) {
 	result := &RunRes{
 		Status:  resp.Status,
 		Headers: resp.Headers,
@@ -797,6 +823,23 @@ func (s *Service) processResponse(resp *ResponseContext, responseType string, er
 
 	// Always set the raw response body for reference
 	result.Raw = string(resp.Body)
+
+	if strings.EqualFold(strings.TrimSpace(httpBodyMode), "json") {
+		if strings.Contains(strings.ToLower(resp.ContentType), "application/json") || strings.Contains(strings.ToLower(resp.ContentType), "+json") {
+			var parsed interface{}
+			if err := json.Unmarshal(resp.Body, &parsed); err != nil {
+				result.DecodeError = err.Error()
+				return result, nil
+			}
+			pretty, err := json.MarshalIndent(parsed, "", "  ")
+			if err != nil {
+				result.DecodeError = err.Error()
+				return result, nil
+			}
+			result.Decoded = string(pretty)
+		}
+		return result, nil
+	}
 	
 	// Try to decode protobuf response if specified
 	if selectedType != "" && s.isProtobufResponse(resp.ContentType) {

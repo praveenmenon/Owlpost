@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 interface HeaderKeyInputProps {
   value: string;
@@ -18,27 +19,60 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
   containerClassName,
 }) => {
   const [open, setOpen] = useState(false);
-  const [highlightIndex, setHighlightIndex] = useState<number>(-1); // keyboard highlight only
+  const [highlightIndex, setHighlightIndex] = useState<number>(-1);
   const [usingKeyboard, setUsingKeyboard] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number; maxH: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const filtered = useMemo(() => {
     const q = (value || '').toLowerCase();
-    if (!q) return suggestions; // show all; scroll container
+    if (!q) return suggestions;
     const starts = suggestions.filter((s) => s.toLowerCase().startsWith(q));
     const contains = suggestions.filter((s) => !s.toLowerCase().startsWith(q) && s.toLowerCase().includes(q));
     return [...starts, ...contains];
   }, [value, suggestions]);
 
+  const updateMenuPos = () => {
+    if (!containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const gap = 4;
+    const vh = window.innerHeight;
+    const spaceBelow = vh - rect.bottom - gap;
+    const maxH = Math.max(120, Math.min(320, Math.floor(spaceBelow - 8)));
+    setMenuPos({
+      top: rect.bottom + gap,
+      left: rect.left,
+      width: rect.width,
+      maxH,
+    });
+  };
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuPos(null);
+      return;
+    }
+    updateMenuPos();
+    const onScroll = () => updateMenuPos();
+    const onResize = () => updateMenuPos();
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [open, filtered.length]);
+
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
-      if (!containerRef.current) return;
-      if (!containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-        setHighlightIndex(-1);
-        setUsingKeyboard(false);
-      }
+      const target = e.target as Node;
+      if (containerRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setOpen(false);
+      setHighlightIndex(-1);
+      setUsingKeyboard(false);
     }
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
@@ -79,6 +113,42 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
     }
   };
 
+  const menu = open && filtered.length > 0 && menuPos ? (
+    <div
+      ref={menuRef}
+      id="header-key-suggestions-popup"
+      role="listbox"
+      className="fixed z-[200] overflow-auto rounded-md border border-border bg-card shadow-lg"
+      style={{
+        top: menuPos.top,
+        left: menuPos.left,
+        width: menuPos.width,
+        maxHeight: menuPos.maxH,
+      }}
+    >
+      {filtered.map((s, i) => {
+        const isKbActive = usingKeyboard && highlightIndex === i;
+        const isSelected = value === s;
+        return (
+          <div
+            key={s}
+            role="option"
+            aria-selected={isKbActive}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => commit(s)}
+            className={[
+              'px-3 py-2 text-sm cursor-pointer transition-colors duration-100',
+              isKbActive ? 'bg-accent/10' : 'hover:bg-accent/10',
+              isSelected && 'font-medium',
+            ].join(' ')}
+          >
+            {s}
+          </div>
+        );
+      })}
+    </div>
+  ) : null;
+
   return (
     <div
       ref={containerRef}
@@ -102,35 +172,7 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
         aria-controls="header-key-suggestions-popup"
       />
 
-      {open && filtered.length > 0 && (
-        <div
-          id="header-key-suggestions-popup"
-          role="listbox"
-          className="absolute z-10 mt-1 max-h-80 w-full overflow-auto rounded-md border border-border bg-card shadow-lg"
-        >
-          {filtered.map((s, i) => {
-            const isKbActive = usingKeyboard && highlightIndex === i;
-            const isSelected = value === s;
-            return (
-              <div
-                key={s}
-                role="option"
-                aria-selected={isKbActive}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => commit(s)}
-                className={[
-                  'px-3 py-2 text-sm cursor-pointer transition-colors duration-100',
-                  // keyboard highlight matches hover (no dark band)
-                  isKbActive ? 'bg-accent/10' : 'hover:bg-accent/10',
-                  isSelected && 'font-medium',
-                ].join(' ')}
-              >
-                {s}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {menu && createPortal(menu, document.body)}
     </div>
   );
 };

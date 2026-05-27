@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest';
+import {
+  extractVariableNames,
+  findMalformedPlaceholderSpans,
+  findVariableSpans,
+  maskVariablesForJsonValidation,
+  maskVariablesForJsonValidationWithMap,
+} from './variables';
+
+describe('variables helpers', () => {
+  it('finds variable spans and names', () => {
+    const text = 'https://{{host}}/v1/{{path.id}}';
+    const spans = findVariableSpans(text);
+    expect(spans).toHaveLength(2);
+    expect(spans[0]?.name).toBe('host');
+    expect(spans[1]?.name).toBe('path.id');
+    expect(extractVariableNames(text)).toEqual(['host', 'path.id']);
+  });
+
+  it('masks placeholders for JSON validation', () => {
+    expect(maskVariablesForJsonValidation('{{x}}')).toBe('"__var__"');
+    expect(maskVariablesForJsonValidation('[1, {{id}}, 3]')).toBe('[1, "__var__", 3]');
+    expect(maskVariablesForJsonValidation('{"a":"{{name}}"}')).toBe('{"a":"__var__"}');
+    expect(maskVariablesForJsonValidation('{ {{id}}: "value" }')).toBe('{ "__var__": "value" }');
+  });
+
+  it('returns source mapping for masked content', () => {
+    const { masked, indexMap } = maskVariablesForJsonValidationWithMap('{ {{id}}: "x" }');
+    expect(masked).toContain('"__var__"');
+    expect(indexMap.length).toBe(masked.length);
+  });
+
+  it('reports malformed placeholders', () => {
+    const malformed = findMalformedPlaceholderSpans('x={{bad!}} y={{name} z=}}');
+    expect(malformed.length).toBeGreaterThan(0);
+    expect(malformed[0]?.message).toMatch(/Invalid variable name|Stray/i);
+  });
+});

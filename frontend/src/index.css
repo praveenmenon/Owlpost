@@ -86,6 +86,12 @@
     --response-boolean:  21 128 61;    /* Forest Green #15803d - 5.7:1 contrast */
     --response-null:     185 28 28;    /* Deep Red #b91c1c - 6.2:1 contrast */
     --response-punctuation: 120 113 108; /* Medium Gray #78716c - 4.6:1 contrast */
+    --dh-json-selection: 96 165 250;
+    --dh-json-selection-match: 59 130 246;
+    --dh-json-active-line: 59 130 246;
+    --dh-json-indent-guide: 156 163 175;
+    --dh-json-indent-guide-active: 59 130 246;
+    --dh-json-brace: 107 114 128;
 
     /* Minimap color tokens - Light theme optimized */
     --minimap-string:   13 115 119;  /* Deep Teal #0d7377 */
@@ -218,6 +224,12 @@
     --response-boolean:  74 222 128;   /* Green #4ade80 */
     --response-null:     248 113 113;  /* Red #f87171 */
     --response-punctuation: 74 69 64; /* Gray #4a4540 */
+    --dh-json-selection: 37 99 235;
+    --dh-json-selection-match: 56 189 248;
+    --dh-json-active-line: 34 167 242;
+    --dh-json-indent-guide: 74 85 95;
+    --dh-json-indent-guide-active: 34 167 242;
+    --dh-json-brace: 255 255 255;
 
     /* Minimap color tokens */
     --minimap-string:   34 167 242;  /* Blue #22A7F2 */
@@ -332,6 +344,12 @@
     --response-boolean:  21 128 61;    /* Forest Green #15803d - 5.7:1 contrast */
     --response-null:     185 28 28;    /* Deep Red #b91c1c - 6.2:1 contrast */
     --response-punctuation: 120 113 108; /* Medium Gray #78716c - 4.6:1 contrast */
+    --dh-json-selection: 96 165 250;
+    --dh-json-selection-match: 59 130 246;
+    --dh-json-active-line: 34 167 242;
+    --dh-json-indent-guide: 168 162 158;
+    --dh-json-indent-guide-active: 34 167 242;
+    --dh-json-brace: 107 101 96;
 
     /* Minimap color tokens - Sky Sand optimized */
     --minimap-string:   13 115 119;  /* Deep Teal #0d7377 */
@@ -442,6 +460,12 @@
     --response-boolean:  74 222 128;   /* Green #4ade80 */
     --response-null:     248 113 113;  /* Red #f87171 */
     --response-punctuation: 74 69 64; /* Gray #4a4540 */
+    --dh-json-selection: 59 130 246;
+    --dh-json-selection-match: 56 189 248;
+    --dh-json-active-line: 34 167 242;
+    --dh-json-indent-guide: 92 84 76;
+    --dh-json-indent-guide-active: 34 167 242;
+    --dh-json-brace: 255 255 255;
 
     /* Minimap color tokens */
     --minimap-string:   34 167 242;  /* Blue #22A7F2 */
@@ -588,6 +612,56 @@
   /* Response min height utility */
   .response-min-height {
     min-height: var(--response-min-height);
+  }
+
+  /* CodeMirror lint hover tooltips — app tokens (CM light tooltip + inherited fg breaks on dark) */
+  .cm-tooltip {
+    background-color: rgb(var(--card)) !important;
+    color: rgb(var(--fg)) !important;
+    border: 1px solid rgb(var(--border)) !important;
+    border-radius: 6px;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.28);
+    max-width: min(28rem, 90vw);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+  }
+
+  .cm-tooltip-lint {
+    padding: 0;
+    margin: 0;
+    list-style: none;
+  }
+
+  .cm-tooltip .cm-diagnostic {
+    color: rgb(var(--fg)) !important;
+    padding: 8px 10px 8px 12px;
+  }
+
+  .cm-tooltip .cm-diagnostic-error {
+    border-left: 4px solid rgb(var(--danger)) !important;
+  }
+
+  .cm-tooltip .cm-diagnostic-warning {
+    border-left: 4px solid rgb(var(--warning)) !important;
+  }
+
+  .cm-tooltip .cm-diagnostic-info,
+  .cm-tooltip .cm-diagnostic-hint {
+    border-left: 4px solid rgb(var(--muted)) !important;
+  }
+
+  .cm-tooltip .cm-diagnosticSource {
+    color: rgb(var(--muted)) !important;
+  }
+
+  .cm-tooltip .cm-tooltip-arrow:before {
+    border-top-color: rgb(var(--border)) !important;
+    border-bottom-color: rgb(var(--border)) !important;
+  }
+
+  .cm-tooltip .cm-tooltip-arrow:after {
+    border-top-color: rgb(var(--card)) !important;
+    border-bottom-color: rgb(var(--card)) !important;
   }
 
 }

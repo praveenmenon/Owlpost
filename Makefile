@@ -1,4 +1,4 @@
-.PHONY: help build clean test dev backend frontend desktop install-deps install-frontend-deps check audit audit-backend audit-frontend audit-desktop check-desktop-pack ci ci-strict check-backend-strict check-frontend-strict check-mod-tidy
+.PHONY: help build clean test dev backend frontend desktop db-migrate install-deps install-frontend-deps check audit audit-backend audit-frontend audit-desktop check-desktop-pack ci ci-strict check-backend-strict check-frontend-strict check-mod-tidy
 
 # Default target
 help:
@@ -8,7 +8,8 @@ help:
 	@echo "  dev          - Start both backend and frontend in development mode"
 	@echo "  backend      - Start only the backend server"
 	@echo "  frontend     - Start only the frontend dev server"
-	@echo "  desktop      - Start backend, frontend, and desktop app locally"
+	@echo "  desktop      - Run pending DB migrations, then start backend, frontend, and desktop app"
+	@echo "  db-migrate   - Check and apply pending PostgreSQL migrations (uses backend/etc/config/config.dev.env)"
 	@echo ""
 	@echo "Building:"
 	@echo "  build        - Build both backend binary and frontend assets"
@@ -61,7 +62,11 @@ frontend:
 	@echo "Starting Owlpost frontend..."
 	@cd frontend && npm run dev
 
-desktop:
+db-migrate:
+	@echo "Checking database migrations..."
+	@cd backend && go run ./cmd/migrate
+
+desktop: db-migrate
 	@echo "Starting Owlpost backend, frontend, and desktop app..."
 	@echo "Backend will run on port 8080"
 	@echo "Frontend dev server will run on port 3000"
