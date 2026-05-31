@@ -75,15 +75,8 @@ export function findMalformedPlaceholderSpans(text: string): PlaceholderProblem[
       continue;
     }
 
-    if (input[i] === '}' && input[i + 1] === '}') {
-      issues.push({
-        from: i,
-        to: i + 2,
-        message: 'Stray "}}" without matching "{{".',
-      });
-      i += 2;
-      continue;
-    }
+    // Do not treat consecutive `}` as a stray placeholder closer — valid JSON often
+    // ends with `}}` when nested objects close (e.g. minified bodies).
 
     i += 1;
   }

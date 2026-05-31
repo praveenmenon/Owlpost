@@ -118,7 +118,7 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
       ref={menuRef}
       id="header-key-suggestions-popup"
       role="listbox"
-      className="fixed z-[200] overflow-auto rounded-md border border-border bg-card shadow-lg"
+      className="portal-surface fixed z-[200] overflow-auto rounded-md shadow-lg"
       style={{
         top: menuPos.top,
         left: menuPos.left,
@@ -137,7 +137,7 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => commit(s)}
             className={[
-              'px-3 py-2 text-sm cursor-pointer transition-colors duration-100',
+              'px-3 py-2 text-sm text-fg cursor-pointer transition-colors duration-100',
               isKbActive ? 'bg-accent/10' : 'hover:bg-accent/10',
               isSelected && 'font-medium',
             ].join(' ')}

@@ -5,6 +5,7 @@ import { CollapseButton } from './CollapseButton';
 import { TypeHint } from './TypeHint';
 import { TimestampFormatter } from './TimestampFormatter';
 import { CopyValueButton } from './CopyValueButton';
+import { JSON_EDITOR_LINE_HEIGHT_CLASS, jsonEditorGutterClassName } from './jsonEditorLayout';
 
 interface JsonLineProps {
   node: JsonNode;
@@ -88,22 +89,33 @@ export const JsonLine: React.FC<JsonLineProps> = ({
   const { key, value, type, path, depth, isTimestamp: nodeIsTimestamp } = node;
   // Show collapse button on opening braces or when collapsed (to allow expanding). Root (response type name) is never collapsible.
   const showCollapseButton = !rootTypeName && (isOpeningBrace || (isCollapsed && childCount !== undefined));
+  const renderGutter = showLineNumbers || showCollapseButton;
   
   return (
     <div
       ref={scrollRef}
       className={clsx(
-        'group flex items-center min-h-10 transition-colors',
+        'group flex items-center transition-colors',
+        JSON_EDITOR_LINE_HEIGHT_CLASS,
         'hover:bg-json-row-hover',
         isCurrentMatch && 'bg-accent/20 ring-1 ring-inset ring-accent/50',
         isMatch && !isCurrentMatch && 'bg-warning/10',
         nodeIsTimestamp && formatDates && 'bg-json-oneof/5'
       )}
     >
-      {/* Line Number - Fixed left column */}
-      {showLineNumbers && lineNumber > 0 && (
-        <div className="text-muted text-right pr-3 select-none tabular-nums w-[60px] shrink-0">
-          {lineNumber}
+      {/* Gutter - Collapse chevron then line number */}
+      {renderGutter && (
+        <div className={jsonEditorGutterClassName}>
+          {showCollapseButton && (
+            <CollapseButton
+              isCollapsed={isCollapsed}
+              onClick={() => onToggleCollapse(path)}
+              className="mr-0"
+            />
+          )}
+          {showLineNumbers && lineNumber > 0 && (
+            <span className="text-muted">{lineNumber}</span>
+          )}
         </div>
       )}
       
@@ -115,14 +127,6 @@ export const JsonLine: React.FC<JsonLineProps> = ({
         className="flex-1 flex flex-wrap items-center gap-2 min-w-0"
         style={{ paddingRight: '12px' }}
       >
-        {/* Collapse Button */}
-        {showCollapseButton && (
-          <CollapseButton
-            isCollapsed={isCollapsed}
-            onClick={() => onToggleCollapse(path)}
-          />
-        )}
-        
         {/* Key - Show for opening braces too (for nested objects/arrays) */}
         {key !== null && !isClosingBrace && (
           <>

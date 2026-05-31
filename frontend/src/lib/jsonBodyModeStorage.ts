@@ -11,7 +11,7 @@ export function loadHttpBodyMode(requestId: string | null | undefined): HttpBody
   if (!requestId) return null;
   try {
     const value = localStorage.getItem(keyFor(MODE_PREFIX, requestId));
-    return value === 'json' || value === 'protobuf' ? value : null;
+    return value === 'none' || value === 'json' || value === 'protobuf' ? value : null;
   } catch {
     return null;
   }

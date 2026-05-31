@@ -24,13 +24,14 @@ import {
 import { json } from '@codemirror/lang-json';
 import { linter } from '@codemirror/lint';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
+import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { closeBrackets } from '@codemirror/autocomplete';
 import { tags } from '@lezer/highlight';
 import { indentationMarkers } from '@replit/codemirror-indentation-markers';
 import type { JsonValidationResult } from './jsonBody';
 import { isDarkLikeTheme, resolveTheme, getStoredTheme } from './theme';
 import { VAR_REGEX, findEmptyPlaceholderSpans, findMalformedPlaceholderSpans, findVariableSpans } from './variables';
+import { JSON_EDITOR_GUTTER_WIDTH_PX } from '../components/response/jsonEditorLayout';
 
 function isAppDarkTheme(): boolean {
   if (typeof document === 'undefined') return true;
@@ -100,6 +101,31 @@ const jsonHighlightStyle = HighlightStyle.define([
   { tag: [tags.bracket, tags.brace, tags.squareBracket, tags.separator], color: 'rgb(var(--dh-json-brace))' },
 ]);
 
+const foldMarkerSvgPath =
+  'M5.23 7.21a.75.75 0 011.06.02L10 10.94l3.71-3.71a.75.75 0 111.06 1.06l-4.24 4.24a.75.75 0 01-1.06 0L5.25 8.29a.75.75 0 01-.02-1.08z';
+
+function createFoldMarkerDOM(open: boolean): HTMLElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.tabIndex = -1;
+  button.className = 'cm-foldMarkerButton';
+  button.setAttribute('aria-hidden', 'true');
+  if (!open) {
+    button.style.transform = 'rotate(-90deg)';
+  }
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('class', 'cm-foldMarkerIcon');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('fill-rule', 'evenodd');
+  path.setAttribute('clip-rule', 'evenodd');
+  path.setAttribute('d', foldMarkerSvgPath);
+  svg.appendChild(path);
+  button.appendChild(svg);
+  return button;
+}
+
 export function createJsonCodeMirrorExtensions({
   onDocChange,
   onEditStart,
@@ -108,6 +134,9 @@ export function createJsonCodeMirrorExtensions({
 }: JsonCodeMirrorSetupOptions): Extension[] {
   return [
     history(),
+    foldGutter({
+      markerDOM: (open) => createFoldMarkerDOM(open),
+    }),
     lineNumbers(),
     highlightSpecialChars(),
     drawSelection(),
@@ -137,7 +166,6 @@ export function createJsonCodeMirrorExtensions({
     EditorState.tabSize.of(2),
     indentUnit.of('  '),
     indentOnInput(),
-    foldGutter(),
     bracketMatching(),
     json(),
     closeBrackets(),
@@ -145,6 +173,7 @@ export function createJsonCodeMirrorExtensions({
     variableDecorations(getVariables),
     emptyPlaceholderDecorations(),
     highlightSelectionMatches({ minSelectionLength: 1 }),
+    search({ top: false }),
     indentationMarkers({
       markerType: 'fullScope',
       highlightActiveBlock: true,
@@ -208,9 +237,13 @@ export function createJsonCodeMirrorExtensions({
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
       },
       '.cm-content': {
-        padding: '0.75rem',
+        padding: '0.25rem 0.75rem',
         color: 'var(--dh-fg)',
         caretColor: 'var(--dh-caret)',
+      },
+      '.cm-line': {
+        minHeight: '2.5rem',
+        lineHeight: '2rem',
       },
       '.cm-cursor, .cm-dropCursor': {
         borderLeftColor: 'var(--dh-caret)',
@@ -219,6 +252,42 @@ export function createJsonCodeMirrorExtensions({
         backgroundColor: 'transparent',
         borderRight: '1px solid var(--border)',
         color: 'rgb(var(--muted))',
+      },
+      '.cm-foldGutter': {
+        width: '18px',
+      },
+      '.cm-foldGutter .cm-gutterElement': {
+        width: '18px',
+        padding: 0,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      },
+      '.cm-lineNumbers .cm-gutterElement': {
+        width: `${JSON_EDITOR_GUTTER_WIDTH_PX - 18}px`,
+        paddingRight: '0.75rem',
+        textAlign: 'right',
+      },
+      '.cm-foldMarkerButton': {
+        width: '16px',
+        height: '16px',
+        border: 'none',
+        borderRadius: '4px',
+        backgroundColor: 'transparent',
+        color: 'rgb(var(--muted))',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        cursor: 'pointer',
+        transition: 'color 120ms ease, background-color 120ms ease, transform 120ms ease',
+      },
+      '.cm-foldMarkerButton:hover': {
+        color: 'rgb(var(--fg))',
+        backgroundColor: 'rgb(var(--dh-json-row-hover) / 1)',
+      },
+      '.cm-foldMarkerIcon': {
+        width: '12px',
+        height: '12px',
       },
       '&.cm-focused': {
         outline: 'none',

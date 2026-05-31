@@ -206,10 +206,14 @@ export function hasSavedProtobufConfiguration(saved: SavedProtobufSignals | null
 
 export function resolveHttpBodyMode(input: ResolveHttpBodyModeInput): HttpBodyMode {
   if (input.isGrpcUi) return 'protobuf';
-  if (input.savedHttpBodyMode === 'json' || input.savedHttpBodyMode === 'protobuf') {
+  if (
+    input.savedHttpBodyMode === 'none'
+    || input.savedHttpBodyMode === 'json'
+    || input.savedHttpBodyMode === 'protobuf'
+  ) {
     return input.savedHttpBodyMode;
   }
-  if (input.storedMode === 'json' || input.storedMode === 'protobuf') {
+  if (input.storedMode === 'none' || input.storedMode === 'json' || input.storedMode === 'protobuf') {
     return input.storedMode;
   }
   if (String(input.protoMessage || '').trim()) {

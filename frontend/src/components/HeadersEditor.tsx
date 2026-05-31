@@ -11,6 +11,8 @@ interface HeadersEditorProps {
   variables?: Record<string, string>;
 }
 
+const EMPTY_HEADER: HeaderKV = { key: '', value: '' };
+
 export const HeadersEditor: React.FC<HeadersEditorProps> = ({ headers, onChange, variables }) => {
   // Common request header suggestions (not exhaustive)
   const COMMON_HEADER_KEYS = [
@@ -37,19 +39,24 @@ export const HeadersEditor: React.FC<HeadersEditorProps> = ({ headers, onChange,
     'Accept: application/x-protobuf',
     'Content-Type: application/x-protobuf'
   ];
+  const displayHeaders = headers.length > 0 ? headers : [EMPTY_HEADER];
+
   const addHeader = () => {
-    trackHeadersEditorInteraction('add_header', headers.length + 1);
-    onChange([...headers, { key: '', value: '' }]);
+    const base = headers.length > 0 ? headers : [{ ...EMPTY_HEADER }];
+    trackHeadersEditorInteraction('add_header', base.length + 1);
+    onChange([...base, { key: '', value: '' }]);
   };
 
   const updateHeader = (index: number, field: 'key' | 'value', value: string) => {
-    const newHeaders = [...headers];
+    const base = headers.length > 0 ? headers : [{ ...EMPTY_HEADER }];
+    const newHeaders = [...base];
     newHeaders[index] = { ...newHeaders[index], [field]: value };
     onChange(newHeaders);
     trackHeadersEditorInteraction('header_update', newHeaders.length);
   };
 
   const removeHeader = (index: number) => {
+    if (headers.length === 0) return;
     trackHeadersEditorInteraction('remove_header', headers.length - 1);
     const newHeaders = headers.filter((_, i) => i !== index);
     onChange(newHeaders);
@@ -82,45 +89,37 @@ export const HeadersEditor: React.FC<HeadersEditorProps> = ({ headers, onChange,
         </div>
       </div>
 
-      {headers.length === 0 ? (
-        <div className="text-center py-4 text-muted text-sm">
-          <p>No headers defined</p>
-          <p className="text-xs">Headers will be sent with your request</p>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {headers.map((header, index) => (
-            <div key={index} className="grid grid-cols-12 gap-4 items-center">
-              <HeaderKeyInput
-                value={header.key}
-                onChange={(val) => updateHeader(index, 'key', val)}
-                suggestions={COMMON_HEADER_KEYS}
-                placeholder="Header name (e.g., Authorization)"
-                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
-                containerClassName="col-span-3 w-full"
-              />
-              <VariableAwareInput
-                value={header.value}
-                onChange={(e) => updateHeader(index, 'value', (e.target as HTMLInputElement).value)}
-                placeholder="Header value (supports {{variables}})"
-                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
-                containerClassName="col-span-8 w-full"
-                variables={variables || {}}
-              />
-              <div className="col-span-1 flex justify-end">
-                <button
-                  onClick={() => removeHeader(index)}
-                  className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded transition-colors"
-                  title="Remove header"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
+      <div className="space-y-2">
+        {displayHeaders.map((header, index) => (
+          <div key={index} className="grid grid-cols-12 gap-4 items-center">
+            <HeaderKeyInput
+              value={header.key}
+              onChange={(val) => updateHeader(index, 'key', val)}
+              suggestions={COMMON_HEADER_KEYS}
+              placeholder="Header name (e.g., Authorization)"
+              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+              containerClassName="col-span-3 w-full"
+            />
+            <VariableAwareInput
+              value={header.value}
+              onChange={(e) => updateHeader(index, 'value', (e.target as HTMLInputElement).value)}
+              placeholder="Header value (supports {{variables}})"
+              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+              containerClassName="col-span-8 w-full"
+              variables={variables || {}}
+            />
+            <div className="col-span-1 flex justify-end">
+              <button
+                onClick={() => removeHeader(index)}
+                className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded transition-colors"
+                title="Remove header"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
             </div>
-          ))}
-          {/* Combobox handles suggestions; datalist removed intentionally */}
-        </div>
-      )}
+          </div>
+        ))}
+      </div>
 
       {/* Helper text removed per design request */}
     </div>

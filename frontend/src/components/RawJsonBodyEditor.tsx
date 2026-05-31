@@ -1,19 +1,35 @@
 import React from 'react';
-import { CheckCircle2, AlertCircle } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { CheckCircle2, AlertCircle, Search } from 'lucide-react';
 import { formatJson, minifyJson, validateJsonString } from '../lib/jsonBody';
 import { EditorView } from '@codemirror/view';
 import { Compartment, EditorState } from '@codemirror/state';
+import { SearchQuery, setSearchQuery } from '@codemirror/search';
 import { createJsonCodeMirrorExtensions, jsonEditorDarkThemeExtensions } from '../lib/jsonCodeMirrorSetup';
 import { extractVariableNames } from '../lib/variables';
+import { cn } from '../lib/cn';
+import { RequestBodyToolbarButton } from './requestBody/RequestBodyToolbarButton';
+import { useToolbarPortalTarget } from './requestBody/useToolbarPortalTarget';
+
+const shortcutMod = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac') ? '⌘' : 'Ctrl';
 
 interface RawJsonBodyEditorProps {
   value: string;
   onChange: (next: string) => void;
   variables?: Record<string, string>;
+  toolbarPortalRef?: React.RefObject<HTMLElement | null>;
 }
 
-export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({ value, onChange, variables = {} }) => {
+export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
+  value,
+  onChange,
+  variables = {},
+  toolbarPortalRef,
+}) => {
   const [error, setError] = React.useState<string>('');
+  const [searchQuery, setSearchQueryState] = React.useState('');
+  const [searchExpanded, setSearchExpanded] = React.useState(false);
+  const searchRef = React.useRef<HTMLInputElement | null>(null);
   const validation = React.useMemo(
     () => validateJsonString(value, { allowVariables: true }),
     [value]
@@ -119,6 +135,46 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({ value, onC
     });
   }, [value]);
 
+  const applyEditorSearch = React.useCallback((query: string) => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: setSearchQuery.of(new SearchQuery({
+        search: query,
+        caseSensitive: false,
+        literal: false,
+        regexp: false,
+      })),
+    });
+  }, []);
+
+  React.useEffect(() => {
+    applyEditorSearch(searchQuery);
+  }, [searchQuery, applyEditorSearch]);
+
+  React.useEffect(() => {
+    if (searchExpanded) {
+      const t = window.setTimeout(() => searchRef.current?.focus(), 0);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
+  }, [searchExpanded]);
+
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const cmd = navigator.platform.toLowerCase().includes('mac') ? e.metaKey : e.ctrlKey;
+      if (!cmd || e.key.toLowerCase() !== 'f') return;
+      const view = viewRef.current;
+      const root = editorRootRef.current;
+      if (!view?.hasFocus && !root?.contains(document.activeElement)) return;
+      e.preventDefault();
+      setSearchExpanded(true);
+      window.setTimeout(() => searchRef.current?.focus(), 0);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const handleFormat = () => {
     try {
       onChange(formatJson(value));
@@ -141,36 +197,73 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({ value, onC
     setError(validation.ok ? '' : validation.error);
   };
 
+  const toolbarContent = (
+    <div className="w-full h-full flex items-center justify-end">
+      <div className="flex items-center gap-1.5 pointer-events-auto pr-8">
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          {searchExpanded && (
+            <input
+              ref={searchRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQueryState(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setSearchQueryState('');
+                  setSearchExpanded(false);
+                  viewRef.current?.focus();
+                }
+              }}
+              placeholder="Search request..."
+              className="min-w-[120px] max-w-[220px] w-52 pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+              aria-label="Search request body"
+            />
+          )}
+          <RequestBodyToolbarButton
+            tooltip={searchExpanded ? 'Close search' : `Search request (${shortcutMod}F)`}
+            onClick={() => {
+              setSearchExpanded((open) => {
+                if (open) {
+                  setSearchQueryState('');
+                  applyEditorSearch('');
+                }
+                return !open;
+              });
+            }}
+            className={cn(
+              'p-1.5 flex-shrink-0',
+              searchExpanded ? 'bg-accent/15 border-accent/30 text-accent' : 'hover:bg-json-row-hover',
+            )}
+            aria-label={searchExpanded ? 'Close search' : 'Search request'}
+          >
+            <Search className="h-3.5 w-3.5" />
+          </RequestBodyToolbarButton>
+        </div>
+        <RequestBodyToolbarButton tooltip="Format JSON" onClick={handleFormat}>
+          Format
+        </RequestBodyToolbarButton>
+        <RequestBodyToolbarButton tooltip="Minify JSON" onClick={handleMinify}>
+          Minify
+        </RequestBodyToolbarButton>
+        <RequestBodyToolbarButton tooltip="Validate JSON and variables" onClick={handleValidate}>
+          Validate
+        </RequestBodyToolbarButton>
+      </div>
+    </div>
+  );
+  const portalTarget = useToolbarPortalTarget(toolbarPortalRef);
+  const expectsPortal = !!toolbarPortalRef;
+
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      <div className="px-3 py-2 border-b border-border flex items-center justify-between gap-2 bg-muted/10">
-        <div className="text-xs text-muted">
-          Supports {`{{variable}}`} in the body
+      {portalTarget ? (
+        createPortal(toolbarContent, portalTarget)
+      ) : expectsPortal ? null : (
+        <div className="flex items-center gap-3 px-3 py-2 border-b border-border bg-card">
+          {toolbarContent}
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="px-2 py-1 text-xs rounded border border-border hover:bg-accent/10"
-            onClick={handleFormat}
-          >
-            Format
-          </button>
-          <button
-            type="button"
-            className="px-2 py-1 text-xs rounded border border-border hover:bg-accent/10"
-            onClick={handleMinify}
-          >
-            Minify
-          </button>
-          <button
-            type="button"
-            className="px-2 py-1 text-xs rounded border border-border hover:bg-accent/10"
-            onClick={handleValidate}
-          >
-            Validate
-          </button>
-        </div>
-      </div>
+      )}
       <div
         ref={editorRootRef}
         className="flex-1 min-h-0 w-full bg-card custom-scrollbar select-text"

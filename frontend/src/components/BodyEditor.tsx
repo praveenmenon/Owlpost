@@ -1,7 +1,10 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Plus, Trash2, ArrowUp, Zap } from 'lucide-react';
 import { BodyField, MessageField } from '../lib/types';
 import { trackBodyEditorInteraction } from '../analytics';
+import { RequestBodyToolbarButton } from './requestBody/RequestBodyToolbarButton';
+import { useToolbarPortalTarget } from './requestBody/useToolbarPortalTarget';
 
 interface BodyEditorProps {
   body: BodyField[];
@@ -13,6 +16,9 @@ interface BodyEditorProps {
   onClearAll?: () => void;
   showHeader?: boolean;
   showToolbarWhenHeaderHidden?: boolean;
+  toolbarPortalRef?: React.RefObject<HTMLElement | null>;
+  /** When false, hide manual path/value field creation (protobuf uses schema-driven editors). */
+  allowManualFieldAdd?: boolean;
 }
 
 export const BodyEditor: React.FC<BodyEditorProps> = ({ 
@@ -25,6 +31,8 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
   onClearAll,
   showHeader = true,
   showToolbarWhenHeaderHidden = false,
+  toolbarPortalRef,
+  allowManualFieldAdd = false,
 }) => {
   const addField = () => {
     trackBodyEditorInteraction('add_field', body.length + 1, !!protoMessage);
@@ -44,16 +52,12 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
     onChange(newBody);
   };
 
-  const removeEmptyFields = () => {
-    const newBody = body.filter(field => field.path.trim() || field.value.trim());
-    trackBodyEditorInteraction('cleanup', newBody.length, !!protoMessage);
-    onChange(newBody);
-  };
+  const hasProtoMessage = Boolean(protoMessage?.trim());
 
-  const toolbarActions = (
-    <div className="flex space-x-2">
-      {protoMessage && onGenerateFromProto && (
-        <button
+  const toolbarActions = hasProtoMessage || allowManualFieldAdd ? (
+    <div className="flex items-center gap-1.5">
+      {hasProtoMessage && onGenerateFromProto && (
+        <RequestBodyToolbarButton
           onClick={() => {
             if (messageFields && messageFields.length > 0) {
               trackBodyEditorInteraction('generate_from_proto', messageFields.length, true);
@@ -61,50 +65,58 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
             }
           }}
           disabled={!messageFields || messageFields.length === 0}
-          className={`inline-flex items-center text-xs ${(!messageFields || messageFields.length === 0) ? 'text-muted cursor-not-allowed' : 'text-accent hover:text-accent/90'} transition-colors`}
-          title={!messageFields || messageFields.length === 0 ? 'Loading proto fields…' : 'Generate fields from protobuf message'}
+          className={(!messageFields || messageFields.length === 0) ? 'opacity-50 cursor-not-allowed' : ''}
+          tooltip={!messageFields || messageFields.length === 0 ? 'Loading proto fields...' : 'Generate fields from protobuf message'}
+          aria-label="Generate from proto"
         >
           <Zap className="h-3 w-3 mr-1" />
           Generate from Proto
-        </button>
+        </RequestBodyToolbarButton>
       )}
-      {onFillSample && (
-        <button
+      {hasProtoMessage && onFillSample && (
+        <RequestBodyToolbarButton
           onClick={() => {
-            trackBodyEditorInteraction('fill_sample', body.length, !!protoMessage);
+            trackBodyEditorInteraction('fill_sample', body.length, true);
             onFillSample();
           }}
-          className="text-xs text-muted hover:text-fg transition-colors"
-          title="Fill request body with realistic sample values"
+          tooltip="Fill request body with realistic sample values"
+          aria-label="Fill sample"
         >
           Fill sample
-        </button>
+        </RequestBodyToolbarButton>
       )}
-      {onClearAll && (
-        <button
+      {hasProtoMessage && onClearAll && (
+        <RequestBodyToolbarButton
           onClick={() => {
-            trackBodyEditorInteraction('clear_all', 0, !!protoMessage);
+            trackBodyEditorInteraction('clear_all', 0, true);
             onClearAll();
           }}
-          className="text-xs text-muted hover:text-danger transition-colors"
-          title="Clear all request body fields"
+          tooltip="Clear all request body fields"
+          variant="danger"
+          aria-label="Clear all"
         >
           Clear all
-        </button>
+        </RequestBodyToolbarButton>
       )}
-      <button
-        onClick={removeEmptyFields}
-        className="text-xs text-muted hover:text-fg transition-colors"
-      >
-        Clean up
-      </button>
-      <button
-        onClick={addField}
-        className="inline-flex items-center text-xs text-accent hover:text-accent/90 transition-colors"
-      >
-        <Plus className="h-3 w-3 mr-1" />
-        Add Field
-      </button>
+      {allowManualFieldAdd && (
+        <RequestBodyToolbarButton
+          onClick={addField}
+          tooltip="Add request body field"
+          aria-label="Add field"
+        >
+          <Plus className="h-3 w-3 mr-1" />
+          Add Field
+        </RequestBodyToolbarButton>
+      )}
+    </div>
+  ) : null;
+
+  const toolbarPortalTarget = useToolbarPortalTarget(toolbarPortalRef);
+  const toolbarPortalNode = (
+    <div className="w-full h-full flex items-center justify-end">
+      <div className="flex items-center gap-1.5 pointer-events-auto pr-8">
+        {toolbarActions}
+      </div>
     </div>
   );
 
@@ -116,11 +128,13 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
           {toolbarActions}
         </div>
       )}
-      {!showHeader && showToolbarWhenHeaderHidden && (
-        <div className="flex items-center justify-end">{toolbarActions}</div>
+      {!showHeader && showToolbarWhenHeaderHidden && toolbarActions && (
+        toolbarPortalTarget ? createPortal(toolbarPortalNode, toolbarPortalTarget) : (
+          <div className="flex items-center justify-end">{toolbarActions}</div>
+        )
       )}
 
-      {body.length === 0 ? (
+      {body.length === 0 || !allowManualFieldAdd ? (
         <div className="flex flex-col items-center justify-center py-12 px-4 min-h-[200px]">
           {!protoMessage ? (
             <div className="text-center space-y-2">

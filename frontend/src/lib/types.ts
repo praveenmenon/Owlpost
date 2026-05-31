@@ -14,7 +14,7 @@ export interface BodyField {
   value: any;
 }
 
-export type HttpBodyMode = 'json' | 'protobuf';
+export type HttpBodyMode = 'none' | 'json' | 'protobuf';
 export type RequestTransport = 'http' | 'grpc';
 
 export interface Request {

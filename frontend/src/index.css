@@ -615,6 +615,12 @@
   }
 
   /* CodeMirror lint hover tooltips — app tokens (CM light tooltip + inherited fg breaks on dark) */
+  .portal-surface {
+    background-color: rgb(var(--card));
+    color: rgb(var(--fg));
+    border: 1px solid rgb(var(--border));
+  }
+
   .cm-tooltip {
     background-color: rgb(var(--card)) !important;
     color: rgb(var(--fg)) !important;

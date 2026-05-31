@@ -45,6 +45,12 @@ describe('jsonBody helpers', () => {
     }
   });
 
+  it('accepts minified nested JSON (closing braces are not placeholders)', () => {
+    const minified = '{"message":"hello","meta":{"env":"dev"}}';
+    expect(validateJsonString(minified, { allowVariables: true }).ok).toBe(true);
+    expect(minifyJson('{\n  "message": "hello",\n  "meta": { "env": "dev" }\n}')).toBe(minified);
+  });
+
   it('converts body fields to pretty JSON', () => {
     const json = bodyFieldsToJson([
       { path: 'user.name', value: 'alice' },

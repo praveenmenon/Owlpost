@@ -361,8 +361,8 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
   );
   const useHttpJsonTabs = responseViewMode === 'httpJson';
   const showRawTab = !useHttpJsonTabs || Boolean(response?.raw);
-  const decodedTabLabel = useHttpJsonTabs ? 'JSON' : 'Decoded Response';
-  const rawTabLabel = useHttpJsonTabs ? 'Raw' : 'Raw Proto Output';
+  const decodedTabLabel = useHttpJsonTabs ? 'JSON Response' : 'Decoded Response';
+  const rawTabLabel = useHttpJsonTabs ? 'Raw Output' : 'Raw Proto Output';
   const DecodedTabIcon = useHttpJsonTabs ? Braces : Code2;
   const RawTabIcon = useHttpJsonTabs ? FileText : Code2;
 
