@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { cn } from '../lib/cn';
+import { isDialogInteractiveElement } from '../lib/confirmDialogKeyboard';
 import { useScrollLock } from '../lib/useScrollLock';
 
 export type ConfirmDialogVariant = 'default' | 'warning' | 'danger';
@@ -19,12 +20,6 @@ interface ConfirmDialogProps {
   onCancel: () => void;
   children?: React.ReactNode;
 }
-
-const isInteractiveElement = (el: EventTarget | null): boolean => {
-  if (!(el instanceof HTMLElement)) return false;
-  const tag = el.tagName.toLowerCase();
-  return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
-};
 
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   open,
@@ -74,7 +69,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           onCancel();
           return;
         }
-        if (e.key === 'Enter' && !isInteractiveElement(e.target)) {
+        if (e.key === 'Enter' && !isDialogInteractiveElement(e.target)) {
           e.preventDefault();
           e.stopPropagation();
           onConfirm();

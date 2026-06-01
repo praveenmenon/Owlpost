@@ -60,7 +60,7 @@ func (api *API) loadCollectionRequests(ctx context.Context, collectionID uuid.UU
 			scanErr = reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt, &grpcFullMethod)
 		}
 		if scanErr != nil {
-			return nil, fmt.Errorf("scan request row: %w", scanErr)
+			return nil, wrapRequestRowScanError(scanErr)
 		}
 
 		headers := parseHeadersJSON(hdrsJSON)
@@ -114,4 +114,11 @@ func (api *API) loadCollectionRequestsCompat(ctx context.Context, collectionID u
 		return make([]*types.Request, 0)
 	}
 	return requests
+}
+
+func wrapRequestRowScanError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("scan request row: %w", err)
 }

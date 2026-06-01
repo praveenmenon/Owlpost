@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BodyField, MessageField, MessageSchemaMeta } from './types';
-import { buildRealisticSampleBody, generateMinimalBody } from './bodySampleFill';
+import { buildRealisticSampleBody, clearBodyValues, generateMinimalBody } from './bodySampleFill';
 
 describe('bodySampleFill', () => {
+  it('clearBodyValues returns an empty field list', () => {
+    expect(clearBodyValues()).toEqual([]);
+  });
+
   it('keeps minimal defaults for RequestEditor auto-seed behavior', () => {
     const fields: MessageField[] = [
       { name: 'name', path: 'name', number: 1, type: 'string', repeated: false, optional: true, message: false },

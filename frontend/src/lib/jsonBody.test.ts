@@ -105,6 +105,17 @@ describe('jsonBody helpers', () => {
     })).toBe('json');
   });
 
+  it('prefers explicit saved mode over stored local mode', () => {
+    expect(resolveHttpBodyMode({
+      isGrpcUi: false,
+      savedHttpBodyMode: 'protobuf',
+      storedMode: 'json',
+      protoMessage: 'pkg.Any',
+      rawJsonBody: '{"a":1}',
+      defaultMode: 'json',
+    })).toBe('protobuf');
+  });
+
   it('infers none for saved HTTP rows with only response types', () => {
     expect(resolveHttpBodyMode({
       isGrpcUi: false,

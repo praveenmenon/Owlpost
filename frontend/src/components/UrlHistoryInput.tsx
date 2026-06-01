@@ -9,6 +9,7 @@ import {
 } from '../lib/urlHistory';
 import type { RPCMethod } from '../lib/types';
 import { buildGrpcMethodUrl, formatGrpcMethodLabel, getDefaultGrpcServerBase } from '../lib/grpcEndpoint';
+import { shouldOpenUrlSuggestions } from '../lib/urlSuggestionsOpen';
 import { VariableHighlightedText } from './VariableHighlightedText';
 
 interface UrlHistoryInputProps {
@@ -164,12 +165,12 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    if ((value || '').trim() && rows.length === 0) {
+    if (rows.length === 0) {
       setOpen(false);
       setHighlightIndex(-1);
       setUsingKeyboard(false);
     }
-  }, [open, value, rows.length]);
+  }, [open, rows.length]);
 
   const commitHistory = (entry: UrlHistoryEntry) => {
     onMethodChange(entry.method);
@@ -219,8 +220,7 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
 
   const openSuggestions = () => {
     const next = refreshHistory();
-    const hasRows = next.length > 0 || grpcSuggestions.length > 0;
-    setOpen(hasRows);
+    setOpen(shouldOpenUrlSuggestions(next.length, value, grpcSuggestions.length));
   };
 
   const menu = open && rows.length > 0 && menuPos ? (
@@ -295,8 +295,9 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
       <VariableAwareInput
         value={value}
         onChange={(e) => {
-          onChange((e.target as HTMLInputElement).value);
-          setOpen(historyEntries.length > 0 || grpcSuggestions.length > 0);
+          const nextValue = (e.target as HTMLInputElement).value;
+          onChange(nextValue);
+          setOpen(shouldOpenUrlSuggestions(historyEntries.length, nextValue, grpcSuggestions.length));
         }}
         onFocus={openSuggestions}
         onKeyDown={handleKeyDown}
