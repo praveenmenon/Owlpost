@@ -13,10 +13,18 @@ export interface ConfirmRequestOptions {
 
 export type ConfirmRequest = (options: ConfirmRequestOptions) => Promise<boolean>;
 
+function valueToText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
 function hasNonEmptyValue(value: unknown): boolean {
   if (value == null) return false;
-  const text = typeof value === 'string' ? value : JSON.stringify(value);
-  const trimmed = text.trim();
+  const trimmed = valueToText(value).trim();
   return trimmed.length > 0 && trimmed !== '""';
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,7 +60,7 @@ func (api *API) loadCollectionRequests(ctx context.Context, collectionID uuid.UU
 			scanErr = reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt, &grpcFullMethod)
 		}
 		if scanErr != nil {
-			continue
+			return nil, fmt.Errorf("scan request row: %w", scanErr)
 		}
 
 		headers := parseHeadersJSON(hdrsJSON)
@@ -109,6 +110,7 @@ func (api *API) loadCollectionRequests(ctx context.Context, collectionID uuid.UU
 func (api *API) loadCollectionRequestsCompat(ctx context.Context, collectionID uuid.UUID, _ string, hasJSONCols bool) []*types.Request {
 	requests, err := api.loadCollectionRequests(ctx, collectionID, hasJSONCols)
 	if err != nil {
+		api.logger.Warn().Err(err).Str("collection_id", collectionID.String()).Msg("failed to load collection requests")
 		return make([]*types.Request, 0)
 	}
 	return requests

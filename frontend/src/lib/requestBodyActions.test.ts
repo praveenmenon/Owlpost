@@ -17,6 +17,13 @@ describe('requestBodyActions', () => {
     expect(bodyFieldsHaveContent(filled)).toBe(true);
   });
 
+  it('does not throw when a field value cannot be JSON-stringified', () => {
+    const circular: { self?: unknown } = {};
+    circular.self = circular;
+    expect(() => bodyFieldsHaveContent([{ path: 'a', value: circular }])).not.toThrow();
+    expect(bodyFieldsHaveContent([{ path: 'a', value: circular }])).toBe(true);
+  });
+
   it('fills sample without prompt when body is empty', async () => {
     const confirm = vi.fn().mockResolvedValue(true);
     const onApply = vi.fn();
