@@ -116,6 +116,9 @@ func RunMigrationsFromDir(databaseURL, migrationsDir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if before.Dirty {
+		return false, fmt.Errorf("migration version %d is dirty; fix manually before running migrations", before.CurrentVersion)
+	}
 	if !before.Pending {
 		return false, nil
 	}
@@ -132,7 +135,7 @@ func RunMigrationsFromDir(databaseURL, migrationsDir string) (bool, error) {
 
 	after, err := GetStatus(databaseURL, migrationsDir)
 	if err != nil {
-		return true, nil
+		return false, fmt.Errorf("migrations ran but failed to verify status: %w", err)
 	}
 	if after.Pending {
 		return true, fmt.Errorf("migrations still pending after up (current=%d latest=%d dirty=%v)",

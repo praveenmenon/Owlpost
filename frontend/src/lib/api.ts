@@ -960,7 +960,12 @@ export const runnerApi = {
       path,
       value: resolveText(value),
     }));
-    const normalizedMode = (data.httpBodyMode === 'json' ? 'json' : 'protobuf') as 'json' | 'protobuf';
+    const normalizedMode =
+      data.httpBodyMode === 'json'
+        ? 'json'
+        : data.httpBodyMode === 'none'
+          ? 'none'
+          : 'protobuf';
     const resolvedRawJsonBody = typeof data.rawJsonBody === 'string' ? resolveText(data.rawJsonBody) : '';
 
     const isRpcRequest = !!(data.requestId && String(data.requestId).startsWith('rpc::'));
@@ -983,8 +988,8 @@ export const runnerApi = {
         ...data,
         url: resolvedUrl,
         headers: resolvedHeaders,
-        body: normalizedMode === 'json' ? [] : resolvedFields,
-        httpBodyMode: normalizedMode,
+        body: normalizedMode === 'protobuf' ? resolvedFields : [],
+        httpBodyMode: normalizedMode === 'none' ? undefined : normalizedMode,
         rawJsonBody: normalizedMode === 'json' ? resolvedRawJsonBody : undefined,
       };
       return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(resolvedPayload) });
@@ -1014,7 +1019,7 @@ export const runnerApi = {
         textBody = '';
       }
       headers['Content-Type'] = headers['Content-Type'] || headers['content-type'] || 'application/json';
-    } else if (data.protoMessage && (resolvedFields?.length || 0) > 0) {
+    } else if (normalizedMode !== 'none' && data.protoMessage && (resolvedFields?.length || 0) > 0) {
       // Ask backend to encode protobuf
       try {
         const encodeStart = performance.now();
@@ -1043,7 +1048,7 @@ export const runnerApi = {
         // Otherwise, re-throw the error
         throw err;
       }
-    } else if ((resolvedFields?.length || 0) > 0) {
+    } else if (normalizedMode !== 'none' && (resolvedFields?.length || 0) > 0) {
       headers['Content-Type'] = headers['Content-Type'] || 'application/json';
       textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
     }

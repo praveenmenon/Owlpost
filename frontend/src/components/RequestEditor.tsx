@@ -29,7 +29,7 @@ import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass } fr
 import { buildRealisticSampleBody, clearBodyValues, generateMinimalBody } from '../lib/bodySampleFill';
 import { resolveHttpBodyMode, validateJsonString, type JsonValidationResult } from '../lib/jsonBody';
 import { extractGrpcServerBaseFromSavedUrl, parseGrpcEndpoint } from '../lib/grpcEndpoint';
-import { loadHttpBodyMode, loadRawJsonBody, saveHttpBodyMode, saveRawJsonBody } from '../lib/jsonBodyModeStorage';
+import { loadRawJsonBody, saveHttpBodyMode, saveRawJsonBody } from '../lib/jsonBodyModeStorage';
 import { isJsonBodyModeEnabled } from '../lib/features';
 import { cloneBody, cloneHeaders, hasNewRequestDraft, hasRequestChanges, snapshotFromEditorState, type RequestEditorSnapshot } from '../lib/requestDirty';
 import { loadPerRequestUiState, patchPerRequestUiState, type RequestEditorLeftTab } from '../lib/requestEditorUiState';
@@ -261,12 +261,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     const resolvedMode = resolveHttpBodyMode({
       isGrpcUi: false,
       savedHttpBodyMode: savedReq?.httpBodyMode,
-      storedMode: loadHttpBodyMode(requestId),
+      storedMode: null,
       protoMessage: savedReq?.protoMessage,
-      responseType: savedReq?.responseType,
-      errorResponseType: savedReq?.errorResponseType,
+      body: savedReq?.body,
       rawJsonBody: savedReq?.rawJsonBody,
-      defaultMode: 'json',
+      defaultMode: 'none',
     });
     setHttpBodyMode(resolvedMode);
 
@@ -287,6 +286,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   useEffect(() => {
     if (isGrpcUi || !requestId) return;
+    if (httpBodyMode === 'none') return;
     saveHttpBodyMode(requestId, httpBodyMode);
   }, [isGrpcUi, requestId, httpBodyMode]);
 
@@ -455,6 +455,15 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           setResponseCollapsed(storedUiState.responseCollapsed);
           setConfigSectionCollapsed(storedUiState.configSectionCollapsed);
           setIsLoadingMessageFields(protoMessageChanged && !!newProtoMessage);
+          const requestMode = resolveHttpBodyMode({
+            isGrpcUi: false,
+            savedHttpBodyMode: request.httpBodyMode,
+            storedMode: null,
+            protoMessage: request.protoMessage,
+            body: request.body,
+            rawJsonBody: request.rawJsonBody,
+            defaultMode: 'none',
+          });
           baselineRef.current = snapshotFromEditorState({
             name: request.name || 'Untitled Request',
             method: request.method,
@@ -464,7 +473,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             errorResponseType: request.errorResponseType || '',
             headers: clonedHeaders,
             body: clonedBody,
-            httpBodyMode: request.httpBodyMode || 'json',
+            httpBodyMode: requestMode,
             rawJsonBody: request.rawJsonBody || '',
             timeoutSeconds: request.timeoutSeconds || DEFAULT_REQUEST_TIMEOUT_SECONDS,
           });
@@ -1453,8 +1462,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     try {
       const headersMap: Record<string, any> = {};
       headers.forEach(h => { if (h.key.trim()) headersMap[h.key.trim()] = h.value; });
+      const isNoneBodyMode = !isGrpcUi && httpBodyMode === 'none';
+      const bodyForSave = isNoneBodyMode ? [] : body;
+      const rawJsonForSave = !isGrpcUi ? (isNoneBodyMode ? '' : rawJsonBody) : '';
+      const protoMessageForSave = isNoneBodyMode ? '' : (protoMessage || '');
       const bodyModel: Record<string, any> = {};
-      body.forEach(b => { if (b.path) bodyModel[b.path] = b.value; });
+      bodyForSave.forEach(b => { if (b.path) bodyModel[b.path] = b.value; });
 
       const isGrpcSave = !!(requestId && String(requestId).startsWith('rpc::'));
       let manualGrpcFullMethod = '';
@@ -1490,10 +1503,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           url,
           ...(fullMethod ? { grpcFullMethod: fullMethod } : {}),
           httpBodyMode: isGrpcUi ? 'protobuf' : (httpBodyMode === 'none' ? undefined : httpBodyMode),
-          rawJsonBody: !isGrpcUi ? rawJsonBody : undefined,
+          rawJsonBody: !isGrpcUi ? (isNoneBodyMode ? undefined : rawJsonBody) : undefined,
           headers: headersMap,
           bodyModel,
-          protoMessageFqmn: protoMessage || undefined,
+          protoMessageFqmn: protoMessageForSave || undefined,
           responseMessageFqmn: responseType || undefined,
           errorResponseMessageFqmn: errorResponseType || undefined,
           timeoutMs: timeoutSeconds * 1000,
@@ -1523,23 +1536,31 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         name: persistedName,
         method,
         url,
-        protoMessage: protoMessage || '',
+        protoMessage: protoMessageForSave,
         responseType: responseType || '',
         errorResponseType: errorResponseType || '',
         headers: cloneHeaders(headers || []),
-        body: cloneBody(body || []),
+        body: cloneBody(bodyForSave || []),
         httpBodyMode: isGrpcUi ? 'protobuf' : httpBodyMode,
-        rawJsonBody: !isGrpcUi ? rawJsonBody : '',
+        rawJsonBody: !isGrpcUi ? rawJsonForSave : '',
         timeoutSeconds,
       }));
       try {
         const newReqId = String((saved as any)?.request?.id || requestId || '');
         const colId = String((saved as any)?.collection?.id || collection.id || '');
         if (newReqId) {
-          saveHttpBodyMode(newReqId, isGrpcUi ? 'protobuf' : httpBodyMode);
-          if (!isGrpcUi) {
-            saveRawJsonBody(newReqId, rawJsonBody);
+          if (!(httpBodyMode === 'none' && !isGrpcUi)) {
+            saveHttpBodyMode(newReqId, isGrpcUi ? 'protobuf' : httpBodyMode);
           }
+          if (!isGrpcUi) {
+            saveRawJsonBody(newReqId, rawJsonForSave);
+          }
+        }
+
+        if (isNoneBodyMode) {
+          setBody([]);
+          setRawJsonBody('');
+          setProtoMessage('');
         }
         
         // Track request save
@@ -1548,9 +1569,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           newReqId,
           method,
           !requestId, // isNewRequest
-          !!protoMessage,
+          !!protoMessageForSave,
           !!responseType,
-          body.length,
+          bodyForSave.length,
           headers.length
         );
         
@@ -2308,7 +2329,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         protoMessage={protoMessage}
                         messageFields={messageFields}
                         onGenerateFromProto={handleGenerateFromProtoClick}
-                        onFillSample={() => { void handleFillSample(body, setBody); }}
+                        onFillSample={protoMessage && messageFields?.length ? () => { void handleFillSample(body, setBody); } : undefined}
                         onClearAll={() => { void handleClearAll(body, setBody); }}
                         showHeader={false}
                         showToolbarWhenHeaderHidden

@@ -105,7 +105,7 @@ describe('jsonBody helpers', () => {
     })).toBe('json');
   });
 
-  it('infers protobuf for saved HTTP rows with only response types', () => {
+  it('infers none for saved HTTP rows with only response types', () => {
     expect(resolveHttpBodyMode({
       isGrpcUi: false,
       savedHttpBodyMode: null,
@@ -114,6 +114,39 @@ describe('jsonBody helpers', () => {
       responseType: 'pkg.GetPaymentMethodResponse',
       errorResponseType: 'common.ErrorResponse',
       rawJsonBody: '',
+    })).toBe('none');
+  });
+
+  it('infers none when a saved request has no body signals', () => {
+    expect(resolveHttpBodyMode({
+      isGrpcUi: false,
+      savedHttpBodyMode: null,
+      storedMode: null,
+      protoMessage: '',
+      rawJsonBody: '',
+      body: [],
+    })).toBe('none');
+  });
+
+  it('infers json when saved rawJsonBody exists', () => {
+    expect(resolveHttpBodyMode({
+      isGrpcUi: false,
+      savedHttpBodyMode: null,
+      storedMode: null,
+      protoMessage: '',
+      rawJsonBody: '{"x":1}',
+      body: [],
+    })).toBe('json');
+  });
+
+  it('infers protobuf when saved protoMessage exists', () => {
+    expect(resolveHttpBodyMode({
+      isGrpcUi: false,
+      savedHttpBodyMode: null,
+      storedMode: null,
+      protoMessage: 'pkg.PaymentMethodRequest',
+      rawJsonBody: '',
+      body: [],
     })).toBe('protobuf');
   });
 

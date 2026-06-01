@@ -137,6 +137,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   const pendingMapKeyInputRef = useRef<HTMLInputElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const editorScrollRef = useRef<HTMLDivElement | null>(null);
+  const skipSeedingRef = useRef(false);
 
   useImperativeHandle(ref, () => ({
     focusSearch: () => {
@@ -290,6 +291,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   // Seed body with 'false' for boolean fields that are displayed but unset (UI shows "false" selected when value is '')
   // so that what the user sees is what gets sent. Only when we have a proto schema. Must run after fullLines is defined.
   useEffect(() => {
+    if (skipSeedingRef.current) return;
     if (!schema?.fields?.length || !fullLines.length) return;
     try {
       const valueMap = getBodyValueMap(values);
@@ -313,6 +315,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
 
   // Seed body with first enum value for enum fields that are displayed but unset (proto3 default)
   useEffect(() => {
+    if (skipSeedingRef.current) return;
     if (!schema?.fields?.length || !fullLines.length || firstEnumByPath.size === 0) return;
     try {
       const valueMap = getBodyValueMap(values);
@@ -335,6 +338,11 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
       // avoid breaking the app if seeding fails
     }
   }, [schema, fullLines, values, onChange, firstEnumByPath]);
+
+  useEffect(() => {
+    if (!skipSeedingRef.current) return;
+    skipSeedingRef.current = false;
+  }, [values]);
 
   const displayLines = useMemo(() => {
     if (!focusPath) return fullLines;
@@ -1065,14 +1073,15 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
 
   const handleFillSampleClick = async () => {
     await confirmFillSample(confirm, values, () => {
-      trackBodyEditorInteraction('fill_sample', values.length, true);
+      trackBodyEditorInteraction('fill_sample', values.length, !!protoMessage);
       onChange(buildRealisticSampleBody(fields, schema, schemaCache, { currentBody: values }));
     });
   };
 
   const handleClearAllClick = async () => {
     await confirmClearAll(confirm, values, () => {
-      trackBodyEditorInteraction('clear_all', 0, true);
+      trackBodyEditorInteraction('clear_all', 0, !!protoMessage);
+      skipSeedingRef.current = true;
       onChange(clearBodyValues());
       setOneofSelections({});
       setPendingMapKey(null);

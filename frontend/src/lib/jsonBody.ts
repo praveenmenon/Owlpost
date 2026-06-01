@@ -190,6 +190,7 @@ type ResolveHttpBodyModeInput = {
   protoMessage?: string | null;
   responseType?: string | null;
   errorResponseType?: string | null;
+  body?: BodyField[] | null;
   rawJsonBody?: string | null;
   defaultMode?: HttpBodyMode;
 };
@@ -206,25 +207,23 @@ export function hasSavedProtobufConfiguration(saved: SavedProtobufSignals | null
 
 export function resolveHttpBodyMode(input: ResolveHttpBodyModeInput): HttpBodyMode {
   if (input.isGrpcUi) return 'protobuf';
-  if (
-    input.savedHttpBodyMode === 'none'
-    || input.savedHttpBodyMode === 'json'
-    || input.savedHttpBodyMode === 'protobuf'
-  ) {
+  if (input.savedHttpBodyMode === 'json' || input.savedHttpBodyMode === 'protobuf') {
     return input.savedHttpBodyMode;
   }
-  if (input.storedMode === 'none' || input.storedMode === 'json' || input.storedMode === 'protobuf') {
-    return input.storedMode;
-  }
+  const hasSavedBodyFields = (input.body || []).some((field) => String(field.path || '').trim());
+  const hasSavedProtoMessage = String(input.protoMessage || '').trim().length > 0;
+  const hasSavedRawJson = String(input.rawJsonBody || '').trim().length > 0;
+
+  if (hasSavedRawJson) return 'json';
+  if (hasSavedProtoMessage || hasSavedBodyFields) return 'protobuf';
+
+  if (input.storedMode === 'none' || input.storedMode === 'json' || input.storedMode === 'protobuf') return input.storedMode;
   if (String(input.protoMessage || '').trim()) {
-    return 'protobuf';
-  }
-  if (String(input.responseType || '').trim() || String(input.errorResponseType || '').trim()) {
     return 'protobuf';
   }
   if (String(input.rawJsonBody || '').trim()) {
     return 'json';
   }
-  return input.defaultMode ?? 'json';
+  return input.defaultMode ?? 'none';
 }
 

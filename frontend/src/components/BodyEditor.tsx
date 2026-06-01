@@ -73,7 +73,7 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
           Generate from Proto
         </RequestBodyToolbarButton>
       )}
-      {hasProtoMessage && onFillSample && (
+      {hasProtoMessage && !!messageFields?.length && onFillSample && (
         <RequestBodyToolbarButton
           onClick={() => {
             trackBodyEditorInteraction('fill_sample', body.length, true);
@@ -134,7 +134,7 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
         )
       )}
 
-      {body.length === 0 || !allowManualFieldAdd ? (
+      {body.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-12 px-4 min-h-[200px]">
           {!protoMessage ? (
             <div className="text-center space-y-2">
@@ -148,6 +148,25 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
               No fields available
             </div>
           )}
+        </div>
+      ) : !allowManualFieldAdd ? (
+        <div className="space-y-2">
+          {body.map((field, index) => (
+            <div key={index} className="grid grid-cols-[1fr_1fr] gap-2">
+              <div
+                className="border border-border rounded-md px-3 py-2 text-sm font-mono bg-card/60 text-fg/80 truncate"
+                title={field.path}
+              >
+                {field.path}
+              </div>
+              <div
+                className="border border-border rounded-md px-3 py-2 text-sm bg-card/60 text-fg/80 truncate"
+                title={String(field.value ?? '')}
+              >
+                {String(field.value ?? '')}
+              </div>
+            </div>
+          ))}
         </div>
       ) : (
         <div className="space-y-2">
@@ -168,6 +187,7 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
                 className="flex-1 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
               />
               <button
+                type="button"
                 onClick={() => removeField(index)}
                 className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded transition-colors"
                 title="Remove field"

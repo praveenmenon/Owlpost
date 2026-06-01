@@ -120,9 +120,11 @@ const sampleWktValue = (wktType: string, path: string, rng: RandomFn): string =>
     case 'google.protobuf.Int64Value':
     case 'google.protobuf.UInt32Value':
     case 'google.protobuf.UInt64Value':
-    case 'google.protobuf.FloatValue':
-    case 'google.protobuf.DoubleValue':
       return sampleNumberLike(normalizeKind(wktType.split('.').pop()), rng);
+    case 'google.protobuf.FloatValue':
+      return sampleNumberLike('FLOAT', rng);
+    case 'google.protobuf.DoubleValue':
+      return sampleNumberLike('DOUBLE', rng);
     case 'google.protobuf.BytesValue':
       return 'c2FtcGxlLWJ5dGVz';
     case 'google.protobuf.Struct':
@@ -311,7 +313,7 @@ const buildRealisticFromSchema = (
     out.push({ path, value });
   };
 
-  const walk = (s: MessageSchemaMeta, prefix: string) => {
+  const walk = (s: MessageSchemaMeta, prefix: string, ancestors: Set<string>) => {
     const oneofGroups = new Map<number, FieldSchemaMeta[]>();
     for (const field of s.fields || []) {
       if (typeof field.oneofIndex === 'number') {
@@ -348,7 +350,11 @@ const buildRealisticFromSchema = (
           const mapValueSchema = schemaCache.get(field.map.valueFqmn);
           if (mapValueSchema) {
             emit(mapPath, '{}');
-            walk(mapValueSchema, mapPath);
+            if (!ancestors.has(mapValueSchema.fqmn)) {
+              const nextAncestors = new Set(ancestors);
+              nextAncestors.add(mapValueSchema.fqmn);
+              walk(mapValueSchema, mapPath, nextAncestors);
+            }
           } else {
             emit(mapPath, '{}');
           }
@@ -366,7 +372,11 @@ const buildRealisticFromSchema = (
             emit(arrayPath, sampleWktValue(wktType, arrayPath, rng));
           } else if (nestedSchema) {
             emit(arrayPath, '{}');
-            walk(nestedSchema, arrayPath);
+            if (!ancestors.has(nestedSchema.fqmn)) {
+              const nextAncestors = new Set(ancestors);
+              nextAncestors.add(nestedSchema.fqmn);
+              walk(nestedSchema, arrayPath, nextAncestors);
+            }
           } else {
             emit(arrayPath, '{}');
           }
@@ -382,7 +392,11 @@ const buildRealisticFromSchema = (
           emit(path, sampleWktValue(wktType, path, rng));
         } else if (nestedSchema) {
           emit(path, '{}');
-          walk(nestedSchema, path);
+          if (!ancestors.has(nestedSchema.fqmn)) {
+            const nextAncestors = new Set(ancestors);
+            nextAncestors.add(nestedSchema.fqmn);
+            walk(nestedSchema, path, nextAncestors);
+          }
         } else {
           emit(path, '{}');
         }
@@ -393,7 +407,7 @@ const buildRealisticFromSchema = (
     }
   };
 
-  walk(schema, '');
+  walk(schema, '', new Set([schema.fqmn]));
   return out;
 };
 

@@ -54,6 +54,7 @@ describe('bodySampleFill', () => {
       fields: [
         { name: 'name', jsonName: 'name', number: 1, kind: 'string', cardinality: 'optional', hasPresence: true },
         { name: 'created_at', jsonName: 'createdAt', number: 2, kind: 'message', cardinality: 'optional', hasPresence: true, messageFqmn: 'google.protobuf.Timestamp', wkt: { type: 'google.protobuf.Timestamp' } },
+        { name: 'float_value', jsonName: 'floatValue', number: 8, kind: 'message', cardinality: 'optional', hasPresence: true, messageFqmn: 'google.protobuf.FloatValue', wkt: { type: 'google.protobuf.FloatValue' } },
         { name: 'tags', jsonName: 'tags', number: 3, kind: 'string', cardinality: 'repeated', hasPresence: false },
         { name: 'attributes', jsonName: 'attributes', number: 4, kind: 'message', cardinality: 'map', hasPresence: false, map: { keyKind: 'string', valueKind: 'string' } },
         { name: 'address', jsonName: 'address', number: 5, kind: 'message', cardinality: 'optional', hasPresence: true, messageFqmn: 'test.Address' },
@@ -81,6 +82,7 @@ describe('bodySampleFill', () => {
 
     expect(outMap.get('name')).toBeTruthy();
     expect(outMap.get('created_at')).toContain('T');
+    expect(outMap.get('float_value')).toMatch(/^\d+\.\d{2}$/);
     expect(outMap.get('tags[0]')).toBeTruthy();
     expect(outMap.get('attributes.key_1')).toBeTruthy();
     expect(outMap.get('address')).toBe('{}');
@@ -126,5 +128,23 @@ describe('bodySampleFill', () => {
 
     expect(paths).toContain('phone');
     expect(paths).not.toContain('email');
+  });
+
+  it('stops descending when schema recursion cycles back to an ancestor', () => {
+    const schema: MessageSchemaMeta = {
+      fqmn: 'test.Node',
+      fields: [
+        { name: 'name', jsonName: 'name', number: 1, kind: 'string', cardinality: 'optional', hasPresence: true },
+        { name: 'child', jsonName: 'child', number: 2, kind: 'message', cardinality: 'optional', hasPresence: true, messageFqmn: 'test.Node' },
+      ],
+      oneofs: [],
+    };
+
+    const out = buildRealisticSampleBody([], schema, new Map(), { rng: () => 0.5 });
+    const outMap = new Map(out.map((f) => [f.path, String(f.value)]));
+
+    expect(outMap.get('child')).toBe('{}');
+    expect(outMap.has('child.child')).toBe(false);
+    expect(out.length).toBeLessThanOrEqual(3);
   });
 });
