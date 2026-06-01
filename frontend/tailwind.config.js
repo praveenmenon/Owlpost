@@ -7,6 +7,13 @@ module.exports = {
   ],
   theme: {
     extend: {
+      spacing: {
+        panel: 'var(--space-md)',     // 12px
+        stack: 'var(--space-md)',     // 12px
+        row: 'var(--space-sm)',       // 8px
+        grid: 'var(--space-md)',      // 12px
+        'tab-gap': 'var(--space-lg)', // 16px
+      },
       colors: {
         // Semantic color tokens - all using rgb(var(--token) / <alpha-value>) pattern
         bg: 'rgb(var(--bg) / <alpha-value>)',

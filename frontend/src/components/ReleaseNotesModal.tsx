@@ -187,7 +187,7 @@ export const ReleaseNotesModal: React.FC = () => {
         <div className="px-6 py-4 border-t border-border bg-card/50">
           <button
             onClick={handleClose}
-            className="w-full px-4 py-2.5 text-sm font-medium rounded-lg bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+            className="w-full px-panel py-2.5 text-sm font-medium rounded-lg bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
           >
             Got it, thanks!
           </button>

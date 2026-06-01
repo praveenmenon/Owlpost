@@ -186,7 +186,7 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
 
       {/* Tooltip */}
       <div
-        className="fixed z-[100] pointer-events-auto w-[340px] max-w-[90vw] rounded-xl border border-accent bg-card shadow-lg p-5"
+        className="fixed z-[100] pointer-events-auto w-[340px] max-w-[90vw] rounded-xl border border-accent bg-card shadow-lg p-panel"
         style={{ top: `${tipPos.top}px`, left: `${tipPos.left}px` }}
         role="dialog"
         aria-modal="true"

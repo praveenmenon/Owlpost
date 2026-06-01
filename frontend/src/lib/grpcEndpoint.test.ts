@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildGrpcMethodUrl, formatGrpcMethodLabel, parseGrpcEndpoint } from './grpcEndpoint';
+import {
+  buildGrpcMethodUrl,
+  extractGrpcServerBaseFromSavedUrl,
+  formatGrpcMethodLabel,
+  parseGrpcEndpoint,
+} from './grpcEndpoint';
 
 describe('parseGrpcEndpoint', () => {
   it('parses full method from URL with scheme', () => {
@@ -38,6 +43,24 @@ describe('buildGrpcMethodUrl', () => {
 
   it('returns path-only URL when server base is missing', () => {
     expect(buildGrpcMethodUrl('', { fullMethod: 'pkg.Service/Method' })).toBe('/pkg.Service/Method');
+  });
+});
+
+describe('extractGrpcServerBaseFromSavedUrl', () => {
+  it('preserves variable placeholder casing in the server base', () => {
+    const saved =
+      'http://{{RPCURL}}/rpctest.RpcTestService/UnaryEcho';
+    const path = '/rpctest.RpcTestService/UnaryEcho';
+    expect(extractGrpcServerBaseFromSavedUrl(saved, path)).toBe('http://{{RPCURL}}');
+  });
+
+  it('still parses literal host URLs via URL origin', () => {
+    expect(
+      extractGrpcServerBaseFromSavedUrl(
+        'http://localhost:50051/rpctest.RpcTestService/UnaryEcho',
+        '/rpctest.RpcTestService/UnaryEcho',
+      ),
+    ).toBe('http://localhost:50051');
   });
 });
 

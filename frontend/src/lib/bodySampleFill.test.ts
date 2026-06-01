@@ -80,13 +80,34 @@ describe('bodySampleFill', () => {
     const outMap = new Map(out.map((f) => [f.path, String(f.value)]));
 
     expect(outMap.get('name')).toBeTruthy();
-    expect(outMap.get('createdAt')).toContain('T');
+    expect(outMap.get('created_at')).toContain('T');
     expect(outMap.get('tags[0]')).toBeTruthy();
     expect(outMap.get('attributes.key_1')).toBeTruthy();
     expect(outMap.get('address')).toBe('{}');
     expect(outMap.get('address.street')).toBeTruthy();
     expect(outMap.has('email') || outMap.has('phone')).toBe(true);
     expect(!(outMap.has('email') && outMap.has('phone'))).toBe(true);
+  });
+
+  it('uses proto field names for body paths so they match the JSON skin editor', () => {
+    const schema: MessageSchemaMeta = {
+      fqmn: 'rpctest.EchoRequest',
+      fields: [
+        { name: 'message_id', jsonName: 'messageId', number: 1, kind: 'string', cardinality: 'optional', hasPresence: true },
+        { name: 'payload', jsonName: 'payload', number: 2, kind: 'string', cardinality: 'optional', hasPresence: true },
+        { name: 'correlation_id', jsonName: 'correlationId', number: 3, kind: 'string', cardinality: 'optional', hasPresence: true },
+      ],
+      oneofs: [],
+    };
+
+    const out = buildRealisticSampleBody([], schema, new Map(), { rng: () => 0.2 });
+    const paths = out.map((f) => f.path);
+
+    expect(paths).toContain('message_id');
+    expect(paths).toContain('correlation_id');
+    expect(paths).toContain('payload');
+    expect(paths).not.toContain('messageId');
+    expect(paths).not.toContain('correlationId');
   });
 
   it('keeps currently selected oneof arm when generating a new sample', () => {

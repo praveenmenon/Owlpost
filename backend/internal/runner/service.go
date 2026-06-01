@@ -119,24 +119,7 @@ func (s *Service) buildRequestContext(req *RunReq) (*RequestContext, error) {
 	interpolatedURL := interpolate.String(req.URL, mergedVars)
 	interpolatedHeaders := interpolate.Deep(req.Headers, mergedVars).(map[string]string)
 
-	// Build body from dot-path fields
 	var body interface{}
-	if len(req.Body) > 0 {
-		// Convert types.BodyField to interface{} slice for dotpath.BuildFromFields
-		fields := make([]interface{}, len(req.Body))
-		for i, field := range req.Body {
-			fields[i] = map[string]interface{}{
-				"path":  field.Path,
-				"value": field.Value,
-			}
-		}
-		bodyMap, err := dotpath.BuildFromFields(fields)
-		if err != nil {
-			return nil, fmt.Errorf("failed to build body from fields: %w", err)
-		}
-		body = bodyMap
-	}
-
 	mode := strings.ToLower(strings.TrimSpace(req.HttpBodyMode))
 	if mode == "" {
 		mode = "protobuf"
@@ -151,22 +134,39 @@ func (s *Service) buildRequestContext(req *RunReq) (*RequestContext, error) {
 			}
 			body = rawJSON
 		}
-	} else if req.ProtoMessage != "" && body != nil {
-		// Encode body as Protobuf if specified
-		// Log the body structure for debugging
-		if bodyMap, ok := body.(map[string]interface{}); ok {
-			bodyJSON, _ := json.MarshalIndent(bodyMap, "", "  ")
-			s.logger.Debug().
-				Str("messageType", req.ProtoMessage).
-				Str("body", string(bodyJSON)).
-				Msg("Building protobuf body")
+	} else {
+		// Build body from dot-path fields for protobuf/non-json modes.
+		if len(req.Body) > 0 {
+			fields := make([]interface{}, len(req.Body))
+			for i, field := range req.Body {
+				fields[i] = map[string]interface{}{
+					"path":  field.Path,
+					"value": field.Value,
+				}
+			}
+			bodyMap, err := dotpath.BuildFromFields(fields)
+			if err != nil {
+				return nil, fmt.Errorf("failed to build body from fields: %w", err)
+			}
+			body = bodyMap
 		}
 
-		encodedBody, err := s.encodeProtobufBody(req.ProtoMessage, body, req.Body)
-		if err != nil {
-			return nil, fmt.Errorf("failed to encode protobuf body: %w", err)
+		if req.ProtoMessage != "" && body != nil {
+			// Encode body as Protobuf if specified.
+			if bodyMap, ok := body.(map[string]interface{}); ok {
+				bodyJSON, _ := json.MarshalIndent(bodyMap, "", "  ")
+				s.logger.Debug().
+					Str("messageType", req.ProtoMessage).
+					Str("body", string(bodyJSON)).
+					Msg("Building protobuf body")
+			}
+
+			encodedBody, err := s.encodeProtobufBody(req.ProtoMessage, body, req.Body)
+			if err != nil {
+				return nil, fmt.Errorf("failed to encode protobuf body: %w", err)
+			}
+			body = encodedBody
 		}
-		body = encodedBody
 	}
 
 	// Set default headers

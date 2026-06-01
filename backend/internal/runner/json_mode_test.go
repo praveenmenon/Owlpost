@@ -3,6 +3,8 @@ package runner
 import (
 	"strings"
 	"testing"
+
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 func TestBuildRequestContext_JSONMode_InterpolatesRawBody(t *testing.T) {
@@ -42,6 +44,29 @@ func TestBuildRequestContext_JSONMode_InvalidRawBody(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected invalid JSON error, got nil")
+	}
+}
+
+func TestBuildRequestContext_JSONMode_DoesNotFallbackToProtoFields(t *testing.T) {
+	svc := NewService(nil)
+	ctx, err := svc.buildRequestContext(&RunReq{
+		Method:       "POST",
+		URL:          "https://example.com",
+		HttpBodyMode: "json",
+		RawJSONBody:  "",
+		Body: []types.BodyField{
+			{Path: "paymentMethod.id", Value: "123"},
+		},
+		Headers: map[string]string{},
+	})
+	if err != nil {
+		t.Fatalf("buildRequestContext() error = %v", err)
+	}
+	if ctx.Body != nil {
+		t.Fatalf("expected empty JSON mode body when rawJsonBody is empty, got %T (%v)", ctx.Body, ctx.Body)
+	}
+	if ct := ctx.Headers["Content-Type"]; ct == "application/x-protobuf" {
+		t.Fatalf("expected JSON mode to ignore protobuf encoding, got Content-Type %q", ct)
 	}
 }
 

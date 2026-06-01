@@ -1,11 +1,16 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { CheckCircle2, AlertCircle, Search } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Search, ChevronUp, ChevronDown } from 'lucide-react';
 import { formatJson, minifyJson, validateJsonString } from '../lib/jsonBody';
 import { EditorView } from '@codemirror/view';
 import { Compartment, EditorState } from '@codemirror/state';
-import { SearchQuery, setSearchQuery } from '@codemirror/search';
 import { createJsonCodeMirrorExtensions, jsonEditorDarkThemeExtensions } from '../lib/jsonCodeMirrorSetup';
+import {
+  applyJsonEditorSearch,
+  findNext,
+  findPrevious,
+  refreshSearchMatchStats,
+} from '../lib/jsonEditorSearch';
 import { extractVariableNames } from '../lib/variables';
 import { cn } from '../lib/cn';
 import { RequestBodyToolbarButton } from './requestBody/RequestBodyToolbarButton';
@@ -29,7 +34,10 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
   const [error, setError] = React.useState<string>('');
   const [searchQuery, setSearchQueryState] = React.useState('');
   const [searchExpanded, setSearchExpanded] = React.useState(false);
+  const [matchCount, setMatchCount] = React.useState(0);
+  const [currentMatchIndex, setCurrentMatchIndex] = React.useState(-1);
   const searchRef = React.useRef<HTMLInputElement | null>(null);
+  const searchQueryRef = React.useRef(searchQuery);
   const validation = React.useMemo(
     () => validateJsonString(value, { allowVariables: true }),
     [value]
@@ -61,6 +69,10 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
   }, [error]);
 
   React.useEffect(() => {
+    searchQueryRef.current = searchQuery;
+  }, [searchQuery]);
+
+  React.useEffect(() => {
     if (!editorRootRef.current || viewRef.current) return;
 
     const state = EditorState.create({
@@ -82,6 +94,14 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
             });
           }
         },
+        }),
+        EditorView.updateListener.of((update) => {
+          if (!searchQueryRef.current.trim()) return;
+          if (update.docChanged || update.selectionSet) {
+            const stats = refreshSearchMatchStats(update.view);
+            setMatchCount(stats.matchCount);
+            setCurrentMatchIndex(stats.currentMatchIndex);
+          }
         }),
       ],
     });
@@ -135,22 +155,38 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
     });
   }, [value]);
 
-  const applyEditorSearch = React.useCallback((query: string) => {
+  const syncSearchMatchStats = React.useCallback(() => {
     const view = viewRef.current;
     if (!view) return;
-    view.dispatch({
-      effects: setSearchQuery.of(new SearchQuery({
-        search: query,
-        caseSensitive: false,
-        literal: false,
-        regexp: false,
-      })),
-    });
+    const stats = refreshSearchMatchStats(view);
+    setMatchCount(stats.matchCount);
+    setCurrentMatchIndex(stats.currentMatchIndex);
   }, []);
 
+  const applyEditorSearch = React.useCallback((query: string, jumpToFirst = false) => {
+    const view = viewRef.current;
+    if (!view) return;
+    applyJsonEditorSearch(view, query, jumpToFirst);
+    syncSearchMatchStats();
+  }, [syncSearchMatchStats]);
+
   React.useEffect(() => {
-    applyEditorSearch(searchQuery);
+    applyEditorSearch(searchQuery, true);
   }, [searchQuery, applyEditorSearch]);
+
+  const handleNextMatch = React.useCallback(() => {
+    const view = viewRef.current;
+    if (!view || matchCount === 0) return;
+    findNext(view);
+    syncSearchMatchStats();
+  }, [matchCount, syncSearchMatchStats]);
+
+  const handlePrevMatch = React.useCallback(() => {
+    const view = viewRef.current;
+    if (!view || matchCount === 0) return;
+    findPrevious(view);
+    syncSearchMatchStats();
+  }, [matchCount, syncSearchMatchStats]);
 
   React.useEffect(() => {
     if (searchExpanded) {
@@ -202,23 +238,59 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
       <div className="flex items-center gap-1.5 pointer-events-auto pr-8">
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {searchExpanded && (
-            <input
-              ref={searchRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQueryState(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setSearchQueryState('');
-                  setSearchExpanded(false);
-                  viewRef.current?.focus();
-                }
-              }}
-              placeholder="Search request..."
-              className="min-w-[120px] max-w-[220px] w-52 pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
-              aria-label="Search request body"
-            />
+            <>
+              <input
+                ref={searchRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQueryState(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setSearchQueryState('');
+                    setSearchExpanded(false);
+                    setMatchCount(0);
+                    setCurrentMatchIndex(-1);
+                    applyEditorSearch('');
+                    viewRef.current?.focus();
+                    return;
+                  }
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (e.shiftKey) handlePrevMatch();
+                    else handleNextMatch();
+                  }
+                }}
+                placeholder="Search request..."
+                className="min-w-[120px] max-w-[220px] w-52 pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                aria-label="Search request body"
+              />
+              {matchCount > 0 && (
+                <>
+                  <span className="text-xs text-muted flex-shrink-0">
+                    {currentMatchIndex + 1}/{matchCount}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handlePrevMatch}
+                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded flex-shrink-0"
+                    aria-label="Previous match"
+                    title="Previous match (Shift+Enter)"
+                  >
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNextMatch}
+                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded flex-shrink-0"
+                    aria-label="Next match"
+                    title="Next match (Enter)"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+            </>
           )}
           <RequestBodyToolbarButton
             tooltip={searchExpanded ? 'Close search' : `Search request (${shortcutMod}F)`}
@@ -226,6 +298,8 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
               setSearchExpanded((open) => {
                 if (open) {
                   setSearchQueryState('');
+                  setMatchCount(0);
+                  setCurrentMatchIndex(-1);
                   applyEditorSearch('');
                 }
                 return !open;
@@ -260,7 +334,7 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
       {portalTarget ? (
         createPortal(toolbarContent, portalTarget)
       ) : expectsPortal ? null : (
-        <div className="flex items-center gap-3 px-3 py-2 border-b border-border bg-card">
+        <div className="flex items-center gap-grid px-panel py-row border-b border-border bg-card">
           {toolbarContent}
         </div>
       )}
@@ -269,7 +343,7 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
         className="flex-1 min-h-0 w-full bg-card custom-scrollbar select-text"
         aria-label="Raw JSON editor"
       />
-      <div className="px-3 py-2 border-t border-border flex items-center justify-between text-xs">
+      <div className="px-panel py-row border-t border-border flex items-center justify-between text-xs">
         {error ? (
           <span className="inline-flex items-center gap-1 text-destructive">
             <AlertCircle className="h-3.5 w-3.5" />

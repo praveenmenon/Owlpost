@@ -11,6 +11,8 @@ import { JSON_EDITOR_LINE_HEIGHT_CLASS, jsonEditorGutterClassName } from './resp
 import { protoApi } from '../lib/api';
 import { trackBodyEditorInteraction } from '../analytics';
 import { buildRealisticSampleBody, clearBodyValues } from '../lib/bodySampleFill';
+import { useConfirm } from './ConfirmDialogProvider';
+import { confirmClearAll, confirmFillSample } from '../lib/requestBodyActions';
 import {
   bodySemanticallyEqual,
   buildJsonSkinLines,
@@ -114,6 +116,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   toolbarExtraRight,
   collectionId,
 }, ref) => {
+  const confirm = useConfirm();
   const [searchQuery, setSearchQuery] = useState('');
   const [requestSearchExpanded, setRequestSearchExpanded] = useState(false);
   const [filledOnly, setFilledOnly] = useState(false);
@@ -999,7 +1002,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     onChange(removeBodyPrefixDeep(prefix));
   };
 
-  const handleOneofChange = (groupId: string, option: { key: string; path: string }, allOptions: Array<{ key: string; path: string }>) => {
+  const handleOneofChange = async (groupId: string, option: { key: string; path: string }, allOptions: Array<{ key: string; path: string }>) => {
     const prevKey = oneofSelections[groupId];
     if (!prevKey || prevKey === option.key) {
       setOneofSelections((m) => ({ ...m, [groupId]: option.key }));
@@ -1015,7 +1018,12 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
       return p === prevPath || p.startsWith(prevPath + '.') || p.startsWith(prevPath + '[');
     });
     if (hadAny) {
-      const ok = window.confirm(`Switching oneof will clear "${prevKey}". Continue?`);
+      const ok = await confirm({
+        title: 'Switch oneof branch?',
+        description: `Switching oneof will clear "${prevKey}".`,
+        confirmLabel: 'Continue',
+        variant: 'warning',
+      });
       if (!ok) return;
       onChange(removeBodyPrefixDeep(prevPath));
     }
@@ -1055,28 +1063,24 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     );
   };
 
-  const handleFillSampleClick = () => {
-    if (values.length > 0) {
-      const ok = window.confirm('Replace current body with realistic sample values?');
-      if (!ok) return;
-    }
-    trackBodyEditorInteraction('fill_sample', values.length, true);
-    onChange(buildRealisticSampleBody(fields, schema, schemaCache, { currentBody: values }));
+  const handleFillSampleClick = async () => {
+    await confirmFillSample(confirm, values, () => {
+      trackBodyEditorInteraction('fill_sample', values.length, true);
+      onChange(buildRealisticSampleBody(fields, schema, schemaCache, { currentBody: values }));
+    });
   };
 
-  const handleClearAllClick = () => {
-    if (values.length > 0) {
-      const ok = window.confirm('Clear all request body fields?');
-      if (!ok) return;
-    }
-    trackBodyEditorInteraction('clear_all', 0, true);
-    onChange(clearBodyValues());
-    setOneofSelections({});
-    setPendingMapKey(null);
-    setCollapsedPaths(new Set());
-    setFocusPath(null);
-    setFocused(null);
-    setFlashLineId(null);
+  const handleClearAllClick = async () => {
+    await confirmClearAll(confirm, values, () => {
+      trackBodyEditorInteraction('clear_all', 0, true);
+      onChange(clearBodyValues());
+      setOneofSelections({});
+      setPendingMapKey(null);
+      setCollapsedPaths(new Set());
+      setFocusPath(null);
+      setFocused(null);
+      setFlashLineId(null);
+    });
   };
 
   /* Toolbar: right-aligned — search (expandable) + sample actions + view toggles */
@@ -1170,7 +1174,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
       {portalTarget ? (
         createPortal(toolbarContent, portalTarget)
       ) : expectsPortal ? null : (
-        <div className="flex items-center gap-3 px-3 py-2 border-b border-border bg-card">
+        <div className="flex items-center gap-grid px-panel py-row border-b border-border bg-card">
           {toolbarContent}
         </div>
       )}
@@ -1283,7 +1287,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                           onChange={(val) => {
                             const next = line.options.find((o) => o.key === val);
                             if (!next) return;
-                            handleOneofChange(line.groupId, next, line.options);
+                            void handleOneofChange(line.groupId, next, line.options);
                           }}
                           placeholder="Select…"
                           className="w-full relative z-10"
@@ -2202,7 +2206,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
       </div>
 
       {/* Status bar */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-t border-border bg-card text-xs gap-2">
+      <div className="flex items-center justify-between px-panel py-row border-t border-border bg-card text-xs gap-row">
         <div className="flex items-center gap-4 min-w-0">
           <div className="flex items-center gap-2 text-muted">
             <span className={cn('w-2 h-2 rounded-full', errorCount > 0 ? 'bg-danger-fg' : 'bg-success-fg')} />

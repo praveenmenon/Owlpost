@@ -32,6 +32,7 @@ import type { MessageSchemaMeta, ResponseFormatTag } from '../lib/types';
 import { deriveResponseViewMode } from '../lib/responseViewMode';
 import clsx from 'clsx';
 import { trackResponsePanelInteraction } from '../analytics';
+import { loadPerRequestUiState, patchPerRequestUiState, type ResponsePanelTab } from '../lib/requestEditorUiState';
 
 const noopToolbarReady = () => {};
 
@@ -371,13 +372,24 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
     setServerStreamSearchQuery('');
     setResponseSearchExpanded(false);
     setDecodedToolbarActions(null); // clear until new EnhancedJsonViewer registers
-  }, [requestKey ?? '']);
+    if (collectionId && requestKey) {
+      const storedUiState = loadPerRequestUiState(collectionId, requestKey);
+      const restoredTab = storedUiState.activeResponseTab ?? 'decoded';
+      const nextTab: ResponsePanelTab = restoredTab === 'rawProto' && !showRawTab ? 'decoded' : restoredTab;
+      setActiveTab(nextTab);
+      return;
+    }
+    setActiveTab('decoded');
+  }, [collectionId ?? '', requestKey ?? '']);
 
   useEffect(() => {
     if (useHttpJsonTabs && !response?.raw && activeTab === 'rawProto') {
       setActiveTab('decoded');
+      if (collectionId && requestKey) {
+        patchPerRequestUiState(collectionId, requestKey, { activeResponseTab: 'decoded' });
+      }
     }
-  }, [useHttpJsonTabs, response?.raw, activeTab]);
+  }, [useHttpJsonTabs, response?.raw, activeTab, collectionId, requestKey]);
 
   const _bidiDecodedEntries = useMemo((): ServerStreamEntry[] => {
     if (!bidiStreamTimeline?.entries.length) return [];
@@ -710,7 +722,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
         className="bg-bg text-fg flex flex-col min-h-[36px] relative z-10 outline-none focus:outline-none"
         onMouseDown={handlePanelMouseDown}
       >
-        <div className="border-t border-border px-4 py-2 bg-bg z-10 flex items-center justify-between">
+        <div className="border-t border-border px-panel py-row bg-bg z-10 flex items-center justify-between">
           <h3 className="text-sm font-medium text-fg leading-tight m-0">Response</h3>
           <button
             type="button"
@@ -751,7 +763,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
         className="bg-bg text-fg flex flex-col min-h-[36px] relative z-10 outline-none focus:outline-none"
         onMouseDown={handlePanelMouseDown}
       >
-      <div className="border-t border-border px-4 py-2 bg-bg z-10 flex items-center justify-between">
+      <div className="border-t border-border px-panel py-row bg-bg z-10 flex items-center justify-between">
           <h3 className="text-sm font-medium text-fg leading-tight m-0">Response</h3>
           <button
             type="button"
@@ -788,7 +800,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
     >
       {/* Header always visible (except compact saved-response mode) */}
       {!useCompactSavedHeader && (
-        <div className="px-4 py-2 bg-bg z-10 flex items-center justify-between gap-2">
+        <div className="px-panel py-row bg-bg z-10 flex items-center justify-between gap-row">
           <div className="flex items-center gap-2 min-w-0">
             <h3 className="text-sm font-medium text-fg leading-tight m-0 flex-shrink-0">Response</h3>
           </div>
@@ -826,7 +838,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
         <div className={isFlexibleHeight ? 'flex-1 min-h-0 flex flex-col' : 'flex flex-col'}>
           {/* Optional decode error banner */}
           {resp.decodeError && (
-            <div className="border-b border-border p-4">
+            <div className="border-b border-border dh-panel-padding">
               <div className="text-xs text-warning-fg bg-warning/20 border border-warning/30 rounded p-2">
                 Could not decode using the selected message type. Showing raw body.
                 <div className="mt-1 font-mono break-all">{resp.decodeError}</div>
@@ -840,18 +852,22 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
             style={isFlexibleHeight ? undefined : { minHeight: '300px' }}
           >
             {/* Tabs + full header row (actions, search, status) */}
-            <div className="px-4 pt-2 pb-0">
-              <div className="flex items-center gap-4 relative">
+            <div className="dh-tab-bar pb-0">
+              <div className="flex items-center gap-grid relative">
                 {/* Left: tabs */}
-                <nav className="flex space-x-6 flex-shrink-0">
+                <nav className="flex space-x-tab-gap flex-shrink-0">
                   <button
                     type="button"
                     onClick={() => {
-                      setActiveTab('decoded');
+                      const nextTab: ResponsePanelTab = 'decoded';
+                      setActiveTab(nextTab);
+                      if (collectionId && requestKey) {
+                        patchPerRequestUiState(collectionId, requestKey, { activeResponseTab: nextTab });
+                      }
                       trackResponsePanelInteraction('tab_switch', 'decoded');
                     }}
                     className={clsx(
-                      'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                      'dh-tab-item',
                       activeTab === 'decoded'
                         ? 'border-accent text-accent'
                         : 'border-transparent text-muted hover:text-fg hover:border-border'
@@ -863,11 +879,15 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveTab('rawProto');
+                        const nextTab: ResponsePanelTab = 'rawProto';
+                        setActiveTab(nextTab);
+                        if (collectionId && requestKey) {
+                          patchPerRequestUiState(collectionId, requestKey, { activeResponseTab: nextTab });
+                        }
                         trackResponsePanelInteraction('tab_switch', 'rawProto');
                       }}
                       className={clsx(
-                        'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                        'dh-tab-item',
                         activeTab === 'rawProto'
                           ? 'border-accent text-accent'
                           : 'border-transparent text-muted hover:text-fg hover:border-border'
@@ -1219,7 +1239,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
             </div>
 
             {/* Tab body */}
-            <div className={`px-4 pt-2 pb-4 ${isFlexibleHeight ? 'flex-1 min-h-0 flex flex-col' : 'flex-1 flex flex-col'}`}>
+            <div className={`px-panel pt-row pb-panel ${isFlexibleHeight ? 'flex-1 min-h-0 flex flex-col' : 'flex-1 flex flex-col'}`}>
               {activeTab === 'decoded' ? (
                 <div className={isFlexibleHeight ? 'flex flex-col h-full min-h-0' : 'flex flex-col h-full'}>
                   {serverStreamEntries ? (
@@ -1228,7 +1248,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                       style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
                     >
                       {serverStreamEntries.entries.length === 0 ? (
-                        <div className="p-4 text-center text-muted text-sm">
+                        <div className="p-panel text-center text-muted text-sm">
                           {serverStreamEntries.status === 'streaming' && 'Waiting for first response…'}
                           {serverStreamEntries.status === 'ended' && 'Server stream ended. No messages received.'}
                           {serverStreamEntries.status === 'cancelled' && 'Stream cancelled.'}
@@ -1372,7 +1392,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                       style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
                     >
                       {bidiDecodedUnified.length === 0 ? (
-                        <div className="p-4 text-center text-muted text-sm flex-1 min-h-0 overflow-y-auto">
+                        <div className="p-panel text-center text-muted text-sm flex-1 min-h-0 overflow-y-auto">
                           No messages yet. Send messages to see sent and server responses here.
                         </div>
                       ) : (
@@ -1554,7 +1574,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                       style={isFlexibleHeight ? { flex: '1 1 0', minHeight: '200px' } : { flex: '1 1 0', minHeight: '200px' }}
                     >
                       {clientStreamTimeline.entries.length === 0 ? (
-                        <div className="p-4 text-center text-muted text-sm">
+                        <div className="p-panel text-center text-muted text-sm">
                           Start the stream to see timeline. Send messages and end the stream to see the response.
                         </div>
                       ) : (
@@ -1840,7 +1860,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                         Sent and received (raw proto)
                       </div>
                       {bidiDecodedUnified.length === 0 ? (
-                        <div className="p-4 text-center text-muted text-sm flex-1 min-h-0 overflow-y-auto">
+                        <div className="p-panel text-center text-muted text-sm flex-1 min-h-0 overflow-y-auto">
                           No messages yet. Send messages to see proto request/response bytes here.
                         </div>
                       ) : (

@@ -223,7 +223,7 @@ const buildSchemaFieldByPath = (
   const walk = (s: MessageSchemaMeta | undefined, prefix: string) => {
     if (!s) return;
     for (const field of s.fields || []) {
-      const seg = (field.jsonName || field.name || '').trim();
+      const seg = schemaPathSegment(field);
       if (!seg) continue;
       const path = prefix ? `${prefix}.${seg}` : seg;
       map.set(path, field);
@@ -246,7 +246,7 @@ const chooseOneofField = (
   rng: RandomFn,
 ): FieldSchemaMeta => {
   for (const candidate of fields) {
-    const seg = candidate.jsonName || candidate.name;
+    const seg = schemaPathSegment(candidate);
     const candidatePath = prefix ? `${prefix}.${seg}` : seg;
     for (const existingPath of currentBodyMap.keys()) {
       if (existingPath === candidatePath || existingPath.startsWith(`${candidatePath}.`) || existingPath.startsWith(`${candidatePath}[`)) {
@@ -286,6 +286,9 @@ const sampleValueBySchemaKind = (
   if (BYTES_TYPES.has(t)) return 'c2FtcGxlLWJ5dGVz';
   return sampleStringForPath(path, rng);
 };
+
+/** Proto field name segments — matches backend comprehensive `path` and JsonSkin editor keys. */
+const schemaPathSegment = (field: FieldSchemaMeta): string => (field.name || field.jsonName || '').trim();
 
 const makeBodyMap = (body: BodyField[]): Map<string, string> => {
   const map = new Map<string, string>();
@@ -330,7 +333,7 @@ const buildRealisticFromSchema = (
         if (chosen && chosen.name !== field.name) continue;
       }
 
-      const seg = (field.jsonName || field.name || '').trim();
+      const seg = schemaPathSegment(field);
       if (!seg) continue;
       const path = prefix ? `${prefix}.${seg}` : seg;
       const kind = normalizeKind(field.kind);

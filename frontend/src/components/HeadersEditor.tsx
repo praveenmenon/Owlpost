@@ -69,7 +69,7 @@ export const HeadersEditor: React.FC<HeadersEditorProps> = ({ headers, onChange,
   };
 
   return (
-    <div className="space-y-3">
+    <div className="dh-stack">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium text-fg">Headers</h3>
         <div className="flex space-x-2">
@@ -89,9 +89,9 @@ export const HeadersEditor: React.FC<HeadersEditorProps> = ({ headers, onChange,
         </div>
       </div>
 
-      <div className="space-y-2">
+      <div className="space-y-row">
         {displayHeaders.map((header, index) => (
-          <div key={index} className="grid grid-cols-12 gap-4 items-center">
+          <div key={index} className="grid grid-cols-12 gap-grid items-center">
             <HeaderKeyInput
               value={header.key}
               onChange={(val) => updateHeader(index, 'key', val)}

@@ -130,6 +130,13 @@
     /* App chrome sizing (match Postman-like density) */
     --footer-h: 24px;
     --header-h: 44px;
+
+    /* App spacing scale */
+    --space-xs: 4px;
+    --space-sm: 8px;
+    --space-md: 12px;
+    --space-lg: 16px;
+    --space-xl: 24px;
   }
 
   @layer base {
@@ -528,6 +535,34 @@
 }
 
 @layer components {
+  .dh-panel-padding {
+    @apply p-panel;
+  }
+
+  .dh-panel-padding-x {
+    @apply px-panel;
+  }
+
+  .dh-stack {
+    @apply space-y-stack;
+  }
+
+  .dh-row-gap {
+    @apply gap-row;
+  }
+
+  .dh-grid-gap {
+    @apply gap-grid;
+  }
+
+  .dh-tab-bar {
+    @apply border-b border-border px-panel pt-panel;
+  }
+
+  .dh-tab-item {
+    @apply pb-panel inline-flex items-center text-sm font-medium border-b-2;
+  }
+
   .btn-primary {
     @apply bg-accent text-accent-contrast hover:bg-accent/90 focus:ring-2 focus:ring-accent/50;
   }

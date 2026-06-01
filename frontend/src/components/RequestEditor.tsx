@@ -1,14 +1,14 @@
 // NOTE: This is the full component with the resize/jump fixes applied.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Square, Save, Code2, List, Check, ChevronDown, ChevronRight, AlertTriangle, X, Lock, Loader2, CornerDownLeft } from 'lucide-react';
+import { Play, Save, Code2, List, Check, ChevronDown, ChevronRight, AlertTriangle, X, Lock, Loader2, CornerDownLeft, Folder } from 'lucide-react';
 import clsx from 'clsx';
 import { Collection, Environment, MessageType, BodyField, HeaderKV, MessageField, RunRequest, RPCMethod, Request, HttpBodyMode } from '../lib/types';
 import { BodyEditor } from './BodyEditor';
 import { JsonSkinBodyEditor, type JsonSkinBodyEditorHandle } from './JsonSkinBodyEditor';
 import { RawJsonBodyEditor } from './RawJsonBodyEditor';
 import { VariableAwareInput } from './VariableAwareInput';
-import { GrpcCatalogUrlInput } from './GrpcCatalogUrlInput';
+import { UrlHistoryInput } from './UrlHistoryInput';
 import { HeadersEditor } from './HeadersEditor';
 import { ResponsePanel } from './ResponsePanel';
 import type { ServerStreamResponseEntry } from './ServerStreamResponseTimeline';
@@ -24,17 +24,23 @@ import { Dropdown } from './Dropdown';
 import { HttpBodyModeSelector } from './requestBody/HttpBodyModeSelector';
 import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage, trackRequestSave, trackActivationMilestone } from '../analytics';
 import { TransportPlatform } from '../platform/transport';
-import { useScrollLock } from '../lib/useScrollLock';
 import { Tooltip, RichTooltip } from './Tooltip';
-import { requestActionButtonLayoutClass, REQUEST_ACTION_BUTTON_WIDTH_CLASS } from './requestActionButton';
+import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass } from './requestActionButton';
 import { buildRealisticSampleBody, clearBodyValues, generateMinimalBody } from '../lib/bodySampleFill';
-import { bodyFieldsToJson, hasSavedProtobufConfiguration, resolveHttpBodyMode, validateJsonString, type JsonValidationResult } from '../lib/jsonBody';
-import { parseGrpcEndpoint } from '../lib/grpcEndpoint';
+import { resolveHttpBodyMode, validateJsonString, type JsonValidationResult } from '../lib/jsonBody';
+import { extractGrpcServerBaseFromSavedUrl, parseGrpcEndpoint } from '../lib/grpcEndpoint';
 import { loadHttpBodyMode, loadRawJsonBody, saveHttpBodyMode, saveRawJsonBody } from '../lib/jsonBodyModeStorage';
 import { isJsonBodyModeEnabled } from '../lib/features';
 import { cloneBody, cloneHeaders, hasNewRequestDraft, hasRequestChanges, snapshotFromEditorState, type RequestEditorSnapshot } from '../lib/requestDirty';
+import { loadPerRequestUiState, patchPerRequestUiState, type RequestEditorLeftTab } from '../lib/requestEditorUiState';
+import { useConfirm } from './ConfirmDialogProvider';
+import { confirmClearAll, confirmFillSample } from '../lib/requestBodyActions';
+import { addUrlHistoryEntry } from '../lib/urlHistory';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface RequestEditorProps {
+  userKey?: string;
+  collections?: Collection[];
   collection: Collection | null;
   requestId: string | null;
   environment: Environment | null;
@@ -56,37 +62,9 @@ function getGrpcMethodTypeBadgeClass(methodType: string): string {
   }
 }
 
-const COLLAPSE_STORAGE_KEY_PREFIX = 'requestEditorCollapse:';
-
-export interface StoredCollapseState {
-  requestBodyCollapsed: boolean;
-  responseCollapsed: boolean;
-  configSectionCollapsed: boolean;
-}
-
-function getStoredCollapseState(collectionId: string, requestId: string): StoredCollapseState | null {
-  if (!collectionId || !requestId) return null;
-  try {
-    const raw = localStorage.getItem(`${COLLAPSE_STORAGE_KEY_PREFIX}${collectionId}:${requestId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredCollapseState;
-    if (typeof parsed?.requestBodyCollapsed !== 'boolean' || typeof parsed?.responseCollapsed !== 'boolean' || typeof parsed?.configSectionCollapsed !== 'boolean') {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function setStoredCollapseState(collectionId: string, requestId: string, state: StoredCollapseState): void {
-  if (!collectionId || !requestId) return;
-  try {
-    localStorage.setItem(`${COLLAPSE_STORAGE_KEY_PREFIX}${collectionId}:${requestId}`, JSON.stringify(state));
-  } catch {}
-}
-
 export const RequestEditor: React.FC<RequestEditorProps> = ({
+  userKey = '',
+  collections = [],
   collection,
   requestId,
   environment,
@@ -96,6 +74,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   onSaved,
   onRequestSelect
 }) => {
+  const confirm = useConfirm();
   const [requestName, setRequestName] = useState('Untitled Request');
   const [nameIsAuto, setNameIsAuto] = useState(true);
   const [isEditingRequestName, setIsEditingRequestName] = useState(false);
@@ -121,7 +100,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [messageFields, setMessageFields] = useState<MessageField[]>([]);
   const [schema, setSchema] = useState<MessageSchemaMeta | null>(null);
   const [isLoadingMessageFields, setIsLoadingMessageFields] = useState<boolean>(false);
-  const [activeLeftTab, setActiveLeftTab] = useState<'headers' | 'body'>('headers');
+  const [activeLeftTab, setActiveLeftTab] = useState<RequestEditorLeftTab>('headers');
 
   // Request area sizing
   const [requestHeight, setRequestHeight] = useState<number>(400);
@@ -143,8 +122,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [serverStreamErrorCode, setServerStreamErrorCode] = useState<number | null>(null);
   const serverStreamUnsubscribeRef = useRef<(() => void)[]>([]);
   const serverStreamIdRef = useRef<string | null>(null);
-
-  useScrollLock(showOverwriteModal, 'RequestEditorOverwriteModal');
 
   const prevMethodRef = useRef<string>('GET');
   const pendingBodylessSwitchRef = useRef<{ from: string; to: string } | null>(null);
@@ -281,11 +258,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       return;
     }
 
-    const savedHasProtobufConfig = hasSavedProtobufConfiguration(savedReq);
     const resolvedMode = resolveHttpBodyMode({
       isGrpcUi: false,
       savedHttpBodyMode: savedReq?.httpBodyMode,
-      storedMode: savedHasProtobufConfig ? 'protobuf' : loadHttpBodyMode(requestId),
+      storedMode: loadHttpBodyMode(requestId),
       protoMessage: savedReq?.protoMessage,
       responseType: savedReq?.responseType,
       errorResponseType: savedReq?.errorResponseType,
@@ -294,24 +270,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     });
     setHttpBodyMode(resolvedMode);
 
-    let resolvedRaw = '';
-    if (resolvedMode === 'json') {
-      if (typeof savedReq?.rawJsonBody === 'string') {
-        resolvedRaw = savedReq.rawJsonBody;
-      } else {
-        const storedRaw = loadRawJsonBody(requestId);
-        if (storedRaw != null) {
-          resolvedRaw = storedRaw;
-        } else {
-          resolvedRaw = bodyFieldsToJson(savedReq?.body || []);
-        }
-      }
+    const storedRaw = loadRawJsonBody(requestId);
+    const hasSavedRawJson = typeof savedReq?.rawJsonBody === 'string';
+    const resolvedRaw = hasSavedRawJson ? savedReq!.rawJsonBody! : '';
+    const clearedStaleLocal = !hasSavedRawJson && !!storedRaw?.trim();
+    if (clearedStaleLocal) {
+      saveRawJsonBody(requestId, '');
     }
-    setRawJsonBody(resolvedMode === 'json' ? resolvedRaw : '');
+    setRawJsonBody(resolvedRaw);
     baselineRef.current = snapshotFromEditorState({
       ...baselineRef.current,
       httpBodyMode: resolvedMode,
-      rawJsonBody: resolvedMode === 'json' ? resolvedRaw : '',
+      rawJsonBody: resolvedRaw,
     });
   }, [collection, requestId, isGrpcUi, availableMessageTypes]);
 
@@ -321,12 +291,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   }, [isGrpcUi, requestId, httpBodyMode]);
 
   useEffect(() => {
-    if (isGrpcUi || !requestId || httpBodyMode !== 'json') return;
+    if (isGrpcUi || !requestId) return;
     const t = window.setTimeout(() => {
       saveRawJsonBody(requestId, rawJsonBody);
     }, 180);
     return () => window.clearTimeout(t);
-  }, [isGrpcUi, requestId, httpBodyMode, rawJsonBody]);
+  }, [isGrpcUi, requestId, rawJsonBody]);
 
   useEffect(() => {
     const lastId = lastRequestIdRef.current;
@@ -335,10 +305,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     // Use previous collection id so we don't save under the wrong collection when switching collections.
     const prevCollectionId = lastCollectionIdRef.current;
     if (prevCollectionId && lastId) {
-      setStoredCollapseState(prevCollectionId, lastId, {
+      patchPerRequestUiState(prevCollectionId, lastId, {
         requestBodyCollapsed,
         responseCollapsed,
         configSectionCollapsed,
+        activeLeftTab,
       });
     }
 
@@ -376,20 +347,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setMethod(savedReq?.method || rpc.httpMethod || 'POST');
         let server = '';
         let urlVal = '';
+        const rpcPathForLoad = rpc.httpUri || ('/' + rpc.fullMethod);
         if (savedReq?.url) {
           urlVal = savedReq.url;
-          try {
-            // Parse URL; if saved value has no scheme (e.g. "localhost:50051/path"), prepend one so origin/host can be read
-            const urlToParse =
-              savedReq.url.startsWith('http://') || savedReq.url.startsWith('https://')
-                ? savedReq.url
-                : `http://${savedReq.url}`;
-            const u = new URL(urlToParse);
-            server = u.origin;
-          } catch {
-            server = '';
-          }
-          if (server === 'null' || server === 'undefined') server = '';
+          server = extractGrpcServerBaseFromSavedUrl(savedReq.url, rpcPathForLoad);
         }
         if (!server) {
           const perRequestKey = `rpcServer:${collection.id}:${requestId}`;
@@ -398,8 +359,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             server = localStorage.getItem(perRequestKey) || localStorage.getItem(legacyKey) || '';
           } catch {}
           if (server === 'null' || server === 'undefined') server = '';
-          const path = rpc.httpUri || ('/' + rpc.fullMethod);
-          urlVal = server ? server + path : '';
+          urlVal = server ? server + rpcPathForLoad : '';
         }
         setRpcServer(server === 'null' || server === 'undefined' ? '' : server);
         setUrl(urlVal);
@@ -431,10 +391,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           setClientStreamMessages([[]]);
         }
         setIsSaved(!!savedReq);
-        const storedCollapse = getStoredCollapseState(collection.id, requestId);
+        const storedUiState = loadPerRequestUiState(collection.id, requestId);
         setRequestBodyCollapsed(false);
-        setResponseCollapsed(storedCollapse?.responseCollapsed ?? false);
-        setConfigSectionCollapsed(storedCollapse?.configSectionCollapsed ?? false);
+        setResponseCollapsed(storedUiState.responseCollapsed);
+        setConfigSectionCollapsed(storedUiState.configSectionCollapsed);
+        setActiveLeftTab(storedUiState.activeLeftTab ?? 'headers');
         const currentProtoMessage = baselineRef.current?.protoMessage || '';
         const newProtoMessage = savedReq?.protoMessage || rpc.inputType || '';
         const protoMessageChanged = currentProtoMessage !== newProtoMessage;
@@ -467,6 +428,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       const request = collection.requests?.find(r => r.id === requestId);
       if (request) {
+        const storedUiState = loadPerRequestUiState(collection.id, requestId);
+        setActiveLeftTab(storedUiState.activeLeftTab ?? 'headers');
         const requestKey = `${collection.id}:${requestId}:${request.updatedAt || ''}`;
         const isFirstLoadForRequest = requestKey !== lastLoadedRequestKeyRef.current;
         if (isFirstLoadForRequest) {
@@ -488,10 +451,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           setHeaders(clonedHeaders);
           setBody(clonedBody);
           setIsSaved(true); // Existing request is saved
-          const storedCollapse = getStoredCollapseState(collection.id, requestId);
           setRequestBodyCollapsed(false);
-          setResponseCollapsed(storedCollapse?.responseCollapsed ?? false);
-          setConfigSectionCollapsed(storedCollapse?.configSectionCollapsed ?? false);
+          setResponseCollapsed(storedUiState.responseCollapsed);
+          setConfigSectionCollapsed(storedUiState.configSectionCollapsed);
           setIsLoadingMessageFields(protoMessageChanged && !!newProtoMessage);
           baselineRef.current = snapshotFromEditorState({
             name: request.name || 'Untitled Request',
@@ -526,6 +488,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     if (collection && !requestId) {
       lastLoadedRequestKeyRef.current = '';
       // New request: always start with all sections expanded and reset layout so split position is not inherited.
+      setActiveLeftTab('headers');
       setRequestBodyCollapsed(false);
       setResponseCollapsed(false);
       setConfigSectionCollapsed(false);
@@ -587,6 +550,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setSchema(null);
       setResponse(null);
       setIsSaved(false); // No collection means no saved request
+      setActiveLeftTab('headers');
       setRequestBodyCollapsed(false);
       setResponseCollapsed(false);
       setConfigSectionCollapsed(false);
@@ -610,13 +574,14 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   // Persist collapse state when user toggles a section on a saved request (so we don't rely only on save-on-leave).
   useEffect(() => {
     if (collection?.id && requestId) {
-      setStoredCollapseState(collection.id, requestId, {
+      patchPerRequestUiState(collection.id, requestId, {
         requestBodyCollapsed,
         responseCollapsed,
         configSectionCollapsed,
+        activeLeftTab,
       });
     }
-  }, [collection?.id, requestId, requestBodyCollapsed, responseCollapsed, configSectionCollapsed]);
+  }, [collection?.id, requestId, requestBodyCollapsed, responseCollapsed, configSectionCollapsed, activeLeftTab]);
 
   const handleMethodChange = (nextMethod: string) => {
     const prev = method;
@@ -710,6 +675,20 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   // Auto-name from HTTP verb (not URL) while name remains auto-managed
   useEffect(() => {
+    const savedReq = requestId ? collection?.requests?.find((r) => r.id === requestId) : undefined;
+    const savedName = savedReq?.name?.trim() || '';
+    const hasNamedSavedReq = savedName && savedName.toLowerCase() !== 'untitled request';
+
+    if (hasNamedSavedReq) {
+      if (requestName !== savedName) {
+        setRequestName(savedName);
+      }
+      if (nameIsAuto) {
+        setNameIsAuto(false);
+      }
+      return;
+    }
+
     if (!nameIsAuto) return;
     const coll = (collection?.name || '').trim();
     const collSlug = coll ? coll.replace(/\s+/g, '-').toLowerCase() : 'request';
@@ -720,7 +699,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       lastAutoNameRef.current = suggested;
       setNameIsAuto(true);
     }
-  }, [method, collection?.name, nameIsAuto]);
+  }, [method, collection?.name, nameIsAuto, requestId, collection?.requests, requestName]);
 
   useEffect(() => {
     setIsEditingRequestName(false);
@@ -852,33 +831,28 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       currentBody: currentValues,
     });
 
-  const handleFillSample = (currentValues: BodyField[], update: (next: BodyField[]) => void) => {
-    if ((currentValues?.length || 0) > 0) {
-      const ok = window.confirm('Replace current body with realistic sample values?');
-      if (!ok) return;
-    }
-    update(generateRealisticSample(currentValues));
+  const handleFillSample = async (currentValues: BodyField[], update: (next: BodyField[]) => void) => {
+    await confirmFillSample(confirm, currentValues, () => {
+      update(generateRealisticSample(currentValues));
+    });
   };
 
-  const handleClearAll = (currentValues: BodyField[], update: (next: BodyField[]) => void) => {
-    if ((currentValues?.length || 0) > 0) {
-      const ok = window.confirm('Clear all request body fields?');
-      if (!ok) return;
-    }
-    update(clearBodyValues());
+  const handleClearAll = async (currentValues: BodyField[], update: (next: BodyField[]) => void) => {
+    await confirmClearAll(confirm, currentValues, () => {
+      update(clearBodyValues());
+    });
   };
 
   const isNoBodyMode = !isGrpcUi && httpBodyMode === 'none';
   const isJsonHttpMode = !isGrpcUi && httpBodyMode === 'json';
   const isProtobufHttpMode = !isGrpcUi && httpBodyMode === 'protobuf';
-  const savedRequestRow = requestId && !isRpcMethod
-    ? collection?.requests?.find((r) => r.id === requestId)
-    : undefined;
-  const savedHasProtobufConfig = hasSavedProtobufConfiguration(savedRequestRow);
-  const canPickBodyMode = !isGrpcUi && isJsonBodyModeEnabled() && (!isSaved || !savedHasProtobufConfig);
+  const canPickBodyMode = !isGrpcUi && isJsonBodyModeEnabled();
   const showHttpBodyModeToggle = canPickBodyMode;
+  const handleHttpBodyModeChange = React.useCallback((next: HttpBodyMode) => {
+    setHttpBodyMode(next);
+  }, []);
   // Hide Request Body for saved GET/DELETE/HEAD/OPTIONS requests without a Request Message Type
-  // Always show for unsaved requests (allows full configuration)
+  // when body mode selection is unavailable (e.g. gRPC). HTTP requests always show the body tab.
   const shouldHideRequestBody =
     !canPickBodyMode &&
     isSaved &&
@@ -898,11 +872,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const showBodyTab = showRequestBody;
   const requiresRequestType = isGrpcUi || (!(method === 'GET' || method === 'HEAD') && isProtobufHttpMode);
-  useEffect(() => {
-    if (!isGrpcUi && isSaved && savedHasProtobufConfig && httpBodyMode === 'json') {
-      setHttpBodyMode('protobuf');
-    }
-  }, [isGrpcUi, isSaved, savedHasProtobufConfig, httpBodyMode]);
   useEffect(() => {
     if (!isJsonHttpMode) {
       setJsonValidation({ ok: true, parsed: null });
@@ -1298,7 +1267,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         protoMessage: isNoBodyMode ? undefined : (protoMessage || undefined),
         responseType: responseType || undefined,
         errorResponseType: errorResponseType || undefined,
-        headers: headersMap, body: isNoBodyMode ? [] : effectiveBody, timeoutSeconds, variables
+        headers: headersMap,
+        body: isNoBodyMode ? [] : (isJsonHttpMode ? [] : effectiveBody),
+        timeoutSeconds,
+        variables,
       } as any;
 
       (requestData as any).collectionId = collection?.id || undefined;
@@ -1315,6 +1287,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       const resp = await runRequest.mutateAsync(requestData);
       setResponse(resp);
+      if (!isGrpcUi && userKey && url.trim()) {
+        addUrlHistoryEntry(userKey, { method, url: url.trim() });
+      }
       try {
         window.dispatchEvent(new CustomEvent('dh:firstRun:request:sent'));
       } catch {}
@@ -1492,7 +1467,19 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
       // Use activeRpcMethod.fullMethod when available so we save to the method currently displayed (avoids cross-save when stream effects race with load).
       const fullMethod = isGrpcSave ? (activeRpcMethod?.fullMethod ?? String(requestId).slice(5)) : manualGrpcFullMethod;
-      const stableName = (isGrpcSave && activeRpcMethod) ? activeRpcMethod.methodName : (requestName || 'Untitled Request');
+      const savedReqName =
+        requestId && !String(requestId).startsWith('rpc::')
+          ? collection?.requests?.find((r) => r.id === requestId)?.name?.trim() || ''
+          : '';
+      const preserveSavedName =
+        !isGrpcSave &&
+        !!requestId &&
+        nameIsAuto &&
+        !!savedReqName &&
+        savedReqName.toLowerCase() !== 'untitled request';
+      const stableName = (isGrpcSave && activeRpcMethod)
+        ? activeRpcMethod.methodName
+        : (preserveSavedName ? savedReqName : (requestName || 'Untitled Request'));
 
       const payload = {
         collection: collection.id ? { id: collection.id } : { name: collection.name, description: (collection as any).description },
@@ -1503,7 +1490,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           url,
           ...(fullMethod ? { grpcFullMethod: fullMethod } : {}),
           httpBodyMode: isGrpcUi ? 'protobuf' : (httpBodyMode === 'none' ? undefined : httpBodyMode),
-          rawJsonBody: !isGrpcUi && isJsonHttpMode ? rawJsonBody : undefined,
+          rawJsonBody: !isGrpcUi ? rawJsonBody : undefined,
           headers: headersMap,
           bodyModel,
           protoMessageFqmn: protoMessage || undefined,
@@ -1514,6 +1501,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       };
 
       const saved = await saveRequestApi(payload as any);
+      const persistedName = String((saved as any)?.request?.name || stableName);
+      if (persistedName !== requestName) {
+        setRequestName(persistedName);
+      }
+      if (requestId && persistedName.toLowerCase() !== 'untitled request') {
+        setNameIsAuto(false);
+      }
       if (!requestId && (saved as any)?.request?.id && response) {
         try { localStorage.setItem(`requestResp:${(saved as any).request.id}`, JSON.stringify(response)); } catch {}
       }
@@ -1526,7 +1520,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       savedFeedbackTimer = setTimeout(() => setShowSavedFeedback(false), 3000);
 
       baselineRef.current = snapshotFromEditorState(buildSnapshot({
-        name: requestName || 'Untitled Request',
+        name: persistedName,
         method,
         url,
         protoMessage: protoMessage || '',
@@ -1535,7 +1529,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         headers: cloneHeaders(headers || []),
         body: cloneBody(body || []),
         httpBodyMode: isGrpcUi ? 'protobuf' : httpBodyMode,
-        rawJsonBody: !isGrpcUi && isJsonHttpMode ? rawJsonBody : '',
+        rawJsonBody: !isGrpcUi ? rawJsonBody : '',
         timeoutSeconds,
       }));
       try {
@@ -1543,7 +1537,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         const colId = String((saved as any)?.collection?.id || collection.id || '');
         if (newReqId) {
           saveHttpBodyMode(newReqId, isGrpcUi ? 'protobuf' : httpBodyMode);
-          if (!isGrpcUi && isJsonHttpMode) {
+          if (!isGrpcUi) {
             saveRawJsonBody(newReqId, rawJsonBody);
           }
         }
@@ -1584,9 +1578,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const hasRpcSuggestions = (collectionRpcMethods?.length || 0) > 0;
 
-  /** Shared width so Save/Send align in the request header action column. */
+  /** Shared width so Save/Send/Start stream align in the request header action column. */
   const requestActionBtnClass = clsx(
-    requestActionButtonLayoutClass,
+    requestHeaderActionButtonLayoutClass,
     'transition-colors justify-self-end',
   );
 
@@ -1649,7 +1643,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       const stream = isClientStreaming ? clientStream : bidiStream;
       const streamActive = stream.streamState.status === 'connected' || stream.streamState.status === 'streaming' || stream.streamState.status === 'write_ended';
       return streamActive ? (
-        <Tooltip content="End stream" triggerClassName="flex w-full">
+        <Tooltip content="End stream" triggerClassName="flex">
           <button
             type="button"
             onClick={async () => {
@@ -1671,16 +1665,15 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             }}
             disabled={isEndingStream}
             data-tour="send-btn"
-            className="inline-flex items-center justify-center w-full px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className={requestSendActionButtonClass}
           >
-            <Square className="h-4 w-4 mr-2" />
             {isEndingStream ? 'Ending…' : 'End stream'}
           </button>
         </Tooltip>
       ) : (
         <RichTooltip
           compact
-          triggerClassName="flex w-full"
+          triggerClassName="flex"
           content={<span className="inline-flex items-center gap-1">Start stream ({shortcutMod}<CornerDownLeft className="h-3 w-3 inline-block shrink-0" />)</span>}
         >
           <button
@@ -1696,9 +1689,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             }}
             disabled={stream.streamState.status === 'connecting' || !canSend}
             data-tour="send-btn"
-            className="inline-flex items-center justify-center w-full px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className={requestSendActionButtonClass}
           >
-            <Play className="h-4 w-4 mr-2" />
             {stream.streamState.status === 'connecting' ? 'Starting…' : 'Start stream'}
           </button>
         </RichTooltip>
@@ -1707,26 +1699,41 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   ) : (
     <RichTooltip
       compact
-      triggerClassName="flex w-full"
+      triggerClassName="flex"
       content={<span className="inline-flex items-center gap-1">Send ({shortcutMod}<CornerDownLeft className="h-3 w-3 inline-block shrink-0" />)</span>}
     >
       <button
         onClick={handleSend}
         data-tour="send-btn"
         disabled={runRequest.isLoading || !canSend}
-        className="inline-flex items-center justify-center w-full px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+        className={requestSendActionButtonClass}
       >
-        <Play className="h-4 w-4 mr-2" />
         {runRequest.isLoading ? 'Sending...' : 'Send'}
       </button>
     </RichTooltip>
   );
 
   const sendActionCell = (
-    <div className={clsx('justify-self-end', REQUEST_ACTION_BUTTON_WIDTH_CLASS)}>
+    <div className="justify-self-end flex-shrink-0">
       {sendActionButton}
     </div>
   );
+
+  const collectionName = collection?.name?.trim() || '';
+  const collectionBreadcrumbElements = collectionName ? (
+    <>
+      <Folder className="h-3.5 w-3.5 text-muted flex-shrink-0" aria-hidden />
+      <span className="truncate max-w-[40%] shrink min-w-0 text-xs text-muted" title={collectionName}>
+        {collectionName}
+      </span>
+      {collection?.isSample ? (
+        <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-accent/10 text-accent border border-border">
+          Sample
+        </span>
+      ) : null}
+      <ChevronRight className="h-3 w-3 flex-shrink-0 text-muted/60" aria-hidden />
+    </>
+  ) : null;
 
   return (
     <div
@@ -1734,11 +1741,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       className={`flex-1 min-h-0 flex flex-col bg-bg text-fg ${isResizingVertical ? 'select-none' : ''}`}
     >
       {/* Header */}
-      <div className="border-b border-border p-4 pb-[9px] relative z-40">
+      <div className="border-b border-border dh-panel-padding relative z-40">
         <div className="space-y-3">
           {isGrpcUi && activeRpcMethod ? (
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center justify-between gap-grid">
               <div className="flex items-center gap-2 text-xs text-muted min-w-0 flex-1">
+                {collectionBreadcrumbElements}
                 <span>{activeRpcMethod.sourceProto}</span>
                 <ChevronRight className="h-3 w-3 flex-shrink-0" />
                 <span>{activeRpcMethod.serviceName}</span>
@@ -1753,86 +1761,83 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           ) : null}
 
           {!isGrpcUi ? (
-            <div className="grid grid-cols-[7rem_minmax(0,1fr)_auto] gap-x-3 gap-y-2 items-center">
-              <div className="col-span-2 min-w-0">
-                {isEditingRequestName ? (
-                  <label className="inline-grid max-w-full align-middle">
-                    <span
-                      className="invisible col-start-1 row-start-1 whitespace-pre px-1.5 py-0.5 text-sm font-medium"
-                      aria-hidden
+            <div className="grid grid-cols-[7rem_minmax(0,1fr)_auto] gap-x-grid gap-y-row items-center">
+              <div className="col-span-2 min-w-0 flex items-center gap-2">
+                {collectionBreadcrumbElements}
+                <div className="min-w-0 flex-1">
+                  {isEditingRequestName ? (
+                    <label className="inline-grid max-w-full align-middle">
+                      <span
+                        className="invisible col-start-1 row-start-1 whitespace-pre px-1.5 py-0.5 text-sm font-medium"
+                        aria-hidden
+                      >
+                        {requestName || 'Untitled Request'}
+                      </span>
+                      <input
+                        ref={requestNameInputRef}
+                        type="text"
+                        value={requestName}
+                        onChange={(e) => {
+                          setRequestName(e.target.value);
+                          setNameIsAuto(false);
+                        }}
+                        onBlur={finishEditingRequestName}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            finishEditingRequestName();
+                          }
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setIsEditingRequestName(false);
+                          }
+                        }}
+                        aria-label="Request name"
+                        className="col-start-1 row-start-1 min-w-[2ch] max-w-full bg-transparent rounded border border-accent/80 px-1.5 py-0.5 text-sm font-medium text-fg outline-none ring-0 shadow-none focus:border-accent"
+                      />
+                    </label>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingRequestName(true)}
+                      title={requestName || 'Untitled Request'}
+                      className="block w-full max-w-full truncate text-left bg-transparent border-0 px-0 py-0.5 text-sm font-medium text-fg hover:text-fg/90 cursor-text focus:outline-none focus-visible:underline focus-visible:underline-offset-2"
                     >
-                      {requestName || 'Untitled Request'}
-                    </span>
-                    <input
-                      ref={requestNameInputRef}
-                      type="text"
-                      value={requestName}
-                      onChange={(e) => {
-                        setRequestName(e.target.value);
-                        setNameIsAuto(false);
-                      }}
-                      onBlur={finishEditingRequestName}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          finishEditingRequestName();
-                        }
-                        if (e.key === 'Escape') {
-                          e.preventDefault();
-                          setIsEditingRequestName(false);
-                        }
-                      }}
-                      aria-label="Request name"
-                      className="col-start-1 row-start-1 min-w-[2ch] max-w-full bg-transparent rounded border border-accent/80 px-1.5 py-0.5 text-sm font-medium text-fg outline-none ring-0 shadow-none focus:border-accent"
-                    />
-                  </label>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setIsEditingRequestName(true)}
-                    title={requestName || 'Untitled Request'}
-                    className="inline-block max-w-full truncate text-left bg-transparent border-0 px-0 py-0.5 text-sm font-medium text-fg hover:text-fg/90 cursor-text focus:outline-none focus-visible:underline focus-visible:underline-offset-2"
-                  >
-                    {requestName.trim() || 'Untitled Request'}
-                  </button>
-                )}
+                      {requestName.trim() || 'Untitled Request'}
+                    </button>
+                  )}
+                </div>
               </div>
               {saveButton}
 
               <div className="w-28 shrink-0">{httpMethodDropdown}</div>
               <div className="flex min-w-0 items-center gap-3">
-                {hasRpcSuggestions ? (
-                  <GrpcCatalogUrlInput
-                    value={url}
-                    onChange={setUrl}
-                    collectionId={collection?.id}
-                    methods={collectionRpcMethods || []}
-                    variables={{ ...(collection?.variables || {}), ...(environment?.variables || {}) }}
-                    placeholder="Enter the request URL— variables are allowed with {{name}}"
-                    containerClassName="flex-1 min-w-0"
-                    onSelectCatalogMethod={(fullMethod) => {
-                      if (!collection || !onRequestSelect) return;
-                      onRequestSelect(collection.id, `rpc::${fullMethod}`);
-                    }}
-                  />
-                ) : (
-                  <VariableAwareInput
-                    value={url}
-                    onChange={(e) => setUrl((e.target as HTMLInputElement).value)}
-                    placeholder="Enter the request URL— variables are allowed with {{name}}"
-                    variables={{ ...(collection?.variables || {}), ...(environment?.variables || {}) }}
-                    showExplainButton
-                    containerClassName="flex-1 min-w-0"
-                  />
-                )}
+                <UrlHistoryInput
+                  userKey={userKey}
+                  collections={collections}
+                  value={url}
+                  onChange={setUrl}
+                  method={method}
+                  onMethodChange={setMethod}
+                  placeholder="Enter the request URL— variables are allowed with {{name}}"
+                  variables={{ ...(collection?.variables || {}), ...(environment?.variables || {}) }}
+                  showExplainButton
+                  containerClassName="flex-1 min-w-0"
+                  collectionId={collection?.id}
+                  grpcMethods={hasRpcSuggestions ? (collectionRpcMethods || []) : []}
+                  onSelectCatalogMethod={(fullMethod) => {
+                    if (!collection || !onRequestSelect) return;
+                    onRequestSelect(collection.id, `rpc::${fullMethod}`);
+                  }}
+                />
               </div>
               {sendActionCell}
             </div>
           ) : (
             <div className="space-y-3">
               {activeRpcMethod ? (
-                <div className="flex items-center gap-4">
-                  <div className="flex flex-1 min-w-0 items-stretch gap-4">
+                <div className="flex items-center gap-grid">
+                  <div className="flex flex-1 min-w-0 items-stretch gap-grid">
                     <div className="flex items-center flex-shrink-0 gap-2 min-w-0" style={{ minWidth: '280px', maxWidth: '55%' }}>
                       <span className="pl-0 pr-1 text-xs text-muted whitespace-nowrap select-none font-medium shrink-0">Server:</span>
                       <VariableAwareInput
@@ -1956,17 +1961,21 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             requestPaneFillsSpace && 'flex-1'
           )}>
             {/* Tabs */}
-            <div className="px-4 pt-2 mt-3 border-b border-border">
+            <div className="dh-tab-bar">
               <div className="flex items-center justify-between w-full">
-                <nav className="flex space-x-6">
+                <nav className="flex space-x-tab-gap">
                   <button
                     type="button"
                     onClick={() => {
-                      setActiveLeftTab('headers');
+                      const nextTab: RequestEditorLeftTab = 'headers';
+                      setActiveLeftTab(nextTab);
+                      if (collection?.id && requestId) {
+                        patchPerRequestUiState(collection.id, requestId, { activeLeftTab: nextTab });
+                      }
                       if (configSectionCollapsed) setConfigSectionCollapsed(false);
                     }}
                     className={clsx(
-                      'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                      'dh-tab-item',
                       activeLeftTab === 'headers' && !configSectionCollapsed
                         ? 'border-accent text-accent'
                         : 'border-transparent text-muted hover:text-fg hover:border-border'
@@ -1978,11 +1987,15 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveLeftTab('body');
+                        const nextTab: RequestEditorLeftTab = 'body';
+                        setActiveLeftTab(nextTab);
+                        if (collection?.id && requestId) {
+                          patchPerRequestUiState(collection.id, requestId, { activeLeftTab: nextTab });
+                        }
                         if (configSectionCollapsed) setConfigSectionCollapsed(false);
                       }}
                       className={clsx(
-                        'pb-3 inline-flex items-center text-sm font-medium border-b-2',
+                        'dh-tab-item',
                         activeLeftTab === 'body' && !configSectionCollapsed
                           ? 'border-accent text-accent'
                           : 'border-transparent text-muted hover:text-fg hover:border-border'
@@ -1996,7 +2009,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfigSectionCollapsed((v) => !v)}
-                    className="pb-3 inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
+                    className="pb-panel inline-flex items-center text-sm text-muted hover:text-fg transition-colors"
                     aria-expanded={!configSectionCollapsed}
                     aria-label={configSectionCollapsed ? 'Expand configuration' : 'Collapse configuration'}
                   >
@@ -2012,7 +2025,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
             {/* Tab content */}
             {!configSectionCollapsed && (
-              <div className={clsx('px-4 py-3', requestPaneFillsSpace && (activeLeftTab !== 'body' || showBodyTab) && 'flex-1 min-h-0 flex flex-col')}>
+              <div className={clsx('dh-panel-padding', requestPaneFillsSpace && (activeLeftTab !== 'body' || showBodyTab) && 'flex-1 min-h-0 flex flex-col')}>
                 {activeLeftTab === 'headers' || !showBodyTab ? (
                   <HeadersEditor
                     headers={headers}
@@ -2023,13 +2036,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   <>
                     <div
                       ref={requestBodyHeaderRef}
-                      className="w-full flex items-center gap-4 mb-1.5 flex-shrink-0 relative min-h-[28px]"
+                      className="w-full flex items-center gap-grid mb-row flex-shrink-0 relative min-h-[28px]"
                     >
                       {showHttpBodyModeToggle && (
                         <div className="relative z-10 flex-shrink-0">
                           <HttpBodyModeSelector
                             value={httpBodyMode}
-                            onChange={setHttpBodyMode}
+                            onChange={handleHttpBodyModeChange}
                           />
                         </div>
                       )}
@@ -2053,7 +2066,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                               </div>
                             </div>
                           )}
-                          <div className="grid grid-cols-4 items-center gap-4">
+                          <div className="grid grid-cols-4 items-center gap-grid">
                             <label className="text-sm font-medium text-fg">
                               Request Message Type
                             </label>
@@ -2073,7 +2086,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                             </div>
                           </div>
                         </div>
-                        <div className="grid grid-cols-4 items-center gap-4">
+                        <div className="grid grid-cols-4 items-center gap-grid">
                           <label className="text-sm font-medium text-fg">
                             Success Response Message Type
                           </label>
@@ -2092,7 +2105,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                             />
                           </div>
                         </div>
-                        <div className="grid grid-cols-4 items-center gap-4">
+                        <div className="grid grid-cols-4 items-center gap-grid">
                           <label className="text-sm font-medium text-fg">
                             Error Response Message Type
                           </label>
@@ -2128,7 +2141,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     {!requestBodyCollapsed ? (
                       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                         {isNoBodyMode ? (
-                          <div className="flex flex-1 min-h-[120px] items-center justify-center rounded-md border border-border bg-card/40 px-4 py-6 text-sm text-muted">
+                          <div className="flex flex-1 min-h-[120px] items-center justify-center rounded-md border border-border bg-card/40 px-panel py-6 text-sm text-muted">
                             No request body will be sent.
                           </div>
                         ) : isJsonHttpMode ? (
@@ -2295,8 +2308,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         protoMessage={protoMessage}
                         messageFields={messageFields}
                         onGenerateFromProto={handleGenerateFromProtoClick}
-                        onFillSample={() => handleFillSample(body, setBody)}
-                        onClearAll={() => handleClearAll(body, setBody)}
+                        onFillSample={() => { void handleFillSample(body, setBody); }}
+                        onClearAll={() => { void handleClearAll(body, setBody); }}
                         showHeader={false}
                         showToolbarWhenHeaderHidden
                         toolbarPortalRef={jsonSkinToolbarRef}
@@ -2518,22 +2531,22 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         />
       </div>
 
-      {/* Overwrite body confirm modal */}
-      {showOverwriteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm">
-          <div className="bg-card rounded-lg shadow-lg w-[560px] p-5" role="dialog" aria-modal="true">
-            <h3 className="text-base font-semibold text-fg mb-2">Replace current body?</h3>
-            <p className="text-sm text-muted mb-4">This will overwrite the existing body with fields from the selected proto.</p>
-            <div className="flex justify-end gap-2">
-              <button className="px-3 py-1.5 rounded border text-sm" onClick={() => { setShowOverwriteModal(false); setPendingGeneratedFields(null); }}>Cancel</button>
-              <button className="px-3 py-1.5 rounded bg-warning text-warning-fg text-sm"
-                onClick={() => { if (pendingGeneratedFields) applyGeneratedFields(pendingGeneratedFields); setShowOverwriteModal(false); setPendingGeneratedFields(null); }}>
-                Replace
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={showOverwriteModal}
+        title="Replace current body?"
+        description="This will overwrite the existing body with fields from the selected proto."
+        confirmLabel="Replace"
+        variant="warning"
+        onCancel={() => {
+          setShowOverwriteModal(false);
+          setPendingGeneratedFields(null);
+        }}
+        onConfirm={() => {
+          if (pendingGeneratedFields) applyGeneratedFields(pendingGeneratedFields);
+          setShowOverwriteModal(false);
+          setPendingGeneratedFields(null);
+        }}
+      />
     </div>
   );
 };

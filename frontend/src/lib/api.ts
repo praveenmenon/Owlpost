@@ -983,7 +983,7 @@ export const runnerApi = {
         ...data,
         url: resolvedUrl,
         headers: resolvedHeaders,
-        body: resolvedFields,
+        body: normalizedMode === 'json' ? [] : resolvedFields,
         httpBodyMode: normalizedMode,
         rawJsonBody: normalizedMode === 'json' ? resolvedRawJsonBody : undefined,
       };
@@ -1010,8 +1010,6 @@ export const runnerApi = {
         const parsed = tryPrettyJson(resolvedRawJsonBody);
         if (!parsed.ok) throw new Error(`Invalid JSON body: ${parsed.error}`);
         textBody = resolvedRawJsonBody;
-      } else if ((resolvedFields?.length || 0) > 0) {
-        textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
       } else {
         textBody = '';
       }

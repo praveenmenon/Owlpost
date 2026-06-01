@@ -7,7 +7,7 @@ import { EnvironmentModal } from './EnvironmentModal';
 import { useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment } from '../lib/useData';
 import { logoutViaBackend } from '../lib/auth';
 import { cn } from '../lib/cn';
-import { requestActionButtonLayoutClass } from './requestActionButton';
+import { requestPrimaryActionButtonClass } from './requestActionButton';
 import { LOGO_SRC, LOGO_SRCSET } from '../lib/logo';
 import { 
   trackEnvironmentSelection,
@@ -306,10 +306,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               data-tour="register-protos-btn"
               data-dh-register-protos
               title={hasProtos ? undefined : 'Register protos'}
-              className={cn(
-                requestActionButtonLayoutClass,
-                'bg-accent text-accent-contrast hover:bg-accent/90 transition-colors focus:outline-none focus:ring-2 focus:ring-ring',
-              )}
+              className={requestPrimaryActionButtonClass}
             >
               {hasProtos ? 'Manage protos' : 'Register'}
             </button>

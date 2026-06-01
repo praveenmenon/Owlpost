@@ -18,6 +18,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { RegisterProtoWorkspace } from './components/RegisterProtoWorkspace';
 import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
+import { ConfirmDialogProvider } from './components/ConfirmDialogProvider';
 import { X } from 'lucide-react';
 
 function App() {
@@ -576,12 +577,13 @@ function MainArea({ userKey }: { userKey: string }) {
   }
 
   return (
-    <OnboardingProvider
-      userKey={userKey}
-      collectionsCount={userCollectionsCount}
-      hasProtos={protosDone}
-      environmentsCount={environments.length}
-    >
+    <ConfirmDialogProvider>
+      <OnboardingProvider
+        userKey={userKey}
+        collectionsCount={userCollectionsCount}
+        hasProtos={protosDone}
+        environmentsCount={environments.length}
+      >
       <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
         <TopBar 
           environments={environments}
@@ -660,6 +662,8 @@ function MainArea({ userKey }: { userKey: string }) {
           {/* Center canvas must fill height so collapsed Response can push to footer */}
           <div className="flex-1 min-h-0 flex flex-col">
             <RequestEditor 
+              userKey={userKey}
+              collections={collections}
               collection={selectedCollection}
               requestId={selectedRequest}
               environment={currentEnvironment || null}
@@ -719,7 +723,7 @@ function MainArea({ userKey }: { userKey: string }) {
           ) : (
             <div className="h-full flex flex-col">
               {/* Header */}
-              <div className="flex items-center justify-between p-3 border-b border-border">
+              <div className="flex items-center justify-between dh-panel-padding border-b border-border">
                 <h3 className="text-lg font-semibold text-fg">Variables Preview</h3>
                 <button
                   type="button"
@@ -733,7 +737,7 @@ function MainArea({ userKey }: { userKey: string }) {
               </div>
               
               {/* Variables Preview Content */}
-              <div className="flex-1 overflow-hidden p-4">
+              <div className="flex-1 overflow-hidden dh-panel-padding">
                 {selectedCollection && (
                   <VariablesPreview
                     collection={selectedCollection}
@@ -784,7 +788,8 @@ function MainArea({ userKey }: { userKey: string }) {
         currentCollectionId={protoRegistryCollectionId ?? selectedCollection?.id}
       />
       </div>
-    </OnboardingProvider>
+      </OnboardingProvider>
+    </ConfirmDialogProvider>
   );
 }
 

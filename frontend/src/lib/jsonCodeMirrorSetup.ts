@@ -24,7 +24,7 @@ import {
 import { json } from '@codemirror/lang-json';
 import { linter } from '@codemirror/lint';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
+import { highlightSelectionMatches, search } from '@codemirror/search';
 import { closeBrackets } from '@codemirror/autocomplete';
 import { tags } from '@lezer/highlight';
 import { indentationMarkers } from '@replit/codemirror-indentation-markers';
@@ -161,7 +161,9 @@ export function createJsonCodeMirrorExtensions({
       indentWithTab,
       ...defaultKeymap,
       ...foldKeymap,
-      ...searchKeymap,
+      // Cmd+F is handled by the request-body toolbar search; suppress CodeMirror's in-editor panel.
+      { key: 'Mod-f', run: () => true },
+      { key: 'Mod-h', run: () => true },
     ]),
     EditorState.tabSize.of(2),
     indentUnit.of('  '),
@@ -173,7 +175,8 @@ export function createJsonCodeMirrorExtensions({
     variableDecorations(getVariables),
     emptyPlaceholderDecorations(),
     highlightSelectionMatches({ minSelectionLength: 1 }),
-    search({ top: false }),
+    // Match highlighting only — no in-editor find/replace panel (toolbar search drives queries).
+    search({ createPanel: () => ({ dom: document.createElement('div'), top: false }) }),
     indentationMarkers({
       markerType: 'fullScope',
       highlightActiveBlock: true,
@@ -304,6 +307,15 @@ export function createJsonCodeMirrorExtensions({
       '.cm-selectionMatch': {
         backgroundColor: 'rgb(var(--dh-json-selection-match) / 0.25)',
       },
+      '.cm-searchMatch': {
+        backgroundColor: 'rgb(var(--warning) / 0.22)',
+        borderRadius: '2px',
+      },
+      '.cm-searchMatch.cm-searchMatch-selected': {
+        backgroundColor: 'rgb(var(--accent) / 0.35)',
+        outline: '1px solid rgb(var(--accent) / 0.55)',
+        borderRadius: '2px',
+      },
       '.cm-matchingBracket': {
         color: 'rgb(var(--fg))',
         backgroundColor: 'rgb(var(--dh-json-active-line) / 0.32)',
@@ -381,6 +393,9 @@ export function createJsonCodeMirrorExtensions({
       '.cm-tooltip-arrow:after': {
         borderTopColor: 'rgb(var(--card))',
         borderBottomColor: 'rgb(var(--card))',
+      },
+      '.cm-panel.cm-search': {
+        display: 'none',
       },
     }),
   ];

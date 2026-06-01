@@ -74,9 +74,6 @@ func (api *API) saveRequest(c *gin.Context) {
 			return
 		}
 		payload.Request.HttpBodyMode = &mode
-		if mode != "json" {
-			payload.Request.RawJSONBody = nil
-		}
 	}
 
 	// Normalize maps
