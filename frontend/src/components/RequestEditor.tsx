@@ -2334,6 +2334,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         showHeader={false}
                         showToolbarWhenHeaderHidden
                         toolbarPortalRef={jsonSkinToolbarRef}
+                        allowManualFieldAdd
                       />
                       </div>
                     )}

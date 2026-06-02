@@ -25,6 +25,14 @@ describe('variables helpers', () => {
     expect(VAR_REGEX.lastIndex).toBe(99);
   });
 
+  it('findVariableSpans preserves original placeholder text spacing', () => {
+    const text = 'https://{{ host }}/{{path.id}}';
+    const spans = findVariableSpans(text);
+    expect(spans).toHaveLength(2);
+    expect(text.slice(spans[0]!.from, spans[0]!.to)).toBe('{{ host }}');
+    expect(text.slice(spans[1]!.from, spans[1]!.to)).toBe('{{path.id}}');
+  });
+
   it('masks placeholders for JSON validation', () => {
     expect(maskVariablesForJsonValidation('{{x}}')).toBe('"__var__"');
     expect(maskVariablesForJsonValidation('[1, {{id}}, 3]')).toBe('[1, "__var__", 3]');

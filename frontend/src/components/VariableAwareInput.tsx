@@ -39,7 +39,7 @@ export const VariableAwareInput: React.FC<Props> = ({
       const name = span.name;
       if (span.from > last) out.push({ text: str.slice(last, span.from) });
       out.push({
-        text: `{{${name}}}`,
+        text: str.slice(span.from, span.to),
         isVar: true,
         known: Object.prototype.hasOwnProperty.call(variables, name),
       });

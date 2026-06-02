@@ -107,10 +107,10 @@ func (api *API) loadCollectionRequests(ctx context.Context, collectionID uuid.UU
 }
 
 // loadCollectionRequestsCompat returns an empty slice when the requests query fails.
-func (api *API) loadCollectionRequestsCompat(ctx context.Context, collectionID uuid.UUID, _ string, hasJSONCols bool) []*types.Request {
+func (api *API) loadCollectionRequestsCompat(ctx context.Context, collectionID uuid.UUID, collectionName string, hasJSONCols bool) []*types.Request {
 	requests, err := api.loadCollectionRequests(ctx, collectionID, hasJSONCols)
 	if err != nil {
-		api.logger.Warn().Err(err).Str("collection_id", collectionID.String()).Msg("failed to load collection requests")
+		api.logger.Warn().Err(err).Str("collection_id", collectionID.String()).Str("collection_name", collectionName).Msg("failed to load collection requests")
 		return make([]*types.Request, 0)
 	}
 	return requests

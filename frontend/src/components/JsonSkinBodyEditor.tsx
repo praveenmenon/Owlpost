@@ -11,7 +11,7 @@ import { JSON_EDITOR_LINE_HEIGHT_CLASS, jsonEditorGutterClassName } from './resp
 import { protoApi } from '../lib/api';
 import { trackBodyEditorInteraction } from '../analytics';
 import { buildRealisticSampleBody, clearBodyValues } from '../lib/bodySampleFill';
-import { nextSkipSeedingAfterValuesChange, shouldSkipBodyFieldSeeding } from '../lib/jsonSkinBodySeeding';
+import { shouldSkipBodyFieldSeeding } from '../lib/jsonSkinBodySeeding';
 import { useConfirm } from './ConfirmDialogProvider';
 import { confirmClearAll, confirmFillSample } from '../lib/requestBodyActions';
 import {
@@ -341,7 +341,9 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   }, [schema, fullLines, values, onChange, firstEnumByPath]);
 
   useEffect(() => {
-    skipSeedingRef.current = nextSkipSeedingAfterValuesChange(skipSeedingRef.current);
+    if (skipSeedingRef.current) {
+      skipSeedingRef.current = false;
+    }
   }, [values]);
 
   const displayLines = useMemo(() => {
