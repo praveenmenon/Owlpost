@@ -150,6 +150,8 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
     </div>
   ) : null;
 
+  const listboxOpen = open && filtered.length > 0 && !!menuPos;
+
   return (
     <div
       ref={containerRef}
@@ -176,8 +178,8 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
         placeholder={placeholder}
         className={className}
         aria-autocomplete="list"
-        aria-expanded={open}
-        aria-controls={listboxId}
+        aria-expanded={listboxOpen}
+        aria-controls={listboxOpen ? listboxId : undefined}
       />
 
       {menu && createPortal(menu, document.body)}

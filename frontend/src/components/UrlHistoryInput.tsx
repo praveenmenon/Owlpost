@@ -287,6 +287,8 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
     </div>
   ) : null;
 
+  const listboxOpen = open && rows.length > 0 && !!menuPos;
+
   return (
     <div
       ref={containerRef}
@@ -307,8 +309,8 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
         showExplainButton={showExplainButton}
         containerClassName="w-full"
         aria-autocomplete="list"
-        aria-expanded={open}
-        aria-controls={listboxId}
+        aria-expanded={listboxOpen}
+        aria-controls={listboxOpen ? listboxId : undefined}
       />
       {menu && createPortal(menu, document.body)}
     </div>
