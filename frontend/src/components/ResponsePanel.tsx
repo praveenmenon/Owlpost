@@ -631,7 +631,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
   const getShortErrorSummary = (message: string): string => {
     if (!message || typeof message !== 'string') return 'Error';
     const m = message.trim();
-    if (/ECONNREFUSED|connection refused/i.test(m)) return 'Connection refused';
+    if (/ERR_CONNECTION_REFUSED|ECONNREFUSED|connection refused/i.test(m)) return 'Connection refused';
     if (/No connection established/i.test(m)) return 'No connection established';
     if (/deadline|timeout|DEADLINE_EXCEEDED/i.test(m)) return 'Deadline exceeded';
     if (/permission|PERMISSION_DENIED/i.test(m)) return 'Permission denied';

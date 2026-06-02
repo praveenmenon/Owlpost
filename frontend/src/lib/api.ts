@@ -15,6 +15,7 @@ import {
 } from './types';
 import { getApiBase } from './config';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from './constants';
+import { formatRequestError } from './requestErrorMessage';
 import { crossFetch } from '../platform/transport';
 import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, trackProtobufError } from '../analytics';
 
@@ -1068,14 +1069,20 @@ export const runnerApi = {
     // Pass per-request timeout (default 5 min, matching backend runner)
     const timeoutSec = data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : DEFAULT_REQUEST_TIMEOUT_SECONDS;
     const networkStart = performance.now();
-    const res = await window.dh!.request({
-      url: resolvedUrl,
-      method: data.method,
-      headers,
-      body: textBody,
-      bodyBase64,
-      timeoutMs: timeoutSec * 1000,
-    });
+    let res: Awaited<ReturnType<NonNullable<typeof window.dh>['request']>>;
+    try {
+      res = await window.dh!.request({
+        url: resolvedUrl,
+        method: data.method,
+        headers,
+        body: textBody,
+        bodyBase64,
+        timeoutMs: timeoutSec * 1000,
+      });
+    } catch (err) {
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      throw new Error(formatRequestError(rawMessage, resolvedUrl));
+    }
     const networkDurationMs = Math.round(performance.now() - networkStart);
 
     const status = res.status ?? 0;

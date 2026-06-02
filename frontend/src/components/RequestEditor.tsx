@@ -31,6 +31,7 @@ import { resolveHttpBodyMode, validateJsonString, type JsonValidationResult } fr
 import { extractGrpcServerBaseFromSavedUrl, parseGrpcEndpoint } from '../lib/grpcEndpoint';
 import { loadHttpBodyMode, loadRawJsonBody, saveHttpBodyMode, saveRawJsonBody } from '../lib/jsonBodyModeStorage';
 import { isJsonBodyModeEnabled } from '../lib/features';
+import { formatRequestError } from '../lib/requestErrorMessage';
 import { cloneBody, cloneHeaders, hasNewRequestDraft, hasRequestChanges, snapshotFromEditorState, type RequestEditorSnapshot } from '../lib/requestDirty';
 import { loadPerRequestUiState, patchPerRequestUiState, type RequestEditorLeftTab } from '../lib/requestEditorUiState';
 import { useConfirm } from './ConfirmDialogProvider';
@@ -1390,9 +1391,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       onRequestRun(resp);
     } catch (err) {
       console.error('Failed to run request:', err);
-      setError(err instanceof Error ? err.message : 'Request failed');
+      const displayMessage = formatRequestError(
+        err instanceof Error ? err.message : 'Request failed',
+        resolvedUrl || url,
+      );
+      setError(displayMessage);
       const durationMs = Math.round(performance.now() - startedAt);
-      const errorMessage = err instanceof Error ? err.message : 'Request failed';
+      const errorMessage = displayMessage;
       let errorCategory = 'Unknown';
       if (errorMessage.includes('timeout')) errorCategory = 'Timeout';
       else if (errorMessage.includes('network')) errorCategory = 'Network';
