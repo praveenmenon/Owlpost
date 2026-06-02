@@ -9,7 +9,7 @@ import {
 } from '../lib/urlHistory';
 import type { RPCMethod } from '../lib/types';
 import { buildGrpcMethodUrl, formatGrpcMethodLabel, getDefaultGrpcServerBase } from '../lib/grpcEndpoint';
-import { shouldOpenUrlSuggestions } from '../lib/urlSuggestionsOpen';
+import { shouldOpenUrlSuggestionsForInput } from '../lib/urlSuggestionsOpen';
 import { VariableHighlightedText } from './VariableHighlightedText';
 
 interface UrlHistoryInputProps {
@@ -67,6 +67,7 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const listboxId = React.useId();
 
   const defaultServerBase = useMemo(() => getDefaultGrpcServerBase(collectionId), [collectionId]);
 
@@ -220,13 +221,13 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
 
   const openSuggestions = () => {
     const next = refreshHistory();
-    setOpen(shouldOpenUrlSuggestions(next.length, value, grpcSuggestions.length));
+    setOpen(shouldOpenUrlSuggestionsForInput(next, value, grpcSuggestions));
   };
 
   const menu = open && rows.length > 0 && menuPos ? (
     <div
       ref={menuRef}
-      id="url-history-suggestions-popup"
+      id={listboxId}
       role="listbox"
       className="portal-surface fixed z-[200] overflow-auto rounded-md shadow-lg"
       style={{
@@ -297,7 +298,7 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
         onChange={(e) => {
           const nextValue = (e.target as HTMLInputElement).value;
           onChange(nextValue);
-          setOpen(shouldOpenUrlSuggestions(historyEntries.length, nextValue, grpcSuggestions.length));
+          setOpen(shouldOpenUrlSuggestionsForInput(historyEntries, nextValue, grpcSuggestions));
         }}
         onFocus={openSuggestions}
         onKeyDown={handleKeyDown}
@@ -307,7 +308,7 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
         containerClassName="w-full"
         aria-autocomplete="list"
         aria-expanded={open}
-        aria-controls="url-history-suggestions-popup"
+        aria-controls={listboxId}
       />
       {menu && createPortal(menu, document.body)}
     </div>

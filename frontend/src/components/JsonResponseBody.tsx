@@ -1,30 +1,20 @@
 import React from 'react';
 import { AlertCircle } from 'lucide-react';
 import { EnhancedJsonViewer } from './EnhancedJsonViewer';
+import { pickJsonResponseBody } from '../lib/jsonResponseBody';
 
 interface JsonResponseBodyProps {
   decoded?: string;
   raw?: string;
 }
 
-function tryParse(value: string | undefined): unknown | null {
-  if (!value) return null;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-}
-
 export const JsonResponseBody: React.FC<JsonResponseBodyProps> = ({ decoded, raw }) => {
-  const parsedDecoded = React.useMemo(() => tryParse(decoded), [decoded]);
-  const parsedRaw = React.useMemo(() => tryParse(raw), [raw]);
-  const data = parsedDecoded ?? parsedRaw;
+  const parsed = React.useMemo(() => pickJsonResponseBody(decoded, raw), [decoded, raw]);
 
-  if (data && typeof data === 'object') {
+  if (parsed.ok) {
     return (
       <div className="flex-1 min-h-0 rounded-md border border-border overflow-hidden">
-        <EnhancedJsonViewer data={data} showLineNumbers={true} />
+        <EnhancedJsonViewer data={parsed.data} showLineNumbers={true} />
       </div>
     );
   }

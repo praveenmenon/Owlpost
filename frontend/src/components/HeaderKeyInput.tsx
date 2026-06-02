@@ -25,6 +25,7 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listboxId = React.useId();
 
   const filtered = useMemo(() => {
     const q = (value || '').toLowerCase();
@@ -116,7 +117,7 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
   const menu = open && filtered.length > 0 && menuPos ? (
     <div
       ref={menuRef}
-      id="header-key-suggestions-popup"
+      id={listboxId}
       role="listbox"
       className="portal-surface fixed z-[200] overflow-auto rounded-md shadow-lg"
       style={{
@@ -164,12 +165,19 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
+        onBlur={(e) => {
+          const next = e.relatedTarget as Node | null;
+          if (next && menuRef.current?.contains(next)) return;
+          setOpen(false);
+          setHighlightIndex(-1);
+          setUsingKeyboard(false);
+        }}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
         className={className}
         aria-autocomplete="list"
         aria-expanded={open}
-        aria-controls="header-key-suggestions-popup"
+        aria-controls={listboxId}
       />
 
       {menu && createPortal(menu, document.body)}
