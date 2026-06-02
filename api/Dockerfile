@@ -22,6 +22,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -ldflags="-s -w"
 FROM gcr.io/distroless/static:nonroot
 ENV PORT=8080 GIN_MODE=release
 COPY --from=builder /bin/app /app
+COPY --from=builder /src/backend/migrations /migrations
+ENV MIGRATIONS_DIR=/migrations
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/app"]

@@ -65,8 +65,8 @@ func TestBuildRequestContext_JSONMode_DoesNotFallbackToProtoFields(t *testing.T)
 	if ctx.Body != nil {
 		t.Fatalf("expected empty JSON mode body when rawJsonBody is empty, got %T (%v)", ctx.Body, ctx.Body)
 	}
-	if ct := ctx.Headers["Content-Type"]; ct == "application/x-protobuf" {
-		t.Fatalf("expected JSON mode to ignore protobuf encoding, got Content-Type %q", ct)
+	if ct := ctx.Headers["Content-Type"]; ct != "application/json" {
+		t.Fatalf("expected JSON mode Content-Type application/json even with empty body, got %q", ct)
 	}
 }
 

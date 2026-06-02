@@ -127,7 +127,11 @@ func (s *Server) initDatabase() (*pgxpool.Pool, error) {
 		return nil, err
 	}
 
-	if _, err := migrate.RunMigrations(dsn); err != nil {
+	migrationsDir := strings.TrimSpace(os.Getenv("MIGRATIONS_DIR"))
+	if migrationsDir == "" {
+		migrationsDir = "migrations"
+	}
+	if _, err := migrate.RunMigrationsFromDir(dsn, migrationsDir); err != nil {
 		pool.Close()
 		return nil, err
 	}

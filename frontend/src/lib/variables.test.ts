@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  VAR_REGEX,
   extractVariableNames,
   findMalformedPlaceholderSpans,
   findVariableSpans,
@@ -15,6 +16,13 @@ describe('variables helpers', () => {
     expect(spans[0]?.name).toBe('host');
     expect(spans[1]?.name).toBe('path.id');
     expect(extractVariableNames(text)).toEqual(['host', 'path.id']);
+  });
+
+  it('does not mutate shared VAR_REGEX lastIndex across calls', () => {
+    VAR_REGEX.lastIndex = 99;
+    expect(findVariableSpans('{{a}}')).toEqual([{ from: 0, to: 5, name: 'a' }]);
+    expect(findVariableSpans('{{b}} {{c}}')).toHaveLength(2);
+    expect(VAR_REGEX.lastIndex).toBe(99);
   });
 
   it('masks placeholders for JSON validation', () => {

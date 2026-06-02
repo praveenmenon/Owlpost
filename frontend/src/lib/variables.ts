@@ -16,8 +16,8 @@ export function findVariableSpans(text: string): VariableSpan[] {
   const input = String(text ?? '');
   const spans: VariableSpan[] = [];
   let match: RegExpExecArray | null;
-  VAR_REGEX.lastIndex = 0;
-  while ((match = VAR_REGEX.exec(input)) !== null) {
+  const regex = new RegExp(VAR_REGEX.source, 'g');
+  while ((match = regex.exec(input)) !== null) {
     spans.push({
       from: match.index,
       to: match.index + match[0].length,

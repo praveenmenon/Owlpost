@@ -9,7 +9,7 @@ export function useToolbarPortalTarget(
   React.useLayoutEffect(() => {
     const next = toolbarPortalRef?.current ?? null;
     setPortalTarget((prev) => (prev === next ? prev : next));
-  });
+  }, [toolbarPortalRef]);
 
   return portalTarget;
 }

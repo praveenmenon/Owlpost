@@ -175,7 +175,7 @@ func (s *Service) buildRequestContext(req *RunReq) (*RequestContext, error) {
 	}
 
 	// Set Content-Type based on body type
-	if mode == "json" && body != nil {
+	if mode == "json" {
 		if _, ok := interpolatedHeaders["Content-Type"]; !ok {
 			if _, lower := interpolatedHeaders["content-type"]; !lower {
 				interpolatedHeaders["Content-Type"] = "application/json"
