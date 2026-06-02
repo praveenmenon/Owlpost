@@ -110,8 +110,10 @@ export const HeadersEditor: React.FC<HeadersEditorProps> = ({ headers, onChange,
             />
             <div className="col-span-1 flex justify-end">
               <button
+                type="button"
+                disabled={headers.length === 0}
                 onClick={() => removeHeader(index)}
-                className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded transition-colors"
+                className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded transition-colors disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted"
                 title="Remove header"
               >
                 <Trash2 className="h-4 w-4" />

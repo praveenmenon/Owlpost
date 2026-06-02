@@ -32,7 +32,7 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
   showHeader = true,
   showToolbarWhenHeaderHidden = false,
   toolbarPortalRef,
-  allowManualFieldAdd = false,
+  allowManualFieldAdd = true,
 }) => {
   const addField = () => {
     trackBodyEditorInteraction('add_field', body.length + 1, !!protoMessage);

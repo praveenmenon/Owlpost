@@ -48,8 +48,9 @@ type JsonCodeMirrorSetupOptions = {
 };
 
 function variableDecorations(getVariables?: () => Record<string, string>): Extension {
+  const variableRegexp = new RegExp(VAR_REGEX.source, 'g');
   const decorator = new MatchDecorator({
-    regexp: VAR_REGEX,
+    regexp: variableRegexp,
     decoration: (match) => {
       const name = String(match[1] ?? '').trim();
       const vars = getVariables ? getVariables() : {};

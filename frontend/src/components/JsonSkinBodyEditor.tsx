@@ -11,7 +11,6 @@ import { JSON_EDITOR_LINE_HEIGHT_CLASS, jsonEditorGutterClassName } from './resp
 import { protoApi } from '../lib/api';
 import { trackBodyEditorInteraction } from '../analytics';
 import { buildRealisticSampleBody, clearBodyValues } from '../lib/bodySampleFill';
-import { shouldSkipBodyFieldSeeding } from '../lib/jsonSkinBodySeeding';
 import { useConfirm } from './ConfirmDialogProvider';
 import { confirmClearAll, confirmFillSample } from '../lib/requestBodyActions';
 import {
@@ -292,7 +291,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   // Seed body with 'false' for boolean fields that are displayed but unset (UI shows "false" selected when value is '')
   // so that what the user sees is what gets sent. Only when we have a proto schema. Must run after fullLines is defined.
   useEffect(() => {
-    if (shouldSkipBodyFieldSeeding(skipSeedingRef.current)) return;
+    if (skipSeedingRef.current) return;
     if (!schema?.fields?.length || !fullLines.length) return;
     try {
       const valueMap = getBodyValueMap(values);
@@ -316,7 +315,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
 
   // Seed body with first enum value for enum fields that are displayed but unset (proto3 default)
   useEffect(() => {
-    if (shouldSkipBodyFieldSeeding(skipSeedingRef.current)) return;
+    if (skipSeedingRef.current) return;
     if (!schema?.fields?.length || !fullLines.length || firstEnumByPath.size === 0) return;
     try {
       const valueMap = getBodyValueMap(values);
