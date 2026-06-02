@@ -128,6 +128,29 @@ describe('jsonBody helpers', () => {
     })).toBe('none');
   });
 
+  it('restores per-request body tab from stored local mode when server has no body signals', () => {
+    expect(resolveHttpBodyMode({
+      isGrpcUi: false,
+      savedHttpBodyMode: null,
+      storedMode: 'protobuf',
+      protoMessage: '',
+      responseType: 'pkg.GetPaymentMethodResponse',
+      errorResponseType: 'common.ErrorResponse',
+      rawJsonBody: '',
+    })).toBe('protobuf');
+  });
+
+  it('restores none tab from stored local mode over response-type defaults', () => {
+    expect(resolveHttpBodyMode({
+      isGrpcUi: false,
+      savedHttpBodyMode: null,
+      storedMode: 'none',
+      protoMessage: '',
+      responseType: 'pkg.GetPaymentMethodResponse',
+      rawJsonBody: '',
+    })).toBe('none');
+  });
+
   it('infers none when a saved request has no body signals', () => {
     expect(resolveHttpBodyMode({
       isGrpcUi: false,

@@ -29,7 +29,7 @@ import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass } fr
 import { buildRealisticSampleBody, clearBodyValues, generateMinimalBody } from '../lib/bodySampleFill';
 import { resolveHttpBodyMode, validateJsonString, type JsonValidationResult } from '../lib/jsonBody';
 import { extractGrpcServerBaseFromSavedUrl, parseGrpcEndpoint } from '../lib/grpcEndpoint';
-import { loadRawJsonBody, saveHttpBodyMode, saveRawJsonBody } from '../lib/jsonBodyModeStorage';
+import { loadHttpBodyMode, loadRawJsonBody, saveHttpBodyMode, saveRawJsonBody } from '../lib/jsonBodyModeStorage';
 import { isJsonBodyModeEnabled } from '../lib/features';
 import { cloneBody, cloneHeaders, hasNewRequestDraft, hasRequestChanges, snapshotFromEditorState, type RequestEditorSnapshot } from '../lib/requestDirty';
 import { loadPerRequestUiState, patchPerRequestUiState, type RequestEditorLeftTab } from '../lib/requestEditorUiState';
@@ -261,7 +261,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     const resolvedMode = resolveHttpBodyMode({
       isGrpcUi: false,
       savedHttpBodyMode: savedReq?.httpBodyMode,
-      storedMode: null,
+      storedMode: loadHttpBodyMode(requestId),
       protoMessage: savedReq?.protoMessage,
       body: savedReq?.body,
       rawJsonBody: savedReq?.rawJsonBody,
@@ -286,7 +286,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   useEffect(() => {
     if (isGrpcUi || !requestId) return;
-    if (httpBodyMode === 'none') return;
     saveHttpBodyMode(requestId, httpBodyMode);
   }, [isGrpcUi, requestId, httpBodyMode]);
 
@@ -458,7 +457,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           const requestMode = resolveHttpBodyMode({
             isGrpcUi: false,
             savedHttpBodyMode: request.httpBodyMode,
-            storedMode: null,
+            storedMode: loadHttpBodyMode(requestId),
             protoMessage: request.protoMessage,
             body: request.body,
             rawJsonBody: request.rawJsonBody,
