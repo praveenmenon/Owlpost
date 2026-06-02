@@ -70,6 +70,41 @@ func TestBuildRequestContext_JSONMode_DoesNotFallbackToProtoFields(t *testing.T)
 	}
 }
 
+func TestBuildRequestContext_ProtobufAccept_WithErrorResponseTypeOnly(t *testing.T) {
+	svc := NewService(nil)
+	ctx, err := svc.buildRequestContext(&RunReq{
+		Method:            "POST",
+		URL:               "https://example.com",
+		ErrorResponseType: "pkg.Error",
+		Headers:           map[string]string{},
+	})
+	if err != nil {
+		t.Fatalf("buildRequestContext() error = %v", err)
+	}
+	if accept := ctx.Headers["Accept"]; accept != "application/x-protobuf, application/octet-stream" {
+		t.Fatalf("expected protobuf Accept header, got %q", accept)
+	}
+}
+
+func TestBuildRequestContext_ProtobufAccept_DoesNotOverrideExisting(t *testing.T) {
+	svc := NewService(nil)
+	ctx, err := svc.buildRequestContext(&RunReq{
+		Method:            "POST",
+		URL:               "https://example.com",
+		ErrorResponseType: "pkg.Error",
+		Headers:           map[string]string{"accept": "text/plain"},
+	})
+	if err != nil {
+		t.Fatalf("buildRequestContext() error = %v", err)
+	}
+	if accept := ctx.Headers["accept"]; accept != "text/plain" {
+		t.Fatalf("expected existing accept header preserved, got %q", accept)
+	}
+	if _, ok := ctx.Headers["Accept"]; ok {
+		t.Fatalf("expected no duplicate Accept header, got %q", ctx.Headers["Accept"])
+	}
+}
+
 func TestProcessResponse_JSONMode_PrettyPrintsJSON(t *testing.T) {
 	svc := NewService(nil)
 	res, err := svc.processResponse(&ResponseContext{

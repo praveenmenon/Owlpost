@@ -33,7 +33,7 @@ function urlHostContainsVariablePlaceholder(url: string): boolean {
   const hostStart = schemeEnd >= 0 ? schemeEnd + 3 : 0;
   const pathStart = trimmed.indexOf('/', hostStart);
   const hostPart = pathStart >= 0 ? trimmed.slice(hostStart, pathStart) : trimmed.slice(hostStart);
-  return /\{\{[^}]+\}\}/.test(hostPart);
+  return /\{\{\s*[^}]+\s*\}\}/.test(hostPart);
 }
 
 /**

@@ -1018,7 +1018,9 @@ export const runnerApi = {
       } else {
         textBody = '';
       }
-      headers['Content-Type'] = headers['Content-Type'] || headers['content-type'] || 'application/json';
+      if (!headers['Content-Type'] && !headers['content-type']) {
+        headers['Content-Type'] = 'application/json';
+      }
     } else if (normalizedMode !== 'none' && data.protoMessage && (resolvedFields?.length || 0) > 0) {
       // Ask backend to encode protobuf
       try {
@@ -1049,7 +1051,9 @@ export const runnerApi = {
         throw err;
       }
     } else if (normalizedMode !== 'none' && (resolvedFields?.length || 0) > 0) {
-      headers['Content-Type'] = headers['Content-Type'] || 'application/json';
+      if (!headers['Content-Type'] && !headers['content-type']) {
+        headers['Content-Type'] = 'application/json';
+      }
       textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
     }
 

@@ -194,8 +194,12 @@ func (s *Service) buildRequestContext(req *RunReq) (*RequestContext, error) {
 				interpolatedHeaders["Accept"] = "application/json, */*"
 			}
 		}
-	} else if req.ResponseType != "" {
-		interpolatedHeaders["Accept"] = "application/x-protobuf, application/octet-stream"
+	} else if req.ResponseType != "" || req.ErrorResponseType != "" {
+		if _, ok := interpolatedHeaders["Accept"]; !ok {
+			if _, lower := interpolatedHeaders["accept"]; !lower {
+				interpolatedHeaders["Accept"] = "application/x-protobuf, application/octet-stream"
+			}
+		}
 	}
 
 	// Set timeout

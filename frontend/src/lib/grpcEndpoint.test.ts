@@ -54,6 +54,12 @@ describe('extractGrpcServerBaseFromSavedUrl', () => {
     expect(extractGrpcServerBaseFromSavedUrl(saved, path)).toBe('http://{{RPCURL}}');
   });
 
+  it('preserves spaced variable placeholder casing via host detection', () => {
+    expect(extractGrpcServerBaseFromSavedUrl('http://{{ RPCURL }}/pkg.Service/Method')).toBe(
+      'http://{{ RPCURL }}',
+    );
+  });
+
   it('still parses literal host URLs via URL origin', () => {
     expect(
       extractGrpcServerBaseFromSavedUrl(
