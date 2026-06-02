@@ -39,4 +39,17 @@ describe('deriveResponseViewMode', () => {
       }),
     ).toBe('protobuf');
   });
+
+  it('uses httpJson when responseFormat is json even if body failed to parse', () => {
+    expect(
+      deriveResponseViewMode({
+        response: {
+          headers: { 'content-type': 'application/json' },
+          decodeError: 'Unexpected token',
+          raw: '{not json',
+        },
+        responseFormat: 'json',
+      }),
+    ).toBe('httpJson');
+  });
 });

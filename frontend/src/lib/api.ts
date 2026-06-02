@@ -1088,10 +1088,10 @@ export const runnerApi = {
     let decodeError = '';
     let responseFormat: 'json' | 'protobuf' | undefined;
     if (normalizedMode === 'json' && /application\/(.+\+)?json/i.test(String(contentType))) {
+      responseFormat = 'json';
       const pretty = tryPrettyJson(bodyText || '');
       if (pretty.ok) {
         decoded = pretty.pretty;
-        responseFormat = 'json';
       } else if (bodyText) {
         decodeError = pretty.error;
       }
@@ -1112,10 +1112,12 @@ export const runnerApi = {
       decodeError = dec.decodeError || '';
       if (decoded || decodeError) responseFormat = 'protobuf';
     } else if (/application\/(.+\+)?json/i.test(String(contentType)) && bodyText) {
+      responseFormat = 'json';
       const pretty = tryPrettyJson(bodyText);
       if (pretty.ok) {
         decoded = pretty.pretty;
-        responseFormat = 'json';
+      } else {
+        decodeError = pretty.error;
       }
     }
 
