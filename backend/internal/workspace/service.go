@@ -107,11 +107,11 @@ func (s *Service) UpdateRequest(collectionID string, req *types.UpdateRequestReq
 	if req.URL != "" {
 		existing.URL = req.URL
 	}
-	if req.HttpBodyMode != "" {
-		existing.HttpBodyMode = req.HttpBodyMode
+	if req.HttpBodyMode != nil {
+		existing.HttpBodyMode = *req.HttpBodyMode
 	}
-	if req.RawJSONBody != "" {
-		existing.RawJSONBody = req.RawJSONBody
+	if req.RawJSONBody != nil {
+		existing.RawJSONBody = *req.RawJSONBody
 	}
 	if req.ProtoMessage != "" {
 		existing.ProtoMessage = req.ProtoMessage

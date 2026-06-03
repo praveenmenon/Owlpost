@@ -96,8 +96,8 @@ export interface UpdateRequestRequest {
   name?: string;
   method?: string;
   url?: string;
-  httpBodyMode?: HttpBodyMode;
-  rawJsonBody?: string;
+  httpBodyMode?: HttpBodyMode | null;
+  rawJsonBody?: string | null;
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;

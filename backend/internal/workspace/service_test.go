@@ -222,6 +222,34 @@ func TestWorkspaceService(t *testing.T) {
 		}
 	})
 
+	t.Run("UpdateRequest_ClearsRawJSONBody", func(t *testing.T) {
+		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+			Name: "Test Collection for JSON clear",
+		})
+
+		request, err := service.CreateRequest(collection.ID, &types.CreateRequestRequest{
+			Name:         "JSON Request",
+			Method:       "POST",
+			URL:          "/api/json",
+			HttpBodyMode: "json",
+			RawJSONBody:  `{"keep":false}`,
+		})
+		if err != nil {
+			t.Fatalf("Failed to create request: %v", err)
+		}
+
+		cleared := ""
+		updated, err := service.UpdateRequest(collection.ID, &types.UpdateRequestRequest{
+			RawJSONBody: &cleared,
+		}, request.ID)
+		if err != nil {
+			t.Fatalf("Failed to update request: %v", err)
+		}
+		if updated.RawJSONBody != "" {
+			t.Fatalf("expected raw JSON body cleared, got %q", updated.RawJSONBody)
+		}
+	})
+
 	t.Run("ListCollections", func(t *testing.T) {
 		// Create a few collections
 		service.CreateCollection(&types.CreateCollectionRequest{Name: "Collection 1"})

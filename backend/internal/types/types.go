@@ -104,8 +104,8 @@ type UpdateRequestRequest struct {
 	Name              string      `json:"name"`
 	Method            string      `json:"method"`
 	URL               string      `json:"url"`
-	HttpBodyMode      string      `json:"httpBodyMode,omitempty"`
-	RawJSONBody       string      `json:"rawJsonBody,omitempty"`
+	HttpBodyMode      *string     `json:"httpBodyMode,omitempty"`
+	RawJSONBody       *string     `json:"rawJsonBody,omitempty"`
 	ProtoMessage      string      `json:"protoMessage"`
 	ResponseType      string      `json:"responseType"`
 	ErrorResponseType string      `json:"errorResponseType"`
