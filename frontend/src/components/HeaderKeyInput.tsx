@@ -133,6 +133,7 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
         return (
           <div
             key={s}
+            id={`${listboxId}-opt-${i}`}
             role="option"
             aria-selected={isKbActive}
             onMouseDown={(e) => e.preventDefault()}
@@ -180,6 +181,9 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
         aria-autocomplete="list"
         aria-expanded={listboxOpen}
         aria-controls={listboxOpen ? listboxId : undefined}
+        aria-activedescendant={
+          listboxOpen && highlightIndex >= 0 ? `${listboxId}-opt-${highlightIndex}` : undefined
+        }
       />
 
       {menu && createPortal(menu, document.body)}

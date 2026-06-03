@@ -245,6 +245,7 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
           return (
             <div
               key={`history:${entry.method}:${entry.url}`}
+              id={`${listboxId}-opt-${index}`}
               role="option"
               aria-selected={isKbActive}
               onMouseDown={(e) => e.preventDefault()}
@@ -273,6 +274,7 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
         return (
           <div
             key={`grpc:${row.fullMethod}`}
+            id={`${listboxId}-opt-${index}`}
             role="option"
             aria-selected={isKbActive}
             onMouseDown={(e) => e.preventDefault()}
@@ -311,6 +313,9 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
         aria-autocomplete="list"
         aria-expanded={listboxOpen}
         aria-controls={listboxOpen ? listboxId : undefined}
+        aria-activedescendant={
+          listboxOpen && highlightIndex >= 0 ? `${listboxId}-opt-${highlightIndex}` : undefined
+        }
       />
       {menu && createPortal(menu, document.body)}
     </div>
