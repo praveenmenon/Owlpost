@@ -105,6 +105,29 @@ func TestWorkspaceService(t *testing.T) {
 		}
 	})
 
+	t.Run("CreateRequest_PreservesHttpBodyMode", func(t *testing.T) {
+		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+			Name: "Test Collection for JSON mode",
+		})
+
+		request, err := service.CreateRequest(collection.ID, &types.CreateRequestRequest{
+			Name:         "JSON Request",
+			Method:       "POST",
+			URL:          "/api/json",
+			HttpBodyMode: "json",
+			RawJSONBody:  `{"ok":true}`,
+		})
+		if err != nil {
+			t.Fatalf("Failed to create request: %v", err)
+		}
+		if request.HttpBodyMode != "json" {
+			t.Fatalf("expected httpBodyMode json, got %q", request.HttpBodyMode)
+		}
+		if request.RawJSONBody != `{"ok":true}` {
+			t.Fatalf("expected rawJsonBody preserved, got %q", request.RawJSONBody)
+		}
+	})
+
 	t.Run("GetCollection", func(t *testing.T) {
 		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
 			Name: "Test Collection for Get",

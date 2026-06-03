@@ -82,6 +82,8 @@ export interface CreateRequestRequest {
   name: string;
   method: string;
   url: string;
+  httpBodyMode?: HttpBodyMode;
+  rawJsonBody?: string;
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;
@@ -94,6 +96,8 @@ export interface UpdateRequestRequest {
   name?: string;
   method?: string;
   url?: string;
+  httpBodyMode?: HttpBodyMode;
+  rawJsonBody?: string;
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;

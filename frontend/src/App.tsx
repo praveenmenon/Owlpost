@@ -328,7 +328,7 @@ function MainArea({ userKey }: { userKey: string }) {
     }
   }, [environmentsLoading, environments, activeEnvironment, hasRestoredEnv, userKey]);
 
-  // When collection changes, ensure selectedRequest belongs to it; otherwise clear or pick first (fix: empty collection kept previous request)
+  // When collection changes, ensure selectedRequest belongs to it; otherwise pick first available row.
   const collectionRequests = selectedCollection?.requests || [];
   const collectionRequestsSignature = collectionRequests.map((r: { id: string }) => r.id).join(',');
   const { data: selectedCollectionRpcMethods } = useCollectionRPCMethods(selectedCollection?.id);
@@ -341,7 +341,13 @@ function MainArea({ userKey }: { userKey: string }) {
     // Don't overwrite an RPC id until RPC methods have loaded; otherwise we'd replace it with first HTTP request.
     const rpcMethodsNotLoadedYet = isRpcId && selectedCollectionRpcMethods === undefined;
     if (selectedRequest && !requestInCollection && !rpcMethodsNotLoadedYet) {
-      setSelectedRequest(null);
+      if (requests.length > 0) {
+        setSelectedRequest(requests[0].id);
+      } else if (selectedCollectionRpcMethods?.length) {
+        setSelectedRequest(`rpc::${selectedCollectionRpcMethods[0].fullMethod}`);
+      } else if (selectedCollectionRpcMethods !== undefined) {
+        setSelectedRequest(null);
+      }
     }
   }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedCollectionRpcMethods]);
 
