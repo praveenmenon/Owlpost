@@ -11,16 +11,13 @@ import {
 } from './jsonEditorSearch';
 
 function createTestView(doc: string): EditorView {
-  const parent = document.createElement('div');
-  document.body.appendChild(parent);
-  const view = new EditorView({
+  return new EditorView({
     state: EditorState.create({
       doc,
       extensions: [search({ createPanel: () => ({ dom: document.createElement('div'), top: false }) })],
     }),
-    parent,
+    parent: document.body,
   });
-  return view;
 }
 
 describe('jsonEditorSearch', () => {
