@@ -40,11 +40,17 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
     const rect = containerRef.current.getBoundingClientRect();
     const gap = 4;
     const vh = window.innerHeight;
+    const vw = window.innerWidth;
     const spaceBelow = vh - rect.bottom - gap;
-    const maxH = Math.max(120, Math.min(320, Math.floor(spaceBelow - 8)));
+    const spaceAbove = rect.top - gap;
+    const openAbove = spaceBelow < 120 && spaceAbove > spaceBelow;
+    const available = openAbove ? spaceAbove : spaceBelow;
+    const maxH = Math.max(120, Math.min(320, Math.floor(available - 8)));
+    const top = openAbove ? Math.max(8, rect.top - gap - maxH) : rect.bottom + gap;
+    const left = Math.max(8, Math.min(rect.left, vw - rect.width - 8));
     setMenuPos({
-      top: rect.bottom + gap,
-      left: rect.left,
+      top,
+      left,
       width: rect.width,
       maxH,
     });

@@ -15,15 +15,18 @@ func (api *API) requestsTableHasJSONBodyColumns(ctx context.Context) bool {
 	if api.pool == nil {
 		return false
 	}
-	var exists bool
-	_ = api.pool.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema = current_schema()
-			  AND table_name = 'requests'
-			  AND column_name = 'http_body_mode'
-		)`).Scan(&exists)
-	return exists
+	api.requestsJSONColsOnce.Do(func() {
+		var exists bool
+		_ = api.pool.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM information_schema.columns
+				WHERE table_schema = current_schema()
+				  AND table_name = 'requests'
+				  AND column_name = 'http_body_mode'
+			)`).Scan(&exists)
+		api.requestsHasJSONCols = exists
+	})
+	return api.requestsHasJSONCols
 }
 
 func (api *API) loadCollectionRequests(ctx context.Context, collectionID uuid.UUID, hasJSONCols bool) ([]*types.Request, error) {
