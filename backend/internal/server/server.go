@@ -131,7 +131,9 @@ func (s *Server) initDatabase() (*pgxpool.Pool, error) {
 	if migrationsDir == "" {
 		migrationsDir = "migrations"
 	}
-	if _, err := migrate.RunMigrationsFromDir(dsn, migrationsDir); err != nil {
+	migrateCtx, migrateCancel := context.WithTimeout(s.ctx, s.config.MigrationTimeout)
+	defer migrateCancel()
+	if _, err := migrate.RunMigrationsFromDirContext(migrateCtx, dsn, migrationsDir); err != nil {
 		pool.Close()
 		return nil, err
 	}

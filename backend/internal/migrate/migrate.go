@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -127,6 +128,34 @@ func errIfPostMigrationVerifyFailed(statusErr error) error {
 
 // RunMigrationsFromDir runs pending migrations from migrationsDir (relative or absolute).
 func RunMigrationsFromDir(databaseURL, migrationsDir string) (bool, error) {
+	return RunMigrationsFromDirContext(context.Background(), databaseURL, migrationsDir)
+}
+
+// RunMigrationsFromDirContext runs pending migrations with a caller-provided deadline.
+func RunMigrationsFromDirContext(ctx context.Context, databaseURL, migrationsDir string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	type migrationResult struct {
+		applied bool
+		err     error
+	}
+	ch := make(chan migrationResult, 1)
+	go func() {
+		applied, err := runMigrationsFromDir(databaseURL, migrationsDir)
+		ch <- migrationResult{applied: applied, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return false, fmt.Errorf("database migrations timed out: %w", ctx.Err())
+	case r := <-ch:
+		return r.applied, r.err
+	}
+}
+
+func runMigrationsFromDir(databaseURL, migrationsDir string) (bool, error) {
 	before, err := GetStatus(databaseURL, migrationsDir)
 	if err != nil {
 		return false, err

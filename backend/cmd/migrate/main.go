@@ -17,7 +17,7 @@ func main() {
 		dsn = os.Getenv("DB_DSN")
 	}
 	if dsn == "" {
-		fmt.Println("DATABASE_URL not set; skipping migrations (backend will run without PostgreSQL persistence)")
+		fmt.Println("DATABASE_URL/DB_DSN not set; skipping migrations (backend will run without PostgreSQL persistence)")
 		os.Exit(0)
 	}
 

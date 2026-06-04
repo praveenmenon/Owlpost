@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -34,6 +35,18 @@ func TestErrIfDirtyMigration(t *testing.T) {
 			t.Fatalf("expected version in message, got %v", err)
 		}
 	})
+}
+
+func TestRunMigrationsFromDirContextCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := RunMigrationsFromDirContext(ctx, "postgres://invalid", "testdata/migrations")
+	if err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+	if !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("expected timeout message, got %v", err)
+	}
 }
 
 func TestErrIfPostMigrationVerifyFailed(t *testing.T) {
