@@ -135,7 +135,7 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
             key={s}
             id={`${listboxId}-opt-${i}`}
             role="option"
-            aria-selected={isKbActive}
+            aria-selected={isSelected}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => commit(s)}
             className={[

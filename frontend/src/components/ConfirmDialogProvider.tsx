@@ -29,7 +29,13 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
     if (resolve) resolve(confirmed);
   }, []);
 
-  React.useEffect(() => () => close(false), [close]);
+  React.useEffect(() => {
+    return () => {
+      const resolve = resolverRef.current;
+      resolverRef.current = null;
+      if (resolve) resolve(false);
+    };
+  }, []);
 
   const confirm = React.useCallback<ConfirmFn>((options) => {
     if (resolverRef.current) {

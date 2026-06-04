@@ -247,7 +247,7 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
               key={`history:${entry.method}:${entry.url}`}
               id={`${listboxId}-opt-${index}`}
               role="option"
-              aria-selected={isKbActive}
+              aria-selected={isSelected}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => commitHistory(entry)}
               className={[
@@ -271,12 +271,13 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
           );
         }
 
+        const isGrpcSelected = value.trim() === row.url;
         return (
           <div
             key={`grpc:${row.fullMethod}`}
             id={`${listboxId}-opt-${index}`}
             role="option"
-            aria-selected={isKbActive}
+            aria-selected={isGrpcSelected}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => commitGrpc(row.fullMethod)}
             className={['px-3 py-2 cursor-pointer transition-colors duration-100', isKbActive ? 'bg-accent/10' : 'hover:bg-accent/10'].join(' ')}
