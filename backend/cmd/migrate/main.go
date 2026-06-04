@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -26,7 +27,7 @@ func main() {
 		migrationsDir = os.Args[1]
 	}
 
-	status, err := migrate.GetStatus(dsn, migrationsDir)
+	status, err := migrate.GetStatus(context.Background(), dsn, migrationsDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to check migration status: %v\n", err)
 		os.Exit(1)
@@ -51,7 +52,7 @@ func main() {
 		os.Exit(1)
 	}
 	if applied {
-		after, _ := migrate.GetStatus(dsn, migrationsDir)
+		after, _ := migrate.GetStatus(context.Background(), dsn, migrationsDir)
 		fmt.Printf("Migrations applied successfully (now at version %d)\n", after.CurrentVersion)
 	} else {
 		fmt.Println("No migrations were applied")

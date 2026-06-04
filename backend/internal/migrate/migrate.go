@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database/postgres"
@@ -51,10 +53,17 @@ func LatestFileVersion(migrationsDir string) (uint, error) {
 	return versions[len(versions)-1], nil
 }
 
-func newMigrator(databaseURL, migrationsDir string) (*migrate.Migrate, error) {
+func newMigrator(ctx context.Context, databaseURL, migrationsDir string) (*migrate.Migrate, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	db, err := sql.Open("postgres", databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
+	}
+	if err := configureMigrationSession(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("configure migration session: %w", err)
 	}
 	// Caller must close migrate instance; driver holds db reference.
 	driver, err := postgres.WithInstance(db, &postgres.Config{})
@@ -71,13 +80,77 @@ func newMigrator(databaseURL, migrationsDir string) (*migrate.Migrate, error) {
 	return m, nil
 }
 
+func configureMigrationSession(ctx context.Context, db *sql.DB) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return context.DeadlineExceeded
+	}
+	seconds := int(remaining.Round(time.Second) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	timeout := fmt.Sprintf("%ds", seconds)
+	for _, setting := range []string{"lock_timeout", "statement_timeout"} {
+		query := fmt.Sprintf("SET %s = '%s'", setting, timeout)
+		if _, err := db.ExecContext(ctx, query); err != nil {
+			return fmt.Errorf("set %s: %w", setting, err)
+		}
+	}
+	return nil
+}
+
+func runUpWithContext(ctx context.Context, m *migrate.Migrate) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("database migrations timed out: %w", err)
+	}
+
+	var closeOnce sync.Once
+	closeMigrator := func() {
+		closeOnce.Do(func() {
+			_, _ = m.Close()
+		})
+	}
+	defer closeMigrator()
+
+	type upResult struct {
+		err error
+	}
+	done := make(chan upResult, 1)
+	go func() {
+		err := m.Up()
+		if err != nil && !errors.Is(err, migrate.ErrNoChange) {
+			done <- upResult{err: fmt.Errorf("failed to run migrations: %w", err)}
+			return
+		}
+		done <- upResult{}
+	}()
+
+	select {
+	case <-ctx.Done():
+		closeMigrator()
+		return fmt.Errorf("database migrations timed out: %w", ctx.Err())
+	case r := <-done:
+		return r.err
+	}
+}
+
 // GetStatus compares DB version to latest migration file.
-func GetStatus(databaseURL, migrationsDir string) (Status, error) {
+func GetStatus(ctx context.Context, databaseURL, migrationsDir string) (Status, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	latest, err := LatestFileVersion(migrationsDir)
 	if err != nil {
 		return Status{}, err
 	}
-	m, err := newMigrator(databaseURL, migrationsDir)
+	m, err := newMigrator(ctx, databaseURL, migrationsDir)
 	if err != nil {
 		return Status{}, err
 	}
@@ -136,27 +209,15 @@ func RunMigrationsFromDirContext(ctx context.Context, databaseURL, migrationsDir
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
-	type migrationResult struct {
-		applied bool
-		err     error
-	}
-	ch := make(chan migrationResult, 1)
-	go func() {
-		applied, err := runMigrationsFromDir(databaseURL, migrationsDir)
-		ch <- migrationResult{applied: applied, err: err}
-	}()
-
-	select {
-	case <-ctx.Done():
-		return false, fmt.Errorf("database migrations timed out: %w", ctx.Err())
-	case r := <-ch:
-		return r.applied, r.err
-	}
+	return runMigrationsFromDir(ctx, databaseURL, migrationsDir)
 }
 
-func runMigrationsFromDir(databaseURL, migrationsDir string) (bool, error) {
-	before, err := GetStatus(databaseURL, migrationsDir)
+func runMigrationsFromDir(ctx context.Context, databaseURL, migrationsDir string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, fmt.Errorf("database migrations timed out: %w", err)
+	}
+
+	before, err := GetStatus(ctx, databaseURL, migrationsDir)
 	if err != nil {
 		return false, err
 	}
@@ -167,17 +228,16 @@ func runMigrationsFromDir(databaseURL, migrationsDir string) (bool, error) {
 		return false, nil
 	}
 
-	m, err := newMigrator(databaseURL, migrationsDir)
+	m, err := newMigrator(ctx, databaseURL, migrationsDir)
 	if err != nil {
 		return false, err
 	}
-	defer m.Close()
 
-	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return false, fmt.Errorf("failed to run migrations: %w", err)
+	if err := runUpWithContext(ctx, m); err != nil {
+		return false, err
 	}
 
-	after, err := GetStatus(databaseURL, migrationsDir)
+	after, err := GetStatus(ctx, databaseURL, migrationsDir)
 	if verifyErr := errIfPostMigrationVerifyFailed(err); verifyErr != nil {
 		return false, verifyErr
 	}
@@ -200,7 +260,7 @@ func RunMigrationsFromEnv() (bool, error) {
 
 // GetMigrationVersion returns the current migration version.
 func GetMigrationVersion(databaseURL string) (uint, bool, error) {
-	m, err := newMigrator(databaseURL, "migrations")
+	m, err := newMigrator(context.Background(), databaseURL, "migrations")
 	if err != nil {
 		return 0, false, err
 	}
@@ -218,7 +278,7 @@ func GetMigrationVersion(databaseURL string) (uint, bool, error) {
 
 // RollbackMigration rolls back the last migration.
 func RollbackMigration(databaseURL string) error {
-	m, err := newMigrator(databaseURL, "migrations")
+	m, err := newMigrator(context.Background(), databaseURL, "migrations")
 	if err != nil {
 		return err
 	}
