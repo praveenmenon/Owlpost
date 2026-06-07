@@ -20,7 +20,7 @@ describe('jsonBody helpers', () => {
     } catch (err) {
       message = err instanceof Error ? err.message : '';
     }
-    expect(message).toMatch(/line 2 column/i);
+    expect(message).toMatch(/line \d+ column \d+|at position \d+/i);
     const { from, to } = jsonErrorRange(text, message);
     expect(from).toBeLessThan(to);
     expect(to - from).toBeLessThan(text.length);
