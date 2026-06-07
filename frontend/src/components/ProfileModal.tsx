@@ -459,7 +459,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                           type="button"
                           onClick={handleChangePassword}
                           disabled={isChangingPassword || passwordCooldown > 0}
-                          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                          className="inline-flex items-center gap-2 px-panel py-row text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                         >
                           {isChangingPassword ? (
                             <>
@@ -687,7 +687,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+            className="px-panel py-row text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
           >
             Close
           </button>

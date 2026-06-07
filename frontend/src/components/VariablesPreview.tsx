@@ -163,10 +163,10 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
   };
 
   return (
-    <div className="space-y-4 text-fg">
+    <div className="dh-stack text-fg">
       {/* Empty state when no active environment */}
       {!environment && (
-        <div className="rounded-md border border-border bg-bg p-3">
+        <div className="rounded-md border border-border bg-bg p-panel">
           <div className="text-sm text-fg">No active environment.</div>
           <div className="text-xs text-muted mb-2">Using Collection and Local variables only.</div>
           <div className="flex items-center gap-3" role="group" aria-label="Empty environment actions">
@@ -211,7 +211,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       )}
       {/* Environment Variables (used only) */}
       {Object.keys(envVarsUsed).length > 0 && (
-        <div className="rounded-md border border-border bg-card p-3">
+        <div className="rounded-md border border-border bg-card p-panel">
           <h4 className="text-sm font-semibold text-fg mb-2 flex items-center gap-2">
             <Variable className="h-4 w-4 text-muted" />
             Environment variables
@@ -249,7 +249,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
       {/* Collection Variables (used only) */}
       {Object.keys(collectionVarsUsed).length > 0 && (
-        <div className="rounded-md border border-border bg-card p-3">
+        <div className="rounded-md border border-border bg-card p-panel">
           <h4 className="text-sm font-semibold text-fg mb-2 flex items-center gap-2">
             <Variable className="h-4 w-4 text-muted" />
             Collection variables
@@ -286,14 +286,14 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       )}
 
       {usedVariableNames.size === 0 && (
-        <div className="rounded-md border border-border bg-card p-3">
+        <div className="rounded-md border border-border bg-card p-panel">
           <div className="text-xs text-muted">No variables used in this request.</div>
         </div>
       )}
 
       {/* URL Preview */}
       {urlUsesVariables && (
-        <div className="rounded-md border border-border bg-card p-3">
+        <div className="rounded-md border border-border bg-card p-panel">
           <h4 className="text-sm font-semibold text-fg mb-2 flex items-center gap-2">
             <Eye className="h-4 w-4 text-muted" />
             Resolved URL
@@ -338,7 +338,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
       {/* Headers Preview */}
       {resolvedHeadersUsed.length > 0 && (
-        <div className="rounded-md border border-border bg-card p-3">
+        <div className="rounded-md border border-border bg-card p-panel">
           <div className="flex items-center justify-between gap-2 mb-2">
             <h4 className="text-sm font-semibold text-fg flex items-center gap-2">
               <Tags className="h-4 w-4 text-muted" />
@@ -352,7 +352,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
               const expanded = Boolean(expandedKeys[id]);
               const value = header.resolvedValue || '';
               return (
-                <div key={id} className="rounded-md border border-border bg-bg p-3">
+                <div key={id} className="rounded-md border border-border bg-bg p-panel">
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-xs font-semibold text-muted">{header.key || 'Unnamed'}</div>
                     {hasUnresolvedVariables(value) && (
@@ -384,7 +384,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
 
       {/* Body Preview (optional) */}
       {showResolvedBody && body.length > 0 && (
-        <div className="rounded-md border border-border bg-card p-3">
+        <div className="rounded-md border border-border bg-card p-panel">
           <h4 className="text-sm font-semibold text-fg mb-2">Resolved Body</h4>
           <div className="space-y-1">
             {resolvedBody.map((field, index) => (

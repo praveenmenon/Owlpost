@@ -79,7 +79,7 @@ export const GrpcStreamingSection: React.FC = () => {
               <div className="flex items-start gap-2 rounded-md px-3 py-2 bg-[#161618] border border-[#27272a]">
                 <ArrowUpRight className="w-4 h-4 text-[#22c55e] flex-shrink-0 mt-0.5" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-fg mb-1.5">Message sent</p>
+                  <p className="text-sm font-medium text-fg mb-row">Message sent</p>
                   <pre className="text-[11px] font-mono text-[#a1a1aa] bg-[#0a0a0b] rounded border border-[#27272a] p-2 overflow-x-auto">
 {`1 rpctest.EchoRequest {
 2   "payload": "tests",
@@ -100,7 +100,7 @@ export const GrpcStreamingSection: React.FC = () => {
               <div className="flex items-start gap-2 rounded-md px-3 py-2 bg-[#161618] border border-[#27272a]">
                 <ArrowDownLeft className="w-4 h-4 text-[#f97316] flex-shrink-0 mt-0.5" />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-fg mb-1.5">Message received</p>
+                  <p className="text-sm font-medium text-fg mb-row">Message received</p>
                   <pre className="text-[11px] font-mono text-[#a1a1aa] bg-[#0a0a0b] rounded border border-[#27272a] p-2 overflow-x-auto">
 {`1 rpctest.EchoResponse {
 2   "messageId": "3425467",

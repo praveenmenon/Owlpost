@@ -65,14 +65,14 @@ export const CollectionEditModal: React.FC<Props> = ({ isOpen, onClose, isLoadin
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 border border-border rounded-md text-sm text-fg hover:bg-accent/10"
+              className="px-panel py-row border border-border rounded-md text-sm text-fg hover:bg-accent/10"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isLoading || !name.trim()}
-              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 disabled:opacity-50"
+              className="inline-flex items-center px-panel py-row border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 disabled:opacity-50"
             >
               <Save className="h-4 w-4 mr-2" /> {isLoading ? 'Saving...' : 'Save'}
             </button>

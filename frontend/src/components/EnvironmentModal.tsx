@@ -84,7 +84,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
     <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
       <div className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto custom-scrollbar">
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-border">
+        <div className="flex items-center justify-between p-panel border-b border-border">
           <h2 className="text-lg font-semibold text-fg">
             {mode === 'create' ? 'Create Environment' : `Edit Environment`}
           </h2>
@@ -94,7 +94,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4">
+        <div className="p-panel dh-stack">
           {/* Name */}
           <div>
             <label className="block text-sm font-medium text-fg mb-1">Name</label>
@@ -149,17 +149,17 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-5 border-t border-border flex items-center justify-end gap-2">
+        <div className="p-panel border-t border-border flex items-center justify-end gap-row">
           <button
             onClick={() => { try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {} onClose(); }}
-            className="px-4 py-2 border border-border rounded-md text-sm text-fg hover:bg-accent/10"
+            className="px-panel py-row border border-border rounded-md text-sm text-fg hover:bg-accent/10"
           >
             Cancel
           </button>
           <button
             onClick={handleSave}
             disabled={!canSave || saving}
-            className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 disabled:opacity-50"
+            className="inline-flex items-center px-panel py-row border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 disabled:opacity-50"
           >
             <Save className="h-4 w-4 mr-2" /> {saving ? 'Saving...' : 'Save'}
           </button>

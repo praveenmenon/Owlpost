@@ -8,6 +8,8 @@ import (
 type RunReq struct {
 	Method            string            `json:"method" binding:"required"`
 	URL               string            `json:"url" binding:"required"`
+	HttpBodyMode      string            `json:"httpBodyMode,omitempty"`       // json or protobuf; defaults to protobuf behavior when empty
+	RawJSONBody       string            `json:"rawJsonBody,omitempty"`        // used when httpBodyMode=json
 	ProtoMessage      string            `json:"protoMessage,omitempty"`      // FQN of request message type
 	ResponseType      string            `json:"responseType,omitempty"`      // FQN of success response message type
 	ErrorResponseType string            `json:"errorResponseType,omitempty"` // FQN of error response message type

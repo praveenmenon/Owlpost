@@ -62,17 +62,19 @@ func (s *Service) DeleteCollection(id string) error {
 // CreateRequest adds a new request to a collection
 func (s *Service) CreateRequest(collectionID string, req *types.CreateRequestRequest) (*types.Request, error) {
 	request := &types.Request{
-		Name:           req.Name,
-		Method:         req.Method,
-		URL:            req.URL,
-		ProtoMessage:   req.ProtoMessage,
-        ResponseType:   req.ResponseType,
-        ErrorResponseType: req.ErrorResponseType,
-		Headers:        req.Headers,
-		Body:           req.Body,
-		TimeoutSeconds: req.TimeoutSeconds,
-		CreatedAt:      time.Now(),
-		UpdatedAt:      time.Now(),
+		Name:              req.Name,
+		Method:            req.Method,
+		URL:               req.URL,
+		HttpBodyMode:      req.HttpBodyMode,
+		RawJSONBody:       req.RawJSONBody,
+		ProtoMessage:      req.ProtoMessage,
+		ResponseType:      req.ResponseType,
+		ErrorResponseType: req.ErrorResponseType,
+		Headers:           req.Headers,
+		Body:              req.Body,
+		TimeoutSeconds:    req.TimeoutSeconds,
+		CreatedAt:         time.Now(),
+		UpdatedAt:         time.Now(),
 	}
 
 	if err := s.store.CreateRequest(collectionID, request); err != nil {
@@ -104,6 +106,12 @@ func (s *Service) UpdateRequest(collectionID string, req *types.UpdateRequestReq
 	}
 	if req.URL != "" {
 		existing.URL = req.URL
+	}
+	if req.HttpBodyMode != nil {
+		existing.HttpBodyMode = *req.HttpBodyMode
+	}
+	if req.RawJSONBody != nil {
+		existing.RawJSONBody = *req.RawJSONBody
 	}
 	if req.ProtoMessage != "" {
 		existing.ProtoMessage = req.ProtoMessage

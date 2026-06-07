@@ -13,7 +13,7 @@ export const Hero: React.FC = () => {
     <section className="pt-32 pb-24 px-8 text-center" style={{ paddingTop: '160px' }}>
       <div className="mx-auto max-w-[1200px]">
         <div
-          className="inline-flex items-center gap-2 bg-[rgba(34,167,242,0.1)] border border-[rgba(34,167,242,0.2)] px-4 py-2 rounded-full text-[0.85rem] mb-8"
+          className="inline-flex items-center gap-2 bg-[rgba(34,167,242,0.1)] border border-[rgba(34,167,242,0.2)] px-panel py-row rounded-full text-[0.85rem] mb-8"
           style={{ color: '#22A7F2' }}
         >
           <span className="w-2 h-2 bg-[#22c55e] rounded-full animate-pulse" />

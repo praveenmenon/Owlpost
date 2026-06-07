@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/praveenmenon/Owlpost/backend/internal/config"
 	"github.com/praveenmenon/Owlpost/backend/internal/registry"
@@ -21,6 +22,9 @@ type API struct {
 	logger    zerolog.Logger
 	config    *config.Config
 	pool      *pgxpool.Pool
+
+	requestsJSONColsOnce sync.Once
+	requestsHasJSONCols  bool
 }
 
 // RegisterRoutes sets up all the API routes.

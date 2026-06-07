@@ -14,12 +14,17 @@ export interface BodyField {
   value: any;
 }
 
+export type HttpBodyMode = 'none' | 'json' | 'protobuf';
+export type RequestTransport = 'http' | 'grpc';
+
 export interface Request {
   id: string;
   name: string;
   method: string;
   url: string;
   grpcFullMethod?: string; // Full gRPC method e.g. pkg.Service/Method; set for gRPC-backed saved requests
+  httpBodyMode?: HttpBodyMode;
+  rawJsonBody?: string;
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;
@@ -77,6 +82,8 @@ export interface CreateRequestRequest {
   name: string;
   method: string;
   url: string;
+  httpBodyMode?: HttpBodyMode;
+  rawJsonBody?: string;
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;
@@ -89,6 +96,8 @@ export interface UpdateRequestRequest {
   name?: string;
   method?: string;
   url?: string;
+  httpBodyMode?: HttpBodyMode | '';
+  rawJsonBody?: string;
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;
@@ -100,6 +109,8 @@ export interface UpdateRequestRequest {
 export interface RunRequest {
   method: string;
   url: string;
+  httpBodyMode?: HttpBodyMode;
+  rawJsonBody?: string;
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;
@@ -115,12 +126,16 @@ export interface RunRequest {
   bodyMessages?: BodyField[][];
 }
 
+export type ResponseFormatTag = 'json' | 'protobuf';
+
 export interface RunResponse {
   status: number;
   headers: Record<string, string>;
   decoded?: string;
   raw?: string;
   decodeError?: string;
+  /** How the response body was interpreted for display (HTTP runs). */
+  responseFormat?: ResponseFormatTag;
   networkDurationMs?: number;
   encodeDurationMs?: number;
   decodeDurationMs?: number;
