@@ -10,7 +10,7 @@ function Harness({
   portalRef,
 }: {
   showMount: boolean;
-  portalRef: React.RefObject<HTMLDivElement | null>;
+  portalRef: React.RefObject<HTMLDivElement>;
 }) {
   const target = useToolbarPortalTarget(portalRef);
   return (
