@@ -105,6 +105,29 @@ func TestWorkspaceService(t *testing.T) {
 		}
 	})
 
+	t.Run("CreateRequest_PreservesHttpBodyMode", func(t *testing.T) {
+		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+			Name: "Test Collection for JSON mode",
+		})
+
+		request, err := service.CreateRequest(collection.ID, &types.CreateRequestRequest{
+			Name:         "JSON Request",
+			Method:       "POST",
+			URL:          "/api/json",
+			HttpBodyMode: "json",
+			RawJSONBody:  `{"ok":true}`,
+		})
+		if err != nil {
+			t.Fatalf("Failed to create request: %v", err)
+		}
+		if request.HttpBodyMode != "json" {
+			t.Fatalf("expected httpBodyMode json, got %q", request.HttpBodyMode)
+		}
+		if request.RawJSONBody != `{"ok":true}` {
+			t.Fatalf("expected rawJsonBody preserved, got %q", request.RawJSONBody)
+		}
+	})
+
 	t.Run("GetCollection", func(t *testing.T) {
 		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
 			Name: "Test Collection for Get",
@@ -196,6 +219,34 @@ func TestWorkspaceService(t *testing.T) {
 
 		if updated.TimeoutSeconds != 60 {
 			t.Errorf("Expected updated timeout 60, got %d", updated.TimeoutSeconds)
+		}
+	})
+
+	t.Run("UpdateRequest_ClearsRawJSONBody", func(t *testing.T) {
+		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+			Name: "Test Collection for JSON clear",
+		})
+
+		request, err := service.CreateRequest(collection.ID, &types.CreateRequestRequest{
+			Name:         "JSON Request",
+			Method:       "POST",
+			URL:          "/api/json",
+			HttpBodyMode: "json",
+			RawJSONBody:  `{"keep":false}`,
+		})
+		if err != nil {
+			t.Fatalf("Failed to create request: %v", err)
+		}
+
+		cleared := ""
+		updated, err := service.UpdateRequest(collection.ID, &types.UpdateRequestRequest{
+			RawJSONBody: &cleared,
+		}, request.ID)
+		if err != nil {
+			t.Fatalf("Failed to update request: %v", err)
+		}
+		if updated.RawJSONBody != "" {
+			t.Fatalf("expected raw JSON body cleared, got %q", updated.RawJSONBody)
 		}
 	})
 

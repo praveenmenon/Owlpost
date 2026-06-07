@@ -779,7 +779,14 @@ export const trackResponsePanelInteraction = (
 
 // Track body editor interactions
 export const trackBodyEditorInteraction = (
-  action: 'generate_from_proto' | 'add_field' | 'remove_field' | 'cleanup' | 'field_update',
+  action:
+    | 'generate_from_proto'
+    | 'add_field'
+    | 'remove_field'
+    | 'cleanup'
+    | 'field_update'
+    | 'fill_sample'
+    | 'clear_all',
   fieldCount?: number,
   hasProtoMessage?: boolean
 ): void => {

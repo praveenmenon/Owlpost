@@ -15,6 +15,7 @@ import {
 } from './types';
 import { getApiBase } from './config';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from './constants';
+import { formatRequestError } from './requestErrorMessage';
 import { crossFetch } from '../platform/transport';
 import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, trackProtobufError } from '../analytics';
 
@@ -421,6 +422,14 @@ function buildObjectFromDotPaths(fields: { path: string; value: any }[]): any {
     }
   }
   return root;
+}
+
+function tryPrettyJson(input: string): { ok: true; pretty: string } | { ok: false; error: string } {
+  try {
+    return { ok: true, pretty: JSON.stringify(JSON.parse(input), null, 2) };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Invalid JSON response' };
+  }
 }
 
 /**
@@ -952,6 +961,13 @@ export const runnerApi = {
       path,
       value: resolveText(value),
     }));
+    const normalizedMode =
+      data.httpBodyMode === 'json'
+        ? 'json'
+        : data.httpBodyMode === 'none'
+          ? 'none'
+          : 'protobuf';
+    const resolvedRawJsonBody = typeof data.rawJsonBody === 'string' ? resolveText(data.rawJsonBody) : '';
 
     const isRpcRequest = !!(data.requestId && String(data.requestId).startsWith('rpc::'));
     const isDesktopApp = isDesktop() && localExecEnabled();
@@ -973,7 +989,9 @@ export const runnerApi = {
         ...data,
         url: resolvedUrl,
         headers: resolvedHeaders,
-        body: resolvedFields,
+        body: normalizedMode === 'protobuf' ? resolvedFields : [],
+        httpBodyMode: normalizedMode === 'none' ? undefined : normalizedMode,
+        rawJsonBody: normalizedMode === 'json' ? resolvedRawJsonBody : undefined,
       };
       return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(resolvedPayload) });
     }
@@ -986,11 +1004,25 @@ export const runnerApi = {
     let decodeDurationMs: number | undefined;
 
     // Default Accept header when a protobuf response type is expected (matches backend runner)
-    if ((data.responseType || data.errorResponseType) && !headers['Accept'] && !headers['accept']) {
+    if (normalizedMode !== 'json' && (data.responseType || data.errorResponseType) && !headers['Accept'] && !headers['accept']) {
       headers['Accept'] = 'application/x-protobuf, application/octet-stream, */*';
     }
+    if (normalizedMode === 'json' && !headers['Accept'] && !headers['accept']) {
+      headers['Accept'] = 'application/json, */*';
+    }
 
-    if (data.protoMessage && (resolvedFields?.length || 0) > 0) {
+    if (normalizedMode === 'json') {
+      if (resolvedRawJsonBody && resolvedRawJsonBody.trim()) {
+        const parsed = tryPrettyJson(resolvedRawJsonBody);
+        if (!parsed.ok) throw new Error(`Invalid JSON body: ${parsed.error}`);
+        textBody = resolvedRawJsonBody;
+      } else {
+        textBody = '';
+      }
+      if (!headers['Content-Type'] && !headers['content-type']) {
+        headers['Content-Type'] = 'application/json';
+      }
+    } else if (normalizedMode !== 'none' && data.protoMessage && (resolvedFields?.length || 0) > 0) {
       // Ask backend to encode protobuf
       try {
         const encodeStart = performance.now();
@@ -1019,8 +1051,10 @@ export const runnerApi = {
         // Otherwise, re-throw the error
         throw err;
       }
-    } else if ((resolvedFields?.length || 0) > 0) {
-      headers['Content-Type'] = headers['Content-Type'] || 'application/json';
+    } else if (normalizedMode !== 'none' && (resolvedFields?.length || 0) > 0) {
+      if (!headers['Content-Type'] && !headers['content-type']) {
+        headers['Content-Type'] = 'application/json';
+      }
       textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
     }
 
@@ -1035,14 +1069,20 @@ export const runnerApi = {
     // Pass per-request timeout (default 5 min, matching backend runner)
     const timeoutSec = data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : DEFAULT_REQUEST_TIMEOUT_SECONDS;
     const networkStart = performance.now();
-    const res = await window.dh!.request({
-      url: resolvedUrl,
-      method: data.method,
-      headers,
-      body: textBody,
-      bodyBase64,
-      timeoutMs: timeoutSec * 1000,
-    });
+    let res: Awaited<ReturnType<NonNullable<typeof window.dh>['request']>>;
+    try {
+      res = await window.dh!.request({
+        url: resolvedUrl,
+        method: data.method,
+        headers,
+        body: textBody,
+        bodyBase64,
+        timeoutMs: timeoutSec * 1000,
+      });
+    } catch (err) {
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      throw new Error(formatRequestError(rawMessage, resolvedUrl));
+    }
     const networkDurationMs = Math.round(performance.now() - networkStart);
 
     const status = res.status ?? 0;
@@ -1053,7 +1093,16 @@ export const runnerApi = {
 
     let decoded = '';
     let decodeError = '';
-    if ((data.responseType || data.errorResponseType) && /application\/(x-protobuf|octet-stream)/i.test(String(contentType))) {
+    let responseFormat: 'json' | 'protobuf' | undefined;
+    if (normalizedMode === 'json' && /application\/(.+\+)?json/i.test(String(contentType))) {
+      responseFormat = 'json';
+      const pretty = tryPrettyJson(bodyText || '');
+      if (pretty.ok) {
+        decoded = pretty.pretty;
+      } else if (bodyText) {
+        decodeError = pretty.error;
+      }
+    } else if ((data.responseType || data.errorResponseType) && /application\/(x-protobuf|octet-stream)/i.test(String(contentType))) {
       const b64 = respBase64 || (typeof bodyText === 'string' ? btoa(unescape(encodeURIComponent(bodyText))) : '');
       const decodeStart = performance.now();
       const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
@@ -1068,12 +1117,33 @@ export const runnerApi = {
       decodeDurationMs = Math.round(performance.now() - decodeStart);
       decoded = dec.decoded || '';
       decodeError = dec.decodeError || '';
+      if (decoded || decodeError) responseFormat = 'protobuf';
+    } else if (/application\/(.+\+)?json/i.test(String(contentType)) && bodyText) {
+      responseFormat = 'json';
+      const pretty = tryPrettyJson(bodyText);
+      if (pretty.ok) {
+        decoded = pretty.pretty;
+      } else {
+        decodeError = pretty.error;
+      }
     }
 
     const raw = bodyText || (respBase64 ? `#binary(base64) ${respBase64.length}B` : '');
     const flatHeaders: Record<string, string> = {};
     Object.entries(respHeaders).forEach(([k, v]) => { flatHeaders[k] = Array.isArray(v) ? String(v[0]) : String(v as any); });
-    const runRes: RunResponse = { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw, networkDurationMs, encodeDurationMs, decodeDurationMs, requestHeaderBytes, requestBodyBytes };
+    const runRes: RunResponse = {
+      status,
+      headers: flatHeaders,
+      decoded: decoded || undefined,
+      decodeError: decodeError || undefined,
+      raw,
+      responseFormat,
+      networkDurationMs,
+      encodeDurationMs,
+      decodeDurationMs,
+      requestHeaderBytes,
+      requestBodyBytes,
+    };
 
     // Persist last response for saved requests only (backend expects real request UUID; skip for synthetic rpc:: ids).
     // Cap at 1MB to avoid bloating the database with oversized payloads.
@@ -1120,6 +1190,8 @@ export type SaveRequestPayload = {
     verb: string;
     url: string;
     grpcFullMethod?: string;
+    httpBodyMode?: 'json' | 'protobuf';
+    rawJsonBody?: string;
     headers: Record<string, any>;
     bodyModel: Record<string, any>;
     protoMessageFqmn?: string;

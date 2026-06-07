@@ -6,6 +6,8 @@ import { ResponseToolbar } from './response/ResponseToolbar';
 import { JsonTreeView } from './response/JsonTreeView';
 
 export interface DecodedToolbarActions {
+  /** False when no proto schema — type hints cannot be rendered (e.g. plain HTTP JSON). */
+  canToggleTypes: boolean;
   showTypes: boolean;
   onToggleTypes: () => void;
   formatDates: boolean;
@@ -274,6 +276,7 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
   useEffect(() => {
     if (!onToolbarActionsReady) return;
     onToolbarActionsReady({
+      canToggleTypes: Boolean(schema),
       showTypes,
       onToggleTypes: handleToggleTypes,
       formatDates,
@@ -289,7 +292,7 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
       onNextMatch: handleNextMatch,
       onPrevMatch: handlePrevMatch,
     });
-  }, [onToolbarActionsReady, showTypes, formatDates, isAllExpanded, copied, handleToggleExpandCollapse, handleCopy, handleToggleTypes, handleToggleFormatDates, searchQuery, matchedPaths.length, currentMatchIndex, handleNextMatch, handlePrevMatch]);
+  }, [onToolbarActionsReady, schema, showTypes, formatDates, isAllExpanded, copied, handleToggleExpandCollapse, handleCopy, handleToggleTypes, handleToggleFormatDates, searchQuery, matchedPaths.length, currentMatchIndex, handleNextMatch, handlePrevMatch]);
 
   return (
     <div className={clsx('flex flex-col h-full bg-card', className)}>
@@ -298,6 +301,7 @@ export const EnhancedJsonViewer: React.FC<EnhancedJsonViewerProps> = ({
         <ResponseToolbar
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
+          canToggleTypes={Boolean(schema)}
           showTypes={showTypes}
           onToggleTypes={handleToggleTypes}
           formatDates={formatDates}

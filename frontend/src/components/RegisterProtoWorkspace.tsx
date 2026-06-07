@@ -4,6 +4,7 @@ import { useQueryClient } from 'react-query';
 import { collectionProtobufApi, protoApi } from '../lib/api';
 import { useCollections, useCollectionRPCMethods } from '../lib/useData';
 import { useScrollLock } from '../lib/useScrollLock';
+import { ConfirmDialog } from './ConfirmDialog';
 import { 
   trackProtobufRegistration, 
   trackProtobufValidation, 
@@ -1107,74 +1108,61 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
             )}
           </section>
 
-          {/* Confirm Delete Modal */}
-          {confirmDelete.open && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm">
-              <div className="bg-card rounded-lg shadow-lg w-[560px] p-5 border border-border" role="dialog" aria-modal="true">
-                <h3 className="text-base font-semibold text-fg mb-2">Delete file?</h3>
-                <p className="text-sm text-muted mb-4">
-                  Are you sure you want to delete “{confirmDelete.target?.name}” {confirmDelete.scope === 'global' ? 'from Global' : 'from this collection'}?
-                </p>
-                <div className="flex justify-end gap-2">
-                  <button className="px-3 py-1.5 rounded border text-sm" onClick={() => setConfirmDelete({ open: false, scope: confirmDelete.scope })}>
-                    Cancel
-                  </button>
-                  <button
-                    className="px-3 py-1.5 rounded bg-danger text-danger-contrast text-sm"
-                    onClick={async () => {
-                      try {
-                        if (confirmDelete.scope === 'collection') {
-                          if (!selectedCollectionId || !confirmDelete.target?.id) return;
-                          const res: any = await collectionProtobufApi.delete(selectedCollectionId, String(confirmDelete.target.id));
-                          if (res && res.dependencyCheck && res.dependencyCheck.ok === false) {
-                            const missing =
-                              Array.isArray(res.dependencyCheck.missing) && res.dependencyCheck.missing.length > 0
-                                ? `Missing: ${res.dependencyCheck.missing.join(', ')}`
-                                : 'Dependencies may be broken';
-                            pushActivity('error', missing);
-                          } else {
-                            pushActivity('success', `Deleted ${confirmDelete.target?.name}`);
-                          }
-                          await refreshRegisteredProtos();
-                          // Invalidate RPC methods cache so sidebar updates
-                          queryClient.invalidateQueries(['collectionRPCMethods', selectedCollectionId]);
-                          queryClient.invalidateQueries(['collectionMessageTypes', selectedCollectionId]);
-                          try {
-                            pushActivity('info', 'Checking dependencies…');
-                            const chk: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);
-                            setDepStatus(
-                              chk && typeof chk.ok === 'boolean'
-                                ? { ok: !!chk.ok, missing: chk.missing, issues: chk.issues, referencedGlobals: chk.referencedGlobals }
-                                : null
-                            );
-                            if (chk?.ok) {
-                              pushActivity('success', 'All dependencies resolved');
-                            } else if (chk?.missing?.length) {
-                              pushActivity('error', `Still missing: ${chk.missing.join(', ')}`);
-                            }
-                          } catch {}
-                        } else {
-                          if (!confirmDelete.target?.name) return;
-                          await collectionProtobufApi.deleteGlobal(confirmDelete.target.name);
-                          pushActivity('success', `Deleted global ${confirmDelete.target.name}`);
-                          await refreshRegisteredProtos();
-                          queryClient.invalidateQueries('messageTypes');
-                          queryClient.refetchQueries('messageTypes');
-                          try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated')); } catch {}
-                        }
-                      } catch (e: any) {
-                        pushActivity('error', e?.message || 'Delete failed');
-                      } finally {
-                        setConfirmDelete({ open: false, scope: confirmDelete.scope });
-                      }
-                    }}
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          <ConfirmDialog
+            open={confirmDelete.open}
+            title="Delete file?"
+            description={`Are you sure you want to delete “${confirmDelete.target?.name}” ${confirmDelete.scope === 'global' ? 'from Global' : 'from this collection'}?`}
+            confirmLabel="Delete"
+            variant="danger"
+            focusTarget="cancel"
+            onCancel={() => setConfirmDelete({ open: false, scope: confirmDelete.scope })}
+            onConfirm={async () => {
+              try {
+                if (confirmDelete.scope === 'collection') {
+                  if (!selectedCollectionId || !confirmDelete.target?.id) return;
+                  const res: any = await collectionProtobufApi.delete(selectedCollectionId, String(confirmDelete.target.id));
+                  if (res && res.dependencyCheck && res.dependencyCheck.ok === false) {
+                    const missing =
+                      Array.isArray(res.dependencyCheck.missing) && res.dependencyCheck.missing.length > 0
+                        ? `Missing: ${res.dependencyCheck.missing.join(', ')}`
+                        : 'Dependencies may be broken';
+                    pushActivity('error', missing);
+                  } else {
+                    pushActivity('success', `Deleted ${confirmDelete.target?.name}`);
+                  }
+                  await refreshRegisteredProtos();
+                  queryClient.invalidateQueries(['collectionRPCMethods', selectedCollectionId]);
+                  queryClient.invalidateQueries(['collectionMessageTypes', selectedCollectionId]);
+                  try {
+                    pushActivity('info', 'Checking dependencies…');
+                    const chk: any = await collectionProtobufApi.checkForCollection(selectedCollectionId);
+                    setDepStatus(
+                      chk && typeof chk.ok === 'boolean'
+                        ? { ok: !!chk.ok, missing: chk.missing, issues: chk.issues, referencedGlobals: chk.referencedGlobals }
+                        : null
+                    );
+                    if (chk?.ok) {
+                      pushActivity('success', 'All dependencies resolved');
+                    } else if (chk?.missing?.length) {
+                      pushActivity('error', `Still missing: ${chk.missing.join(', ')}`);
+                    }
+                  } catch {}
+                } else {
+                  if (!confirmDelete.target?.name) return;
+                  await collectionProtobufApi.deleteGlobal(confirmDelete.target.name);
+                  pushActivity('success', `Deleted global ${confirmDelete.target.name}`);
+                  await refreshRegisteredProtos();
+                  queryClient.invalidateQueries('messageTypes');
+                  queryClient.refetchQueries('messageTypes');
+                  try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated')); } catch {}
+                }
+              } catch (e: any) {
+                pushActivity('error', e?.message || 'Delete failed');
+              } finally {
+                setConfirmDelete({ open: false, scope: confirmDelete.scope });
+              }
+            }}
+          />
         </div>
       </div>
     </div>

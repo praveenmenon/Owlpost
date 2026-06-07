@@ -18,7 +18,7 @@ import { EnvironmentModal } from './EnvironmentModal';
 import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
 import { preferencesApi } from '../lib/api';
-import { useScrollLock } from '../lib/useScrollLock';
+import { ConfirmDialog } from './ConfirmDialog';
 import { 
   trackCollectionSelection, 
   trackCollectionCreation, 
@@ -172,8 +172,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     x: number;
     y: number;
   }>({ open: false, collectionId: '', rpc: null, x: 0, y: 0 });
-
-  useScrollLock(showDeleteModal || !!confirmDeleteCollection.open, 'SidebarConfirmModal');
 
   const pendingNames = React.useMemo(() => {
     if (!pendingDelete) return { collectionName: '', requestName: '' };
@@ -352,7 +350,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       <div className="w-full h-full bg-card flex flex-col text-fg transition-all duration-300 overflow-hidden">
         {/* Header */}
-        <div className="p-4 pb-4 flex-shrink-0">
+        <div className="dh-panel-padding flex-shrink-0">
           <div className="flex items-center justify-between mb-0 min-w-0">
             <div className="flex items-center text-lg font-semibold text-fg min-w-0">
               <button
@@ -384,7 +382,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Collections List */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar pb-4 min-w-0">
           {collections.length === 0 ? (
-            <div className="p-4 text-center text-muted">
+            <div className="dh-panel-padding text-center text-muted">
               <Folder className="h-12 w-12 mx-auto mb-2 text-muted" />
               <p className="text-sm">No collections yet</p>
               <p className="text-xs mb-3">Create your first collection to get started.</p>
@@ -410,7 +408,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </div>
           ) : (
-            <div className="p-2">
+            <div className="p-row">
               {collections.map((collection) => {
                 const isExpanded = expandedCollections.has(collection.id);
                 const isSelected = selectedCollection?.id === collection.id;
@@ -419,7 +417,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div key={collection.id} className="mb-2">
                     {/* Collection Header */}
                     <div
-                      className={`group flex items-center justify-between p-2 rounded-md cursor-pointer transition-colors ${
+                      className={`group flex items-center justify-between p-row rounded-md cursor-pointer transition-colors ${
                         isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10'
                       }`}
                       onContextMenu={(e) => {
@@ -548,10 +546,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             if (item.kind === 'rpc') {
                               const rpc = item.rpc;
                               const syntheticId = `rpc::${rpc.fullMethod}`;
-                              const isActive = selectedRequest === syntheticId;
+                              const isActive = selectedCollection?.id === collection.id && selectedRequest === syntheticId;
                               return (
                                 <div
-                                  key={syntheticId}
+                                  key={`${collection.id}::${syntheticId}`}
                                   className={cn(
                                     'group flex items-stretch gap-2 rounded-md cursor-pointer transition-colors',
                                     isActive ? 'bg-accent/10 text-fg' : 'hover:bg-accent/10',
@@ -581,7 +579,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   </div>
 
                                   {/* Row content — same min-height as saved request row for consistent spacing */}
-                                  <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2 min-w-0 min-h-[32px]">
+                                  <div className="flex items-center justify-between gap-2 flex-1 py-row pr-2 min-w-0 min-h-[32px]">
                                     <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                                       <span
                                         className={cn(
@@ -633,7 +631,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 </div>
 
                                 {/* Row content — same min-height as RPC row for consistent spacing */}
-                                <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2 min-w-0 min-h-[32px]">
+                                <div className="flex items-center justify-between gap-2 flex-1 py-row pr-2 min-w-0 min-h-[32px]">
                                   <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                                     <span
                                       className={cn(
@@ -867,97 +865,65 @@ export const Sidebar: React.FC<SidebarProps> = ({
         );
       })()}
 
-      {/* Delete Request Confirm Modal */}
-      {showDeleteModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setShowDeleteModal(false);
-            if (e.key === 'Enter') {
-              const btn = document.getElementById('confirm-delete-btn') as HTMLButtonElement | null;
-              btn?.click();
+      <ConfirmDialog
+        open={showDeleteModal}
+        title="Delete request?"
+        description={`Are you sure you want to delete “${pendingNames.requestName}” from ${pendingNames.collectionName}?`}
+        confirmLabel="Delete"
+        variant="danger"
+        focusTarget="cancel"
+        onCancel={() => setShowDeleteModal(false)}
+        onConfirm={async () => {
+          try {
+            if (dontAskAgain) {
+              await preferencesApi.update({ confirmDeleteRequest: false });
+              setConfirmDeletePref(false);
             }
-          }}
-        >
-          <div className="bg-card rounded-lg shadow-lg w-[560px] p-5" role="dialog" aria-modal="true">
-            <h3 className="text-base font-semibold text-fg mb-3">Delete request?</h3>
-            <p className="text-sm text-muted mb-4">Are you sure you want to delete “{pendingNames.requestName}” from {pendingNames.collectionName}?</p>
-            <label className="flex items-center gap-2 mb-4 text-sm text-fg">
-              <input type="checkbox" checked={dontAskAgain} onChange={(e) => setDontAskAgain(e.target.checked)} />
-              Skip confirmation next time
-            </label>
-            <div className="flex justify-end gap-2">
-              <button
-                autoFocus
-                className="px-3 py-1.5 rounded border text-sm"
-                onClick={() => setShowDeleteModal(false)}
-              >
-                Cancel
-              </button>
-              <button
-                id="confirm-delete-btn"
-                className="px-3 py-1.5 rounded bg-danger text-danger-contrast text-sm"
-                onClick={async () => {
-                  try {
-                    if (dontAskAgain) {
-                      await preferencesApi.update({ confirmDeleteRequest: false });
-                      setConfirmDeletePref(false);
-                    }
-                    if (pendingDelete) {
-                      await confirmAndDeleteRequest(pendingDelete.collectionId, pendingDelete.requestId);
-                    }
-                  } finally {
-                    setShowDeleteModal(false);
-                    setPendingDelete(null);
-                  }
-                }}
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+            if (pendingDelete) {
+              await confirmAndDeleteRequest(pendingDelete.collectionId, pendingDelete.requestId);
+            }
+          } finally {
+            setShowDeleteModal(false);
+            setPendingDelete(null);
+          }
+        }}
+      >
+        <label className="flex items-center gap-2 text-sm text-fg">
+          <input type="checkbox" checked={dontAskAgain} onChange={(e) => setDontAskAgain(e.target.checked)} />
+          Skip confirmation next time
+        </label>
+      </ConfirmDialog>
 
-      {/* Delete Collection Confirm Modal */}
-      {confirmDeleteCollection.open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm">
-          <div className="bg-card rounded-lg shadow-lg w-[560px] p-5" role="dialog" aria-modal="true">
-            <h3 className="text-base font-semibold text-fg mb-3">Delete collection?</h3>
-            <p className="text-sm text-muted mb-4">Are you sure you want to delete “{confirmDeleteCollection.name}”? This will also delete all requests within it.</p>
-            <div className="flex justify-end gap-2">
-              <button className="px-3 py-1.5 rounded border text-sm" onClick={() => setConfirmDeleteCollection({ open: false })}>Cancel</button>
-              <button
-                className="px-3 py-1.5 rounded bg-danger text-danger-contrast text-sm"
-                onClick={async () => {
-                  try {
-                    if (confirmDeleteCollection.collectionId) {
-                      // Track collection deletion before deletion
-                      const collection = collections.find(c => c.id === confirmDeleteCollection.collectionId);
-                      if (collection) {
-                        trackCollectionDeletion(
-                          collection.id,
-                          collection.name,
-                          collection.requests?.length || 0
-                        );
-                      }
-                      
-                      await deleteCollection.mutateAsync(confirmDeleteCollection.collectionId);
-                      if (selectedCollection?.id === confirmDeleteCollection.collectionId) {
-                        onCollectionSelect(null);
-                      }
-                    }
-                  } finally {
-                    setConfirmDeleteCollection({ open: false });
-                  }
-                }}
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={confirmDeleteCollection.open}
+        title="Delete collection?"
+        description={`Are you sure you want to delete “${confirmDeleteCollection.name}”? This will also delete all requests within it.`}
+        confirmLabel="Delete"
+        variant="danger"
+        focusTarget="cancel"
+        onCancel={() => setConfirmDeleteCollection({ open: false })}
+        onConfirm={async () => {
+          try {
+            if (confirmDeleteCollection.collectionId) {
+              const collection = collections.find(c => c.id === confirmDeleteCollection.collectionId);
+              if (collection) {
+                trackCollectionDeletion(
+                  collection.id,
+                  collection.name,
+                  collection.requests?.length || 0
+                );
+              }
+
+              await deleteCollection.mutateAsync(confirmDeleteCollection.collectionId);
+              if (selectedCollection?.id === confirmDeleteCollection.collectionId) {
+                onCollectionSelect(null);
+              }
+            }
+          } finally {
+            setConfirmDeleteCollection({ open: false });
+          }
+        }}
+      />
     </>
   );
 };

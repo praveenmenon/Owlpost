@@ -1516,7 +1516,7 @@ async function createWindow(pathSuffix: string = '/') {
     width: 1280,
     height: 800,
     title: "Owlpost",
-    icon: path.join(__dirname, "../../frontend/public/assets/datahopper_logo/owlpost_logo_256x256.png"),
+    icon: path.join(__dirname, "../../frontend/public/assets/owlpost_logo/owlpost_logo_256x256.png"),
     // Prevent white flash: don't show until content is ready
     show: false,
     // Match user's theme preference as fallback color

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 // Collections
@@ -66,6 +66,7 @@ func (api *API) listCollections(c *gin.Context) {
 			return
 		}
 		defer rows.Close()
+		hasJSONCols := api.requestsTableHasJSONBodyColumns(ctx)
 		collections := make([]*types.Collection, 0)
 		for rows.Next() {
 			var id uuid.UUID
@@ -83,51 +84,7 @@ func (api *API) listCollections(c *gin.Context) {
 			if scanErr != nil {
 				continue
 			}
-			// Load requests
-			reqRows, _ := api.pool.Query(ctx, `
-				SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at, grpc_full_method
-				FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, id)
-			requests := make([]*types.Request, 0)
-			for reqRows.Next() {
-				var rid uuid.UUID
-				var rname, verb, url string
-				var hdrsJSON, bodyJSON []byte
-				var protoFQ, respFQ, errRespFQ sql.NullString
-				var lastRespJSON []byte
-				var lastRespAt sql.NullTime
-				var grpcFullMethod sql.NullString
-				if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt, &grpcFullMethod); err == nil {
-					headers := parseHeadersJSON(hdrsJSON)
-					body := parseBodyJSON(bodyJSON)
-					var last map[string]any
-					if len(lastRespJSON) > 0 {
-						_ = json.Unmarshal(lastRespJSON, &last)
-					}
-					var lastAtPtr *time.Time
-					if lastRespAt.Valid {
-						la := lastRespAt.Time
-						lastAtPtr = &la
-					}
-					req := &types.Request{
-						ID:                rid.String(),
-						Name:              rname,
-						Method:            verb,
-						URL:               url,
-						Headers:           headers,
-						Body:              body,
-						ProtoMessage:      protoFQ.String,
-						ResponseType:      respFQ.String,
-						ErrorResponseType: errRespFQ.String,
-						LastResponse:      last,
-						LastResponseAt:    lastAtPtr,
-					}
-					if grpcFullMethod.Valid {
-						req.GrpcFullMethod = grpcFullMethod.String
-					}
-					requests = append(requests, req)
-				}
-			}
-			reqRows.Close()
+			requests := api.loadCollectionRequestsCompat(ctx, id, name, hasJSONCols)
 			collections = append(collections, &types.Collection{
 				ID:          id.String(),
 				Name:        name,
@@ -196,50 +153,7 @@ func (api *API) listCollections(c *gin.Context) {
 						if scanErr != nil {
 							continue
 						}
-						reqRows, _ := api.pool.Query(ctx, `
-							SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at, grpc_full_method
-							FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, id)
-						requests := make([]*types.Request, 0)
-						for reqRows.Next() {
-							var rid uuid.UUID
-							var rname, verb, url string
-							var hdrsJSON, bodyJSON []byte
-							var protoFQ, respFQ, errRespFQ sql.NullString
-							var lastRespJSON []byte
-							var lastRespAt sql.NullTime
-							var grpcFullMethod sql.NullString
-							if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt, &grpcFullMethod); err == nil {
-								headers := parseHeadersJSON(hdrsJSON)
-								body := parseBodyJSON(bodyJSON)
-								var last map[string]any
-								if len(lastRespJSON) > 0 {
-									_ = json.Unmarshal(lastRespJSON, &last)
-								}
-								var lastAtPtr *time.Time
-								if lastRespAt.Valid {
-									la := lastRespAt.Time
-									lastAtPtr = &la
-								}
-								req := &types.Request{
-									ID:                rid.String(),
-									Name:              rname,
-									Method:            verb,
-									URL:               url,
-									Headers:           headers,
-									Body:              body,
-									ProtoMessage:      protoFQ.String,
-									ResponseType:      respFQ.String,
-									ErrorResponseType: errRespFQ.String,
-									LastResponse:      last,
-									LastResponseAt:    lastAtPtr,
-								}
-								if grpcFullMethod.Valid {
-									req.GrpcFullMethod = grpcFullMethod.String
-								}
-								requests = append(requests, req)
-							}
-						}
-						reqRows.Close()
+						requests := api.loadCollectionRequestsCompat(ctx, id, name, hasJSONCols)
 						collections = append(collections, &types.Collection{
 							ID:          id.String(),
 							Name:        name,
@@ -344,51 +258,8 @@ func (api *API) getCollection(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
 			return
 		}
-		// Load requests
-		reqRows, _ := api.pool.Query(ctx, `
-			SELECT id, name, verb, url, headers, body_model, proto_message_fqmn, response_message_fqmn, error_response_message_fqmn, last_response, last_response_at, grpc_full_method
-			FROM requests WHERE collection_id=$1 ORDER BY created_at ASC`, uuidID)
-		requests := make([]*types.Request, 0)
-		for reqRows.Next() {
-			var rid uuid.UUID
-			var rname, verb, url string
-			var hdrsJSON, bodyJSON []byte
-			var protoFQ, respFQ, errRespFQ sql.NullString
-			var lastRespJSON []byte
-			var lastRespAt sql.NullTime
-			var grpcFullMethod sql.NullString
-			if err := reqRows.Scan(&rid, &rname, &verb, &url, &hdrsJSON, &bodyJSON, &protoFQ, &respFQ, &errRespFQ, &lastRespJSON, &lastRespAt, &grpcFullMethod); err == nil {
-				headers := parseHeadersJSON(hdrsJSON)
-				body := parseBodyJSON(bodyJSON)
-				var last map[string]any
-				if len(lastRespJSON) > 0 {
-					_ = json.Unmarshal(lastRespJSON, &last)
-				}
-				var lastAtPtr *time.Time
-				if lastRespAt.Valid {
-					lastAt := lastRespAt.Time
-					lastAtPtr = &lastAt
-				}
-				req := &types.Request{
-					ID:                rid.String(),
-					Name:              rname,
-					Method:            verb,
-					URL:               url,
-					Headers:           headers,
-					Body:              body,
-					ProtoMessage:      protoFQ.String,
-					ResponseType:      respFQ.String,
-					ErrorResponseType: errRespFQ.String,
-					LastResponse:      last,
-					LastResponseAt:    lastAtPtr,
-				}
-				if grpcFullMethod.Valid {
-					req.GrpcFullMethod = grpcFullMethod.String
-				}
-				requests = append(requests, req)
-			}
-		}
-		reqRows.Close()
+		hasJSONCols := api.requestsTableHasJSONBodyColumns(ctx)
+		requests := api.loadCollectionRequestsCompat(ctx, uuidID, name, hasJSONCols)
 		c.JSON(http.StatusOK, &types.Collection{
 			ID:          uuidID.String(),
 			Name:        name,

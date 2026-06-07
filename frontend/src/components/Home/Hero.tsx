@@ -13,7 +13,7 @@ export const Hero: React.FC = () => {
     <section className="pt-32 pb-24 px-8 text-center" style={{ paddingTop: '160px' }}>
       <div className="mx-auto max-w-[1200px]">
         <div
-          className="inline-flex items-center gap-2 bg-[rgba(34,167,242,0.1)] border border-[rgba(34,167,242,0.2)] px-4 py-2 rounded-full text-[0.85rem] mb-8"
+          className="inline-flex items-center gap-2 bg-[rgba(34,167,242,0.1)] border border-[rgba(34,167,242,0.2)] px-panel py-row rounded-full text-[0.85rem] mb-8"
           style={{ color: '#22A7F2' }}
         >
           <span className="w-2 h-2 bg-[#22c55e] rounded-full animate-pulse" />
@@ -77,7 +77,7 @@ export const Hero: React.FC = () => {
         <div className="flex justify-center gap-6 mb-20 flex-wrap">
           <div className="flex items-center gap-2 text-[#71717a] text-[0.9rem]">
             <img
-              src="/assets/datahopper_logo/mac/mac_brand.svg"
+              src="/assets/owlpost_logo/mac/mac_brand.svg"
               alt="macOS"
               className="h-5 w-5"
             />
@@ -85,7 +85,7 @@ export const Hero: React.FC = () => {
           </div>
           <div className="flex items-center gap-2 text-[#71717a] text-[0.9rem]">
             <img
-              src="/assets/datahopper_logo/win/windows_brand.svg"
+              src="/assets/owlpost_logo/win/windows_brand.svg"
               alt="Windows"
               className="h-5 w-5"
             />
@@ -93,7 +93,7 @@ export const Hero: React.FC = () => {
           </div>
           <div className="flex items-center gap-2 text-[#71717a] text-[0.9rem]">
             <img
-              src="/assets/datahopper_logo/linux/linux_brand.svg"
+              src="/assets/owlpost_logo/linux/linux_brand.svg"
               alt="Linux"
               className="h-5 w-5"
             />

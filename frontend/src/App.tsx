@@ -18,6 +18,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { RegisterProtoWorkspace } from './components/RegisterProtoWorkspace';
 import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
+import { ConfirmDialogProvider } from './components/ConfirmDialogProvider';
 import { X } from 'lucide-react';
 
 function App() {
@@ -327,7 +328,7 @@ function MainArea({ userKey }: { userKey: string }) {
     }
   }, [environmentsLoading, environments, activeEnvironment, hasRestoredEnv, userKey]);
 
-  // When collection changes, ensure selectedRequest belongs to it; otherwise clear or pick first (fix: empty collection kept previous request)
+  // When collection changes, ensure selectedRequest belongs to it; otherwise pick first available row.
   const collectionRequests = selectedCollection?.requests || [];
   const collectionRequestsSignature = collectionRequests.map((r: { id: string }) => r.id).join(',');
   const { data: selectedCollectionRpcMethods } = useCollectionRPCMethods(selectedCollection?.id);
@@ -343,7 +344,7 @@ function MainArea({ userKey }: { userKey: string }) {
       if (requests.length > 0) {
         setSelectedRequest(requests[0].id);
       } else if (selectedCollectionRpcMethods?.length) {
-        setSelectedRequest('rpc::' + selectedCollectionRpcMethods[0].fullMethod);
+        setSelectedRequest(`rpc::${selectedCollectionRpcMethods[0].fullMethod}`);
       } else if (selectedCollectionRpcMethods !== undefined) {
         setSelectedRequest(null);
       }
@@ -364,7 +365,6 @@ function MainArea({ userKey }: { userKey: string }) {
           if (!requestExists) {
             setSelectedRequest(null);
             try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
-            setSelectedRequest(updated.requests[0].id);
           }
         }
       }
@@ -503,7 +503,8 @@ function MainArea({ userKey }: { userKey: string }) {
         } else if (fromLast.requests && fromLast.requests.length > 0) {
           const restoredRequest = fromLast.requests.find(r => r.id === lastRequestId);
           if (restoredRequest) {
-            setSelectedRequest(lastRequestId);
+            const grpcFm = (restoredRequest as { grpcFullMethod?: string }).grpcFullMethod;
+            setSelectedRequest(grpcFm ? `rpc::${grpcFm}` : lastRequestId);
           } else {
             setSelectedRequest(fromLast.requests[0].id);
           }
@@ -582,12 +583,13 @@ function MainArea({ userKey }: { userKey: string }) {
   }
 
   return (
-    <OnboardingProvider
-      userKey={userKey}
-      collectionsCount={userCollectionsCount}
-      hasProtos={protosDone}
-      environmentsCount={environments.length}
-    >
+    <ConfirmDialogProvider>
+      <OnboardingProvider
+        userKey={userKey}
+        collectionsCount={userCollectionsCount}
+        hasProtos={protosDone}
+        environmentsCount={environments.length}
+      >
       <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
         <TopBar 
           environments={environments}
@@ -666,11 +668,14 @@ function MainArea({ userKey }: { userKey: string }) {
           {/* Center canvas must fill height so collapsed Response can push to footer */}
           <div className="flex-1 min-h-0 flex flex-col">
             <RequestEditor 
+              userKey={userKey}
+              collections={collections}
               collection={selectedCollection}
               requestId={selectedRequest}
               environment={currentEnvironment || null}
               messageTypes={messageTypes}
               onRequestRun={handleRequestRun}
+              onRequestSelect={handleRequestSelect}
               onRequestDataChange={setCurrentRequestData}
               onSaved={(colId, reqId) => {
                 const col = collections.find(c => c.id === colId) || null;
@@ -724,7 +729,7 @@ function MainArea({ userKey }: { userKey: string }) {
           ) : (
             <div className="h-full flex flex-col">
               {/* Header */}
-              <div className="flex items-center justify-between p-3 border-b border-border">
+              <div className="flex items-center justify-between dh-panel-padding border-b border-border">
                 <h3 className="text-lg font-semibold text-fg">Variables Preview</h3>
                 <button
                   type="button"
@@ -738,7 +743,7 @@ function MainArea({ userKey }: { userKey: string }) {
               </div>
               
               {/* Variables Preview Content */}
-              <div className="flex-1 overflow-hidden p-4">
+              <div className="flex-1 overflow-hidden dh-panel-padding">
                 {selectedCollection && (
                   <VariablesPreview
                     collection={selectedCollection}
@@ -789,7 +794,8 @@ function MainArea({ userKey }: { userKey: string }) {
         currentCollectionId={protoRegistryCollectionId ?? selectedCollection?.id}
       />
       </div>
-    </OnboardingProvider>
+      </OnboardingProvider>
+    </ConfirmDialogProvider>
   );
 }
 
