@@ -14,6 +14,8 @@ import {
   useUpdateCollection,
   useCollectionsRPCMethods
 } from '../lib/useData';
+import { hasProtoCompileIssue } from '../lib/protoIssueUtils';
+import { ProtoDependencyWarning } from './ProtoDependencyWarning';
 import { EnvironmentModal } from './EnvironmentModal';
 import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
@@ -143,15 +145,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingEnv, setEditingEnv] = useState<Environment | null>(null);
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
 
-  // Only fetch RPC methods for expanded or selected collections to avoid N requests on load.
-  // react-query's cache settings ensure previously fetched data can be reused, so
-  // collapsed collections retain their data.
-  const activeCollectionIds = useMemo(() => {
-    const ids = new Set(expandedCollections);
-    if (selectedCollection?.id) ids.add(selectedCollection.id);
-    return Array.from(ids);
-  }, [expandedCollections, selectedCollection?.id]);
-  const rpcMethodsByCollectionId = useCollectionsRPCMethods(activeCollectionIds);
+  // Fetch RPC methods for all collections so proto issue icons show even when collapsed.
+  const allCollectionIds = useMemo(() => collections.map((c) => c.id), [collections]);
+  const { methodsByCollectionId, protoIssuesByCollectionId } = useCollectionsRPCMethods(allCollectionIds);
 
   // Delete confirmation modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -454,6 +450,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </button>
                         <Folder className="h-4 w-4 text-muted flex-shrink-0" />
                         <span className="text-sm font-medium truncate min-w-0">{collection.name}</span>
+                        {hasProtoCompileIssue(protoIssuesByCollectionId[collection.id]) && (
+                          <ProtoDependencyWarning
+                            check={protoIssuesByCollectionId[collection.id]!}
+                            interactive
+                            tooltipPosition="right"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenProtoRegistry?.(collection.id);
+                              trackCollectionProtobufManagement(collection.id, collection.name, 'open');
+                            }}
+                          />
+                        )}
                         {collection.isSample && (
                           <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-accent/10 text-accent border border-border">
                             Sample
@@ -461,7 +469,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         )}
                         {(() => {
                           const plainReqCount = (collection.requests || []).filter((r) => !(r as { grpcFullMethod?: string }).grpcFullMethod).length;
-                          const rpcCount = (rpcMethodsByCollectionId[collection.id] ?? []).length;
+                          const rpcCount = (methodsByCollectionId[collection.id] ?? []).length;
                           const total = plainReqCount + rpcCount;
                           return total > 0 ? (
                             <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full flex-shrink-0">
@@ -499,7 +507,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {/* Requests + RPC Methods List */}
                     {isExpanded && (() => {
                       // Build unified display list: RPC methods first, then only plain HTTP requests (exclude gRPC-backed saved rows)
-                      const collectionRpc = rpcMethodsByCollectionId[collection.id] ?? [];
+                      const collectionRpc = methodsByCollectionId[collection.id] ?? [];
                       const plainRequests = (collection.requests || []).filter((r) => !(r as { grpcFullMethod?: string }).grpcFullMethod);
                       const items: SidebarItem[] = [
                         ...collectionRpc.map((rpc): SidebarItem => ({ kind: 'rpc', rpc })),

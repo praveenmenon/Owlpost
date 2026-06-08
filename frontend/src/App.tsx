@@ -5,7 +5,7 @@ import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
-import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods } from './lib/useData';
+import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods } from './lib/useData';
 import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
@@ -20,6 +20,7 @@ import { RegisterProtoWorkspace } from './components/RegisterProtoWorkspace';
 import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
 import { ConfirmDialogProvider } from './components/ConfirmDialogProvider';
 import { X } from 'lucide-react';
+import { useQueryClient } from 'react-query';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
@@ -182,6 +183,7 @@ function App() {
 function MainArea({ userKey }: { userKey: string }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
   const [activeEnvironment, setActiveEnvironment] = useState<string>('');
@@ -264,8 +266,9 @@ function MainArea({ userKey }: { userKey: string }) {
     trackProtobufManagement('close_workspace', scope, protoRegistryCollectionId ?? undefined);
     setProtoRegistryOpen(false);
     setProtoRegistryCollectionId(null);
+    void refreshCollectionRPCMethods(queryClient);
     try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
-  }, [protoRegistryCollectionId]);
+  }, [protoRegistryCollectionId, queryClient]);
 
   // Listen for settings modal open event
   useEffect(() => {
@@ -275,6 +278,15 @@ function MainArea({ userKey }: { userKey: string }) {
     window.addEventListener('dh:open:settings', handleOpenSettings);
     return () => window.removeEventListener('dh:open:settings', handleOpenSettings);
   }, []);
+
+  // Refresh sidebar RPC methods when protos change elsewhere (e.g. onboarding, registry uploads).
+  useEffect(() => {
+    const onProtosUpdated = () => {
+      void refreshCollectionRPCMethods(queryClient);
+    };
+    window.addEventListener('dh:firstRun:protos:updated', onProtosUpdated);
+    return () => window.removeEventListener('dh:firstRun:protos:updated', onProtosUpdated);
+  }, [queryClient]);
 
   // Restore previously selected environment on first load (backend pref first, then local)
   useEffect(() => {

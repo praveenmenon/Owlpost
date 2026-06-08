@@ -384,7 +384,7 @@ func (api *API) listCollectionRPCMethods(c *gin.Context) {
 		return
 	}
 
-	fileContents, err := api.loadCollectionAndGlobalProtos(c, collectionID)
+	result, err := api.compileCollectionProtos(c, collectionID)
 	if err != nil {
 		if errors.Is(err, ErrInvalidCollectionID) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
@@ -399,14 +399,17 @@ func (api *API) listCollectionRPCMethods(c *gin.Context) {
 		return
 	}
 
-	if len(fileContents) == 0 {
+	if !result.HasProtos {
 		c.JSON(http.StatusOK, []*types.RPCMethod{})
 		return
 	}
 
-	if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
-		api.logger.Error().Err(err).Str("collectionId", collectionID).Msg("Failed to register protos for RPC method discovery")
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "failed to load proto descriptors"})
+	if !result.OK {
+		api.logger.Error().Str("collectionId", collectionID).Str("compileError", result.Error).Msg("Failed to register protos for RPC method discovery")
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error":           "failed to load proto descriptors",
+			"dependencyCheck": protoCompileResultToDependencyCheck(result),
+		})
 		return
 	}
 

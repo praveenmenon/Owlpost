@@ -52,6 +52,23 @@ export interface RPCMethod {
   httpUri?: string;
 }
 
+export interface ProtoDependencyIssue {
+  File?: string;
+  Type?: string;
+  Message?: string;
+  Missing?: string;
+  Location?: string;
+  ConflictWith?: string;
+}
+
+export interface ProtoDependencyCheck {
+  ok: boolean;
+  error?: string;
+  missing?: string[];
+  issues?: ProtoDependencyIssue[];
+  referencedGlobals?: Array<{ name: string; importPath?: string; version?: string }>;
+}
+
 export interface Collection {
   id: string;
   name: string;

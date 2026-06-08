@@ -1,4 +1,4 @@
-import { useQuery, useQueries, useMutation, useQueryClient } from 'react-query';
+import { useQuery, useQueries, useMutation, useQueryClient, QueryClient } from 'react-query';
 import { 
   collectionsApi, 
   environmentsApi, 
@@ -18,8 +18,15 @@ import {
   RunRequest,
   RunResponse,
   Request,
-  RPCMethod
+  RPCMethod,
+  ProtoDependencyCheck,
 } from './types';
+
+/** Invalidate and refetch all collection RPC method queries (sidebar icons + gRPC list). */
+export async function refreshCollectionRPCMethods(queryClient: QueryClient) {
+  await queryClient.invalidateQueries(['collectionRPCMethods']);
+  await queryClient.refetchQueries(['collectionRPCMethods'], { active: true });
+}
 
 // Collections
 export const useCollections = (enabled: boolean = true) => {
@@ -234,42 +241,46 @@ export const useCollectionRPCMethods = (collectionId: string | null | undefined)
     ['collectionRPCMethods', collectionId],
     async () => {
       if (!collectionId) return [];
-      try {
-        return await collectionProtobufApi.listRPCMethods(collectionId);
-      } catch (error) {
-        console.error('Failed to fetch RPC methods:', error);
-        return [];
-      }
+      return await collectionProtobufApi.listRPCMethods(collectionId);
     },
     {
       enabled: !!collectionId,
-      staleTime: 5 * 60 * 1000, // 5 minutes
+      staleTime: 0,
+      retry: false,
     }
   );
 };
 
-// RPC methods for multiple collections (e.g. all expanded). Returns map of collectionId -> RPCMethod[].
-export const useCollectionsRPCMethods = (collectionIds: string[]) => {
+export type CollectionsRPCMethodsResult = {
+  methodsByCollectionId: Record<string, RPCMethod[]>;
+  protoIssuesByCollectionId: Record<string, ProtoDependencyCheck | undefined>;
+};
+
+// RPC methods for multiple collections. Returns methods map and proto compile issues map.
+export const useCollectionsRPCMethods = (collectionIds: string[]): CollectionsRPCMethodsResult => {
   const results = useQueries(
     collectionIds.map((id) => ({
       queryKey: ['collectionRPCMethods', id],
-      queryFn: async () => {
-        try {
-          return await collectionProtobufApi.listRPCMethods(id);
-        } catch (error) {
-          console.error('Failed to fetch RPC methods:', error);
-          return [];
-        }
-      },
-      enabled: true,
-      staleTime: 5 * 60 * 1000,
+      queryFn: async () => collectionProtobufApi.listRPCMethods(id),
+      enabled: !!id,
+      staleTime: 0,
+      retry: false,
     }))
   );
-  const map: Record<string, RPCMethod[]> = {};
+  const methodsByCollectionId: Record<string, RPCMethod[]> = {};
+  const protoIssuesByCollectionId: Record<string, ProtoDependencyCheck | undefined> = {};
   collectionIds.forEach((id, i) => {
-    map[id] = results[i]?.data ?? [];
+    const result = results[i];
+    if (result?.isError && result.error instanceof ApiError) {
+      methodsByCollectionId[id] = [];
+      if (result.error.dependencyCheck && result.error.dependencyCheck.ok === false) {
+        protoIssuesByCollectionId[id] = result.error.dependencyCheck;
+      }
+      return;
+    }
+    methodsByCollectionId[id] = result?.data ?? [];
   });
-  return map;
+  return { methodsByCollectionId, protoIssuesByCollectionId };
 };
 
 // Request Runner
