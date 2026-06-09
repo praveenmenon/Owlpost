@@ -130,6 +130,8 @@
     /* App chrome sizing (match Postman-like density) */
     --footer-h: 24px;
     --header-h: 44px;
+    --panel-title-min-h: 44px;
+    --panel-toolbar-min-h: 40px;
 
     /* App spacing scale */
     --space-xs: 4px;
@@ -541,6 +543,16 @@
 
   .dh-panel-padding-x {
     @apply px-panel;
+  }
+
+  .dh-panel-title-bar {
+    @apply flex items-center justify-between dh-panel-padding border-b border-border flex-shrink-0;
+    min-height: var(--panel-title-min-h);
+  }
+
+  .dh-panel-toolbar {
+    @apply flex items-center dh-panel-padding border-b border-border flex-shrink-0;
+    min-height: var(--panel-toolbar-min-h);
   }
 
   .dh-stack {

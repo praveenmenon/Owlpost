@@ -16,6 +16,7 @@ import {
 } from '../lib/useData';
 import { hasProtoCompileIssue } from '../lib/protoIssueUtils';
 import { ProtoDependencyWarning } from './ProtoDependencyWarning';
+import { PanelChrome } from './PanelChrome';
 import { EnvironmentModal } from './EnvironmentModal';
 import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
@@ -344,39 +345,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <div className="w-full h-full bg-card flex flex-col text-fg transition-all duration-300 overflow-hidden">
-        {/* Header */}
-        <div className="dh-panel-padding flex-shrink-0">
-          <div className="flex items-center justify-between mb-0 min-w-0">
-            <div className="flex items-center text-lg font-semibold text-fg min-w-0">
-              <button
-                type="button"
-                onClick={() => onCollapse && onCollapse()}
-                className="p-1 mr-2 rounded hover:bg-accent/10 flex-shrink-0"
-                title="Collapse sidebar"
-              >
-                <Archive className="h-5 w-5 text-muted" />
-              </button>
-              <span className="truncate">Collections</span>
-            </div>
-            <Tooltip content="Create a new collection" position="bottom">
-              <button
-                data-tour="new-collection-btn"
-                onClick={() => {
-                  try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
-                  setShowCreateCollection(true);
-                  setIsFirstRunCollection(false);
-                }}
-                className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring flex-shrink-0"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-            </Tooltip>
+      <PanelChrome className="w-full bg-card text-fg transition-all duration-300">
+        <PanelChrome.TitleBar>
+          <div className="flex items-center text-lg font-semibold text-fg min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => onCollapse && onCollapse()}
+              className="p-1 mr-2 rounded hover:bg-accent/10 flex-shrink-0"
+              title="Collapse sidebar"
+            >
+              <Archive className="h-5 w-5 text-muted" />
+            </button>
+            <span className="truncate">Collections</span>
           </div>
-        </div>
+          <Tooltip content="Create a new collection" position="bottom">
+            <button
+              data-tour="new-collection-btn"
+              onClick={() => {
+                try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
+                setShowCreateCollection(true);
+                setIsFirstRunCollection(false);
+              }}
+              className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring flex-shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </Tooltip>
+        </PanelChrome.TitleBar>
 
-        {/* Collections List */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar pb-4 min-w-0">
+        <PanelChrome.Body className="overflow-y-auto custom-scrollbar">
           {collections.length === 0 ? (
             <div className="dh-panel-padding text-center text-muted">
               <Folder className="h-12 w-12 mx-auto mb-2 text-muted" />
@@ -404,8 +401,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </div>
           ) : (
-            <div className="p-row">
-              {collections.map((collection) => {
+            <div className="px-row pb-4">
+              {collections.map((collection, collectionIndex) => {
                 const isExpanded = expandedCollections.has(collection.id);
                 const isSelected = selectedCollection?.id === collection.id;
 
@@ -413,9 +410,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div key={collection.id} className="mb-2">
                     {/* Collection Header */}
                     <div
-                      className={`group flex items-center justify-between p-row rounded-md cursor-pointer transition-colors ${
-                        isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10'
-                      }`}
+                      className={cn(
+                        'group flex items-center justify-between p-row rounded-md cursor-pointer transition-colors',
+                        collectionIndex === 0 && 'min-h-[var(--panel-toolbar-min-h)]',
+                        isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10',
+                      )}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -673,8 +672,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               })}
             </div>
           )}
-        </div>
-      </div>
+        </PanelChrome.Body>
+      </PanelChrome>
 
       {/* Collection context menu */}
       {collectionMenu.open && collectionMenu.collectionId && (() => {

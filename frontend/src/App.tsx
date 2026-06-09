@@ -5,6 +5,7 @@ import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
+import { PanelChrome } from './components/PanelChrome';
 import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods } from './lib/useData';
 import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
@@ -739,9 +740,8 @@ function MainArea({ userKey }: { userKey: string }) {
               </button>
             </div>
           ) : (
-            <div className="h-full flex flex-col">
-              {/* Header */}
-              <div className="flex items-center justify-between dh-panel-padding border-b border-border">
+            <PanelChrome className="h-full">
+              <PanelChrome.TitleBar>
                 <h3 className="text-lg font-semibold text-fg">Variables Preview</h3>
                 <button
                   type="button"
@@ -752,10 +752,9 @@ function MainArea({ userKey }: { userKey: string }) {
                 >
                   <X className="h-4 w-4" />
                 </button>
-              </div>
-              
-              {/* Variables Preview Content */}
-              <div className="flex-1 overflow-hidden dh-panel-padding">
+              </PanelChrome.TitleBar>
+
+              <PanelChrome.Body className="overflow-y-auto dh-panel-padding-x pb-panel [&_.dh-stack>:first-child]:min-h-[var(--panel-toolbar-min-h)] [&_.dh-stack>:first-child]:flex [&_.dh-stack>:first-child]:items-center">
                 {selectedCollection && (
                   <VariablesPreview
                     collection={selectedCollection}
@@ -770,8 +769,8 @@ function MainArea({ userKey }: { userKey: string }) {
                     }}
                   />
                 )}
-              </div>
-            </div>
+              </PanelChrome.Body>
+            </PanelChrome>
           )}
         </div>
       </div>
