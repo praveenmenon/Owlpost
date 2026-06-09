@@ -25,7 +25,7 @@ import { HttpBodyModeSelector } from './requestBody/HttpBodyModeSelector';
 import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage, trackRequestSave, trackActivationMilestone } from '../analytics';
 import { TransportPlatform } from '../platform/transport';
 import { Tooltip, RichTooltip } from './Tooltip';
-import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass } from './requestActionButton';
+import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass, requestToolbarDropdownButtonClass, requestToolbarInputClass } from './requestActionButton';
 import { buildRealisticSampleBody, clearBodyValues, generateMinimalBody } from '../lib/bodySampleFill';
 import { resolveHttpBodyMode, validateJsonString, type JsonValidationResult } from '../lib/jsonBody';
 import { extractGrpcServerBaseFromSavedUrl, parseGrpcEndpoint } from '../lib/grpcEndpoint';
@@ -1641,6 +1641,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => ({ label: m, value: m }))}
       value={method}
       onChange={handleMethodChange}
+      className="w-full"
+      buttonClassName={requestToolbarDropdownButtonClass}
       labelClassName={
         method === 'GET' ? 'text-success' :
         method === 'POST' ? 'text-info' :
@@ -1770,8 +1772,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       <div className="relative z-40 flex flex-col flex-shrink-0">
         {!isGrpcUi ? (
           <>
-            <PanelChrome.TitleBar>
-              <div className="min-w-0 flex items-center gap-2 flex-1">
+            <PanelChrome.TitleBar className="min-w-0">
+              <div className="min-w-0 flex items-center gap-2 flex-1 overflow-hidden">
                 {collectionBreadcrumbElements}
                 <div className="min-w-0 flex-1">
                   {isEditingRequestName ? (
@@ -1819,7 +1821,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               </div>
               {saveButton}
             </PanelChrome.TitleBar>
-            <PanelChrome.Toolbar>
+            <PanelChrome.Toolbar className="py-0">
               <div className="grid grid-cols-[7rem_minmax(0,1fr)_auto] gap-x-grid items-center w-full">
                 <div className="w-28 shrink-0">{httpMethodDropdown}</div>
                 <div className="flex min-w-0 items-center gap-3">
@@ -1834,6 +1836,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     variables={{ ...(collection?.variables || {}), ...(environment?.variables || {}) }}
                     showExplainButton
                     containerClassName="flex-1 min-w-0"
+                    inputClassName={requestToolbarInputClass}
                     collectionId={collection?.id}
                     grpcMethods={hasRpcSuggestions ? (collectionRpcMethods || []) : []}
                     onSelectCatalogMethod={(fullMethod) => {
@@ -1864,7 +1867,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 {saveButton}
               </PanelChrome.TitleBar>
             ) : null}
-            <PanelChrome.Toolbar>
+            <PanelChrome.Toolbar className="py-0">
               {activeRpcMethod ? (
                 <div className="flex items-center gap-grid w-full">
                   <div className="flex flex-1 min-w-0 items-stretch gap-grid">

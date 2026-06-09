@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Eye, AlertCircle, Copy, Info, Tags, Variable } from 'lucide-react';
 import { Collection, Environment, HeaderKV, BodyField } from '../lib/types';
 import { trackEnvironmentVariableResolution } from '../analytics';
+import { cn } from '../lib/cn';
 
 interface VariablesPreviewProps {
   collection: Collection | null;
@@ -10,9 +11,85 @@ interface VariablesPreviewProps {
   url: string;
   headers: HeaderKV[];
   body: BodyField[];
-  showResolvedBody?: boolean; // new optional flag
+  showResolvedBody?: boolean;
   variablesOverride?: Record<string, string>;
   onCreateEnvironment?: () => void;
+}
+
+function PreviewSection({
+  icon,
+  title,
+  trailing,
+  children,
+  className,
+}: {
+  icon?: React.ReactNode;
+  title: string;
+  trailing?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={cn('w-full min-w-0', className)}>
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <h4 className="text-sm font-semibold text-fg flex items-center gap-2 min-w-0">
+          {icon ? <span className="shrink-0">{icon}</span> : null}
+          <span className="truncate">{title}</span>
+        </h4>
+        {trailing}
+      </div>
+      <div className="space-y-1.5">{children}</div>
+    </section>
+  );
+}
+
+function VariableRow({
+  id,
+  label,
+  value,
+  expanded,
+  onToggle,
+  warning,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  expanded: boolean;
+  onToggle: () => void;
+  warning?: React.ReactNode;
+}) {
+  const long = value.length > 32;
+
+  return (
+    <div className="rounded-md border border-border bg-bg px-3 py-2">
+      <div className="flex items-center justify-between gap-2 min-h-[20px]">
+        <code className="text-xs text-accent font-mono truncate shrink-0 max-w-[40%]">{label}</code>
+        {warning}
+      </div>
+      <div className="mt-1.5 flex items-center gap-2 min-w-0">
+        <span
+          className={cn(
+            'flex-1 min-w-0 text-xs font-mono',
+            expanded ? 'text-fg break-all' : 'text-muted truncate',
+          )}
+          title={value}
+        >
+          {value ? (expanded || !long ? value : `${value.slice(0, 36)}…`) : '(empty)'}
+        </span>
+        {long && (
+          <button
+            type="button"
+            className="shrink-0 px-2 py-0.5 rounded border border-border bg-card text-xs text-muted hover:text-fg hover:bg-accent/10"
+            onClick={onToggle}
+            aria-expanded={expanded}
+            aria-controls={id}
+          >
+            {expanded ? 'Hide' : 'Show'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
@@ -59,13 +136,9 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
     return { ...collectionVars, ...environmentVars };
   }, [collectionVars, environmentVars, variablesOverride]);
 
-  const interpolateText = (text: string | any, variables: Record<string, string>) => {
-    // Convert to string if not already a string
+  const interpolateText = (text: string | unknown, vars: Record<string, string>) => {
     if (typeof text !== 'string') {
-      // For non-string values, try to stringify if it's a primitive or JSON-serializable
-      if (text === null || text === undefined) {
-        return '';
-      }
+      if (text === null || text === undefined) return '';
       if (typeof text === 'object') {
         try {
           return JSON.stringify(text);
@@ -76,80 +149,55 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       return String(text);
     }
     let result = text;
-    Object.entries(variables).forEach(([key, value]) => {
+    Object.entries(vars).forEach(([key, value]) => {
       result = result.replace(new RegExp(`{{${key}}}`, 'g'), value);
     });
     return result;
   };
 
-  const getResolvedUrl = () => {
-    return interpolateText(url, variables);
-  };
+  const resolvedUrl = interpolateText(url, variables);
+  const resolvedHeaders = headers.map(header => ({
+    ...header,
+    resolvedValue: interpolateText(header.value, variables),
+  }));
+  const resolvedBody = body.map(field => ({
+    ...field,
+    resolvedValue: interpolateText(field.value, variables),
+  }));
 
-  const getResolvedHeaders = () => {
-    return headers.map(header => ({
-      ...header,
-      resolvedValue: interpolateText(header.value, variables)
-    }));
-  };
-
-  const getResolvedBody = () => {
-    return body.map(field => ({
-      ...field,
-      resolvedValue: interpolateText(field.value, variables)
-    }));
-  };
-
-  const resolvedUrl = getResolvedUrl();
-  const resolvedHeaders = getResolvedHeaders();
-  const resolvedBody = getResolvedBody();
-
-  const hasUnresolvedVariables = (text: string) => {
-    return /\{\{[^}]+\}\}/.test(text);
-  };
+  const hasUnresolvedVariables = (text: string) => /\{\{[^}]+\}\}/.test(text);
 
   const urlUsesVariables = useMemo(() => hasUnresolvedVariables(url || ''), [url]);
   const resolvedHeadersUsed = useMemo(
     () => resolvedHeaders.filter(h => hasUnresolvedVariables(h.value || '')),
-    [resolvedHeaders]
+    [resolvedHeaders],
   );
 
-  // Track variable resolution analytics
   useEffect(() => {
     if (!environment) return;
-    
+
     const allText = [url, ...headers.map(h => h.value), ...body.map(b => b.value)].join(' ');
     const variableMatches = allText.match(/\{\{([^}]+)\}\}/g) || [];
     const uniqueVariables = [...new Set(variableMatches.map(match => match.slice(2, -2).trim()))];
-    
+
     if (uniqueVariables.length > 0) {
-      const resolvedCount = uniqueVariables.filter(varName => 
-        Object.prototype.hasOwnProperty.call(variables, varName)
+      const resolvedCount = uniqueVariables.filter(varName =>
+        Object.prototype.hasOwnProperty.call(variables, varName),
       ).length;
       const unresolvedCount = uniqueVariables.length - resolvedCount;
-      
+
       trackEnvironmentVariableResolution(
         environment.name,
         uniqueVariables.length,
         resolvedCount,
         unresolvedCount,
-        'preview'
+        'preview',
       );
     }
   }, [environment, url, headers, body, variables]);
 
   const toggleExpanded = (id: string) => {
     setExpandedKeys(prev => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const isLongValue = (value: string) => value.length > 32;
-
-  const copyToClipboard = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // ignore (no user-visible toast here)
-    }
   };
 
   const renderTemplateText = (text: string) => {
@@ -162,267 +210,199 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
     });
   };
 
-  return (
-    <div className="dh-stack text-fg">
-      {/* Empty state when no active environment */}
-      {!environment && (
-        <div className="rounded-md border border-border bg-bg p-panel">
-          <div className="text-sm text-fg">No active environment.</div>
-          <div className="text-xs text-muted mb-2">Using Collection and Local variables only.</div>
-          <div className="flex items-center gap-3" role="group" aria-label="Empty environment actions">
-            <button
-              type="button"
-              onClick={() => onCreateEnvironment && onCreateEnvironment()}
-              className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
-            >
-              Create environment
-            </button>
-            <button
-              type="button"
-              onClick={() => { navigate('/docs'); }}
-              className="text-xs text-muted hover:text-fg underline"
-              aria-label="Learn variable precedence"
-            >
-              Learn variable precedence
-            </button>
-          </div>
-          {/* Ghost example rows */}
-          <div className="mt-3 space-y-1">
-            {[
-              { key: 'base_url', value: 'https://localhost:8080' },
-              { key: 'auth_token', value: 'secret' },
-            ].map((row) => (
-              <button
-                key={row.key}
-                type="button"
-                onClick={() => {
-                  // Signal to prefill via a lightweight event; modal can read last suggestion
-                  try { localStorage.setItem('dh:lastEnvSuggestion', JSON.stringify(row)); } catch {}
-                  onCreateEnvironment?.();
-                }}
-                className="w-full text-left text-xs text-muted hover:text-fg hover:bg-accent/10 rounded px-2 py-1 font-mono"
-                title="Prefill example in new environment"
-              >
-                {row.key} = {row.value}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {/* Environment Variables (used only) */}
-      {Object.keys(envVarsUsed).length > 0 && (
-        <div className="rounded-md border border-border bg-card p-panel">
-          <h4 className="text-sm font-semibold text-fg mb-2 flex items-center gap-2">
-            <Variable className="h-4 w-4 text-muted" />
-            Environment variables
-          </h4>
-          <div className="space-y-2">
-            {Object.entries(envVarsUsed).map(([key, value]) => {
-                    const id = `env:${key}`;
-                    const expanded = Boolean(expandedKeys[id]);
-                    return (
-                      <div key={id} className="flex items-center justify-between gap-3 text-xs">
-                        <code className="text-accent font-mono whitespace-nowrap">{`{${key}}`}</code>
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={`font-mono ${expanded ? 'text-fg break-all' : 'text-muted truncate max-w-40'}`}
-                            title={value}
-                          >
-                            {expanded || !isLongValue(value) ? value : `${value.slice(0, 28)}…`}
-                          </span>
-                          {isLongValue(value) && (
-                            <button
-                              type="button"
-                              className="shrink-0 px-2 py-0.5 rounded border border-border bg-bg text-muted hover:text-fg hover:bg-accent/10"
-                              onClick={() => toggleExpanded(id)}
-                            >
-                              {expanded ? 'Hide' : 'Show'}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-              })}
-          </div>
-        </div>
-      )}
+  const hasPrimaryVars =
+    Object.keys(envVarsUsed).length > 0 || Object.keys(collectionVarsUsed).length > 0;
 
-      {/* Collection Variables (used only) */}
-      {Object.keys(collectionVarsUsed).length > 0 && (
-        <div className="rounded-md border border-border bg-card p-panel">
-          <h4 className="text-sm font-semibold text-fg mb-2 flex items-center gap-2">
-            <Variable className="h-4 w-4 text-muted" />
-            Collection variables
-          </h4>
-          <div className="space-y-2">
-            {Object.entries(collectionVarsUsed).map(([key, value]) => {
-              const id = `col:${key}`;
-              const expanded = Boolean(expandedKeys[id]);
-              return (
-                <div key={id} className="flex items-center justify-between gap-3 text-xs">
-                  <code className="text-accent font-mono whitespace-nowrap">{`{${key}}`}</code>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`font-mono ${expanded ? 'text-fg break-all' : 'text-muted truncate max-w-40'}`}
-                      title={value}
-                    >
-                      {expanded || !isLongValue(value) ? value : `${value.slice(0, 28)}…`}
-                    </span>
-                    {isLongValue(value) && (
+  const renderVariableEntries = (
+    entries: Record<string, string>,
+    prefix: 'env' | 'col',
+  ) =>
+    Object.entries(entries).map(([key, value]) => {
+      const id = `${prefix}:${key}`;
+      const expanded = Boolean(expandedKeys[id]);
+      return (
+        <VariableRow
+          key={id}
+          id={id}
+          label={`{{${key}}}`}
+          value={value}
+          expanded={expanded}
+          onToggle={() => toggleExpanded(id)}
+        />
+      );
+    });
+
+  return (
+    <div className="flex flex-col min-h-0 h-full text-fg">
+      {/* Row 2 band — source variables, aligned with center URL toolbar */}
+      <div
+        className={cn(
+          'dh-panel-toolbar-col shrink-0',
+          !hasPrimaryVars && !environment && 'min-h-[var(--panel-toolbar-min-h)]',
+        )}
+      >
+        {!environment && (
+          <section className="w-full min-w-0">
+            <div className="text-sm text-fg">No active environment.</div>
+            <div className="text-xs text-muted mt-1">Using collection and local variables only.</div>
+            <div className="flex flex-wrap items-center gap-3 mt-2" role="group" aria-label="Empty environment actions">
+              <button
+                type="button"
+                onClick={() => onCreateEnvironment?.()}
+                className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
+              >
+                Create environment
+              </button>
+              <button
+                type="button"
+                onClick={() => { navigate('/docs'); }}
+                className="text-xs text-muted hover:text-fg underline"
+                aria-label="Learn variable precedence"
+              >
+                Learn variable precedence
+              </button>
+            </div>
+          </section>
+        )}
+
+        {Object.keys(envVarsUsed).length > 0 && (
+          <PreviewSection
+            icon={<Variable className="h-4 w-4 text-muted shrink-0" />}
+            title="Environment variables"
+          >
+            {renderVariableEntries(envVarsUsed, 'env')}
+          </PreviewSection>
+        )}
+
+        {Object.keys(collectionVarsUsed).length > 0 && (
+          <PreviewSection
+            icon={<Variable className="h-4 w-4 text-muted shrink-0" />}
+            title="Collection variables"
+          >
+            {renderVariableEntries(collectionVarsUsed, 'col')}
+          </PreviewSection>
+        )}
+
+        {usedVariableNames.size === 0 && environment && (
+          <p className="text-xs text-muted w-full">No variables used in this request.</p>
+        )}
+      </div>
+
+      {/* Scrollable resolved previews */}
+      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar dh-panel-padding dh-stack">
+        {urlUsesVariables && (
+          <PreviewSection
+            icon={<Eye className="h-4 w-4 text-muted shrink-0" />}
+            title="Resolved URL"
+          >
+            {url ? (
+              <div className="space-y-2">
+                <div className="rounded-md border border-border bg-bg overflow-hidden">
+                  <div className="px-3 py-2 border-b border-border">
+                    <div className="text-xs font-semibold text-muted uppercase tracking-wide">Template</div>
+                    <div className="mt-1 text-xs font-mono break-all">{renderTemplateText(url)}</div>
+                  </div>
+                  <div className="px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-muted uppercase tracking-wide">Resolved</div>
                       <button
                         type="button"
-                        className="shrink-0 px-2 py-0.5 rounded border border-border bg-bg text-muted hover:text-fg hover:bg-accent/10"
-                        onClick={() => toggleExpanded(id)}
+                        className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg"
+                        onClick={() => { void navigator.clipboard.writeText(resolvedUrl || ''); }}
+                        aria-label="Copy resolved URL"
                       >
-                        {expanded ? 'Hide' : 'Show'}
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy
                       </button>
-                    )}
+                    </div>
+                    <div className="mt-1 text-xs font-mono break-all text-fg">
+                      {resolvedUrl || 'No URL specified'}
+                    </div>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {usedVariableNames.size === 0 && (
-        <div className="rounded-md border border-border bg-card p-panel">
-          <div className="text-xs text-muted">No variables used in this request.</div>
-        </div>
-      )}
-
-      {/* URL Preview */}
-      {urlUsesVariables && (
-        <div className="rounded-md border border-border bg-card p-panel">
-          <h4 className="text-sm font-semibold text-fg mb-2 flex items-center gap-2">
-            <Eye className="h-4 w-4 text-muted" />
-            Resolved URL
-          </h4>
-        {url ? (
-          <div className="space-y-2">
-            <div className="rounded-md border border-border bg-bg overflow-hidden">
-              <div className="px-3 py-2 border-b border-border">
-                <div className="text-xs font-semibold text-muted uppercase tracking-wide">Template</div>
-                <div className="mt-1 text-xs font-mono break-all">{renderTemplateText(url)}</div>
+                {hasUnresolvedVariables(resolvedUrl) && (
+                  <div className="flex items-center gap-1 text-xs text-warning-fg bg-warning/15 border border-warning/15 rounded px-2 py-1">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>Contains unresolved variables</span>
+                  </div>
+                )}
               </div>
-              <div className="px-3 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-xs font-semibold text-muted uppercase tracking-wide">Resolved</div>
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg"
-                    onClick={() => copyToClipboard(resolvedUrl || '')}
-                    aria-label="Copy resolved URL"
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy
-                  </button>
-                </div>
-                <div className="mt-1 text-xs font-mono break-all text-fg">
-                  {resolvedUrl || 'No URL specified'}
-                </div>
-              </div>
-            </div>
-            {hasUnresolvedVariables(resolvedUrl) && (
-              <div className="flex items-center gap-1 text-xs text-warning-fg bg-warning/15 border border-warning/15 rounded px-2 py-1">
-                <AlertCircle className="h-3.5 w-3.5" />
-                <span>Contains unresolved variables</span>
-              </div>
+            ) : (
+              <p className="text-xs text-muted">No URL specified</p>
             )}
-          </div>
-        ) : (
-          <p className="text-xs text-muted">No URL specified</p>
+          </PreviewSection>
         )}
-        </div>
-      )}
 
-      {/* Headers Preview */}
-      {resolvedHeadersUsed.length > 0 && (
-        <div className="rounded-md border border-border bg-card p-panel">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <h4 className="text-sm font-semibold text-fg flex items-center gap-2">
-              <Tags className="h-4 w-4 text-muted" />
-              Resolved Headers
-            </h4>
-            <span className="text-xs text-muted">{resolvedHeadersUsed.length} headers</span>
-          </div>
-          <div className="space-y-2">
+        {resolvedHeadersUsed.length > 0 && (
+          <PreviewSection
+            icon={<Tags className="h-4 w-4 text-muted shrink-0" />}
+            title="Resolved Headers"
+            trailing={<span className="text-xs text-muted shrink-0">{resolvedHeadersUsed.length} headers</span>}
+          >
             {resolvedHeadersUsed.map((header, index) => {
               const id = `hdr:${index}:${header.key || 'unnamed'}`;
               const expanded = Boolean(expandedKeys[id]);
               const value = header.resolvedValue || '';
               return (
-                <div key={id} className="rounded-md border border-border bg-bg p-panel">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-xs font-semibold text-muted">{header.key || 'Unnamed'}</div>
-                    {hasUnresolvedVariables(value) && (
-                      <span className="text-xs text-warning-fg">Unresolved</span>
-                    )}
-                  </div>
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <div className={`min-w-0 text-xs font-mono ${expanded ? 'text-fg break-all' : 'text-muted truncate'}`}>
-                      {expanded || !isLongValue(value) ? (value || '(empty)') : `${value.slice(0, 28)}…`}
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {isLongValue(value) && (
-                        <button
-                          type="button"
-                          className="px-2 py-0.5 rounded border border-border bg-card text-muted hover:text-fg hover:bg-accent/10"
-                          onClick={() => toggleExpanded(id)}
-                        >
-                          {expanded ? 'Hide' : 'Show'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
+                <VariableRow
+                  key={id}
+                  id={id}
+                  label={header.key || 'Unnamed'}
+                  value={value}
+                  expanded={expanded}
+                  onToggle={() => toggleExpanded(id)}
+                  warning={
+                    hasUnresolvedVariables(value) ? (
+                      <span className="text-xs text-warning-fg shrink-0">Unresolved</span>
+                    ) : undefined
+                  }
+                />
               );
             })}
-          </div>
-        </div>
-      )}
-
-      {/* Body Preview (optional) */}
-      {showResolvedBody && body.length > 0 && (
-        <div className="rounded-md border border-border bg-card p-panel">
-          <h4 className="text-sm font-semibold text-fg mb-2">Resolved Body</h4>
-          <div className="space-y-1">
-            {resolvedBody.map((field, index) => (
-              <div key={index} className="text-xs">
-                <div className="flex justify-between">
-                  <span className="font-mono">{field.path || 'Unnamed'}</span>
-                  {hasUnresolvedVariables(field.resolvedValue) && (
-                    <span className="text-warning-fg text-xs">Unresolved</span>
-                  )}
-                </div>
-                <code className="block text-xs p-1 rounded font-mono break-all bg-bg border border-border text-fg">
-                  {field.resolvedValue || '(empty)'}
-                </code>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Variable precedence help (subtle link) */}
-      <div className="pt-2">
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg"
-          onClick={() => setShowPrecedence(v => !v)}
-          aria-expanded={showPrecedence}
-          aria-controls="dh-variable-precedence"
-        >
-          <Info className="h-3.5 w-3.5" />
-          Variable precedence
-        </button>
-        {showPrecedence && (
-          <div id="dh-variable-precedence" className="mt-2 rounded-md border border-border bg-card p-2 text-xs text-muted space-y-0.5">
-            <div>1. Environment variables (highest priority)</div>
-            <div>2. Collection variables (base values)</div>
-            <div>3. No variables (fallback)</div>
-          </div>
+          </PreviewSection>
         )}
+
+        {showResolvedBody && body.length > 0 && (
+          <PreviewSection title="Resolved Body">
+            <div className="space-y-2">
+              {resolvedBody.map((field, index) => (
+                <VariableRow
+                  key={index}
+                  id={`body:${index}`}
+                  label={field.path || 'Unnamed'}
+                  value={field.resolvedValue || ''}
+                  expanded={Boolean(expandedKeys[`body:${index}`])}
+                  onToggle={() => toggleExpanded(`body:${index}`)}
+                  warning={
+                    hasUnresolvedVariables(field.resolvedValue) ? (
+                      <span className="text-xs text-warning-fg shrink-0">Unresolved</span>
+                    ) : undefined
+                  }
+                />
+              ))}
+            </div>
+          </PreviewSection>
+        )}
+
+        <div className="pt-1 border-t border-border mt-auto">
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg py-1"
+            onClick={() => setShowPrecedence(v => !v)}
+            aria-expanded={showPrecedence}
+            aria-controls="dh-variable-precedence"
+          >
+            <Info className="h-3.5 w-3.5 shrink-0" />
+            Variable precedence
+          </button>
+          {showPrecedence && (
+            <div id="dh-variable-precedence" className="mt-2 rounded-md border border-border bg-bg p-3 text-xs text-muted space-y-0.5">
+              <div>1. Environment variables (highest priority)</div>
+              <div>2. Collection variables (base values)</div>
+              <div>3. No variables (fallback)</div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

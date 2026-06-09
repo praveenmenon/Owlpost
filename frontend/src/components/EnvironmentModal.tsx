@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Plus, Trash2, Save } from 'lucide-react';
 import { Environment } from '../lib/types';
+import { appPrimaryButtonClass, appSecondaryButtonClass } from './requestActionButton';
 import { useScrollLock } from '../lib/useScrollLock';
 
 interface EnvironmentModalProps {
@@ -28,7 +29,6 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
       const base = initial ?? { name: '', variables: {} };
       setName(base.name || '');
       let entries = Object.entries(base.variables || {}).map(([k, v]) => ({ key: k, value: v as string }));
-      // Prefill from last suggestion if available (from Variables Preview ghost rows)
       try {
         const raw = localStorage.getItem('dh:lastEnvSuggestion');
         if (raw && !base.name && (!entries || entries.length === 0 || (entries.length === 1 && !entries[0].key))) {
@@ -52,10 +52,12 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
   };
   const removeRow = (i: number) => setRows((r) => r.filter((_, idx) => idx !== i));
 
-  const canSave = useMemo(() => {
-    // Name must be present; allow blank variable rows (we filter them on save)
-    return !!name.trim();
-  }, [name]);
+  const canSave = useMemo(() => !!name.trim(), [name]);
+
+  const handleClose = () => {
+    try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {}
+    onClose();
+  };
 
   const handleSave = async () => {
     if (!canSave) return;
@@ -69,8 +71,6 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
     try {
       await Promise.resolve(onSave(payload));
       try { window.dispatchEvent(new CustomEvent('dh:firstRun:environment:saved')); } catch {}
-
-      // Close the modal after a successful save so the tour can resume.
       try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {}
       onClose();
     } finally {
@@ -82,20 +82,22 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto custom-scrollbar">
-        {/* Header */}
-        <div className="flex items-center justify-between p-panel border-b border-border">
+      <div className="dh-modal-shell flex flex-col">
+        <div className="dh-modal-header">
           <h2 className="text-lg font-semibold text-fg">
-            {mode === 'create' ? 'Create Environment' : `Edit Environment`}
+            {mode === 'create' ? 'Create Environment' : 'Edit Environment'}
           </h2>
-          <button onClick={() => { try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {} onClose(); }} className="text-muted hover:text-fg">
+          <button
+            type="button"
+            onClick={handleClose}
+            className="text-muted hover:text-fg transition-colors"
+            aria-label="Close"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="p-panel dh-stack">
-          {/* Name */}
+        <div className="dh-modal-body dh-stack">
           <div>
             <label className="block text-sm font-medium text-fg mb-1">Name</label>
             <input
@@ -103,15 +105,15 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="local / staging / prod"
-              className={`w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent`}
+              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
             />
           </div>
 
-          {/* Variables */}
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="block text-sm font-medium text-fg">Variables</label>
               <button
+                type="button"
                 onClick={addRow}
                 className="inline-flex items-center text-xs text-accent hover:text-accent/90"
               >
@@ -136,6 +138,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
                     className="flex-1 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
                   />
                   <button
+                    type="button"
                     onClick={() => removeRow(idx)}
                     className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded"
                     title="Remove"
@@ -148,25 +151,20 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="p-panel border-t border-border flex items-center justify-end gap-row">
-          <button
-            onClick={() => { try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {} onClose(); }}
-            className="px-panel py-row border border-border rounded-md text-sm text-fg hover:bg-accent/10"
-          >
+        <div className="dh-modal-footer">
+          <button type="button" onClick={handleClose} className={appSecondaryButtonClass}>
             Cancel
           </button>
           <button
+            type="button"
             onClick={handleSave}
             disabled={!canSave || saving}
-            className="inline-flex items-center px-panel py-row border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 disabled:opacity-50"
+            className={appPrimaryButtonClass}
           >
-            <Save className="h-4 w-4 mr-2" /> {saving ? 'Saving...' : 'Save'}
+            <Save className="h-4 w-4" /> {saving ? 'Saving...' : 'Save'}
           </button>
         </div>
       </div>
     </div>
   );
 };
-
-

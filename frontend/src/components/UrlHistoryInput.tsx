@@ -22,6 +22,7 @@ interface UrlHistoryInputProps {
   variables?: Record<string, string>;
   placeholder?: string;
   containerClassName?: string;
+  inputClassName?: string;
   showExplainButton?: boolean;
   collectionId?: string | null;
   grpcMethods?: RPCMethod[];
@@ -54,6 +55,7 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
   variables,
   placeholder,
   containerClassName,
+  inputClassName,
   showExplainButton = true,
   collectionId,
   grpcMethods = [],
@@ -317,6 +319,7 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
         placeholder={placeholder}
         showExplainButton={showExplainButton}
         containerClassName="w-full"
+        className={inputClassName}
         aria-autocomplete="list"
         aria-expanded={listboxOpen}
         aria-controls={listboxOpen ? listboxId : undefined}
