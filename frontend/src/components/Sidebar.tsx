@@ -146,9 +146,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingEnv, setEditingEnv] = useState<Environment | null>(null);
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
 
-  // Fetch RPC methods for all collections so proto issue icons show even when collapsed.
-  const allCollectionIds = useMemo(() => collections.map((c) => c.id), [collections]);
-  const { methodsByCollectionId, protoIssuesByCollectionId } = useCollectionsRPCMethods(allCollectionIds);
+  // Fetch RPC methods for selected + expanded collections only (avoid fan-out across all collections).
+  const rpcDiscoveryCollectionIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (selectedCollection?.id) ids.add(selectedCollection.id);
+    for (const id of expandedCollections) ids.add(id);
+    return Array.from(ids);
+  }, [selectedCollection?.id, expandedCollections]);
+  const { methodsByCollectionId, protoIssuesByCollectionId } = useCollectionsRPCMethods(rpcDiscoveryCollectionIds);
 
   // Delete confirmation modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);

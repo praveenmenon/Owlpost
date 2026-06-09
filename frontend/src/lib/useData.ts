@@ -237,7 +237,7 @@ export const useCollectionMessageTypes = (collectionId: string | null) => {
 
 // RPC Methods from proto files (single collection)
 export const useCollectionRPCMethods = (collectionId: string | null | undefined) => {
-  return useQuery<RPCMethod[], ApiError>(
+  const query = useQuery<RPCMethod[], ApiError>(
     ['collectionRPCMethods', collectionId],
     async () => {
       if (!collectionId) return [];
@@ -249,6 +249,20 @@ export const useCollectionRPCMethods = (collectionId: string | null | undefined)
       retry: false,
     }
   );
+
+  // Treat errors as settled loads with an empty list so callers don't stay in "loading" forever.
+  const data: RPCMethod[] | undefined = !collectionId
+    ? []
+    : query.isLoading && !query.isFetched
+      ? undefined
+      : query.isError
+        ? []
+        : (query.data ?? []);
+
+  const protoDependencyCheck =
+    query.isError && query.error instanceof ApiError ? query.error.dependencyCheck : undefined;
+
+  return { ...query, data, protoDependencyCheck };
 };
 
 export type CollectionsRPCMethodsResult = {
@@ -271,6 +285,7 @@ export const useCollectionsRPCMethods = (collectionIds: string[]): CollectionsRP
   const protoIssuesByCollectionId: Record<string, ProtoDependencyCheck | undefined> = {};
   collectionIds.forEach((id, i) => {
     const result = results[i];
+    if (result?.isLoading && !result.isFetched) return;
     if (result?.isError && result.error instanceof ApiError) {
       methodsByCollectionId[id] = [];
       if (result.error.dependencyCheck && result.error.dependencyCheck.ok === false) {
