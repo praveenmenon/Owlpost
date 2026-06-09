@@ -2,9 +2,11 @@ import React from 'react';
 import { X, FileText, FolderOpen, Upload } from 'lucide-react';
 import { useQueryClient } from 'react-query';
 import { collectionProtobufApi, protoApi } from '../lib/api';
-import { useCollections, useCollectionRPCMethods } from '../lib/useData';
+import { useCollections, useCollectionRPCMethods, refreshCollectionRPCMethods } from '../lib/useData';
 import { useScrollLock } from '../lib/useScrollLock';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ProtoDependencyWarning } from './ProtoDependencyWarning';
+import { matchProtoIssueToFile } from '../lib/protoIssueUtils';
 import { 
   trackProtobufRegistration, 
   trackProtobufValidation, 
@@ -476,12 +478,12 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         queryClient.invalidateQueries(['collectionMessageTypes', selectedCollectionId]);
         queryClient.refetchQueries(['collectionMessageTypes', selectedCollectionId]);
         queryClient.invalidateQueries(['collectionProtobufs', selectedCollectionId]);
-        queryClient.invalidateQueries(['collectionRPCMethods', selectedCollectionId]);
-        // no need to refetch explicitly; components will pick up via invalidation
       } else if (scope === 'global') {
         queryClient.invalidateQueries('globalProtosCount');
         queryClient.refetchQueries('globalProtosCount');
       }
+      // Global protos affect every collection's compile graph — refresh all sidebar RPC state.
+      await refreshCollectionRPCMethods(queryClient);
       try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated')); } catch {}
 
       if (scope === 'collection' && selectedCollectionId) {
@@ -525,10 +527,10 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
     <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
       <div
         ref={modalContentRef}
-        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] overflow-hidden grid grid-cols-1 grid-rows-[auto_1fr]"
+        className="dh-modal-shell grid grid-cols-1 grid-rows-[auto_1fr]"
       >
         {/* Header */}
-        <div className="flex w-full min-w-0 items-center justify-between p-6 border-b border-border">
+        <div className="dh-modal-header w-full min-w-0">
           <h2 className="text-lg font-semibold text-fg">Protobuf Registry</h2>
           <button
             onClick={() => {
@@ -880,7 +882,14 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
             {/* Table */}
             <div className="flex-1 overflow-auto p-4">
               {scope === 'collection' && selectedCollectionId && depStatus && depStatus.ok === false && registeredProtos.length > 0 && (
-                <div className="mb-3 p-3 border border-warning bg-warning/15 rounded text-warning-fg text-sm">Dependency issues detected</div>
+                <div className="mb-3 p-3 border border-warning bg-warning/15 rounded text-warning-fg text-sm">
+                  <div className="font-medium">Dependency issues detected</div>
+                  {depStatus.missing && depStatus.missing.length > 0 && (
+                    <div className="mt-1 text-xs">
+                      Missing global imports: {depStatus.missing.map((m) => m.split(/[\\/]/).pop() || m).join(', ')}
+                    </div>
+                  )}
+                </div>
               )}
               {scope === 'collection' && !selectedCollectionId ? (
                 <div className="text-sm text-muted">Select a collection to view and manage its protos.</div>
@@ -906,11 +915,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                     </thead>
                     <tbody>
                       {(() => {
-                        const base = (s: string) => {
-                          if (!s) return s;
-                          const parts = s.split('/');
-                          return parts[parts.length - 1] || s;
-                        };
                         const shortFile = (s?: string) => {
                           if (!s) return '';
                           const parts = s.split(/[\\/]/);
@@ -920,32 +924,24 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                           if (!s) return '—';
                           return s.length > 12 ? `${s.slice(0, 10)}…` : s;
                         };
-                        const matchRow = (issue: any, name: string) => {
-                          if (!issue || !name) return false;
-                          const f = issue.File || '';
-                          if (!f) return false;
-                          const fb = base(f);
-                          return fb === name || f.endsWith('/' + name);
-                        };
-                        const hasIssue = (name: string) => !!depStatus?.issues?.some(i => matchRow(i, name));
+                        const hasIssue = (name: string) => !!depStatus?.issues?.some(i => matchProtoIssueToFile(i, name));
                         const filtered = registeredProtos.filter(p => !searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase()));
                         filtered.sort((a, b) => (hasIssue(b.name) ? 1 : 0) - (hasIssue(a.name) ? 1 : 0));
                         const paged = filtered;
-                        const anyMissing = !!(depStatus?.missing && depStatus.missing.length);
                         const rows: React.ReactNode[] = paged.map(p => (
                           <React.Fragment key={p.id}>
                             <tr className="border-t border-border hover:bg-accent/10">
                               <td
                                 className={`py-2 pr-4 max-w-[420px] truncate text-fg ${
-                                  depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing ? 'cursor-pointer' : ''
+                                  hasIssue(p.name) ? 'cursor-pointer' : ''
                                 }`}
-                                title={p.name}
+                                title={hasIssue(p.name) ? undefined : p.name}
                                 onClick={() => {
-                                  if (depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) {
+                                  if (hasIssue(p.name)) {
                                     setExpandedIssueRows(prev => ({ ...prev, [p.name]: !prev[p.name] }));
                                   }
                                 }}
-                                role={depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing ? 'button' : undefined}
+                                role={hasIssue(p.name) ? 'button' : undefined}
                                 aria-expanded={!!expandedIssueRows[p.name]}
                               >
                                 {p.name}
@@ -954,22 +950,18 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                                     ({rpcCountByProto[p.name]} method{rpcCountByProto[p.name] !== 1 ? 's' : ''})
                                   </span>
                                 )}
-                                {(depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) &&
-                                  (() => {
-                                    const iss = depStatus.issues && depStatus.issues.find(i => matchRow(i, p.name));
-                                    const title =
-                                      (iss && (iss.Missing ? `Missing: ${shortFile(iss.Missing)}` : iss.Message || 'Dependency issue')) ||
-                                      (depStatus.missing ? `Missing: ${depStatus.missing.map(shortFile).join(', ')}` : 'Dependency issue');
-                                    return (
-                                      <span title={title} className="ml-2 inline-block align-middle text-warning" aria-label="Dependency issue">
-                                        ⚠️
-                                      </span>
-                                    );
-                                  })()}
+                                {hasIssue(p.name) && (
+                                  <ProtoDependencyWarning
+                                    issue={depStatus!.issues!.find(i => matchProtoIssueToFile(i, p.name))}
+                                    size="sm"
+                                    tooltipPosition="bottom"
+                                    className="ml-2"
+                                  />
+                                )}
                               </td>
                               <td className="py-2 pr-4">
-                                {hasIssue(p.name) || anyMissing ? (
-                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-warning/20 text-warning-fg border border-warning/30 text-xs font-medium" title="Missing or unresolved dependencies">
+                                {hasIssue(p.name) ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-warning/20 text-warning-fg border border-warning/30 text-xs font-medium">
                                     Needs deps
                                   </span>
                                 ) : (
@@ -1007,12 +999,12 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                                 </div>
                               </td>
                             </tr>
-                            {expandedIssueRows[p.name] && (depStatus?.issues?.some(i => matchRow(i, p.name)) || anyMissing) && (
+                            {expandedIssueRows[p.name] && hasIssue(p.name) && (
                               <tr className="bg-card/50">
                                 <td colSpan={5} className="px-4 py-3">
                                   <div className="space-y-2">
-                                    {(depStatus.issues || [])
-                                      .filter(i => matchRow(i, p.name))
+                                    {(depStatus!.issues || [])
+                                      .filter(i => matchProtoIssueToFile(i, p.name))
                                       .map((iss, idx) => (
                                         <div
                                           key={idx}
@@ -1025,9 +1017,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                                           {iss.ConflictWith ? ` — conflicts with ${shortFile(iss.ConflictWith)}` : ''}
                                         </div>
                                       ))}
-                                    {(!depStatus?.issues || !(depStatus.issues || []).some(i => matchRow(i, p.name))) && anyMissing && (
-                                      <div className="text-xs text-warning-fg">{`Missing imports: ${depStatus.missing!.map(shortFile).join(', ')}`}</div>
-                                    )}
                                   </div>
                                 </td>
                               </tr>
@@ -1131,7 +1120,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                     pushActivity('success', `Deleted ${confirmDelete.target?.name}`);
                   }
                   await refreshRegisteredProtos();
-                  queryClient.invalidateQueries(['collectionRPCMethods', selectedCollectionId]);
+                  await refreshCollectionRPCMethods(queryClient);
                   queryClient.invalidateQueries(['collectionMessageTypes', selectedCollectionId]);
                   try {
                     pushActivity('info', 'Checking dependencies…');
@@ -1154,6 +1143,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                   await refreshRegisteredProtos();
                   queryClient.invalidateQueries('messageTypes');
                   queryClient.refetchQueries('messageTypes');
+                  await refreshCollectionRPCMethods(queryClient);
                   try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated')); } catch {}
                 }
               } catch (e: any) {

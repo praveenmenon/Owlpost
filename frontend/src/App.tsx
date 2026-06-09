@@ -5,7 +5,8 @@ import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
-import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods } from './lib/useData';
+import { PanelChrome } from './components/PanelChrome';
+import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods } from './lib/useData';
 import { preferencesApi } from './lib/api';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
@@ -20,6 +21,7 @@ import { RegisterProtoWorkspace } from './components/RegisterProtoWorkspace';
 import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
 import { ConfirmDialogProvider } from './components/ConfirmDialogProvider';
 import { X } from 'lucide-react';
+import { useQueryClient } from 'react-query';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
@@ -182,6 +184,7 @@ function App() {
 function MainArea({ userKey }: { userKey: string }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [selectedCollection, setSelectedCollection] = useState<Collection | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
   const [activeEnvironment, setActiveEnvironment] = useState<string>('');
@@ -264,8 +267,9 @@ function MainArea({ userKey }: { userKey: string }) {
     trackProtobufManagement('close_workspace', scope, protoRegistryCollectionId ?? undefined);
     setProtoRegistryOpen(false);
     setProtoRegistryCollectionId(null);
+    void refreshCollectionRPCMethods(queryClient);
     try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
-  }, [protoRegistryCollectionId]);
+  }, [protoRegistryCollectionId, queryClient]);
 
   // Listen for settings modal open event
   useEffect(() => {
@@ -275,6 +279,15 @@ function MainArea({ userKey }: { userKey: string }) {
     window.addEventListener('dh:open:settings', handleOpenSettings);
     return () => window.removeEventListener('dh:open:settings', handleOpenSettings);
   }, []);
+
+  // Refresh sidebar RPC methods when protos change elsewhere (e.g. onboarding, registry uploads).
+  useEffect(() => {
+    const onProtosUpdated = () => {
+      void refreshCollectionRPCMethods(queryClient);
+    };
+    window.addEventListener('dh:firstRun:protos:updated', onProtosUpdated);
+    return () => window.removeEventListener('dh:firstRun:protos:updated', onProtosUpdated);
+  }, [queryClient]);
 
   // Restore previously selected environment on first load (backend pref first, then local)
   useEffect(() => {
@@ -727,9 +740,8 @@ function MainArea({ userKey }: { userKey: string }) {
               </button>
             </div>
           ) : (
-            <div className="h-full flex flex-col">
-              {/* Header */}
-              <div className="flex items-center justify-between dh-panel-padding border-b border-border">
+            <PanelChrome className="h-full">
+              <PanelChrome.TitleBar>
                 <h3 className="text-lg font-semibold text-fg">Variables Preview</h3>
                 <button
                   type="button"
@@ -740,10 +752,9 @@ function MainArea({ userKey }: { userKey: string }) {
                 >
                   <X className="h-4 w-4" />
                 </button>
-              </div>
-              
-              {/* Variables Preview Content */}
-              <div className="flex-1 overflow-hidden dh-panel-padding">
+              </PanelChrome.TitleBar>
+
+              <PanelChrome.Body className="overflow-y-auto min-h-0">
                 {selectedCollection && (
                   <VariablesPreview
                     collection={selectedCollection}
@@ -758,8 +769,8 @@ function MainArea({ userKey }: { userKey: string }) {
                     }}
                   />
                 )}
-              </div>
-            </div>
+              </PanelChrome.Body>
+            </PanelChrome>
           )}
         </div>
       </div>

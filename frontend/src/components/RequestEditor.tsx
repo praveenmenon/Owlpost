@@ -25,7 +25,7 @@ import { HttpBodyModeSelector } from './requestBody/HttpBodyModeSelector';
 import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage, trackRequestSave, trackActivationMilestone } from '../analytics';
 import { TransportPlatform } from '../platform/transport';
 import { Tooltip, RichTooltip } from './Tooltip';
-import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass } from './requestActionButton';
+import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass, requestToolbarDropdownButtonClass, requestToolbarInputClass } from './requestActionButton';
 import { buildRealisticSampleBody, clearBodyValues, generateMinimalBody } from '../lib/bodySampleFill';
 import { resolveHttpBodyMode, validateJsonString, type JsonValidationResult } from '../lib/jsonBody';
 import { extractGrpcServerBaseFromSavedUrl, parseGrpcEndpoint } from '../lib/grpcEndpoint';
@@ -38,6 +38,7 @@ import { useConfirm } from './ConfirmDialogProvider';
 import { confirmClearAll, confirmFillSample } from '../lib/requestBodyActions';
 import { addUrlHistoryEntry } from '../lib/urlHistory';
 import { ConfirmDialog } from './ConfirmDialog';
+import { PanelChrome } from './PanelChrome';
 
 interface RequestEditorProps {
   userKey?: string;
@@ -1640,6 +1641,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => ({ label: m, value: m }))}
       value={method}
       onChange={handleMethodChange}
+      className="w-full"
+      buttonClassName={requestToolbarDropdownButtonClass}
       labelClassName={
         method === 'GET' ? 'text-success' :
         method === 'POST' ? 'text-info' :
@@ -1766,28 +1769,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       className={`flex-1 min-h-0 flex flex-col bg-bg text-fg ${isResizingVertical ? 'select-none' : ''}`}
     >
       {/* Header */}
-      <div className="border-b border-border dh-panel-padding relative z-40">
-        <div className="space-y-3">
-          {isGrpcUi && activeRpcMethod ? (
-            <div className="flex items-center justify-between gap-grid">
-              <div className="flex items-center gap-2 text-xs text-muted min-w-0 flex-1">
-                {collectionBreadcrumbElements}
-                <span>{activeRpcMethod.sourceProto}</span>
-                <ChevronRight className="h-3 w-3 flex-shrink-0" />
-                <span>{activeRpcMethod.serviceName}</span>
-                <ChevronRight className="h-3 w-3 flex-shrink-0" />
-                <span className="text-fg font-medium">{activeRpcMethod.methodName}</span>
-                <span className={clsx('ml-2 px-1.5 py-0.5 rounded text-[10px] flex-shrink-0', getGrpcMethodTypeBadgeClass(activeRpcMethod.methodType || ''))}>
-                  {activeRpcMethod.methodType.replace('_', ' ')}
-                </span>
-              </div>
-              {saveButton}
-            </div>
-          ) : null}
-
-          {!isGrpcUi ? (
-            <div className="grid grid-cols-[7rem_minmax(0,1fr)_auto] gap-x-grid gap-y-row items-center">
-              <div className="col-span-2 min-w-0 flex items-center gap-2">
+      <div className="relative z-40 flex flex-col flex-shrink-0">
+        {!isGrpcUi ? (
+          <>
+            <PanelChrome.TitleBar className="min-w-0">
+              <div className="min-w-0 flex items-center gap-2 flex-1 overflow-hidden">
                 {collectionBreadcrumbElements}
                 <div className="min-w-0 flex-1">
                   {isEditingRequestName ? (
@@ -1834,34 +1820,56 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 </div>
               </div>
               {saveButton}
-
-              <div className="w-28 shrink-0">{httpMethodDropdown}</div>
-              <div className="flex min-w-0 items-center gap-3">
-                <UrlHistoryInput
-                  userKey={userKey}
-                  collections={collections}
-                  value={url}
-                  onChange={setUrl}
-                  method={method}
-                  onMethodChange={setMethod}
-                  placeholder="Enter the request URL— variables are allowed with {{name}}"
-                  variables={{ ...(collection?.variables || {}), ...(environment?.variables || {}) }}
-                  showExplainButton
-                  containerClassName="flex-1 min-w-0"
-                  collectionId={collection?.id}
-                  grpcMethods={hasRpcSuggestions ? (collectionRpcMethods || []) : []}
-                  onSelectCatalogMethod={(fullMethod) => {
-                    if (!collection || !onRequestSelect) return;
-                    onRequestSelect(collection.id, `rpc::${fullMethod}`);
-                  }}
-                />
+            </PanelChrome.TitleBar>
+            <PanelChrome.Toolbar className="py-0">
+              <div className="grid grid-cols-[7rem_minmax(0,1fr)_auto] gap-x-grid items-center w-full">
+                <div className="w-28 shrink-0">{httpMethodDropdown}</div>
+                <div className="flex min-w-0 items-center gap-3">
+                  <UrlHistoryInput
+                    userKey={userKey}
+                    collections={collections}
+                    value={url}
+                    onChange={setUrl}
+                    method={method}
+                    onMethodChange={setMethod}
+                    placeholder="Enter the request URL— variables are allowed with {{name}}"
+                    variables={{ ...(collection?.variables || {}), ...(environment?.variables || {}) }}
+                    showExplainButton
+                    containerClassName="flex-1 min-w-0"
+                    inputClassName={requestToolbarInputClass}
+                    collectionId={collection?.id}
+                    grpcMethods={hasRpcSuggestions ? (collectionRpcMethods || []) : []}
+                    onSelectCatalogMethod={(fullMethod) => {
+                      if (!collection || !onRequestSelect) return;
+                      onRequestSelect(collection.id, `rpc::${fullMethod}`);
+                    }}
+                  />
+                </div>
+                {sendActionCell}
               </div>
-              {sendActionCell}
-            </div>
-          ) : (
-            <div className="space-y-3">
+            </PanelChrome.Toolbar>
+          </>
+        ) : (
+          <>
+            {activeRpcMethod ? (
+              <PanelChrome.TitleBar>
+                <div className="flex items-center gap-2 text-xs text-muted min-w-0 flex-1">
+                  {collectionBreadcrumbElements}
+                  <span>{activeRpcMethod.sourceProto}</span>
+                  <ChevronRight className="h-3 w-3 flex-shrink-0" />
+                  <span>{activeRpcMethod.serviceName}</span>
+                  <ChevronRight className="h-3 w-3 flex-shrink-0" />
+                  <span className="text-fg font-medium">{activeRpcMethod.methodName}</span>
+                  <span className={clsx('ml-2 px-1.5 py-0.5 rounded text-[10px] flex-shrink-0', getGrpcMethodTypeBadgeClass(activeRpcMethod.methodType || ''))}>
+                    {activeRpcMethod.methodType.replace('_', ' ')}
+                  </span>
+                </div>
+                {saveButton}
+              </PanelChrome.TitleBar>
+            ) : null}
+            <PanelChrome.Toolbar className="py-0">
               {activeRpcMethod ? (
-                <div className="flex items-center gap-grid">
+                <div className="flex items-center gap-grid w-full">
                   <div className="flex flex-1 min-w-0 items-stretch gap-grid">
                     <div className="flex items-center flex-shrink-0 gap-2 min-w-0" style={{ minWidth: '280px', maxWidth: '55%' }}>
                       <span className="pl-0 pr-1 text-xs text-muted whitespace-nowrap select-none font-medium shrink-0">Server:</span>
@@ -1888,13 +1896,15 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   {sendActionCell}
                 </div>
               ) : (
-                <div className="rounded-md border border-border bg-card/60 px-3 py-2 text-sm text-muted">
+                <div className="rounded-md border border-border bg-card/60 px-3 py-2 text-sm text-muted w-full">
                   Loading RPC method details...
                 </div>
               )}
-            </div>
-          )}
+            </PanelChrome.Toolbar>
+          </>
+        )}
 
+        <div className="dh-panel-padding-x">
           {showBodyClearedNotice && bodyBackupRef.current && (method === 'GET' || method === 'HEAD') && (
             <div className="mt-2 flex items-center justify-between gap-3 rounded-md border border-warning/15 bg-warning/15 px-3 py-2 text-xs text-warning-fg">
               <div className="flex items-center gap-2 min-w-0">

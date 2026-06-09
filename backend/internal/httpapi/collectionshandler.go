@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -492,200 +493,30 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 func (api *API) checkCollectionProtobufs(c *gin.Context) {
 	collectionID := c.Param("id")
 
-	fileContents := map[string][]byte{}
-	// Keep a separate snapshot of collection files to drive reference detection
-	collectionContents := map[string][]byte{}
-	collectionPaths := map[string]bool{}
-	collectionBases := map[string]bool{}
-	// Collection files
-	if rows, qerr := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); qerr == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var name, content string
-			if scanErr := rows.Scan(&name, &content); scanErr == nil {
-				fileContents[name] = []byte(content)
-				collectionContents[name] = []byte(content)
-				collectionPaths[filepath.ToSlash(name)] = true
-				collectionBases[filepath.Base(name)] = true
-			}
-		}
-	}
-	// Global files
-	type globalMeta struct {
-		Name, Content string
-		ImportPath    *string
-		Version       *string
-	}
-	globals := make([]globalMeta, 0)
-	// Get current user ID to filter global protobufs
-	uid, hasUID := api.getUserID(c)
+	_, hasUID := api.getUserID(c)
 	if !hasUID {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
 		return
 	}
-	if grows, gerr := api.pool.Query(c, `SELECT name, content, import_path, version FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); gerr == nil {
-		defer grows.Close()
-		for grows.Next() {
-			var name, content string
-			var importPath *string
-			var version *string
-			if scanErr := grows.Scan(&name, &content, &importPath, &version); scanErr == nil {
-				globals = append(globals, globalMeta{Name: name, Content: content, ImportPath: importPath, Version: version})
-				key := name
-				if importPath != nil && strings.TrimSpace(*importPath) != "" {
-					key = filepath.ToSlash(strings.TrimSpace(*importPath))
-				}
-				// Prefer collection files over globals: only add global if collection doesn't provide it
-				if _, exists := fileContents[key]; !exists {
-					fileContents[key] = []byte(content)
-				}
-			}
-		}
-	}
 
-	// Compute referenced globals from collection imports (only from collection contents)
-	reImport := regexp.MustCompile(`import\s+"([^"]+\.proto)";`)
-	globalByPath := make(map[string]globalMeta)
-	globalByBase := make(map[string]globalMeta)
-	for _, g := range globals {
-		key := g.Name
-		if g.ImportPath != nil && strings.TrimSpace(*g.ImportPath) != "" {
-			key = filepath.ToSlash(strings.TrimSpace(*g.ImportPath))
+	result, err := api.compileCollectionProtos(c, collectionID)
+	if err != nil {
+		if errors.Is(err, ErrInvalidCollectionID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
+			return
 		}
-		globalByPath[key] = g
-		base := filepath.Base(key)
-		if _, ok := globalByBase[base]; !ok {
-			globalByBase[base] = g
+		if errors.Is(err, ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
+			return
 		}
-	}
-	referencedSet := make(map[string]globalMeta)
-	for name, b := range collectionContents { // Only collection files
-		_ = name
-		content := string(b)
-		imports := reImport.FindAllStringSubmatch(content, -1)
-		for _, m := range imports {
-			if len(m) < 2 {
-				continue
-			}
-			imp := filepath.ToSlash(strings.TrimSpace(m[1]))
-			base := filepath.Base(imp)
-			// If this import is satisfied by collection (by path or basename), skip
-			if collectionPaths[imp] || collectionBases[base] {
-				continue
-			}
-			if g, ok := globalByPath[imp]; ok {
-				referencedSet[g.Name] = g
-				continue
-			}
-			// fallback to basename match
-			if g, ok := globalByBase[base]; ok {
-				referencedSet[g.Name] = g
-			}
-		}
-	}
-
-	if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
-		depErr := err.Error()
-		// Try to produce per-file issues
-		type Issue struct{ File, Type, Message, Missing, Location, ConflictWith string }
-		issues := []Issue{}
-		missingSet := map[string]bool{}
-
-		lines := strings.Split(depErr, "\n")
-		// Patterns capturing: source file, location, and missing import (robust)
-		reA := regexp.MustCompile(`.*?([^:\s]+\.proto):(\d+):(\d+): .*?\"([^\"]+\.proto)\" .* not found`)
-		reB := regexp.MustCompile(`.*?([^:\s]+\.proto):(\d+):(\d+): .*open .*?([^"'\s:]+\.proto): no such file or directory`)
-		reC := regexp.MustCompile(`.*?Import \"([^\"]+\.proto)\" was not found`) // no source prefix
-		// Generic resolver failures (e.g., well-known types not bundled)
-		reD := regexp.MustCompile(`could not resolve import \"([^\"]+\.proto)\"`)
-		// Basename from 'file not found: <temp>/<name>.proto'
-		reE := regexp.MustCompile(`file not found:\s+.*?[\\/]?([^\\/]+\.proto)$`)
-		// Duplicate/Conflict patterns (best-effort)
-		reDup1 := regexp.MustCompile(`^([^:\s]+\.proto):(\d+):(\d+): .*duplicate symbol .*?['\"]([A-Za-z0-9_\.]+)['\"].* in (.+\.proto)`)
-		reDup2 := regexp.MustCompile(`^([^:\s]+\.proto):(\d+):(\d+): .*already defined in ['\"]?([^'\"]+\.proto)['\"]?`)
-		for _, ln := range lines {
-			if m := reA.FindStringSubmatch(ln); len(m) > 0 {
-				src, line, col, miss := m[1], m[2], m[3], m[4]
-				missingSet[miss] = true
-				issues = append(issues, Issue{File: src, Type: "error", Missing: miss, Location: line + ":" + col, Message: "Missing import: " + miss})
-				continue
-			}
-			if m := reD.FindStringSubmatch(ln); len(m) > 0 {
-				miss := strings.TrimSpace(m[1])
-				missingSet[miss] = true
-				issues = append(issues, Issue{File: "", Type: "error", Missing: miss, Message: "Missing import: " + miss})
-				continue
-			}
-			if m := reB.FindStringSubmatch(ln); len(m) > 0 {
-				src, line, col, miss := m[1], m[2], m[3], m[4]
-				missingSet[miss] = true
-				issues = append(issues, Issue{File: src, Type: "error", Missing: miss, Location: line + ":" + col, Message: "Missing import: " + miss})
-				continue
-			}
-			if m := reC.FindStringSubmatch(ln); len(m) > 0 {
-				miss := m[1]
-				missingSet[miss] = true
-				issues = append(issues, Issue{File: "", Type: "error", Missing: miss, Message: "Missing import: " + miss})
-				continue
-			}
-			if m := reE.FindStringSubmatch(ln); len(m) > 0 {
-				base := m[1]
-				missingSet[base] = true
-				issues = append(issues, Issue{File: "", Type: "error", Missing: base, Message: "Missing file: " + base})
-				continue
-			}
-			if m := reDup1.FindStringSubmatch(ln); len(m) > 0 {
-				src, line, col, symbol, other := m[1], m[2], m[3], m[4], strings.TrimSpace(m[5])
-				issues = append(issues, Issue{File: src, Type: "error", Location: line + ":" + col, ConflictWith: other, Message: "Duplicate symbol: " + symbol + " (conflicts with " + other + ")"})
-				continue
-			}
-			if m := reDup2.FindStringSubmatch(ln); len(m) > 0 {
-				src, line, col, other := m[1], m[2], m[3], strings.TrimSpace(m[4])
-				issues = append(issues, Issue{File: src, Type: "error", Location: line + ":" + col, ConflictWith: other, Message: "Already defined in: " + other})
-				continue
-			}
-		}
-		// Flatten missing
-		missing := make([]string, 0, len(missingSet))
-		for k := range missingSet {
-			missing = append(missing, k)
-		}
-		// referenced globals payload
-		referenced := make([]gin.H, 0, len(referencedSet))
-		for _, g := range referencedSet {
-			referenced = append(referenced, gin.H{
-				"name": g.Name,
-				"importPath": func() *string {
-					if g.ImportPath != nil {
-						s := filepath.ToSlash(strings.TrimSpace(*g.ImportPath))
-						return &s
-					}
-					return nil
-				}(),
-				"version": g.Version,
-			})
-		}
-		c.JSON(http.StatusOK, gin.H{"ok": false, "error": depErr, "missing": missing, "issues": issues, "referencedGlobals": referenced})
+		api.logger.Error().Err(err).Str("collectionId", collectionID).Msg("Failed to compile collection protos for check")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to check protos"})
 		return
 	}
-	// Success
-	// referenced globals payload
-	referenced := make([]gin.H, 0, len(referencedSet))
-	for _, g := range referencedSet {
-		referenced = append(referenced, gin.H{
-			"name": g.Name,
-			"importPath": func() *string {
-				if g.ImportPath != nil {
-					s := filepath.ToSlash(strings.TrimSpace(*g.ImportPath))
-					return &s
-				}
-				return nil
-			}(),
-			"version": g.Version,
-		})
-	}
-	c.JSON(http.StatusOK, gin.H{"ok": true, "referencedGlobals": referenced})
+
+	c.JSON(http.StatusOK, protoCompileResultToDependencyCheck(result))
 }
+
 
 // listCollectionProtobufs returns all protobuf descriptors available for a collection
 func (api *API) listCollectionProtobufs(c *gin.Context) {

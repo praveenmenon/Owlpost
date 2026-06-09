@@ -130,6 +130,8 @@
     /* App chrome sizing (match Postman-like density) */
     --footer-h: 24px;
     --header-h: 44px;
+    --panel-title-min-h: 44px;
+    --panel-toolbar-min-h: 40px;
 
     /* App spacing scale */
     --space-xs: 4px;
@@ -543,6 +545,21 @@
     @apply px-panel;
   }
 
+  .dh-panel-title-bar {
+    @apply flex items-center justify-between dh-panel-padding-x py-row flex-shrink-0 overflow-hidden;
+    height: var(--panel-title-min-h);
+    min-height: var(--panel-title-min-h);
+  }
+
+  .dh-panel-toolbar {
+    @apply flex items-center dh-panel-padding-x py-row border-b border-border flex-shrink-0;
+    min-height: var(--panel-toolbar-min-h);
+  }
+
+  .dh-panel-toolbar-col {
+    @apply dh-panel-toolbar flex-col items-stretch justify-center gap-stack;
+  }
+
   .dh-stack {
     @apply space-y-stack;
   }
@@ -561,6 +578,23 @@
 
   .dh-tab-item {
     @apply pb-panel inline-flex items-center text-sm font-medium border-b-2;
+  }
+
+  .dh-modal-shell {
+    @apply bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)];
+    @apply max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] overflow-hidden;
+  }
+
+  .dh-modal-header {
+    @apply flex items-center justify-between p-6 border-b border-border flex-shrink-0;
+  }
+
+  .dh-modal-body {
+    @apply flex-1 min-h-0 overflow-y-auto custom-scrollbar p-6;
+  }
+
+  .dh-modal-footer {
+    @apply p-6 border-t border-border flex items-center justify-end gap-row flex-shrink-0;
   }
 
   .btn-primary {
