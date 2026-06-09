@@ -21,6 +21,8 @@ import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, tr
 
 
 class ApiError extends Error {
+  dependencyCheck?: import('./types').ProtoDependencyCheck;
+
   constructor(public status: number, message: string) {
     super(message);
     this.name = 'ApiError';
@@ -121,6 +123,9 @@ async function apiRequest<T = any>(
         (apiError as any).isErrorResponse = true;
         (apiError as any).decodedError = errorData.decoded;
         (apiError as any).errorBodyBase64 = errorData.bodyBase64;
+      }
+      if (errorData && errorData.dependencyCheck && typeof errorData.dependencyCheck === 'object') {
+        apiError.dependencyCheck = errorData.dependencyCheck;
       }
       // Rate limit (429): user-friendly message, retry_after, and dedicated analytics.
       // Handle both structured (JSON with limit_kind) and unstructured (CDN/proxy) 429 responses.

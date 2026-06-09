@@ -14,6 +14,9 @@ import {
   useUpdateCollection,
   useCollectionsRPCMethods
 } from '../lib/useData';
+import { hasProtoCompileIssue } from '../lib/protoIssueUtils';
+import { ProtoDependencyWarning } from './ProtoDependencyWarning';
+import { PanelChrome } from './PanelChrome';
 import { EnvironmentModal } from './EnvironmentModal';
 import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
@@ -143,15 +146,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingEnv, setEditingEnv] = useState<Environment | null>(null);
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
 
-  // Only fetch RPC methods for expanded or selected collections to avoid N requests on load.
-  // react-query's cache settings ensure previously fetched data can be reused, so
-  // collapsed collections retain their data.
-  const activeCollectionIds = useMemo(() => {
-    const ids = new Set(expandedCollections);
+  // Fetch RPC methods for selected + expanded collections only (avoid fan-out across all collections).
+  const rpcDiscoveryCollectionIds = useMemo(() => {
+    const ids = new Set<string>();
     if (selectedCollection?.id) ids.add(selectedCollection.id);
+    for (const id of expandedCollections) ids.add(id);
     return Array.from(ids);
-  }, [expandedCollections, selectedCollection?.id]);
-  const rpcMethodsByCollectionId = useCollectionsRPCMethods(activeCollectionIds);
+  }, [selectedCollection?.id, expandedCollections]);
+  const { methodsByCollectionId, protoIssuesByCollectionId } = useCollectionsRPCMethods(rpcDiscoveryCollectionIds);
 
   // Delete confirmation modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -348,39 +350,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <div className="w-full h-full bg-card flex flex-col text-fg transition-all duration-300 overflow-hidden">
-        {/* Header */}
-        <div className="dh-panel-padding flex-shrink-0">
-          <div className="flex items-center justify-between mb-0 min-w-0">
-            <div className="flex items-center text-lg font-semibold text-fg min-w-0">
-              <button
-                type="button"
-                onClick={() => onCollapse && onCollapse()}
-                className="p-1 mr-2 rounded hover:bg-accent/10 flex-shrink-0"
-                title="Collapse sidebar"
-              >
-                <Archive className="h-5 w-5 text-muted" />
-              </button>
-              <span className="truncate">Collections</span>
-            </div>
-            <Tooltip content="Create a new collection" position="bottom">
-              <button
-                data-tour="new-collection-btn"
-                onClick={() => {
-                  try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
-                  setShowCreateCollection(true);
-                  setIsFirstRunCollection(false);
-                }}
-                className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring flex-shrink-0"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-            </Tooltip>
+      <PanelChrome className="w-full bg-card text-fg transition-all duration-300">
+        <PanelChrome.TitleBar>
+          <div className="flex items-center text-lg font-semibold text-fg min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => onCollapse && onCollapse()}
+              className="p-1 mr-2 rounded hover:bg-accent/10 flex-shrink-0"
+              title="Collapse sidebar"
+            >
+              <Archive className="h-5 w-5 text-muted" />
+            </button>
+            <span className="truncate">Collections</span>
           </div>
-        </div>
+          <Tooltip content="Create a new collection" position="bottom">
+            <button
+              data-tour="new-collection-btn"
+              onClick={() => {
+                try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
+                setShowCreateCollection(true);
+                setIsFirstRunCollection(false);
+              }}
+              className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring flex-shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </Tooltip>
+        </PanelChrome.TitleBar>
 
-        {/* Collections List */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar pb-4 min-w-0">
+        <PanelChrome.Body className="overflow-y-auto custom-scrollbar">
           {collections.length === 0 ? (
             <div className="dh-panel-padding text-center text-muted">
               <Folder className="h-12 w-12 mx-auto mb-2 text-muted" />
@@ -408,8 +406,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </div>
           ) : (
-            <div className="p-row">
-              {collections.map((collection) => {
+            <div className="px-row pb-4">
+              {collections.map((collection, collectionIndex) => {
                 const isExpanded = expandedCollections.has(collection.id);
                 const isSelected = selectedCollection?.id === collection.id;
 
@@ -417,9 +415,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div key={collection.id} className="mb-2">
                     {/* Collection Header */}
                     <div
-                      className={`group flex items-center justify-between p-row rounded-md cursor-pointer transition-colors ${
-                        isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10'
-                      }`}
+                      className={cn(
+                        'group flex items-center justify-between p-row rounded-md cursor-pointer transition-colors',
+                        collectionIndex === 0 && 'min-h-[var(--panel-toolbar-min-h)]',
+                        isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10',
+                      )}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -454,6 +454,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </button>
                         <Folder className="h-4 w-4 text-muted flex-shrink-0" />
                         <span className="text-sm font-medium truncate min-w-0">{collection.name}</span>
+                        {hasProtoCompileIssue(protoIssuesByCollectionId[collection.id]) && (
+                          <ProtoDependencyWarning
+                            check={protoIssuesByCollectionId[collection.id]!}
+                            interactive
+                            tooltipPosition="right"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenProtoRegistry?.(collection.id);
+                              trackCollectionProtobufManagement(collection.id, collection.name, 'open');
+                            }}
+                          />
+                        )}
                         {collection.isSample && (
                           <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-accent/10 text-accent border border-border">
                             Sample
@@ -461,7 +473,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         )}
                         {(() => {
                           const plainReqCount = (collection.requests || []).filter((r) => !(r as { grpcFullMethod?: string }).grpcFullMethod).length;
-                          const rpcCount = (rpcMethodsByCollectionId[collection.id] ?? []).length;
+                          const rpcCount = (methodsByCollectionId[collection.id] ?? []).length;
                           const total = plainReqCount + rpcCount;
                           return total > 0 ? (
                             <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full flex-shrink-0">
@@ -499,7 +511,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {/* Requests + RPC Methods List */}
                     {isExpanded && (() => {
                       // Build unified display list: RPC methods first, then only plain HTTP requests (exclude gRPC-backed saved rows)
-                      const collectionRpc = rpcMethodsByCollectionId[collection.id] ?? [];
+                      const collectionRpc = methodsByCollectionId[collection.id] ?? [];
                       const plainRequests = (collection.requests || []).filter((r) => !(r as { grpcFullMethod?: string }).grpcFullMethod);
                       const items: SidebarItem[] = [
                         ...collectionRpc.map((rpc): SidebarItem => ({ kind: 'rpc', rpc })),
@@ -665,8 +677,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               })}
             </div>
           )}
-        </div>
-      </div>
+        </PanelChrome.Body>
+      </PanelChrome>
 
       {/* Collection context menu */}
       {collectionMenu.open && collectionMenu.collectionId && (() => {
