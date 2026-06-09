@@ -406,7 +406,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </div>
           ) : (
-            <div className="px-row pb-4">
+            <div className="px-row pb-4 pt-0">
               {collections.map((collection, collectionIndex) => {
                 const isExpanded = expandedCollections.has(collection.id);
                 const isSelected = selectedCollection?.id === collection.id;
@@ -416,8 +416,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {/* Collection Header */}
                     <div
                       className={cn(
-                        'group flex items-center justify-between p-row rounded-md cursor-pointer transition-colors',
-                        collectionIndex === 0 && 'min-h-[var(--panel-toolbar-min-h)]',
+                        'group flex items-center justify-between rounded-md cursor-pointer transition-colors',
+                        collectionIndex === 0
+                          ? 'px-row min-h-[var(--panel-toolbar-min-h)]'
+                          : 'p-row',
                         isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10',
                       )}
                       onContextMenu={(e) => {

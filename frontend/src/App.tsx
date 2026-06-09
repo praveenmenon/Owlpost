@@ -754,7 +754,7 @@ function MainArea({ userKey }: { userKey: string }) {
                 </button>
               </PanelChrome.TitleBar>
 
-              <PanelChrome.Body className="overflow-y-auto dh-panel-padding-x pb-panel [&_.dh-stack>:first-child]:min-h-[var(--panel-toolbar-min-h)] [&_.dh-stack>:first-child]:flex [&_.dh-stack>:first-child]:items-center">
+              <PanelChrome.Body className="overflow-y-auto min-h-0">
                 {selectedCollection && (
                   <VariablesPreview
                     collection={selectedCollection}

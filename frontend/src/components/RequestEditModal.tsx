@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useScrollLock } from '../lib/useScrollLock';
+import { appPrimaryButtonClass, appSecondaryButtonClass } from './requestActionButton';
 
 interface RequestEditModalProps {
   isOpen: boolean;
@@ -66,14 +67,14 @@ export const RequestEditModal: React.FC<RequestEditModalProps> = ({
               type="button"
               onClick={handleClose}
               disabled={isLoading}
-              className="flex-1 px-panel py-row border border-border rounded-md text-sm font-medium text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent disabled:opacity-50"
+              className={`flex-1 ${appSecondaryButtonClass}`}
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isLoading || !name.trim()}
-              className="flex-1 px-panel py-row border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ring disabled:opacity-50 disabled:cursor-not-allowed"
+              className={`flex-1 ${appPrimaryButtonClass}`}
             >
               {isLoading ? 'Saving...' : 'Save'}
             </button>

@@ -197,9 +197,9 @@ export const VariableAwareInput: React.FC<Props> = ({
         aria-hidden
         className="
           pointer-events-none absolute inset-0 z-0
-          flex items-center px-3 py-2 pr-10
+          flex items-center px-3 pr-10
           whitespace-nowrap overflow-hidden
-          font-mono text-sm leading-5 tracking-normal
+          font-mono text-sm leading-none tracking-normal
           text-fg
           [font-kerning:none] [font-variant-ligatures:none]
         "
@@ -227,7 +227,7 @@ export const VariableAwareInput: React.FC<Props> = ({
         className={`
           relative z-10 w-full border border-border rounded-md
           px-3 py-2 pr-10 bg-transparent
-          font-mono text-sm leading-5 tracking-normal
+          font-mono text-sm leading-none tracking-normal
           focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent
           ${str.length > 0 ? 'text-transparent' : 'text-fg placeholder-muted'} caret-fg
           ${className}

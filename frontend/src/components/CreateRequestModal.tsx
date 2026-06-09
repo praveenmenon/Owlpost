@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { CreateRequestRequest } from '../lib/types';
 import { Dropdown } from './Dropdown';
 import { useScrollLock } from '../lib/useScrollLock';
+import { appPrimaryButtonClass, appSecondaryButtonClass } from './requestActionButton';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS, MAX_REQUEST_TIMEOUT_SECONDS } from '../lib/constants';
 import { trackRequestCreation, trackActivationMilestone } from '../analytics';
 
@@ -239,14 +240,14 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
               type="button"
               onClick={handleClose}
               disabled={isLoading}
-              className="flex-1 px-panel py-row border border-border rounded-md text-sm font-medium text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent disabled:opacity-50"
+              className={`flex-1 ${appSecondaryButtonClass}`}
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isLoading || !name.trim() || !url.trim()}
-              className="flex-1 px-panel py-row border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ring disabled:opacity-50 disabled:cursor-not-allowed"
+              className={`flex-1 ${appPrimaryButtonClass}`}
             >
               {isLoading ? 'Creating...' : 'Create Request'}
             </button>
