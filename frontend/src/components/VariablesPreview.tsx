@@ -200,6 +200,14 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
     setExpandedKeys(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // ignore (no user-visible toast here)
+    }
+  };
+
   const renderTemplateText = (text: string) => {
     const parts = text.split(/(\{\{[^}]+\}\})/g);
     return parts.map((p, i) => {
@@ -308,7 +316,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
                       <button
                         type="button"
                         className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg"
-                        onClick={() => { void navigator.clipboard.writeText(resolvedUrl || ''); }}
+                        onClick={() => { void copyToClipboard(resolvedUrl || ''); }}
                         aria-label="Copy resolved URL"
                       >
                         <Copy className="h-3.5 w-3.5" />
