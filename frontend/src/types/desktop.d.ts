@@ -86,7 +86,11 @@ declare global {
       onBidiStreamError: (callback: (data: { streamId: string; code: number; message: string }) => void) => () => void;
 
       // OAuth deep-link support
-      openAuthWindow: (url: string) => Promise<void>;
+      openAuthWindow: (url: string) => Promise<
+        | { ok: true }
+        | { ok: false; blocked: true }
+        | { ok: false; blocked: false }
+      >;
       // Open external links in system browser (desktop only)
       openExternal?: (url: string) => Promise<boolean>;
 

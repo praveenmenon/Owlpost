@@ -1446,7 +1446,12 @@ async function completeAuthCallback(callbackUrl: string): Promise<{ nextLocation
   return { nextLocation: response.headers.get("location") || undefined };
 }
 
-async function openAuthWindow(loginUrl: string) {
+type OpenAuthWindowResult =
+  | { ok: true }
+  | { ok: false; blocked: true }
+  | { ok: false; blocked: false };
+
+async function openAuthWindow(loginUrl: string): Promise<OpenAuthWindowResult> {
   try {
     // Ensure URL is valid; fallback to backend /login if not
     new URL(loginUrl);
@@ -1473,7 +1478,7 @@ async function openAuthWindow(loginUrl: string) {
       'Backend not reachable',
       `Owlpost could not reach the API at ${backendBase}.\n\nStart the stack with "make desktop" from the repo root and ensure backend/etc/config/config.dev.env exists with your Auth0 credentials.\n\n(${detail})`
     );
-    throw new Error(`Backend not reachable at ${backendBase}: ${detail}`);
+    return { ok: false, blocked: true };
   }
   
   // Use system browser instead of embedded BrowserWindow
@@ -1497,11 +1502,11 @@ async function openAuthWindow(loginUrl: string) {
   } catch (err: any) {
     log.error('[AUTH] Failed to open system browser:', err?.message);
     emitRendererLog('error', '[AUTH] Failed to open system browser', { error: err?.message });
-    throw err;
+    return { ok: false, blocked: false };
   }
-  
-  // Note: Callback will be handled by app.on('open-url') listener
-  // which intercepts datahopper://callback?code=...&state=...
+
+  // Callback is handled by app.on('open-url') (datahopper://callback?code=...&state=...)
+  return { ok: true };
 }
 
 function getBackendBase(): string {

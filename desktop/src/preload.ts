@@ -273,7 +273,11 @@ declare global {
       onServerStreamChunk: (callback: (data: { streamId: string; chunkBase64: string; index: number }) => void) => () => void;
       onServerStreamEnd: (callback: (data: { streamId: string }) => void) => () => void;
       onServerStreamError: (callback: (data: { streamId: string; code: number; message: string }) => void) => () => void;
-      openAuthWindow: (url: string) => Promise<void>;
+      openAuthWindow: (url: string) => Promise<
+        | { ok: true }
+        | { ok: false; blocked: true }
+        | { ok: false; blocked: false }
+      >;
       openExternal: (url: string) => Promise<boolean>;
       
       // Theme persistence (for smooth window startup without white flash)
