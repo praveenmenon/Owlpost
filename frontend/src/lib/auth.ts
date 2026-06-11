@@ -37,7 +37,7 @@ function loginInternal(returnTo: string, screenHint?: 'signup') {
     // Use deep-link protocol for callback
     const deepLinkReturn = 'datahopper://callback';
     const url = `${base}/login?returnTo=${encodeURIComponent(deepLinkReturn)}&source=desktop${screenHint ? `&screen_hint=${encodeURIComponent(screenHint)}` : ''}`;
-    
+
     if ((window as any).dh?.openAuthWindow) {
       (window as any).dh.openAuthWindow(url).catch((err: any) => {
         console.error('[AUTH] Failed to open auth window:', err);

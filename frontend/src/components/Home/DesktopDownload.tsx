@@ -28,7 +28,7 @@ const platforms: PlatformInfo[] = [
     version: 'v0.1.45',
     size: '~90 MB',
     format: 'Installer',
-    available: false,
+    available: true,
   },
   {
     name: 'Linux',

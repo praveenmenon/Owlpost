@@ -67,7 +67,7 @@ const downloads: PlatformDownloads = {
   ],
 };
 
-const AVAILABLE_PLATFORMS = ['mac'] as const;
+const AVAILABLE_PLATFORMS = ['mac', 'windows'] as const;
 
 export const DownloadPage: React.FC = () => {
   const { platform } = useParams<{ platform: string }>();
@@ -260,33 +260,32 @@ export const DownloadPage: React.FC = () => {
                 </div>
               </Link>
 
-              <div
-                className="p-6 rounded-2xl bg-card border border-border transition-all duration-200 cursor-default"
-                style={{ opacity: 0.6 }}
+              <Link
+                to="/download/windows"
+                className="p-6 rounded-2xl bg-card border border-border hover:border-accent/50 transition-all duration-200 hover:shadow-lg hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
               >
                 <div className="text-center">
                   <div
                     className="mb-3 inline-block rounded-md px-3 py-1.5 text-xs font-semibold"
                     style={{
-                      background: 'rgba(251, 191, 36, 0.15)',
-                      color: '#fbbf24',
-                      border: '1px solid rgba(251, 191, 36, 0.3)',
+                      background: 'rgba(16, 185, 129, 0.15)',
+                      color: '#10b981',
+                      border: '1px solid rgba(16, 185, 129, 0.3)',
                     }}
                   >
-                    Coming Q2 2026
+                    ✓ Available Now
                   </div>
                   <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
                     <img
                       src="/assets/owlpost_logo/win/windows_brand.svg"
                       alt="Windows logo"
                       className="h-6 w-6"
-                      style={{ filter: 'grayscale(1) brightness(0.7)' }}
                     />
                   </div>
                   <h3 className="font-semibold mb-2">Windows</h3>
                   <p className="text-sm text-muted">Windows 10/11</p>
                 </div>
-              </div>
+              </Link>
 
               <div
                 className="p-6 rounded-2xl bg-card border border-border transition-all duration-200 cursor-default"
