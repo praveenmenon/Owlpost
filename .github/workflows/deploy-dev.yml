@@ -619,9 +619,9 @@ jobs:
         shell: bash
         run: |
           echo "Checking for built packages..."
-          if ls dist/*.dmg >/dev/null 2>&1; then
+          if ls release/*.dmg >/dev/null 2>&1; then
             echo "Package sizes:"
-            ls -lh dist/*.dmg
+            ls -lh release/*.dmg
             echo "Package size should be ~800MB, not ~400MB"
           else
             echo "No .dmg files found yet (will be created during publish step)"
@@ -686,7 +686,7 @@ jobs:
           set -euo pipefail
           
           # Verify .app bundles
-          for app in desktop/dist/mac*/Owlpost.app; do
+          for app in desktop/release/mac*/Owlpost.app; do
             if [ -d "$app" ]; then
               echo "Verifying $app..."
               codesign --verify --deep --strict "$app"
@@ -696,7 +696,7 @@ jobs:
           done
           
           # Verify DMGs
-          for dmg in desktop/dist/*.dmg; do
+          for dmg in desktop/release/*.dmg; do
             if [ -f "$dmg" ]; then
               echo "Verifying $dmg..."
               spctl -a -vv --type install "$dmg"
@@ -716,10 +716,10 @@ jobs:
         run: |
           set -euo pipefail
           SRC_HTML="frontend/dist/index.html"
-          PKG_HTML="desktop/dist/mac-arm64/Owlpost.app/Contents/Resources/frontend/dist/index.html"
+          PKG_HTML="desktop/release/mac-arm64/Owlpost.app/Contents/Resources/frontend/dist/index.html"
           if [ ! -f "$SRC_HTML" ] || [ ! -f "$PKG_HTML" ]; then
             echo "Could not find $SRC_HTML or $PKG_HTML"
-            ls -lah desktop/dist || true
+            ls -lah desktop/release || true
             exit 1
           fi
           
@@ -758,8 +758,8 @@ jobs:
         shell: pwsh
         working-directory: ./desktop
         run: |
-          $exe = Get-ChildItem -Path dist -Filter "Owlpost-*.exe" | Select-Object -First 1
-          if (-not $exe) { throw "No .exe found in desktop/dist" }
+          $exe = Get-ChildItem -Path release -Filter "Owlpost-*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No .exe found in desktop/release" }
           $sig = Get-AuthenticodeSignature $exe.FullName
           Write-Host "Signer: $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne 'Valid') { throw "Signature invalid: $($sig.Status)" }
@@ -778,14 +778,14 @@ jobs:
         shell: bash
         run: |
           echo "Final package sizes:"
-          if ls dist/*.dmg >/dev/null 2>&1; then
-            ls -lh dist/*.dmg
+          if ls release/*.dmg >/dev/null 2>&1; then
+            ls -lh release/*.dmg
           fi
-          if ls dist/*.exe >/dev/null 2>&1; then
-            ls -lh dist/*.exe
+          if ls release/*.exe >/dev/null 2>&1; then
+            ls -lh release/*.exe
           fi
-          if ls dist/*.AppImage >/dev/null 2>&1; then
-            ls -lh dist/*.AppImage
+          if ls release/*.AppImage >/dev/null 2>&1; then
+            ls -lh release/*.AppImage
           fi
           echo "macOS packages should be ~800MB, Windows/Linux ~400MB"
 
@@ -953,7 +953,7 @@ jobs:
           set -euo pipefail
           
           # Verify .app bundles
-          for app in desktop/dist/mac*/Owlpost.app; do
+          for app in desktop/release/mac*/Owlpost.app; do
             if [ -d "$app" ]; then
               echo "Verifying $app..."
               codesign --verify --deep --strict "$app"
@@ -963,7 +963,7 @@ jobs:
           done
           
           # Verify DMGs
-          for dmg in desktop/dist/*.dmg; do
+          for dmg in desktop/release/*.dmg; do
             if [ -f "$dmg" ]; then
               echo "Verifying $dmg..."
               spctl -a -vv --type install "$dmg"
@@ -993,8 +993,8 @@ jobs:
         shell: pwsh
         working-directory: ./desktop
         run: |
-          $exe = Get-ChildItem -Path dist -Filter "Owlpost-*.exe" | Select-Object -First 1
-          if (-not $exe) { throw "No .exe found in desktop/dist" }
+          $exe = Get-ChildItem -Path release -Filter "Owlpost-*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No .exe found in desktop/release" }
           $sig = Get-AuthenticodeSignature $exe.FullName
           Write-Host "Signer: $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne 'Valid') { throw "Signature invalid: $($sig.Status)" }

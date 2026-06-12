@@ -48,6 +48,9 @@
     "appId": "com.owlpost.desktop",
     "productName": "Owlpost",
     "artifactName": "Owlpost-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "release"
+    },
     "publish": {
       "provider": "github",
       "owner": "praveenmenon",
