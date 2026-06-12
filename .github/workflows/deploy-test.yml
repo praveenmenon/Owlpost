@@ -707,13 +707,34 @@ jobs:
         working-directory: ./desktop
         run: rm -f certificate.p12
 
+      - name: Validate Azure signing credentials
+        if: ${{ matrix.os == 'windows-latest' }}
+        shell: bash
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET || vars.AZURE_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -z "${AZURE_TENANT_ID:-}" ] && missing+=("AZURE_TENANT_ID")
+          [ -z "${AZURE_CLIENT_ID:-}" ] && missing+=("AZURE_CLIENT_ID")
+          [ -z "${AZURE_CLIENT_SECRET:-}" ] && missing+=("AZURE_CLIENT_SECRET")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing Azure signing credential(s): ${missing[*]}"
+            echo "Configure under GitHub → Settings → Environments → test:"
+            echo "  AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET (variables or secrets)"
+            exit 1
+          fi
+          echo "✓ Azure signing credentials are configured"
+
       - name: Publish installers to GitHub Releases (windows)
         if: ${{ matrix.os == 'windows-latest' }}
         working-directory: ./desktop
         env:
-          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET || vars.AZURE_CLIENT_SECRET }}
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
