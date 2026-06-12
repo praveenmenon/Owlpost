@@ -782,8 +782,8 @@ jobs:
         if: ${{ matrix.os == 'windows-latest' }}
         working-directory: ./desktop
         env:
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           GA4_PROD_ID: G-DRZ476XS3N
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
@@ -1026,8 +1026,8 @@ jobs:
         if: ${{ matrix.os == 'windows-latest' }}
         working-directory: ./desktop
         env:
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           GA4_PROD_ID: G-DRZ476XS3N
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
