@@ -8,6 +8,7 @@
 
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const CERT_ENV = "APPLE_CERTIFICATE_BASE64";
@@ -145,11 +146,19 @@ const run = () => {
   // CLI `--config.win.azureSignOptions=null` passes the string "null" (invalid);
   // merge a JSON override file with a real null instead.
   if (process.env[SKIP_ENV] === "1" && targetsWindows(args)) {
-    const unsignedWinConfig = path.join(__dirname, "..", "build", "electron-builder-unsigned-win.json");
-    if (!fs.existsSync(unsignedWinConfig)) {
-      console.error(`[signing] Missing ${unsignedWinConfig}`);
-      process.exit(1);
-    }
+    // Write a temp override so azureSignOptions is JSON null (not the CLI string "null").
+    // desktop/build/ is gitignored, so do not rely on a committed file here.
+    const unsignedWinConfig = path.join(
+      fs.mkdtempSync(path.join(os.tmpdir(), "eb-unsigned-win-")),
+      "electron-builder-unsigned-win.json"
+    );
+    fs.writeFileSync(
+      unsignedWinConfig,
+      JSON.stringify({ win: { azureSignOptions: null, signAndEditExecutable: false } })
+    );
+    registerCleanup(() => {
+      fs.rmSync(path.dirname(unsignedWinConfig), { recursive: true, force: true });
+    });
     args.push("--config", unsignedWinConfig);
     console.log("[signing] SKIP_SIGNING_ASSETS=1: skipping Azure Trusted Signing for Windows.");
   }

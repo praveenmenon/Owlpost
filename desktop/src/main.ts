@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents, Menu, nativeTheme, dialog } from "electron";
-import { autoUpdater } from "electron-updater";
+import { autoUpdater, type ProgressInfo, type UpdateDownloadedEvent, type UpdateInfo } from "electron-updater";
 import log from "electron-log";
 import path from "node:path";
 import fs from "node:fs";
@@ -26,6 +26,17 @@ import {
   setBackendSessionCookie,
   syncBackendSetCookie
 } from "./session.js";
+
+// TS 5.9+ does not surface TypedEmitter `.on()` on AppUpdater's mixin base class.
+type AutoUpdaterWithEvents = typeof autoUpdater & {
+  on(event: "error", listener: (error: Error, message?: string) => void): void;
+  on(event: "checking-for-update", listener: () => void): void;
+  on(event: "update-available", listener: (info: UpdateInfo) => void): void;
+  on(event: "update-not-available", listener: (info: UpdateInfo) => void): void;
+  on(event: "download-progress", listener: (info: ProgressInfo) => void): void;
+  on(event: "update-downloaded", listener: (event: UpdateDownloadedEvent) => void): void;
+};
+const autoUpdaterEvents = autoUpdater as AutoUpdaterWithEvents;
 
 let win: BrowserWindow | null = null;
 let authWindow: BrowserWindow | null = null;
@@ -912,7 +923,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       allowPrerelease: autoUpdater.allowPrerelease
     });
 
-    autoUpdater.on("error", (e) => {
+    autoUpdaterEvents.on("error", (e) => {
     log.error("autoUpdater error:", e);
     // Send to renderer for user notification
     win?.webContents.send("update-error", e.message);
@@ -924,12 +935,12 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     });
   });
 
-    autoUpdater.on("checking-for-update", () => {
+    autoUpdaterEvents.on("checking-for-update", () => {
     log.info("Checking for updates...");
     win?.webContents.send("checking-for-update");
   });
 
-    autoUpdater.on("update-available", (info) => {
+    autoUpdaterEvents.on("update-available", (info) => {
     const currentVersion = app.getVersion();
     const availableVersion = info.version;
     
@@ -969,17 +980,17 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     });
   });
 
-    autoUpdater.on("update-not-available", () => {
+    autoUpdaterEvents.on("update-not-available", () => {
     log.info("Update not available");
     win?.webContents.send("update-not-available");
   });
 
-    autoUpdater.on("download-progress", (progress) => {
+    autoUpdaterEvents.on("download-progress", (progress) => {
     log.info(`Download progress: ${progress.percent}%`);
     win?.webContents.send("download-progress", progress);
   });
 
-    autoUpdater.on("update-downloaded", (info) => {
+    autoUpdaterEvents.on("update-downloaded", (info) => {
     const currentVersion = app.getVersion();
     const downloadedVersion = info.version;
     
