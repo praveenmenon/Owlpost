@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0-dev",
   "_comment_version": "Baseline version - GitHub Actions auto-increments from latest release tag during build. See .github/workflows/deploy-dev.yml",
-  "main": "dist/main.js",
+  "main": "out/main.js",
   "type": "commonjs",
   "description": "Owlpost desktop client (Electron)",
   "author": "Owlpost",
@@ -57,11 +57,8 @@
       "repo": "Owlpost"
     },
     "files": [
-      "dist/**",
-      "!node_modules/.cache/**",
-      "!dist/**/*.zip",
-      "!dist/**/*.dmg",
-      "!dist/**/*.blockmap"
+      "out/**",
+      "!node_modules/.cache/**"
     ],
     "extraResources": [
       {

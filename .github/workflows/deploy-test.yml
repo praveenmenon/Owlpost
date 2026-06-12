@@ -541,20 +541,20 @@ jobs:
         run: |
           echo "=== Checking compiled files for API URL ==="
           echo "Looking for: ${{ vars.DESKTOP_API_URL }}"
-          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/preload.js; then
+          if grep -q "${{ vars.DESKTOP_API_URL }}" out/preload.js; then
             echo "✓ preload.js contains the API URL"
           else
             echo "✗ ERROR: preload.js does NOT contain the API URL"
             echo "Contents of preload.js (first 50 lines):"
-            head -50 dist/preload.js
+            head -50 out/preload.js
             exit 1
           fi
-          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/main.js; then
+          if grep -q "${{ vars.DESKTOP_API_URL }}" out/main.js; then
             echo "✓ main.js contains the API URL"
           else
             echo "i main.js does not contain the API URL"
           fi
-          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/backendBase.js; then
+          if grep -q "${{ vars.DESKTOP_API_URL }}" out/backendBase.js; then
             echo "✓ backendBase.js contains the API URL"
           else
             echo "i backendBase.js does not contain the API URL"

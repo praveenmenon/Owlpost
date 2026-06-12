@@ -274,7 +274,7 @@ check-desktop-pack:
 		echo "Building frontend for desktop pack check..."; \
 		$(MAKE) -s build-frontend; \
 	fi
-	@if [ ! -f desktop/dist/main.js ]; then \
+	@if [ ! -f desktop/out/main.js ]; then \
 		echo "Building desktop for pack check..."; \
 		cd desktop && npm run build; \
 	fi

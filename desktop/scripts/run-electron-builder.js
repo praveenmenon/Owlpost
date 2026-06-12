@@ -140,6 +140,20 @@ const run = () => {
   ensureSigningAssets();
   ensureFrontendBuildPresent();
 
+  const compiledMain = path.join(__dirname, "..", "out", "main.js");
+  if (!fs.existsSync(compiledMain)) {
+    console.error(
+      [
+        "[package] ERROR: compiled main process output is missing.",
+        `Expected: ${compiledMain}`,
+        "",
+        "Build desktop first:",
+        "  npm --prefix desktop run build",
+      ].join("\n")
+    );
+    process.exit(1);
+  }
+
   const args = process.argv.slice(2);
   // SKIP_SIGNING_ASSETS only skipped Apple cert prep; electron-builder 26 still
   // attempts Azure Trusted Signing on Windows when azureSignOptions is set.
@@ -154,7 +168,10 @@ const run = () => {
     );
     fs.writeFileSync(
       unsignedWinConfig,
-      JSON.stringify({ win: { azureSignOptions: null, signAndEditExecutable: false } })
+      JSON.stringify({
+        directories: { output: "release" },
+        win: { azureSignOptions: null, signAndEditExecutable: false },
+      })
     );
     registerCleanup(() => {
       fs.rmSync(path.dirname(unsignedWinConfig), { recursive: true, force: true });
