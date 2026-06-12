@@ -782,10 +782,24 @@ jobs:
         if: ${{ matrix.os == 'windows-latest' }}
         working-directory: ./desktop
         env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           GA4_PROD_ID: G-DRZ476XS3N
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
         run: npm run release:publish -- --win nsis
+
+      - name: Verify Windows signature
+        if: ${{ matrix.os == 'windows-latest' }}
+        shell: pwsh
+        working-directory: ./desktop
+        run: |
+          $exe = Get-ChildItem -Path dist -Filter "Owlpost-*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No .exe found in desktop/dist" }
+          $sig = Get-AuthenticodeSignature $exe.FullName
+          Write-Host "Signer: $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "Signature invalid: $($sig.Status)" }
 
       - name: Publish installers to GitHub Releases (linux)
         if: ${{ matrix.os == 'ubuntu-latest' }}
@@ -1012,10 +1026,24 @@ jobs:
         if: ${{ matrix.os == 'windows-latest' }}
         working-directory: ./desktop
         env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           GA4_PROD_ID: G-DRZ476XS3N
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
         run: npm run release:publish -- --win nsis
+
+      - name: Verify Windows signature
+        if: ${{ matrix.os == 'windows-latest' }}
+        shell: pwsh
+        working-directory: ./desktop
+        run: |
+          $exe = Get-ChildItem -Path dist -Filter "Owlpost-*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No .exe found in desktop/dist" }
+          $sig = Get-AuthenticodeSignature $exe.FullName
+          Write-Host "Signer: $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "Signature invalid: $($sig.Status)" }
 
       - name: Publish installers to GitHub Releases (linux)
         if: ${{ matrix.os == 'ubuntu-latest' }}

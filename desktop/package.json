@@ -91,7 +91,13 @@
       "target": [
         "nsis"
       ],
-      "icon": "../frontend/public/assets/owlpost_logo/owlpost_logo_256x256.png"
+      "icon": "../frontend/public/assets/owlpost_logo/owlpost_logo_256x256.png",
+      "azureSignOptions": {
+        "publisherName": "praveen Ambadath",
+        "endpoint": "https://wus2.codesigning.azure.net/",
+        "certificateProfileName": "Owlpost",
+        "codeSigningAccountName": "owlpost"
+      }
     },
     "linux": {
       "target": [

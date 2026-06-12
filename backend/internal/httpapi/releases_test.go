@@ -147,3 +147,77 @@ func TestManifestCache_ConcurrentAccess(t *testing.T) {
 	//   go test -race -run TestManifestCache_ConcurrentAccess ./internal/httpapi/...
 	// The race detector will fail the test if any unsynchronised access is found.
 }
+
+const sampleManifest = `version: 0.1.50
+releaseDate: '2026-06-09T00:00:00.000Z'
+files:
+  - url: Owlpost-0.1.50-arm64-mac.zip
+    sha512: abc123maczip
+    size: 100
+  - url: Owlpost-0.1.50-x64.dmg
+    sha512: def456dmg
+    size: 200
+  - url: Owlpost-0.1.50-x64.exe
+    sha512: win789exe
+    size: 300
+  - url: Owlpost-0.1.50-x64.AppImage
+    sha512: linux101
+    size: 400
+`
+
+func TestSelectManifestAsset_Mac(t *testing.T) {
+	_, sha, size, base := selectManifestAsset("latest-mac.yml", sampleManifest, "0.1.50")
+	if base != "Owlpost-0.1.50-arm64-mac.zip" {
+		t.Fatalf("expected mac arm64 zip, got %q", base)
+	}
+	if sha != "abc123maczip" || size != 100 {
+		t.Fatalf("unexpected mac zip metadata: sha=%q size=%d", sha, size)
+	}
+}
+
+func TestSelectManifestAsset_Windows(t *testing.T) {
+	_, sha, size, base := selectManifestAsset("latest.yml", sampleManifest, "0.1.50")
+	if base != "Owlpost-0.1.50-x64.exe" {
+		t.Fatalf("expected windows exe, got %q", base)
+	}
+	if sha != "win789exe" || size != 300 {
+		t.Fatalf("unexpected windows exe metadata: sha=%q size=%d", sha, size)
+	}
+}
+
+func TestSelectManifestAsset_Linux(t *testing.T) {
+	_, sha, size, base := selectManifestAsset("latest-linux.yml", sampleManifest, "0.1.50")
+	if base != "Owlpost-0.1.50-x64.AppImage" {
+		t.Fatalf("expected linux appimage, got %q", base)
+	}
+	if sha != "linux101" || size != 400 {
+		t.Fatalf("unexpected linux metadata: sha=%q size=%d", sha, size)
+	}
+}
+
+func TestSelectManifestAsset_WindowsFallback(t *testing.T) {
+	manifest := `files:
+  - url: Owlpost-0.1.50.exe
+    sha512: generic
+    size: 50
+`
+	_, sha, size, base := selectManifestAsset("latest.yml", manifest, "0.1.50")
+	if base != "Owlpost-0.1.50.exe" {
+		t.Fatalf("expected generic exe, got %q", base)
+	}
+	if sha != "generic" || size != 50 {
+		t.Fatalf("unexpected generic exe metadata: sha=%q size=%d", sha, size)
+	}
+}
+
+func TestSelectManifestAsset_EmptyManifestFallback(t *testing.T) {
+	_, _, _, base := selectManifestAsset("latest.yml", "version: 0.1.50\n", "0.1.50")
+	if base != "Owlpost-0.1.50-x64.exe" {
+		t.Fatalf("expected windows fallback basename, got %q", base)
+	}
+
+	_, _, _, base = selectManifestAsset("latest-mac.yml", "version: 0.1.50\n", "0.1.50")
+	if base != "Owlpost-0.1.50-arm64.dmg" {
+		t.Fatalf("expected mac fallback basename, got %q", base)
+	}
+}
