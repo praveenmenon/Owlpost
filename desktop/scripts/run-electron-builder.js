@@ -142,8 +142,15 @@ const run = () => {
   const args = process.argv.slice(2);
   // SKIP_SIGNING_ASSETS only skipped Apple cert prep; electron-builder 26 still
   // attempts Azure Trusted Signing on Windows when azureSignOptions is set.
+  // CLI `--config.win.azureSignOptions=null` passes the string "null" (invalid);
+  // merge a JSON override file with a real null instead.
   if (process.env[SKIP_ENV] === "1" && targetsWindows(args)) {
-    args.push("--config.win.azureSignOptions=null");
+    const unsignedWinConfig = path.join(__dirname, "..", "build", "electron-builder-unsigned-win.json");
+    if (!fs.existsSync(unsignedWinConfig)) {
+      console.error(`[signing] Missing ${unsignedWinConfig}`);
+      process.exit(1);
+    }
+    args.push("--config", unsignedWinConfig);
     console.log("[signing] SKIP_SIGNING_ASSETS=1: skipping Azure Trusted Signing for Windows.");
   }
   const binName = process.platform === "win32" ? "electron-builder.cmd" : "electron-builder";
