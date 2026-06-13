@@ -33,6 +33,7 @@ import {
   isDesktopLogoutUrl,
   DATAHOPPER_SCHEME,
 } from "./deep-link-utils.js";
+import { getAppIcon, resolveAppIconPath } from "./appIcon.js";
 
 // TS 5.9+ does not surface TypedEmitter `.on()` on AppUpdater's mixin base class.
 type AutoUpdaterWithEvents = typeof autoUpdater & {
@@ -1573,12 +1574,20 @@ async function createWindow(pathSuffix: string = '/') {
 
   const isMac = process.platform === 'darwin';
   const isWinOrLinux = process.platform === 'win32' || process.platform === 'linux';
+  const windowIcon = getAppIcon();
+  const iconPath = resolveAppIconPath();
+  log.info("[WINDOW] App icon", {
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    iconPath: iconPath ?? "(not found)",
+    hasIcon: Boolean(windowIcon),
+  });
 
   win = new BrowserWindow({
     width: 1280,
     height: 800,
     title: "Owlpost",
-    icon: path.join(__dirname, "../../frontend/public/assets/owlpost_logo/owlpost_logo_256x256.png"),
+    ...(windowIcon ? { icon: windowIcon } : {}),
     // Prevent white flash: don't show until content is ready
     show: false,
     // Match user's theme preference as fallback color

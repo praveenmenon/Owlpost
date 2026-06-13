@@ -52,6 +52,10 @@ function sanitizeBundleViaCpNoXattr(bundlePath) {
  * detritus not allowed" errors.
  */
 exports.default = async function cleanXattrs(context) {
+  if (context?.electronPlatformName === "win32") {
+    await require("./stage-win-icon.js").default(context);
+  }
+
   if (process.platform !== "darwin") return;
 
   const { appOutDir, packager } = context || {};

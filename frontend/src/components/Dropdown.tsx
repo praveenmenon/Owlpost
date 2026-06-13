@@ -170,7 +170,8 @@ export const Dropdown: React.FC<DropdownProps> = ({
     const newPos = {
       top: r.bottom + gap, // Always place directly below trigger
       left: Math.max(gap, r.left),
-      width: Math.max(160, Math.min(400, Math.ceil(maxOptionWidth))), // Cap at 400px max, min 160px
+      // Match trigger width; allow growing for long labels but never narrower than the field
+      width: Math.max(r.width, Math.ceil(maxOptionWidth)),
       maxH,
     };
     setMenuPos(newPos);

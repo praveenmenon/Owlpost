@@ -15,7 +15,7 @@ export const requestBodyToolbarButtonClass = (
   className?: string,
 ): string =>
   cn(
-    'text-xs rounded-md border px-2 py-1.5 transition-colors',
+    'inline-flex items-center gap-1 whitespace-nowrap text-xs rounded-md border px-2 py-1.5 transition-colors',
     variantClasses[variant],
     className,
   );

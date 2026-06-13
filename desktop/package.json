@@ -76,6 +76,14 @@
       {
         "from": "build/app-update.yml",
         "to": "app-update.yml"
+      },
+      {
+        "from": "../frontend/public/assets/owlpost_logo/owlpost_logo_512x512.png",
+        "to": "icons/owlpost_logo_512x512.png"
+      },
+      {
+        "from": "../frontend/public/assets/owlpost_logo/owlpost_logo_256x256.png",
+        "to": "icons/owlpost_logo_256x256.png"
       }
     ],
     "afterPack": "scripts/clean-xattrs.js",
@@ -98,7 +106,7 @@
       "target": [
         "nsis"
       ],
-      "icon": "../frontend/public/assets/owlpost_logo/owlpost_logo_256x256.png",
+      "icon": "../frontend/public/assets/owlpost_logo/owlpost_logo_512x512.png",
       "azureSignOptions": {
         "publisherName": "praveen Ambadath",
         "endpoint": "https://wus2.codesigning.azure.net/",
