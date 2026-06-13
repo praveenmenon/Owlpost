@@ -22,10 +22,17 @@ import {
   handleGrpcBidiStreamCancel,
 } from "./grpc-bidi-stream.js";
 import {
+  clearBackendSessionCookie,
   hasBackendSessionCookie,
   setBackendSessionCookie,
   syncBackendSetCookie
 } from "./session.js";
+import {
+  extractDeepLinkFromArgv,
+  getProtocolRegistrationArgs,
+  isDesktopLogoutUrl,
+  DATAHOPPER_SCHEME,
+} from "./deep-link-utils.js";
 
 // TS 5.9+ does not surface TypedEmitter `.on()` on AppUpdater's mixin base class.
 type AutoUpdaterWithEvents = typeof autoUpdater & {
@@ -39,7 +46,6 @@ type AutoUpdaterWithEvents = typeof autoUpdater & {
 const autoUpdaterEvents = autoUpdater as AutoUpdaterWithEvents;
 
 let win: BrowserWindow | null = null;
-let authWindow: BrowserWindow | null = null;
 let initialAppPath: string = '/';
 let ipcHandlersRegistered = false;
 let coreDesktopIpcHandlersRegistered = false;
@@ -1249,6 +1255,13 @@ function setupApplicationMenu(): void {
     {
       label: "Help",
       submenu: [
+        ...(!isMac ? [{
+          label: "Check for Updates…",
+          click: () => {
+            log.info("[MENU] Check for Updates clicked");
+            triggerUpdateCheckDebounced("menu-check-for-updates", true);
+          }
+        }, { type: "separator" as const }] : []),
         {
           label: "Help Guide",
           click: () => {
@@ -1513,10 +1526,14 @@ async function openAuthWindow(loginUrl: string): Promise<OpenAuthWindowResult> {
   } catch (err: any) {
     log.error('[AUTH] Failed to open system browser:', err?.message);
     emitRendererLog('error', '[AUTH] Failed to open system browser', { error: err?.message });
-    return { ok: false, blocked: false };
+    dialog.showErrorBox(
+      'Could not open browser',
+      'Owlpost could not open your default browser for sign-in. Check that a default browser is configured and try again.'
+    );
+    return { ok: false, blocked: true };
   }
 
-  // Callback is handled by app.on('open-url') (datahopper://callback?code=...&state=...)
+  // Callback is handled by open-url (macOS) or second-instance/argv (Windows/Linux).
   return { ok: true };
 }
 
@@ -1532,6 +1549,14 @@ function getBackendBase(): string {
 }
 
 async function createWindow(pathSuffix: string = '/') {
+  if (win && !win.isDestroyed()) {
+    log.info('[WINDOW] Reusing existing window', { pathSuffix });
+    const targetUrl = getFrontendUrl(pathSuffix);
+    await win.loadURL(targetUrl);
+    focusMainWindow();
+    return;
+  }
+
   log.info("createWindow starting", {
     isPackaged: app.isPackaged,
     appPath: app.getAppPath(),
@@ -1620,22 +1645,36 @@ async function createWindow(pathSuffix: string = '/') {
       log.info('[NAVIGATION] Intercepted datahopper:// navigation in WebView:', navigationUrl);
       log.info('[NAVIGATION] Re-routing intercepted URL through app protocol handler');
       emitRendererLog('info', '[NAVIGATION] Intercepted deep-link inside WebView', { navigationUrl });
-      
-      // Manually trigger the open-url handler (same as system protocol activation)
-      app.emit('open-url', event, navigationUrl);
-    } else {
-      log.info('[NAVIGATION] will-navigate ->', navigationUrl);
-      emitRendererLog('info', '[NAVIGATION] will-navigate', { navigationUrl });
+      enqueueDeepLink(navigationUrl);
+      return;
     }
+
+    if (isDesktopLogoutUrl(navigationUrl)) {
+      event.preventDefault();
+      log.info('[NAVIGATION] Intercepted desktop logout redirect:', navigationUrl);
+      let returnTo = '/';
+      try {
+        const u = new URL(navigationUrl);
+        const rt = u.searchParams.get('returnTo');
+        if (rt && rt.startsWith('/')) {
+          returnTo = rt;
+        }
+      } catch {
+        // use default returnTo
+      }
+      void handleDesktopLogout(returnTo);
+      return;
+    }
+
+    log.info('[NAVIGATION] will-navigate ->', navigationUrl);
+    emitRendererLog('info', '[NAVIGATION] will-navigate', { navigationUrl });
   });
   
-  // macOS: Trigger update check when user closes the window (red button / Cmd+W)
-  // This fires BEFORE the window is destroyed, while app stays resident.
-  // We bypass debounce here since closing the window is a deliberate user action.
-  if (process.platform === "darwin") {
+  // Trigger update check when user closes the window (before destroy).
+  if (process.platform === "darwin" || process.platform === "win32") {
     win.on('close', () => {
-      log.info("[UPDATE] Main window closing on macOS — triggering update check");
-      triggerUpdateCheckDebounced("macos-window-close", true); // bypass debounce
+      log.info("[UPDATE] Main window closing — triggering update check", { platform: process.platform });
+      triggerUpdateCheckDebounced(`${process.platform}-window-close`, true);
     });
   }
   
@@ -1643,7 +1682,6 @@ async function createWindow(pathSuffix: string = '/') {
   win.on('closed', () => {
     rendererReady = false;
     pendingRendererLogs.length = 0;
-    pendingSessionEvents.length = 0;
     win = null;
   });
 
@@ -1832,110 +1870,192 @@ async function registerProtocolHandler() {
   });
 }
 
-// Handle deep-link activation (macOS: open-url event)
-app.on('open-url', async (event, url) => {
-  event.preventDefault();
-  log.info('[PROTOCOL] Received deep-link:', url);
-  emitRendererLog('info', '[PROTOCOL] Received deep-link', { url });
-  // Track deep-link received via analytics
-  win?.webContents.send("dh:track-event", "desktop_deep_link_received", {
-    link_type: url.startsWith('datahopper://callback') ? 'auth_callback' : 'other',
-    event_category: 'Desktop',
-  });
-  
-  // Close auth window if it's still open
-  if (authWindow && !authWindow.isDestroyed()) {
-    authWindow.close();
-    authWindow = null;
+let deepLinkQueue: string[] = [];
+let deepLinkDrainPromise: Promise<void> | null = null;
+
+const focusMainWindow = () => {
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
   }
-  
-  // Parse callback URL to extract Auth0 code/state
-  // Example: datahopper://callback or datahopper://callback?code=...&state=...
-  if (url.startsWith('datahopper://callback')) {
+};
+
+async function ensureMainWindow(pathSuffix: string = '/app'): Promise<BrowserWindow> {
+  if (win && !win.isDestroyed()) {
+    focusMainWindow();
+    return win;
+  }
+  await createWindow(pathSuffix);
+  if (!win || win.isDestroyed()) {
+    throw new Error("Failed to create main window");
+  }
+  return win;
+}
+
+function registerDatahopperProtocol() {
+  const defaultApp = !!process.defaultApp;
+  const reg = getProtocolRegistrationArgs(process.argv, process.execPath, defaultApp);
+  const isRegistered =
+    reg.execPath && reg.args
+      ? app.isDefaultProtocolClient(DATAHOPPER_SCHEME, reg.execPath, reg.args)
+      : app.isDefaultProtocolClient(DATAHOPPER_SCHEME);
+  if (isRegistered) {
+    log.info("[PROTOCOL] datahopper:// already registered", { defaultApp });
+    return;
+  }
+
+  if (reg.execPath && reg.args) {
+    app.setAsDefaultProtocolClient(DATAHOPPER_SCHEME, reg.execPath, reg.args);
+  } else {
+    app.setAsDefaultProtocolClient(DATAHOPPER_SCHEME);
+  }
+  log.info("[PROTOCOL] Registered datahopper:// protocol handler", { defaultApp });
+}
+
+function enqueueDeepLink(url: string) {
+  if (!deepLinkQueue.includes(url)) {
+    deepLinkQueue.push(url);
+  }
+  if (!app.isReady()) {
+    return;
+  }
+  void drainDeepLinkQueue();
+}
+
+async function drainDeepLinkQueue(): Promise<void> {
+  if (deepLinkDrainPromise) {
+    return deepLinkDrainPromise;
+  }
+
+  deepLinkDrainPromise = (async () => {
+    while (deepLinkQueue.length > 0) {
+      const url = deepLinkQueue.shift()!;
+      await handleDeepLink(url);
+    }
+  })().finally(() => {
+    deepLinkDrainPromise = null;
+  });
+
+  return deepLinkDrainPromise;
+}
+
+async function navigateMainWindow(pathSuffix: string): Promise<void> {
+  const mainWin = await ensureMainWindow(pathSuffix);
+  const targetUrl = getFrontendUrl(pathSuffix);
+  log.info("[PROTOCOL] Navigating main window", { targetUrl, pathSuffix });
+  await mainWin.loadURL(targetUrl);
+  focusMainWindow();
+}
+
+async function handleDesktopLogout(returnTo: string = "/"): Promise<void> {
+  await clearBackendSessionCookie("desktop-logout");
+  emitRendererSessionChanged(false);
+  const pathSuffix = returnTo.startsWith("/") ? returnTo : "/";
+  await navigateMainWindow(pathSuffix);
+}
+
+async function handleDeepLink(url: string): Promise<void> {
+  log.info("[PROTOCOL] Received deep-link:", url);
+  emitRendererLog("info", "[PROTOCOL] Received deep-link", { url });
+  win?.webContents.send("dh:track-event", "desktop_deep_link_received", {
+    link_type: url.startsWith("datahopper://callback") ? "auth_callback" : "other",
+    event_category: "Desktop",
+  });
+
+  if (url.startsWith("datahopper://callback")) {
     try {
-      // If the backend already authenticated the user and set the session cookie,
-      // it redirects to datahopper://callback (without query params).
-      // In this case, just show the main window - no need to hit /callback again.
       const urlObj = new URL(url);
-      const hasCodeParam = urlObj.searchParams.has('code');
-      const sessionParam = urlObj.searchParams.get('session');
-      log.info('[PROTOCOL] Parsed deep-link params:', {
+      const hasCodeParam = urlObj.searchParams.has("code");
+      const sessionParam = urlObj.searchParams.get("session");
+      log.info("[PROTOCOL] Parsed deep-link params:", {
         hasCodeParam,
         hasSessionParam: Boolean(sessionParam),
-        rawQuery: urlObj.search
+        rawQuery: urlObj.search,
       });
-      emitRendererLog('info', '[PROTOCOL] Parsed deep-link params', {
+      emitRendererLog("info", "[PROTOCOL] Parsed deep-link params", {
         hasCodeParam,
         hasSessionParam: Boolean(sessionParam),
-        rawQuery: urlObj.search
+        rawQuery: urlObj.search,
       });
-      
-      // If session cookie was passed through deep-link, set it in Electron's session
-      // This is critical because the browser's cookie store doesn't transfer to Electron
+
       if (sessionParam) {
         try {
           await setBackendSessionCookie(sessionParam);
-          emitRendererLog('info', '[PROTOCOL] ✅ Session cookie stored from deep-link');
+          emitRendererLog("info", "[PROTOCOL] ✅ Session cookie stored from deep-link");
           emitRendererSessionChanged(true);
         } catch (err: any) {
-          log.error('[PROTOCOL] ❌ Failed to set session cookie:', err?.message, err?.stack);
-          emitRendererLog('error', '[PROTOCOL] ❌ Failed to set session cookie', {
-            error: err?.message
+          log.error("[PROTOCOL] ❌ Failed to set session cookie:", err?.message, err?.stack);
+          emitRendererLog("error", "[PROTOCOL] ❌ Failed to set session cookie", {
+            error: err?.message,
           });
         }
       } else {
-        log.warn('[PROTOCOL] Deep-link did not include session param; cookie sync will be skipped');
-        emitRendererLog('warn', '[PROTOCOL] Deep-link missing session param; cookie sync skipped');
+        log.warn("[PROTOCOL] Deep-link did not include session param; cookie sync will be skipped");
+        emitRendererLog("warn", "[PROTOCOL] Deep-link missing session param; cookie sync skipped");
       }
-      
+
       if (!hasCodeParam) {
-        // User is already authenticated (session passed via deep-link), just show the app
-        log.info('[PROTOCOL] Deep-link callback without code param - user already authenticated');
-        emitRendererLog('info', '[PROTOCOL] Deep-link without code param; assuming authenticated');
-        if (win && !win.isDestroyed()) {
-          const targetUrl = getFrontendUrl('/app');
-          log.info('[PROTOCOL] Navigating to app (no code)', { targetUrl });
-          await win.loadURL(targetUrl);
-          win.show();
-          win.focus();
-        }
+        log.info("[PROTOCOL] Deep-link callback without code param - user already authenticated");
+        emitRendererLog("info", "[PROTOCOL] Deep-link without code param; assuming authenticated");
+        await navigateMainWindow("/app");
       } else {
-        // Complete Auth0 callback via net.fetch so we can capture cookies directly
-        const callbackUrl = url.replace('datahopper://callback', getBackendBase() + '/callback');
+        const callbackUrl = url.replace("datahopper://callback", getBackendBase() + "/callback");
         try {
           const { nextLocation } = await completeAuthCallback(callbackUrl);
-          // Use getFrontendUrl to ensure dev server is used in dev mode
-          const target = getFrontendUrl('/app');
-          if (win && !win.isDestroyed()) {
-            await win.loadURL(target);
-            log.info('[PROTOCOL] Navigating to post-auth target', { target, originalNextLocation: nextLocation });
-            win.show();
-            win.focus();
-          }
+          log.info("[PROTOCOL] Auth callback completed", { originalNextLocation: nextLocation });
+          await navigateMainWindow("/app");
         } catch (err: any) {
-          log.error('[PROTOCOL] Failed to complete callback via net.fetch, falling back to window load', {
-            error: err?.message
+          log.error("[PROTOCOL] Failed to complete callback via net.fetch, falling back to window load", {
+            error: err?.message,
           });
-          if (win && !win.isDestroyed()) {
-            await win.loadURL(callbackUrl);
-            win.show();
-            win.focus();
-          }
+          const mainWin = await ensureMainWindow("/app");
+          await mainWin.loadURL(callbackUrl);
+          focusMainWindow();
         }
       }
     } catch (err: any) {
-      log.error('[PROTOCOL] Failed to handle callback:', err?.message);
+      log.error("[PROTOCOL] Failed to handle callback:", err?.message);
     }
-  } else if (url.startsWith('datahopper://')) {
-    // Other deep-link routes (future extension)
-    log.info('[PROTOCOL] Other deep-link route:', url);
-    if (win && !win.isDestroyed()) {
-      win.show();
-      win.focus();
+    return;
+  }
+
+  if (url.startsWith("datahopper://")) {
+    log.info("[PROTOCOL] Other deep-link route:", url);
+    await ensureMainWindow("/");
+    focusMainWindow();
+  }
+}
+
+// Windows/Linux: reuse the running instance when the browser opens datahopper://
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", (_event, commandLine) => {
+    log.info("[PROTOCOL] second-instance", { commandLine });
+    const url = extractDeepLinkFromArgv(commandLine);
+    if (url) {
+      enqueueDeepLink(url);
+    }
+    focusMainWindow();
+  });
+
+  if (process.platform === "win32" || process.platform === "linux") {
+    const url = extractDeepLinkFromArgv(process.argv);
+    if (url) {
+      enqueueDeepLink(url);
     }
   }
+}
+
+// Handle deep-link activation (macOS: open-url event)
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  enqueueDeepLink(url);
 });
 
+if (gotSingleInstanceLock) {
 app.whenReady().then(async () => {
   // Ensure userData directory is set for persistent storage
   const userDataPath = app.getPath('userData');
@@ -1948,12 +2068,7 @@ app.whenReady().then(async () => {
     log.warn('[SESSION] Storage path is empty; cookies may not persist to disk');
   }
   
-  // Register datahopper:// protocol for OAuth callbacks
-  // Must be called after app is ready
-  if (!app.isDefaultProtocolClient('datahopper')) {
-    app.setAsDefaultProtocolClient('datahopper');
-    log.info('[PROTOCOL] Registered datahopper:// protocol handler');
-  }
+  registerDatahopperProtocol();
   
   await registerProtocolHandler();
   
@@ -1998,14 +2113,21 @@ app.whenReady().then(async () => {
     ipcMain.handle("dh:open-auth-window", (_event, loginUrl: string) => {
       return openAuthWindow(loginUrl);
     });
+    ipcMain.handle("dh:complete-logout", async (_event, returnTo?: string) => {
+      const pathSuffix = typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : "/";
+      await handleDesktopLogout(pathSuffix);
+      return { ok: true };
+    });
     ipcHandlersRegistered = true;
   }
   
   // Set up custom application menu (macOS)
   setupApplicationMenu();
   
-  createWindow(initialAppPath);
+  await createWindow(initialAppPath);
+  await drainDeepLinkQueue();
 });
+}
 
 /** Stop periodic update polling (idempotent). */
 function clearPeriodicUpdateInterval() {
@@ -2031,6 +2153,6 @@ app.on("will-quit", () => {
 app.on("activate", async () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     const pathSuffix = await resolveInitialPath();
-    createWindow(pathSuffix);
+    await createWindow(pathSuffix);
   }
 });

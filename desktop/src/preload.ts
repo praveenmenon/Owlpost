@@ -121,6 +121,7 @@ contextBridge.exposeInMainWorld("dh", {
     return () => ipcRenderer.removeListener("dh:grpc-bidi-stream-error", w);
   },
   openAuthWindow: (url: string) => ipcRenderer.invoke("dh:open-auth-window", url),
+  completeLogout: (returnTo?: string) => ipcRenderer.invoke("dh:complete-logout", returnTo),
   openExternal: (url: string) => ipcRenderer.invoke("dh:open-external", url),
   
   // Theme persistence (for smooth window startup without white flash)
@@ -278,6 +279,7 @@ declare global {
         | { ok: false; blocked: true }
         | { ok: false; blocked: false }
       >;
+      completeLogout?: (returnTo?: string) => Promise<{ ok: boolean }>;
       openExternal: (url: string) => Promise<boolean>;
       
       // Theme persistence (for smooth window startup without white flash)

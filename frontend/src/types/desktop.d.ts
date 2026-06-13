@@ -91,6 +91,7 @@ declare global {
         | { ok: false; blocked: true }
         | { ok: false; blocked: false }
       >;
+      completeLogout?: (returnTo?: string) => Promise<{ ok: boolean }>;
       // Open external links in system browser (desktop only)
       openExternal?: (url: string) => Promise<boolean>;
 

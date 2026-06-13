@@ -30,12 +30,15 @@ function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('desktop_logout') !== '1') return;
-    // Only redirect when in desktop app; avoid sending web users to app:// (fails in browser)
-    const isDesktop =
-      (typeof window !== 'undefined' && (window as any).dh?.platform === 'desktop') ||
-      (typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' && /Electron/i.test(navigator.userAgent));
-    if (isDesktop) {
-      window.location.href = 'app://index.html/';
+    if ((window as any).dh?.platform !== 'desktop') return;
+
+    const returnTo = params.get('returnTo');
+    const pathSuffix = returnTo && returnTo.startsWith('/') ? returnTo : '/';
+
+    if ((window as any).dh?.completeLogout) {
+      void (window as any).dh.completeLogout(pathSuffix);
+    } else {
+      window.location.href = pathSuffix === '/' ? 'app://index.html/' : `app://index.html${pathSuffix}`;
     }
   }, []);
 

@@ -706,7 +706,7 @@ func (api *API) authCallback(c *gin.Context) {
 	}
 
 	// If returnTo is a deep-link, redirect to it directly
-	// This will activate the desktop app via macOS protocol handler
+	// This will activate the desktop app via the registered datahopper:// protocol handler
 	if strings.HasPrefix(returnTo, "datahopper://") {
 		deepLink, hasSession := buildDesktopDeepLink(c, returnTo)
 

@@ -40,13 +40,11 @@ function loginInternal(returnTo: string, screenHint?: 'signup') {
 
     if ((window as any).dh?.openAuthWindow) {
       void (window as any).dh.openAuthWindow(url).then((result: { ok: boolean; blocked?: boolean }) => {
-        // Main process shows a dialog when blocked (e.g. backend down); do not navigate in-app.
-        if (result && !result.ok && !result.blocked) {
-          window.location.href = url;
+        if (result && !result.ok) {
+          console.warn('[AUTH] System browser handoff failed; main process should have shown an error dialog');
         }
       }).catch((err: unknown) => {
         console.error('[AUTH] Failed to open auth window:', err);
-        window.location.href = url;
       });
       return;
     }

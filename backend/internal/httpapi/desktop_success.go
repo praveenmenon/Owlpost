@@ -120,8 +120,12 @@ var desktopSuccessTemplate = template.Must(template.New("desktop-success").Parse
         const button = document.getElementById('dh-open-app');
         if (!card || !button) return;
         const url = card.getAttribute('data-deep-link');
-        const launch = () => {
+        const launch = (useDirectNavigation: boolean) => {
           try {
+            if (useDirectNavigation) {
+              window.location.href = url;
+              return;
+            }
             const iframe = document.createElement('iframe');
             iframe.style.display = 'none';
             iframe.src = url;
@@ -129,9 +133,9 @@ var desktopSuccessTemplate = template.Must(template.New("desktop-success").Parse
             setTimeout(() => iframe.remove(), 4000);
           } catch (_) {}
         };
-        button.addEventListener('click', launch);
+        button.addEventListener('click', () => launch(true));
         window.addEventListener('DOMContentLoaded', () => {
-          setTimeout(launch, 800);
+          setTimeout(() => launch(false), 800);
         }, { once: true });
       })();
     </script>
