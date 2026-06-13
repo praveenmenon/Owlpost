@@ -2071,10 +2071,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   <>
                     <div
                       ref={requestBodyHeaderRef}
-                      className="w-full flex items-center gap-grid mb-row flex-shrink-0 relative min-h-[28px]"
+                      className="w-full flex items-center gap-grid mb-row flex-shrink-0 min-h-[32px]"
                     >
                       {showHttpBodyModeToggle && (
-                        <div className="relative z-10 flex-shrink-0">
+                        <div className="flex-shrink-0">
                           <HttpBodyModeSelector
                             value={httpBodyMode}
                             onChange={handleHttpBodyModeChange}
@@ -2082,12 +2082,15 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         </div>
                       )}
                       {bodySendHint && (
-                        <span className="relative z-10 min-w-0 truncate text-xs text-muted">
+                        <span className="min-w-0 truncate text-xs text-muted flex-shrink">
                           {bodySendHint}
                         </span>
                       )}
                       {!requestBodyCollapsed && !isNoBodyMode && (
-                        <div ref={jsonSkinToolbarRef} className="absolute inset-0 flex items-center pointer-events-none" style={{ zIndex: 0 }} />
+                        <div
+                          ref={jsonSkinToolbarRef}
+                          className="ml-auto flex flex-1 min-w-0 items-center justify-end pointer-events-none"
+                        />
                       )}
                     </div>
                     {!requestBodyCollapsed && isProtobufHttpMode && !isGrpcUi && (

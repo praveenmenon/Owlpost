@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0-dev",
   "_comment_version": "Baseline version - GitHub Actions auto-increments from latest release tag during build. See .github/workflows/deploy-dev.yml",
-  "main": "dist/main.js",
+  "main": "out/main.js",
   "type": "commonjs",
   "description": "Owlpost desktop client (Electron)",
   "author": "Owlpost",
@@ -15,9 +15,11 @@
     "dev": "cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .",
     "dev:with-web": "concurrently -k \"npm --prefix ../frontend run dev\" \"wait-on tcp:3000 && cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .\"",
     "build": "tsc -p tsconfig.json && node scripts/inject-env.js",
+    "test:deep-link": "node scripts/deep-link.test.js",
     "package": "node scripts/run-electron-builder.js",
     "package:unsigned": "cross-env SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false node scripts/run-electron-builder.js",
     "release:publish": "node scripts/run-electron-builder.js --publish always",
+    "release:package": "node scripts/run-electron-builder.js --publish never",
     "verify:macos": "node scripts/verify-macos-artifact.js"
   },
   "devDependencies": {
@@ -31,7 +33,7 @@
     "wait-on": "^8.0.0"
   },
   "dependencies": {
-    "@grpc/grpc-js": "^1.14.3",
+    "@grpc/grpc-js": "^1.14.4",
     "call-bind-apply-helpers": "^1.0.2",
     "electron-log": "^5.4.3",
     "electron-updater": "^6.6.2",
@@ -40,23 +42,29 @@
   },
   "overrides": {
     "minimatch": ">=10.2.1",
-    "tar": ">=7.5.8"
+    "tar": ">=7.5.8",
+    "shell-quote": ">=1.8.4",
+    "joi": ">=18.2.1"
   },
   "build": {
     "appId": "com.owlpost.desktop",
     "productName": "Owlpost",
     "artifactName": "Owlpost-${version}-${arch}.${ext}",
+    "protocols": {
+      "name": "Owlpost OAuth",
+      "schemes": ["datahopper"]
+    },
+    "directories": {
+      "output": "release"
+    },
     "publish": {
       "provider": "github",
       "owner": "praveenmenon",
       "repo": "Owlpost"
     },
     "files": [
-      "dist/**",
-      "!node_modules/.cache/**",
-      "!dist/**/*.zip",
-      "!dist/**/*.dmg",
-      "!dist/**/*.blockmap"
+      "out/**",
+      "!node_modules/.cache/**"
     ],
     "extraResources": [
       {
@@ -69,6 +77,14 @@
       {
         "from": "build/app-update.yml",
         "to": "app-update.yml"
+      },
+      {
+        "from": "../frontend/public/assets/owlpost_logo/owlpost_logo_512x512.png",
+        "to": "icons/owlpost_logo_512x512.png"
+      },
+      {
+        "from": "../frontend/public/assets/owlpost_logo/owlpost_logo_256x256.png",
+        "to": "icons/owlpost_logo_256x256.png"
       }
     ],
     "afterPack": "scripts/clean-xattrs.js",
@@ -91,7 +107,13 @@
       "target": [
         "nsis"
       ],
-      "icon": "../frontend/public/assets/owlpost_logo/owlpost_logo_256x256.png"
+      "icon": "../frontend/public/assets/owlpost_logo/owlpost_logo_512x512.png",
+      "azureSignOptions": {
+        "publisherName": "praveen Ambadath",
+        "endpoint": "https://wus2.codesigning.azure.net/",
+        "certificateProfileName": "Owlpost",
+        "codeSigningAccountName": "owlpost"
+      }
     },
     "linux": {
       "target": [

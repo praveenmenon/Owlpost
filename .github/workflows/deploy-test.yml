@@ -459,23 +459,7 @@ jobs:
           echo "tag=$TAG" >> $GITHUB_OUTPUT
 
       - name: Show chosen version
-        run: echo "Will create desktop release ${{ env.TAG }} on channel ${{ env.DH_CHANNEL }}"
-
-      - name: Create GitHub Release
-        run: |
-          TAG="${{ env.TAG }}"
-          VERSION="${{ env.VERSION }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists, will reuse it"
-          else
-            echo "Creating new release $TAG..."
-            gh release create "$TAG" \
-              --title "Owlpost $VERSION [test]" \
-              --notes "Desktop release $VERSION for test channel" \
-              --prerelease \
-              --draft
-            echo "Created draft release $TAG"
-          fi
+        run: echo "Will build desktop release ${{ env.TAG }} on channel ${{ env.DH_CHANNEL }} (published after all OS builds succeed)"
 
   desktop-release:
     name: Build Desktop (${{ matrix.os }})
@@ -541,20 +525,20 @@ jobs:
         run: |
           echo "=== Checking compiled files for API URL ==="
           echo "Looking for: ${{ vars.DESKTOP_API_URL }}"
-          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/preload.js; then
+          if grep -q "${{ vars.DESKTOP_API_URL }}" out/preload.js; then
             echo "✓ preload.js contains the API URL"
           else
             echo "✗ ERROR: preload.js does NOT contain the API URL"
             echo "Contents of preload.js (first 50 lines):"
-            head -50 dist/preload.js
+            head -50 out/preload.js
             exit 1
           fi
-          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/main.js; then
+          if grep -q "${{ vars.DESKTOP_API_URL }}" out/main.js; then
             echo "✓ main.js contains the API URL"
           else
             echo "i main.js does not contain the API URL"
           fi
-          if grep -q "${{ vars.DESKTOP_API_URL }}" dist/backendBase.js; then
+          if grep -q "${{ vars.DESKTOP_API_URL }}" out/backendBase.js; then
             echo "✓ backendBase.js contains the API URL"
           else
             echo "i backendBase.js does not contain the API URL"
@@ -580,9 +564,9 @@ jobs:
         shell: bash
         run: |
           echo "Checking for built packages..."
-          if ls dist/*.dmg >/dev/null 2>&1; then
+          if ls release/*.dmg >/dev/null 2>&1; then
             echo "Package sizes:"
-            ls -lh dist/*.dmg
+            ls -lh release/*.dmg
             echo "Package size should be ~800MB, not ~400MB"
           else
             echo "No .dmg files found yet (will be created during publish step)"
@@ -639,7 +623,7 @@ jobs:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: npm run release:publish -- --mac dmg zip --x64 --arm64
+        run: npm run release:package -- --mac dmg zip --x64 --arm64
 
       - name: Verify macOS signing + notarization (Gatekeeper)
         if: ${{ matrix.os == 'macos-latest' }}
@@ -661,7 +645,7 @@ jobs:
           
           echo "== Verifying .app bundles =="
           APPS_FOUND=0
-          for app in desktop/dist/mac*/Owlpost.app; do
+          for app in desktop/release/mac*/Owlpost.app; do
             if [ -d "$app" ]; then
               APPS_FOUND=1
               echo "---- $app ----"
@@ -679,14 +663,14 @@ jobs:
             fi
           done
           if [ "$APPS_FOUND" -eq 0 ]; then
-            echo "::error::No Owlpost.app found under desktop/dist/mac*"
-            ls -lah desktop/dist || true
+            echo "::error::No Owlpost.app found under desktop/release/mac*"
+            ls -lah desktop/release || true
             FAIL=1
           fi
           
           echo "== Verifying DMGs =="
           DMG_FOUND=0
-          for dmg in desktop/dist/*.dmg; do
+          for dmg in desktop/release/*.dmg; do
             if [ -f "$dmg" ]; then
               DMG_FOUND=1
               echo "---- $dmg ----"
@@ -695,8 +679,8 @@ jobs:
             fi
           done
           if [ "$DMG_FOUND" -eq 0 ]; then
-            echo "::error::No .dmg found under desktop/dist/"
-            ls -lah desktop/dist || true
+            echo "::error::No .dmg found under desktop/release/"
+            ls -lah desktop/release || true
             FAIL=1
           fi
           
@@ -707,14 +691,49 @@ jobs:
         working-directory: ./desktop
         run: rm -f certificate.p12
 
+      - name: Validate Azure signing credentials
+        if: ${{ matrix.os == 'windows-latest' }}
+        shell: bash
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET || vars.AZURE_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -z "${AZURE_TENANT_ID:-}" ] && missing+=("AZURE_TENANT_ID")
+          [ -z "${AZURE_CLIENT_ID:-}" ] && missing+=("AZURE_CLIENT_ID")
+          [ -z "${AZURE_CLIENT_SECRET:-}" ] && missing+=("AZURE_CLIENT_SECRET")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing Azure signing credential(s): ${missing[*]}"
+            echo "Configure under GitHub → Settings → Environments → test:"
+            echo "  AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET (variables or secrets)"
+            exit 1
+          fi
+          echo "✓ Azure signing credentials are configured"
+
       - name: Publish installers to GitHub Releases (windows)
         if: ${{ matrix.os == 'windows-latest' }}
         working-directory: ./desktop
         env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET || vars.AZURE_CLIENT_SECRET }}
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: npm run release:publish -- --win nsis
+        run: npm run release:package -- --win nsis
+
+      - name: Verify Windows signature
+        if: ${{ matrix.os == 'windows-latest' }}
+        shell: pwsh
+        working-directory: ./desktop
+        run: |
+          $exe = Get-ChildItem -Path release -Filter "Owlpost-*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No .exe found in desktop/release" }
+          $sig = Get-AuthenticodeSignature $exe.FullName
+          Write-Host "Signer: $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "Signature invalid: $($sig.Status)" }
 
       - name: Publish installers to GitHub Releases (linux)
         if: ${{ matrix.os == 'ubuntu-latest' }}
@@ -723,7 +742,15 @@ jobs:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: npm run release:publish -- --linux AppImage
+        run: npm run release:package -- --linux AppImage
+
+      - name: Upload desktop release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-release-${{ matrix.os }}
+          path: desktop/release/
+          retention-days: 1
+          if-no-files-found: error
 
   # Publish GitHub Release after all OS uploads complete
   desktop-release-publish:
@@ -741,11 +768,52 @@ jobs:
       TAG: ${{ needs.desktop-release-setup.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - name: Publish GitHub Release
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Download desktop release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-release-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Create and publish GitHub Release (all platforms)
+        env:
+          RELEASE_TAG: ${{ env.TAG }}
+          RELEASE_VERSION: ${{ env.VERSION }}
+          RELEASE_TITLE: Owlpost ${{ env.VERSION }} [test]
+          RELEASE_NOTES: Desktop release ${{ env.VERSION }} for test channel
+          RELEASE_PRERELEASE: "true"
+          ARTIFACTS_DIR: release-assets
+        run: node desktop/scripts/publish-github-release.js
+
+  desktop-release-cleanup:
+    name: Cleanup failed desktop release (legacy draft)
+    if: failure() && github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop
+    needs: [desktop-release, desktop-release-setup]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    environment: test
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ needs.desktop-release-setup.outputs.tag }}
+    steps:
+      - name: Delete legacy draft release if present
         run: |
+          set -euo pipefail
           TAG="${{ env.TAG }}"
-          VERSION="${{ env.VERSION }}"
-          echo "Publishing release $TAG..."
-          gh release edit "$TAG" --draft=false --prerelease --title "Owlpost $VERSION [test]"
-      - name: Show Release URL
-        run: gh release view "${{ env.TAG }}" --json url --jq .url
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "No release to clean up for $TAG"
+            exit 0
+          fi
+          IS_DRAFT=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          if [ "$IS_DRAFT" = "true" ]; then
+            gh release delete "$TAG" --yes --cleanup-tag
+            echo "Deleted legacy draft release $TAG"
+          else
+            echo "Release $TAG is published; no cleanup needed"
+          fi

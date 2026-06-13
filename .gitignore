@@ -88,6 +88,7 @@ frontend/.env*
 frontend/dist/
 
 # Electron (desktop) builds
+desktop/out/
 desktop/dist/
 desktop/release/
 desktop/*.dmg
@@ -145,6 +146,9 @@ logs
 
 # Docker
 .dockerignore
+
+# Local marketing / ad assets (not part of the product repo)
+Advertisement/
 
 # Build outputs
 build/

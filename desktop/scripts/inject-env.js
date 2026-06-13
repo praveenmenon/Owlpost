@@ -28,16 +28,16 @@ console.log('[inject-env] Final Update URL to inject:', updateUrl);
 console.log('[inject-env] (Derived from DESKTOP_API_URL + DH_CHANNEL)');
 console.log('[inject-env] ========================================');
 
-const distDir = path.join(__dirname, '../dist');
-console.log('[inject-env] Dist directory:', distDir);
-console.log('[inject-env] Dist exists?', fs.existsSync(distDir));
+const compiledDir = path.join(__dirname, "../out");
+console.log("[inject-env] Compiled output directory:", compiledDir);
+console.log("[inject-env] Output exists?", fs.existsSync(compiledDir));
 
 const files = ['main.js', 'preload.js', 'backendBase.js', 'node-request.js'];
 
 let replacementCount = 0;
 
 files.forEach(file => {
-  const filePath = path.join(distDir, file);
+  const filePath = path.join(compiledDir, file);
   
   if (!fs.existsSync(filePath)) {
     console.log(`[inject-env] ⚠️  ${file} not found at ${filePath}`);

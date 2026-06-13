@@ -98,13 +98,13 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
           Clear all
         </RequestBodyToolbarButton>
       )}
-      {allowManualFieldAdd && (
+      {allowManualFieldAdd && (hasProtoMessage || body.length > 0) && (
         <RequestBodyToolbarButton
           onClick={addField}
           tooltip="Add request body field"
           aria-label="Add field"
         >
-          <Plus className="h-3 w-3 mr-1" />
+          <Plus className="h-3 w-3" />
           Add Field
         </RequestBodyToolbarButton>
       )}
@@ -113,8 +113,8 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
 
   const toolbarPortalTarget = useToolbarPortalTarget(toolbarPortalRef);
   const toolbarPortalNode = (
-    <div className="w-full h-full flex items-center justify-end">
-      <div className="flex items-center gap-1.5 pointer-events-auto pr-8">
+    <div className="flex flex-1 min-w-0 items-center justify-end">
+      <div className="flex items-center gap-1.5 pointer-events-auto flex-shrink-0">
         {toolbarActions}
       </div>
     </div>

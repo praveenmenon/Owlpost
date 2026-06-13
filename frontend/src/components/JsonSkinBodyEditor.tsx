@@ -1095,8 +1095,8 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
 
   /* Toolbar: right-aligned — search (expandable) + sample actions + view toggles */
   const toolbarContent = (
-    <div className="w-full h-full flex items-center justify-end">
-      <div className="flex items-center gap-1.5 pointer-events-auto pr-8">
+    <div className="flex flex-1 min-w-0 items-center justify-end">
+      <div className="flex items-center gap-1.5 pointer-events-auto flex-shrink-0">
         {/* Search: icon button; expands left to show input on click or Cmd+F */}
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {requestSearchExpanded && (

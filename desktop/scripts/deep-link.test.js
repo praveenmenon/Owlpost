@@ -1,0 +1,77 @@
+/**
+ * Unit tests for deep-link helpers (run after `npm run build` in desktop/).
+ * Usage: node scripts/deep-link.test.js
+ */
+
+const assert = require("node:assert/strict");
+const {
+  extractDeepLinkFromArgv,
+  getProtocolRegistrationArgs,
+  buildProtocolClientCheckArgs,
+  isDesktopLogoutUrl,
+  DATAHOPPER_SCHEME,
+} = require("../out/deep-link-utils.js");
+
+function test(name, fn) {
+  try {
+    fn();
+    console.log(`  ok: ${name}`);
+  } catch (err) {
+    console.error(`  FAIL: ${name}`);
+    throw err;
+  }
+}
+
+console.log("deep-link-utils tests");
+
+test("extractDeepLinkFromArgv finds datahopper URL in argv", () => {
+  const url = "datahopper://callback?session=abc";
+  assert.equal(
+    extractDeepLinkFromArgv(["Owlpost.exe", "--flag", url]),
+    url
+  );
+});
+
+test("extractDeepLinkFromArgv returns null when missing", () => {
+  assert.equal(extractDeepLinkFromArgv(["Owlpost.exe", "--help"]), null);
+});
+
+test("getProtocolRegistrationArgs includes execPath in dev mode", () => {
+  const reg = getProtocolRegistrationArgs(
+    ["electron", "desktop/out/main.js"],
+    "/path/to/electron",
+    true
+  );
+  assert.equal(reg.execPath, "/path/to/electron");
+  assert.deepEqual(reg.args, ["desktop/out/main.js"]);
+});
+
+test("getProtocolRegistrationArgs is empty when packaged", () => {
+  const reg = getProtocolRegistrationArgs(["Owlpost.exe"], "/apps/Owlpost.exe", false);
+  assert.deepEqual(reg, {});
+});
+
+test("buildProtocolClientCheckArgs for dev mode", () => {
+  const args = buildProtocolClientCheckArgs(
+    ["electron", "."],
+    "/electron",
+    true
+  );
+  assert.deepEqual(args, [DATAHOPPER_SCHEME, "/electron", "."]);
+});
+
+test("buildProtocolClientCheckArgs for packaged app", () => {
+  const args = buildProtocolClientCheckArgs(["Owlpost.exe"], "/apps/Owlpost.exe", false);
+  assert.deepEqual(args, [DATAHOPPER_SCHEME]);
+});
+
+test("isDesktopLogoutUrl detects desktop_logout query param", () => {
+  assert.equal(
+    isDesktopLogoutUrl("https://dev.owlpostapp.com?desktop_logout=1"),
+    true
+  );
+  assert.equal(isDesktopLogoutUrl("https://dev.owlpostapp.com"), false);
+  assert.equal(isDesktopLogoutUrl("not-a-url"), false);
+});
+
+console.log("All deep-link-utils tests passed.");

@@ -1,4 +1,4 @@
-.PHONY: help build clean test dev backend frontend desktop db-migrate install-deps install-frontend-deps check audit audit-backend audit-frontend audit-desktop check-desktop-pack ci ci-strict check-backend-strict check-frontend-strict check-mod-tidy
+.PHONY: help build clean test dev backend frontend desktop db-migrate check-dev-config wait-for-backend install-deps install-frontend-deps install-desktop-deps check audit audit-backend audit-frontend audit-desktop check-desktop-pack ci ci-strict check-backend-strict check-frontend-strict check-mod-tidy
 
 # Default target
 help:
@@ -42,6 +42,7 @@ help:
 	@echo "Dependencies:"
 	@echo "  install-deps - Install Go dependencies"
 	@echo "  install-frontend-deps - Install frontend dependencies"
+	@echo "  install-desktop-deps  - Install desktop dependencies (if missing)"
 	@echo ""
 	@echo "Utilities:"
 	@echo "  clean        - Clean build artifacts"
@@ -66,7 +67,31 @@ db-migrate:
 	@echo "Checking database migrations..."
 	@cd backend && go run ./cmd/migrate
 
-desktop: db-migrate
+check-dev-config:
+	@if [ ! -f backend/etc/config/config.dev.env ]; then \
+		echo "❌ Missing backend/etc/config/config.dev.env"; \
+		echo "   cp backend/etc/config/config.dev.env.template backend/etc/config/config.dev.env"; \
+		echo "   Then add your Auth0 credentials and SESSION_SECRET."; \
+		exit 1; \
+	fi
+
+wait-for-backend:
+	@echo "Waiting for backend on http://localhost:8080..."
+	@i=0; \
+	while [ $$i -lt 20 ]; do \
+		if curl -sf http://localhost:8080/health >/dev/null 2>&1; then \
+			echo "✓ Backend is ready"; \
+			exit 0; \
+		fi; \
+		i=$$((i + 1)); \
+		sleep 1; \
+	done; \
+	echo "❌ Backend did not start on http://localhost:8080"; \
+	echo "   Check backend/etc/config/config.dev.env (Auth0 + SESSION_SECRET)."; \
+	echo "   Run 'make backend' in another terminal to see startup errors."; \
+	exit 1
+
+desktop: db-migrate check-dev-config install-desktop-deps
 	@echo "Starting Owlpost backend, frontend, and desktop app..."
 	@echo "Backend will run on port 8080"
 	@echo "Frontend dev server will run on port 3000"
@@ -75,6 +100,7 @@ desktop: db-migrate
 	@cd desktop && npm run build
 	@echo ""
 	@cd backend && go run ./cmd/api & \
+	$(MAKE) wait-for-backend && \
 	cd desktop && npm run dev:with-web
 
 # Google Analytics 4 Measurement IDs
@@ -157,6 +183,12 @@ install-deps:
 install-frontend-deps:
 	@echo "Installing frontend dependencies..."
 	@cd frontend && npm install
+
+install-desktop-deps:
+	@if [ ! -d desktop/node_modules/@grpc/grpc-js ]; then \
+		echo "Installing desktop dependencies..."; \
+		cd desktop && npm install; \
+	fi
 
 # Utilities
 clean:
@@ -242,7 +274,7 @@ check-desktop-pack:
 		echo "Building frontend for desktop pack check..."; \
 		$(MAKE) -s build-frontend; \
 	fi
-	@if [ ! -f desktop/dist/main.js ]; then \
+	@if [ ! -f desktop/out/main.js ]; then \
 		echo "Building desktop for pack check..."; \
 		cd desktop && npm run build; \
 	fi

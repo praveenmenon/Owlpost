@@ -234,8 +234,8 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
   };
 
   const toolbarContent = (
-    <div className="w-full h-full flex items-center justify-end">
-      <div className="flex items-center gap-1.5 pointer-events-auto pr-8">
+    <div className="flex flex-1 min-w-0 items-center justify-end">
+      <div className="flex items-center gap-1.5 pointer-events-auto flex-shrink-0">
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {searchExpanded && (
             <>
