@@ -384,7 +384,12 @@ jobs:
               HIGHEST=$(printf '%s\n%s\n' "$INPUT_VER" "$LATEST_VER" | sort -V | tail -1)
               if [ "$INPUT_VER" != "$HIGHEST" ] || [ "$INPUT_VER" = "$LATEST_VER" ]; then
                 if gh release view "v$INPUT_VER" >/dev/null 2>&1; then
-                  echo "Manual version v$INPUT_VER already exists; allowing rerun/republish."
+                  IS_DRAFT=$(gh release view "v$INPUT_VER" --json isDraft --jq .isDraft)
+                  if [ "$IS_DRAFT" = "false" ]; then
+                    echo "::error::Published release v$INPUT_VER already exists"
+                    exit 1
+                  fi
+                  echo "Draft release v$INPUT_VER exists; allowing rerun."
                 else
                   echo "::error::Manual version ($INPUT_VER) must be greater than latest stable ($LATEST_VER), unless reusing an existing release tag."
                   exit 1
@@ -489,7 +494,12 @@ jobs:
               HIGHEST=$(printf '%s\n%s\n' "$INPUT_VER" "$LATEST_VER" | sort -V | tail -1)
               if [ "$INPUT_VER" != "$HIGHEST" ] || [ "$INPUT_VER" = "$LATEST_VER" ]; then
                 if gh release view "v$INPUT_VER" >/dev/null 2>&1; then
-                  echo "Manual version v$INPUT_VER already exists; allowing rerun/republish."
+                  IS_DRAFT=$(gh release view "v$INPUT_VER" --json isDraft --jq .isDraft)
+                  if [ "$IS_DRAFT" = "false" ]; then
+                    echo "::error::Published release v$INPUT_VER already exists"
+                    exit 1
+                  fi
+                  echo "Draft release v$INPUT_VER exists; allowing rerun."
                 else
                   echo "::error::Manual version ($INPUT_VER) must be greater than latest stable ($LATEST_VER), unless reusing an existing release tag."
                   exit 1
@@ -524,25 +534,34 @@ jobs:
           echo "tag=$TAG" >> $GITHUB_OUTPUT
 
       - name: Show chosen version
-        run: echo "Will create desktop release ${{ env.TAG }} on channel ${{ env.DH_CHANNEL }}"
+        run: echo "Will build desktop release ${{ env.TAG }} on channel ${{ env.DH_CHANNEL }} (published after all OS builds succeed)"
 
-      - name: Create GitHub Release
+      - name: "Preflight: desktop release prerequisites (Windows + API)"
+        env:
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET || vars.AZURE_CLIENT_SECRET }}
         run: |
-          TAG="${{ env.TAG }}"
-          VERSION="${{ env.VERSION }}"
-          
-          # Check if release already exists
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists, will reuse it"
-          else
-            echo "Creating new release $TAG..."
-            
-            gh release create "$TAG" \
-              --title "Owlpost $VERSION" \
-              --notes "Desktop release $VERSION for prod channel" \
-              --draft
-            echo "Created draft release $TAG"
+          set -euo pipefail
+          missing=()
+          [ -z "${DESKTOP_API_URL:-}" ] && missing+=("DESKTOP_API_URL")
+          [ -z "${AZURE_TENANT_ID:-}" ] && missing+=("AZURE_TENANT_ID")
+          [ -z "${AZURE_CLIENT_ID:-}" ] && missing+=("AZURE_CLIENT_ID")
+          [ -z "${AZURE_CLIENT_SECRET:-}" ] && missing+=("AZURE_CLIENT_SECRET")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing prod desktop release variable(s): ${missing[*]}"
+            echo "Configure under GitHub → Settings → Environments → prod"
+            exit 1
           fi
+          case "$DESKTOP_API_URL" in
+            *dev*|*dh-api-dev*|*test.owlpostapp.com*)
+              echo "::error::DESKTOP_API_URL looks non-prod ($DESKTOP_API_URL); prod desktop builds must use the prod Cloud Run API URL"
+              exit 1
+              ;;
+          esac
+          echo "✓ DESKTOP_API_URL: $DESKTOP_API_URL"
+          echo "✓ Azure signing credentials configured"
 
   desktop-release:
     name: Build Desktop (${{ matrix.os }})
@@ -710,7 +729,7 @@ jobs:
           GA4_PROD_ID: G-DRZ476XS3N
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: npm run release:publish -- --mac dmg zip --x64 --arm64
+        run: npm run release:package -- --mac dmg zip --x64 --arm64
 
       - name: Verify macOS signing + notarization (Gatekeeper)
         if: ${{ matrix.os == 'macos-latest' }}
@@ -778,6 +797,37 @@ jobs:
         working-directory: ./desktop
         run: rm -f certificate.p12
 
+      # Ensure packaged app carries the same frontend bundle we built
+      - name: Verify packaged frontend matches built artifact (mac)
+        if: ${{ matrix.os == 'macos-latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC_HTML="frontend/dist/index.html"
+          PKG_HTML="desktop/release/mac-arm64/Owlpost.app/Contents/Resources/frontend/dist/index.html"
+          if [ ! -f "$SRC_HTML" ] || [ ! -f "$PKG_HTML" ]; then
+            echo "Could not find $SRC_HTML or $PKG_HTML"
+            ls -lah desktop/release || true
+            exit 1
+          fi
+          
+          SRC_JS=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$SRC_HTML" | head -1 || true)
+          PKG_JS=$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$PKG_HTML" | head -1 || true)
+          echo "Built frontend JS:  ${SRC_JS:-<none found>}"
+          echo "Packaged app JS:    ${PKG_JS:-<none found>}"
+          
+          SRC_HASH=$(shasum -a 256 "$SRC_HTML" | awk '{print $1}')
+          PKG_HASH=$(shasum -a 256 "$PKG_HTML" | awk '{print $1}')
+          
+          if [ "$SRC_HASH" != "$PKG_HASH" ]; then
+            echo "::error::Packaged app contains stale or different frontend bundle"
+            echo "Source HTML hash:   $SRC_HASH"
+            echo "Packaged HTML hash: $PKG_HASH"
+            exit 1
+          fi
+          
+          echo "✓ Packaged frontend matches built artifact"
+
       - name: Validate Azure signing credentials
         if: ${{ matrix.os == 'windows-latest' }}
         shell: bash
@@ -809,7 +859,7 @@ jobs:
           GA4_PROD_ID: G-DRZ476XS3N
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: npm run release:publish -- --win nsis
+        run: npm run release:package -- --win nsis
 
       - name: Verify Windows signature
         if: ${{ matrix.os == 'windows-latest' }}
@@ -829,7 +879,7 @@ jobs:
           GA4_PROD_ID: G-DRZ476XS3N
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: npm run release:publish -- --linux AppImage
+        run: npm run release:package -- --linux AppImage
 
       - name: Verify final package sizes
         working-directory: ./desktop
@@ -847,7 +897,13 @@ jobs:
           fi
           echo "macOS packages should be ~800MB, Windows/Linux ~400MB"
 
-      # Publishing moved to a separate job after all OS uploads complete
+      - name: Upload desktop release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-release-${{ matrix.os }}
+          path: desktop/release/
+          retention-days: 1
+          if-no-files-found: error
 
   # Tag-driven desktop release
   desktop-release-tag:
@@ -886,6 +942,34 @@ jobs:
           else CH=prod
           fi
           echo "DH_CHANNEL=$CH" >> $GITHUB_ENV
+
+      - name: "Preflight: prod desktop release prerequisites"
+        if: env.DH_CHANNEL == 'prod'
+        env:
+          DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID || vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET || vars.AZURE_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -z "${DESKTOP_API_URL:-}" ] && missing+=("DESKTOP_API_URL")
+          [ -z "${AZURE_TENANT_ID:-}" ] && missing+=("AZURE_TENANT_ID")
+          [ -z "${AZURE_CLIENT_ID:-}" ] && missing+=("AZURE_CLIENT_ID")
+          [ -z "${AZURE_CLIENT_SECRET:-}" ] && missing+=("AZURE_CLIENT_SECRET")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing prod desktop release variable(s): ${missing[*]}"
+            echo "Configure under GitHub → Settings → Environments → prod"
+            exit 1
+          fi
+          case "$DESKTOP_API_URL" in
+            *dev*|*dh-api-dev*|*test.owlpostapp.com*)
+              echo "::error::DESKTOP_API_URL looks non-prod ($DESKTOP_API_URL); prod desktop builds must use the prod Cloud Run API URL"
+              exit 1
+              ;;
+          esac
+          echo "✓ DESKTOP_API_URL: $DESKTOP_API_URL"
+          echo "✓ Azure signing credentials configured"
 
       - name: Set desktop/package.json version from tag
         working-directory: ./desktop
@@ -998,7 +1082,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           CSC_LINK: ./certificate.p12
           CSC_KEY_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-        run: npm run release:publish -- --mac dmg zip --x64 --arm64
+        run: npm run release:package -- --mac dmg zip --x64 --arm64
 
       - name: Verify macOS signing + notarization (Gatekeeper)
         if: ${{ matrix.os == 'macos-latest' }}
@@ -1074,7 +1158,7 @@ jobs:
           GA4_PROD_ID: G-DRZ476XS3N
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: npm run release:publish -- --win nsis
+        run: npm run release:package -- --win nsis
 
       - name: Verify Windows signature
         if: ${{ matrix.os == 'windows-latest' }}
@@ -1094,9 +1178,72 @@ jobs:
           GA4_PROD_ID: G-DRZ476XS3N
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: npm run release:publish -- --linux AppImage
+        run: npm run release:package -- --linux AppImage
 
-      # Publishing moved to a separate job after all OS uploads complete
+      - name: Upload desktop release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-release-tag-${{ matrix.os }}
+          path: desktop/release/
+          retention-days: 1
+          if-no-files-found: error
+
+  desktop-release-tag-publish:
+    name: Publish GitHub Release (tag – all platforms)
+    if: ${{ startsWith(github.ref, 'refs/tags/desktop-v') || startsWith(github.ref, 'refs/tags/v') }}
+    needs: desktop-release-tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    environment: prod
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Derive release metadata from tag
+        id: tagmeta
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          VER="${TAG#desktop-v}"
+          VER="${VER#v}"
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "version=$VER" >> $GITHUB_OUTPUT
+          if [[ "$TAG" == *-dev ]] || [[ "$TAG" == *-test ]]; then
+            echo "prerelease=true" >> $GITHUB_OUTPUT
+          else
+            echo "prerelease=false" >> $GITHUB_OUTPUT
+          fi
+          if [[ "$TAG" == *-dev ]]; then
+            echo "title=Owlpost $VER [dev]" >> $GITHUB_OUTPUT
+          elif [[ "$TAG" == *-test ]]; then
+            echo "title=Owlpost $VER [test]" >> $GITHUB_OUTPUT
+          else
+            echo "title=Owlpost $VER" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Download desktop release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-release-tag-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Create and publish GitHub Release (all platforms)
+        env:
+          RELEASE_TAG: ${{ steps.tagmeta.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.tagmeta.outputs.version }}
+          RELEASE_TITLE: ${{ steps.tagmeta.outputs.title }}
+          RELEASE_NOTES: Desktop release from tag ${{ steps.tagmeta.outputs.tag }}
+          RELEASE_PRERELEASE: ${{ steps.tagmeta.outputs.prerelease }}
+          ARTIFACTS_DIR: release-assets
+        run: node desktop/scripts/publish-github-release.js
 
   desktop-release-publish:
     name: Publish GitHub Release (after all OS uploads)
@@ -1112,11 +1259,52 @@ jobs:
       TAG: ${{ needs.desktop-release-setup.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - name: Publish GitHub Release
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Download desktop release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-release-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Create and publish GitHub Release (all platforms)
+        env:
+          RELEASE_TAG: ${{ env.TAG }}
+          RELEASE_VERSION: ${{ env.VERSION }}
+          RELEASE_TITLE: Owlpost ${{ env.VERSION }}
+          RELEASE_NOTES: Desktop release ${{ env.VERSION }} for prod channel
+          RELEASE_PRERELEASE: "false"
+          ARTIFACTS_DIR: release-assets
+        run: node desktop/scripts/publish-github-release.js
+
+  desktop-release-cleanup:
+    name: Cleanup failed desktop release (legacy draft)
+    if: failure() && github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop
+    needs: [desktop-release, desktop-release-setup]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    environment: prod
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ needs.desktop-release-setup.outputs.tag }}
+    steps:
+      - name: Delete legacy draft release if present
         run: |
+          set -euo pipefail
           TAG="${{ env.TAG }}"
-          VERSION="${{ env.VERSION }}"
-          echo "Publishing release $TAG..."
-          gh release edit "$TAG" --draft=false --title "Owlpost $VERSION"
-      - name: Show Release URL
-        run: gh release view "${{ env.TAG }}" --json url --jq .url
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "No release to clean up for $TAG"
+            exit 0
+          fi
+          IS_DRAFT=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          if [ "$IS_DRAFT" = "true" ]; then
+            gh release delete "$TAG" --yes --cleanup-tag
+            echo "Deleted legacy draft release $TAG"
+          else
+            echo "Release $TAG is published; no cleanup needed"
+          fi

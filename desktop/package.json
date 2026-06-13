@@ -19,6 +19,7 @@
     "package": "node scripts/run-electron-builder.js",
     "package:unsigned": "cross-env SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false node scripts/run-electron-builder.js",
     "release:publish": "node scripts/run-electron-builder.js --publish always",
+    "release:package": "node scripts/run-electron-builder.js --publish never",
     "verify:macos": "node scripts/verify-macos-artifact.js"
   },
   "devDependencies": {
