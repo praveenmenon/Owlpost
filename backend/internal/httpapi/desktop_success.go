@@ -120,7 +120,7 @@ var desktopSuccessTemplate = template.Must(template.New("desktop-success").Parse
         const button = document.getElementById('dh-open-app');
         if (!card || !button) return;
         const url = card.getAttribute('data-deep-link');
-        const launch = (useDirectNavigation: boolean) => {
+        const launch = (useDirectNavigation) => {
           try {
             if (useDirectNavigation) {
               window.location.href = url;
