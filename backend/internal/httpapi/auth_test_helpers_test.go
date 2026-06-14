@@ -9,7 +9,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,7 +22,8 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/praveenmenon/Owlpost/backend/internal/config"
-	"github.com/praveenmenon/Owlpost/backend/internal/migrate"
+	"github.com/praveenmenon/Owlpost/backend/internal/database/integration"
+	"github.com/praveenmenon/Owlpost/backend/internal/dbmigrate"
 	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
 	"github.com/praveenmenon/Owlpost/backend/internal/store"
@@ -34,13 +34,12 @@ var integrationPool *pgxpool.Pool
 
 func TestMain(m *testing.M) {
 	if os.Getenv("INTEGRATION_DB") == "1" {
-		dsn := integrationDatabaseURL()
-		if err := ensureIntegrationTestDatabase(dsn); err != nil {
+		dsn := integration.IntegrationDatabaseURL()
+		if err := integration.EnsureIntegrationTestDatabase(dsn); err != nil {
 			fmt.Fprintf(os.Stderr, "integration test database setup failed: %v\n", err)
 			os.Exit(1)
 		}
-		migrationsDir := filepath.Join(backendRoot(), "migrations")
-		if _, err := migrate.RunMigrationsFromDir(dsn, migrationsDir); err != nil {
+		if _, err := dbmigrate.RunMigrationsFromDir(dsn, integration.MigrationsDir()); err != nil {
 			fmt.Fprintf(os.Stderr, "integration migrations failed: %v\n", err)
 			os.Exit(1)
 		}
@@ -61,76 +60,11 @@ func backendRoot() string {
 
 func readBackfill000007SQL(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(backendRoot(), "migrations", "000007_backfill_owner_id.up.sql"))
+	b, err := os.ReadFile(filepath.Join(integration.MigrationsDir(), "000007_backfill_owner_id.up.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(b)
-}
-
-const integrationTestDatabaseName = "datahopper_test"
-
-func integrationDatabaseURL() string {
-	if dsn := os.Getenv("INTEGRATION_DATABASE_URL"); dsn != "" {
-		return dsn
-	}
-	base := os.Getenv("DATABASE_URL")
-	if base == "" {
-		base = "postgres://datahopper:datahopper@localhost:5432/datahopper?sslmode=disable"
-	}
-	return withDatabaseName(base, integrationTestDatabaseName)
-}
-
-func withDatabaseName(dsn, dbName string) string {
-	u, err := url.Parse(dsn)
-	if err != nil {
-		return dsn
-	}
-	u.Path = "/" + dbName
-	return u.String()
-}
-
-func databaseNameFromDSN(dsn string) string {
-	u, err := url.Parse(dsn)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimPrefix(u.Path, "/")
-}
-
-func ensureIntegrationTestDatabase(testDSN string) error {
-	dbName := databaseNameFromDSN(testDSN)
-	if dbName == "" {
-		return fmt.Errorf("invalid integration DSN")
-	}
-	if dbName == "datahopper" {
-		return fmt.Errorf("integration tests must not use the datahopper dev database; set INTEGRATION_DATABASE_URL or use default datahopper_test")
-	}
-	ctx := context.Background()
-	if pool, err := pgxpool.New(ctx, testDSN); err == nil {
-		if pingErr := pool.Ping(ctx); pingErr == nil {
-			pool.Close()
-			return nil
-		}
-		pool.Close()
-	}
-	adminDSN := withDatabaseName(testDSN, "postgres")
-	pool, err := pgxpool.New(ctx, adminDSN)
-	if err != nil {
-		return fmt.Errorf("connect admin database: %w", err)
-	}
-	defer pool.Close()
-	var exists bool
-	if err := pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = $1)`, dbName).Scan(&exists); err != nil {
-		return fmt.Errorf("check database %q: %w", dbName, err)
-	}
-	if !exists {
-		if _, err := pool.Exec(ctx, fmt.Sprintf(`CREATE DATABASE %q OWNER %q`, dbName, "datahopper")); err != nil {
-			return fmt.Errorf("create database %q: %w (as superuser run: CREATE DATABASE %s OWNER datahopper;)", dbName, err, dbName)
-		}
-	}
-	return nil
 }
 
 func requireIntegrationDB(t *testing.T) *pgxpool.Pool {
@@ -145,7 +79,7 @@ func requireIntegrationDB(t *testing.T) *pgxpool.Pool {
 }
 
 func truncateAuthTestData(ctx context.Context, pool *pgxpool.Pool) {
-	dbName := databaseNameFromDSN(integrationDatabaseURL())
+	dbName := integration.DatabaseNameFromDSN(integration.IntegrationDatabaseURL())
 	if dbName == "datahopper" && os.Getenv("INTEGRATION_ALLOW_TRUNCATE_DEV_DB") != "1" {
 		panic("refusing to truncate datahopper dev database from integration tests; use datahopper_test or set INTEGRATION_ALLOW_TRUNCATE_DEV_DB=1")
 	}

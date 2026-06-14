@@ -250,7 +250,7 @@ jobs:
           done
           [ -S "/cloudsql/$CLOUDSQL_CONNECTION_NAME/.s.PGSQL.5432" ] || { echo "Cloud SQL Proxy socket not ready"; exit 1; }
           echo "Running database migrations (PROD - migrations only, no schema reset)…"
-          ~/migration-tools/migrate -path migrations -database "$DB_DSN" -verbose up
+          ~/migration-tools/migrate -path db/migrations -database "$DB_DSN" -verbose up
           echo "Migrations completed."
 
       - name: Deploy API (Cloud Run - PROD)

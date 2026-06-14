@@ -1,14 +1,15 @@
-package migrate
+package dbmigrate
 
 import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/praveenmenon/Owlpost/backend/internal/database/integration"
 )
 
 func requireIntegrationDB(t *testing.T) *pgxpool.Pool {
@@ -16,21 +17,16 @@ func requireIntegrationDB(t *testing.T) *pgxpool.Pool {
 	if os.Getenv("INTEGRATION_DB") != "1" {
 		t.Skip("INTEGRATION_DB=1 required")
 	}
-	pool, err := pgxpool.New(context.Background(), IntegrationDatabaseURL())
+	pool, err := pgxpool.New(context.Background(), integration.IntegrationDatabaseURL())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return pool
 }
 
-func backendMigrationsDir() string {
-	_, filename, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(filename), "..", "..", "migrations")
-}
-
 func readMigration000007SQL(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(backendMigrationsDir(), "000007_backfill_owner_id.up.sql"))
+	b, err := os.ReadFile(filepath.Join(integration.MigrationsDir(), "000007_backfill_owner_id.up.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}

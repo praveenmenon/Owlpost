@@ -376,7 +376,7 @@ Run migrations (from repo root):
 psql "postgres://datahopper:datahopper@localhost:5432/datahopper?sslmode=disable" -c "CREATE TABLE IF NOT EXISTS registries (\n  id BIGSERIAL PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  descriptor_bytes BYTEA NOT NULL,\n  descriptor_sha256 TEXT NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\nCREATE INDEX IF NOT EXISTS idx_registries_sha ON registries(descriptor_sha256);"
 ```
 
-Alternatively, see `migrations/0001_init.sql` and apply with your preferred tool.
+Alternatively, see `backend/db/migrations/` and apply with your preferred tool (or `make db-migrate`).
 
 ### Behavior
 

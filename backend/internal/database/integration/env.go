@@ -1,4 +1,4 @@
-package migrate
+package integration
 
 import (
 	"context"
@@ -23,10 +23,11 @@ func IntegrationDatabaseURL() string {
 	if base == "" {
 		base = "postgres://datahopper:datahopper@localhost:5432/datahopper?sslmode=disable"
 	}
-	return withDatabaseName(base, integrationTestDatabaseName)
+	return WithDatabaseName(base, integrationTestDatabaseName)
 }
 
-func withDatabaseName(dsn, dbName string) string {
+// WithDatabaseName replaces the database name in a PostgreSQL DSN.
+func WithDatabaseName(dsn, dbName string) string {
 	u, err := url.Parse(dsn)
 	if err != nil {
 		return dsn
@@ -35,7 +36,8 @@ func withDatabaseName(dsn, dbName string) string {
 	return u.String()
 }
 
-func databaseNameFromDSN(dsn string) string {
+// DatabaseNameFromDSN extracts the database name from a PostgreSQL DSN path.
+func DatabaseNameFromDSN(dsn string) string {
 	u, err := url.Parse(dsn)
 	if err != nil {
 		return ""
@@ -43,14 +45,39 @@ func databaseNameFromDSN(dsn string) string {
 	return strings.TrimPrefix(u.Path, "/")
 }
 
-func backendMigrationsDirFromHere() string {
+// MigrationsDir returns the canonical path to backend/db/migrations.
+func MigrationsDir() string {
 	_, filename, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(filename), "..", "..", "migrations")
+	return filepath.Join(filepath.Dir(filename), "..", "..", "..", "db", "migrations")
+}
+
+// DefaultMigrationsDir returns the migrations directory for runtime use (with legacy fallback).
+func DefaultMigrationsDir() string {
+	if d := strings.TrimSpace(os.Getenv("MIGRATIONS_DIR")); d != "" {
+		return d
+	}
+	if dirExists("db/migrations") {
+		return "db/migrations"
+	}
+	if dirExists("migrations") {
+		return "migrations"
+	}
+	return "db/migrations"
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// DatabaseURLFromEnv returns DATABASE_URL from the environment.
+func DatabaseURLFromEnv() string {
+	return os.Getenv("DATABASE_URL")
 }
 
 // EnsureIntegrationTestDatabase creates datahopper_test when missing.
 func EnsureIntegrationTestDatabase(testDSN string) error {
-	dbName := databaseNameFromDSN(testDSN)
+	dbName := DatabaseNameFromDSN(testDSN)
 	if dbName == "" {
 		return fmt.Errorf("invalid integration DSN")
 	}
@@ -65,7 +92,7 @@ func EnsureIntegrationTestDatabase(testDSN string) error {
 		}
 		pool.Close()
 	}
-	adminDSN := withDatabaseName(testDSN, "postgres")
+	adminDSN := WithDatabaseName(testDSN, "postgres")
 	pool, err := pgxpool.New(ctx, adminDSN)
 	if err != nil {
 		return fmt.Errorf("connect admin database: %w", err)
