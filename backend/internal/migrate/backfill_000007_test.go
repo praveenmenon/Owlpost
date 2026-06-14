@@ -2,7 +2,6 @@ package migrate
 
 import (
 	"context"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,20 +16,7 @@ func requireIntegrationDB(t *testing.T) *pgxpool.Pool {
 	if os.Getenv("INTEGRATION_DB") != "1" {
 		t.Skip("INTEGRATION_DB=1 required")
 	}
-	dsn := os.Getenv("INTEGRATION_DATABASE_URL")
-	if dsn == "" {
-		base := os.Getenv("DATABASE_URL")
-		if base == "" {
-			base = "postgres://datahopper:datahopper@localhost:5432/datahopper?sslmode=disable"
-		}
-		u, err := url.Parse(base)
-		if err != nil {
-			t.Fatal(err)
-		}
-		u.Path = "/datahopper_test"
-		dsn = u.String()
-	}
-	pool, err := pgxpool.New(context.Background(), dsn)
+	pool, err := pgxpool.New(context.Background(), IntegrationDatabaseURL())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,15 +40,6 @@ func readMigration000007SQL(t *testing.T) string {
 func TestMigration000007_BackfillOwnerIDFromOwnerSub(t *testing.T) {
 	pool := requireIntegrationDB(t)
 	ctx := context.Background()
-
-	migrationsDir := backendMigrationsDir()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://datahopper:datahopper@localhost:5432/datahopper?sslmode=disable"
-	}
-	if _, err := RunMigrationsFromDir(dsn, migrationsDir); err != nil {
-		t.Fatal(err)
-	}
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -104,15 +81,6 @@ func TestMigration000007_BackfillOwnerIDFromOwnerSub(t *testing.T) {
 func TestMigration000007_BackfillOwnerSubFromOwnerID(t *testing.T) {
 	pool := requireIntegrationDB(t)
 	ctx := context.Background()
-
-	migrationsDir := backendMigrationsDir()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://datahopper:datahopper@localhost:5432/datahopper?sslmode=disable"
-	}
-	if _, err := RunMigrationsFromDir(dsn, migrationsDir); err != nil {
-		t.Fatal(err)
-	}
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
