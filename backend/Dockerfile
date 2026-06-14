@@ -23,8 +23,8 @@ ENV PORT=8080
 
 # Copy the binary and SQL migrations (startup auto-migrate reads MIGRATIONS_DIR)
 COPY --from=builder /bin/app /app
-COPY --from=builder /src/migrations /migrations
-ENV MIGRATIONS_DIR=/migrations
+COPY --from=builder /src/db/migrations /db/migrations
+ENV MIGRATIONS_DIR=/db/migrations
 
 # Run as non-root (already default in this image)
 USER nonroot:nonroot

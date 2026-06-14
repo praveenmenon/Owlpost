@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
@@ -185,6 +186,36 @@ func (r *Repository) GetGlobalProtobufs() ([]types.ProtobufDescriptor, error) {
 		"SELECT id, name, content, version, import_path, created_at, updated_at FROM protobufs WHERE active = TRUE AND deleted_at IS NULL ORDER BY name")
 	if err != nil {
 		return nil, fmt.Errorf("failed to query global protobufs: %w", err)
+	}
+	defer rows.Close()
+
+	var protos []types.ProtobufDescriptor
+	for rows.Next() {
+		var proto types.ProtobufDescriptor
+		if err := rows.Scan(&proto.ID, &proto.Name, &proto.Content, &proto.Version, &proto.ImportPath, &proto.CreatedAt, &proto.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("failed to scan global protobuf: %w", err)
+		}
+		proto.Scope = "global"
+		protos = append(protos, proto)
+	}
+	return protos, nil
+}
+
+// GetGlobalProtobufsForOwner retrieves active global protobuf descriptors for one owner.
+func (r *Repository) GetGlobalProtobufsForOwner(ownerID uuid.UUID) ([]types.ProtobufDescriptor, error) {
+	if r == nil || r.pool == nil {
+		return nil, errors.New("repository not initialized")
+	}
+	if ownerID == uuid.Nil {
+		return []types.ProtobufDescriptor{}, nil
+	}
+	rows, err := r.pool.Query(context.Background(),
+		`SELECT id, name, content, version, import_path, created_at, updated_at
+		 FROM protobufs
+		 WHERE active = TRUE AND deleted_at IS NULL AND owner_id = $1
+		 ORDER BY name`, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query global protobufs for owner: %w", err)
 	}
 	defer rows.Close()
 

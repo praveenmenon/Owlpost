@@ -89,6 +89,7 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		r.GET("/ready", api.healthReadiness)
 		apiGroup = r.Group("/api")
 	}
+	apiGroup.Use(api.requireAPISession())
 	{
 		// Protobuf registration
 		apiGroup.POST("/protobufs/register", api.registerProtos)

@@ -468,6 +468,7 @@ async function runGrpcViaElectron(
 
   const methodType = (data as any).methodType || 'UNARY';
   const timeoutMs = (data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : DEFAULT_REQUEST_TIMEOUT_SECONDS) * 1000;
+  const collectionId = data.collectionId ? String(data.collectionId) : undefined;
 
   // 3a. Client streaming: encode each message and send as stream
   if (methodType === 'CLIENT_STREAMING' && resolvedBodyMessages && resolvedBodyMessages.length > 0 && data.protoMessage) {
@@ -480,6 +481,7 @@ async function runGrpcViaElectron(
           messageType: data.protoMessage,
           fields,
           errorResponseType: data.errorResponseType || undefined,
+          collectionId,
         }),
       });
       if (enc.bodyBase64) requestBase64s.push(enc.bodyBase64);
@@ -509,6 +511,7 @@ async function runGrpcViaElectron(
           errorResponseType: data.errorResponseType || '',
           status: isOk ? 200 : 500,
           bodyBase64: grpcRes.responseBase64,
+          collectionId,
         }),
       });
       decodeDurationMs = Math.round(performance.now() - decodeStart);
@@ -562,6 +565,7 @@ async function runGrpcViaElectron(
         messageType: data.protoMessage,
         fields: resolvedFields,
         errorResponseType: data.errorResponseType || undefined,
+        collectionId,
       }),
     });
     encodeDurationMs = Math.round(performance.now() - encodeStart);
@@ -601,6 +605,7 @@ async function runGrpcViaElectron(
             errorResponseType: data.errorResponseType || '',
             status: isOk ? 200 : 500,
             bodyBase64: msgBase64,
+            collectionId,
           }),
         });
         if (dec.decoded) decodedMessages.push(dec.decoded);
@@ -630,6 +635,7 @@ async function runGrpcViaElectron(
         errorResponseType: data.errorResponseType || '',
         status: isOk ? 200 : 500,
         bodyBase64: grpcRes.responseBase64,
+        collectionId,
       }),
     });
     decodeDurationMs = Math.round(performance.now() - decodeStart);
@@ -720,7 +726,8 @@ export async function sendStreamMessage(
   streamId: string,
   protoMessage: string,
   fields: { path: string; value: any }[],
-  errorResponseType?: string
+  errorResponseType?: string,
+  collectionId?: string
 ): Promise<{ ok: boolean; sentAt: number; error?: string }> {
   if (!window.dh?.grpcStreamSend) throw new Error('grpcStreamSend is not available (desktop only)');
   const enc = await apiRequest<{ bodyBase64: string }>('/api/encode', {
@@ -729,6 +736,7 @@ export async function sendStreamMessage(
       messageType: protoMessage,
       fields,
       errorResponseType: errorResponseType || undefined,
+      collectionId: collectionId || undefined,
     }),
   });
   const requestBase64 = enc.bodyBase64 || '';
@@ -739,7 +747,8 @@ export async function sendStreamMessage(
 export async function endClientStream(
   streamId: string,
   responseType: string,
-  errorResponseType: string
+  errorResponseType: string,
+  collectionId?: string
 ): Promise<RunResponse> {
   if (!window.dh?.grpcStreamEnd) throw new Error('grpcStreamEnd is not available (desktop only)');
   const grpcRes = await window.dh.grpcStreamEnd({ streamId });
@@ -757,6 +766,7 @@ export async function endClientStream(
         errorResponseType: errorResponseType || '',
         status: isOk ? 200 : 500,
         bodyBase64: grpcRes.responseBase64,
+        collectionId: collectionId || undefined,
       }),
     });
     decodeDurationMs = Math.round(performance.now() - decodeStart);
@@ -793,6 +803,7 @@ export async function startServerStream(opts: {
   fields: { path: string; value: any }[];
   errorResponseType?: string;
   timeoutSeconds?: number;
+  collectionId?: string;
 }): Promise<{ streamId: string }> {
   if (!window.dh?.grpcServerStreamStart) throw new Error('grpcServerStreamStart is not available (desktop only)');
   let rawUrl = opts.resolvedUrl.trim();
@@ -814,6 +825,7 @@ export async function startServerStream(opts: {
       messageType: opts.protoMessage,
       fields: opts.fields,
       errorResponseType: opts.errorResponseType || undefined,
+      collectionId: opts.collectionId || undefined,
     }),
   });
   const requestBase64 = enc.bodyBase64 || '';
@@ -872,7 +884,8 @@ export async function sendBidiStreamMessage(
   streamId: string,
   protoMessage: string,
   fields: { path: string; value: any }[],
-  errorResponseType?: string
+  errorResponseType?: string,
+  collectionId?: string
 ): Promise<{ ok: boolean; sentAt: number; requestBase64?: string; error?: string }> {
   if (!window.dh?.grpcBidiStreamSend) throw new Error('grpcBidiStreamSend is not available (desktop only)');
   const enc = await apiRequest<{ bodyBase64: string }>('/api/encode', {
@@ -881,6 +894,7 @@ export async function sendBidiStreamMessage(
       messageType: protoMessage,
       fields,
       errorResponseType: errorResponseType || undefined,
+      collectionId: collectionId || undefined,
     }),
   });
   const requestBase64 = enc.bodyBase64 || '';
@@ -906,6 +920,7 @@ export async function decodeProtobufChunk(opts: {
   errorResponseType?: string;
   bodyBase64: string;
   status?: number;
+  collectionId?: string;
 }): Promise<{ decoded: string; decodeError?: string }> {
   return apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
     method: 'POST',
@@ -914,6 +929,7 @@ export async function decodeProtobufChunk(opts: {
       errorResponseType: opts.errorResponseType || '',
       status: opts.status ?? 200,
       bodyBase64: opts.bodyBase64,
+      collectionId: opts.collectionId || undefined,
     }),
   });
 }
@@ -1037,6 +1053,7 @@ export const runnerApi = {
             messageType: data.protoMessage, 
             fields: resolvedFields || [],
             errorResponseType: data.errorResponseType || undefined,
+            collectionId: data.collectionId ? String(data.collectionId) : undefined,
           }),
         });
         encodeDurationMs = Math.round(performance.now() - encodeStart);
@@ -1117,6 +1134,7 @@ export const runnerApi = {
           errorResponseType: data.errorResponseType || '',
           status,
           bodyBase64: b64,
+          collectionId: data.collectionId ? String(data.collectionId) : undefined,
         }),
       });
       decodeDurationMs = Math.round(performance.now() - decodeStart);

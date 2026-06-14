@@ -110,9 +110,12 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
   // Show welcome for truly new users only
   React.useEffect(() => {
     if (!prefsLoaded) return;
-    if (hasCompletedOnboarding) return;
+    if (hasCompletedOnboarding) {
+      setWelcomeOpen(false);
+      return;
+    }
     setWelcomeOpen(collectionsCount === 0);
-  }, [prefsLoaded, hasCompletedOnboarding, collectionsCount]);
+  }, [prefsLoaded, hasCompletedOnboarding, collectionsCount, userKey]);
 
   const persistTour = React.useCallback(
     (next: OnboardingPersisted) => {

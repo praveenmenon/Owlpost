@@ -8,6 +8,7 @@ import { VariablesPreview } from './components/VariablesPreview';
 import { PanelChrome } from './components/PanelChrome';
 import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods } from './lib/useData';
 import { preferencesApi } from './lib/api';
+import { getApiBase } from './lib/config';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
 import { UpdateNotification } from './components/UpdateNotification';
@@ -223,6 +224,24 @@ function MainArea({ userKey }: { userKey: string }) {
     collections.filter(c => !c.isSample).length, 
     [collections]
   );
+
+  const isDesktopApp = Boolean((window as any).dh?.platform === 'desktop');
+  const isLocalDevBackend = useMemo(() => {
+    const base = getApiBase();
+    return /localhost|127\.0\.0\.1/.test(base);
+  }, []);
+  const showLocalDevDataNotice =
+    isDesktopApp &&
+    isLocalDevBackend &&
+    userCollectionsCount === 0 &&
+    collections.some((c) => c.isSample);
+  const [localDevNoticeDismissed, setLocalDevNoticeDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem('dh:localDevDataNoticeDismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   // Set GA4 user properties once data is loaded (fires once per session)
   const userPropsSetRef = useRef(false);
@@ -619,9 +638,29 @@ function MainArea({ userKey }: { userKey: string }) {
           hasProtos={protosDone}
           onOpenProtoRegistry={() => handleOpenProtoRegistry()}
         />
+        {showLocalDevDataNotice && !localDevNoticeDismissed && (
+          <div className="fixed top-[var(--header-h)] left-0 right-0 z-40 flex items-center justify-center gap-3 px-4 py-2 bg-accent/15 border-b border-accent/30 text-sm text-fg">
+            <span>
+              Local dev mode: this app uses your <strong>local database</strong> (localhost). Collections from owlpostapp.com are not shown here.
+            </span>
+            <button
+              type="button"
+              className="shrink-0 p-1 rounded hover:bg-accent/20"
+              aria-label="Dismiss"
+              onClick={() => {
+                setLocalDevNoticeDismissed(true);
+                try {
+                  sessionStorage.setItem('dh:localDevDataNoticeDismissed', '1');
+                } catch {}
+              }}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
       
       {/* Main row; reserve space for fixed footer to prevent overlap */}
-      <div className={`flex flex-1 min-h-0 pt-[var(--header-h)] pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''}`}>
+      <div className={`flex flex-1 min-h-0 pt-[var(--header-h)] pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''} ${showLocalDevDataNotice && !localDevNoticeDismissed ? 'mt-10' : ''}`}>
         <div
           className={`relative transition-[width] duration-150 h-full bg-card border-r border-border`}
           id="sidebar-width-wrapper"

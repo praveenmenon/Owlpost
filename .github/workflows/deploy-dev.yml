@@ -245,7 +245,7 @@ jobs:
             echo "Skipping schema reset (RESET_SCHEMA=${RESET_SCHEMA:-false})"
           fi
           echo "Running database migrations…"
-          ~/migration-tools/migrate -path migrations -database "$DB_DSN" -verbose up
+          ~/migration-tools/migrate -path db/migrations -database "$DB_DSN" -verbose up
           echo "Migrations completed."
 
       - name: Deploy API (Cloud Run)

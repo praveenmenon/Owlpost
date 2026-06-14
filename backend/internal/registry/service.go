@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/proto"
@@ -684,9 +685,41 @@ func (s *Service) LoadFromDatabase(ctx context.Context, name string) error {
 	return nil
 }
 
+// NewEphemeralFromVirtualFS builds an isolated registry from proto file contents.
+// It does not mutate any process-wide registry instance.
+func NewEphemeralFromVirtualFS(fileContents map[string][]byte, logger zerolog.Logger) (*Service, error) {
+	s := NewService()
+	s.SetLogger(logger)
+	if len(fileContents) == 0 {
+		return s, nil
+	}
+	if err := s.RegisterFromVirtualFS(fileContents); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// MessageTypesFromFileContents compiles protos and returns all message FQNs without mutating a shared registry.
+func MessageTypesFromFileContents(fileContents map[string][]byte, logger zerolog.Logger) ([]string, error) {
+	s, err := NewEphemeralFromVirtualFS(fileContents, logger)
+	if err != nil {
+		return nil, err
+	}
+	return s.ListMessageTypes()
+}
+
+// TryCompileFileContents validates that proto files compile without mutating a shared registry.
+func TryCompileFileContents(fileContents map[string][]byte, logger zerolog.Logger) error {
+	if len(fileContents) == 0 {
+		return nil
+	}
+	_, err := NewEphemeralFromVirtualFS(fileContents, logger)
+	return err
+}
+
 // GetMessageTypesWithPrecedence returns message types with collection precedence
-func (s *Service) GetMessageTypesWithPrecedence(collectionID string) ([]string, error) {
-	collectionTypes, err := s.getCollectionMessageTypes(collectionID)
+func (s *Service) GetMessageTypesWithPrecedence(collectionID string, ownerID uuid.UUID) ([]string, error) {
+	collectionTypes, err := s.getCollectionMessageTypes(collectionID, ownerID)
 	if err != nil {
 		s.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to get collection message types")
 		collectionTypes = []string{}
@@ -696,7 +729,7 @@ func (s *Service) GetMessageTypesWithPrecedence(collectionID string) ([]string, 
 		return []string{}, nil
 	}
 
-	globalTypes, err := s.ListMessageTypes()
+	globalTypes, err := s.listOwnerGlobalMessageTypes(ownerID)
 	if err != nil {
 		s.logger.Warn().Err(err).Msg("Failed to get global message types")
 		globalTypes = []string{}
@@ -718,8 +751,30 @@ func (s *Service) GetMessageTypesWithPrecedence(collectionID string) ([]string, 
 	return result, nil
 }
 
+func (s *Service) listOwnerGlobalMessageTypes(ownerID uuid.UUID) ([]string, error) {
+	if s.repo == nil || ownerID == uuid.Nil {
+		return []string{}, nil
+	}
+	globals, err := s.repo.GetGlobalProtobufsForOwner(ownerID)
+	if err != nil {
+		return nil, err
+	}
+	if len(globals) == 0 {
+		return []string{}, nil
+	}
+	fileContents := make(map[string][]byte, len(globals))
+	for _, g := range globals {
+		key := filepath.ToSlash(g.Name)
+		if g.ImportPath != nil && strings.TrimSpace(*g.ImportPath) != "" {
+			key = filepath.ToSlash(strings.TrimSpace(*g.ImportPath))
+		}
+		fileContents[key] = []byte(g.Content)
+	}
+	return MessageTypesFromFileContents(fileContents, s.logger)
+}
+
 // getCollectionMessageTypes returns message types from collection-specific protobufs
-func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, error) {
+func (s *Service) getCollectionMessageTypes(collectionID string, ownerID uuid.UUID) ([]string, error) {
 	if s.repo == nil {
 		return []string{}, nil
 	}
@@ -732,7 +787,7 @@ func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, erro
 		return []string{}, nil
 	}
 
-	globals, err := s.repo.GetGlobalProtobufs()
+	globals, err := s.repo.GetGlobalProtobufsForOwner(ownerID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get global protobufs: %w", err)
 	}

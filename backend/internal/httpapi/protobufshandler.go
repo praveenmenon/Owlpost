@@ -12,8 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -38,6 +40,11 @@ func (api *API) registerProtos(c *gin.Context) {
 
 // registerProtosFromPath handles registration from file paths
 func (api *API) registerProtosFromPath(c *gin.Context) {
+	if api.config != nil && api.config.IsProduction() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "path-based proto registration is disabled in production; use /api/protobufs/register/upload"})
+		return
+	}
+
 	var req struct {
 		Path         string   `json:"path" binding:"required"`
 		IncludePaths []string `json:"includePaths"`
@@ -130,8 +137,8 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 
 	api.logger.Info().Int("fileCount", len(fileContents)).Strs("filenames", filenames).Msg("About to register proto files using virtual filesystem")
 
-	// Register using virtual filesystem approach
-	if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+	// Validate uploaded protos compile (ephemeral registry; does not mutate shared state)
+	if err := registry.TryCompileFileContents(fileContents, api.logger); err != nil {
 		api.logger.Error().Err(err).Strs("filenames", filenames).Msg("Failed to register uploaded protos with virtual filesystem")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -139,61 +146,52 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 
 	// Persist uploaded protos as GLOBAL versioned records with content hash dedupe
 	if api.pool != nil {
-		uid, hasUID := api.getUserID(c)
-		api.logger.Info().Bool("hasUID", hasUID).Str("uid", uid.String()).Msg("registerProtosFromUpload: user authentication status")
-		persisted := 0
-		for name, raw := range fileContents {
-			if !strings.HasSuffix(strings.ToLower(name), ".proto") {
-				continue
-			}
-			canon := canonicalize(raw)
-			hash := sha256Hex(canon)
-			var importPath *string
-			if lp, ok := logicalPathByName[name]; ok {
-				lp = filepath.ToSlash(lp)
-				importPath = &lp
-			}
-			// Does an identical version already exist (scoped by owner)?
-			var existing struct {
-				ID      int
-				Version string
-				Active  bool
-			}
-			var row pgx.Row
-			if hasUID {
-				row = api.pool.QueryRow(c, `
-					SELECT id, version, active FROM protobufs
-					WHERE name=$1 AND content_sha256=$2 AND (owner_id=$3) AND deleted_at IS NULL
-					LIMIT 1`, name, hash, uid)
-			} else {
-				row = api.pool.QueryRow(c, `
-					SELECT id, version, active FROM protobufs
-					WHERE name=$1 AND content_sha256=$2 AND owner_id IS NULL AND deleted_at IS NULL
-					LIMIT 1`, name, hash)
-			}
-			err := row.Scan(&existing.ID, &existing.Version, &existing.Active)
-			if err == nil {
-				if !existing.Active {
-					if _, err := api.pool.Exec(c, `UPDATE protobufs SET active=FALSE WHERE name=$1 AND ((owner_id=$2) OR (owner_id IS NULL AND $2 IS NULL))`, name, func() any {
-						if hasUID {
-							return uid
-						}
-						return nil
-					}()); err != nil {
-						api.logger.Error().Err(err).Str("name", name).Msg("Failed to deactivate existing protobufs")
-					}
-					if _, err := api.pool.Exec(c, `UPDATE protobufs SET active=TRUE, updated_at=NOW() WHERE id=$1`, existing.ID); err != nil {
-						api.logger.Error().Err(err).Int("id", existing.ID).Msg("Failed to activate protobuf")
-					}
-				} else {
-					if _, err := api.pool.Exec(c, `UPDATE protobufs SET updated_at=NOW() WHERE id=$1`, existing.ID); err != nil {
-						api.logger.Error().Err(err).Int("id", existing.ID).Msg("Failed to update protobuf timestamp")
-					}
+		user, ok := api.requireAuthUser(c)
+		if !ok {
+			return
+		}
+		if user.UserID == uuid.Nil {
+			api.logger.Warn().Str("sub", user.Sub).Msg("registerProtosFromUpload: skipping DB persist, user_id not resolved")
+		} else {
+			uid := user.UserID
+			persisted := 0
+			for name, raw := range fileContents {
+				if !strings.HasSuffix(strings.ToLower(name), ".proto") {
+					continue
 				}
-				continue
-			}
-			version := generateVersionString()
-			if hasUID {
+				canon := canonicalize(raw)
+				hash := sha256Hex(canon)
+				var importPath *string
+				if lp, ok := logicalPathByName[name]; ok {
+					lp = filepath.ToSlash(lp)
+					importPath = &lp
+				}
+				var existing struct {
+					ID      int
+					Version string
+					Active  bool
+				}
+				row := api.pool.QueryRow(c, `
+					SELECT id, version, active FROM protobufs
+					WHERE name=$1 AND content_sha256=$2 AND owner_id=$3 AND deleted_at IS NULL
+					LIMIT 1`, name, hash, uid)
+				err := row.Scan(&existing.ID, &existing.Version, &existing.Active)
+				if err == nil {
+					if !existing.Active {
+						if _, err := api.pool.Exec(c, `UPDATE protobufs SET active=FALSE WHERE name=$1 AND owner_id=$2`, name, uid); err != nil {
+							api.logger.Error().Err(err).Str("name", name).Msg("Failed to deactivate existing protobufs")
+						}
+						if _, err := api.pool.Exec(c, `UPDATE protobufs SET active=TRUE, updated_at=NOW() WHERE id=$1`, existing.ID); err != nil {
+							api.logger.Error().Err(err).Int("id", existing.ID).Msg("Failed to activate protobuf")
+						}
+					} else {
+						if _, err := api.pool.Exec(c, `UPDATE protobufs SET updated_at=NOW() WHERE id=$1`, existing.ID); err != nil {
+							api.logger.Error().Err(err).Int("id", existing.ID).Msg("Failed to update protobuf timestamp")
+						}
+					}
+					continue
+				}
+				version := generateVersionString()
 				if _, err := api.pool.Exec(c, `
 					INSERT INTO protobufs (name, content, version, active, content_sha256, import_path, owner_id)
 					VALUES ($1, $2, $3, TRUE, $4, $5, $6)
@@ -206,39 +204,16 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 						active=TRUE,
 						deleted_at=NULL,
 						updated_at=NOW()`, name, string(canon), version, hash, importPath, uid); err != nil {
-					api.logger.Error().Err(err).Str("name", name).Msg("Failed to insert/update protobuf with UID")
+					api.logger.Error().Err(err).Str("name", name).Msg("Failed to insert/update protobuf")
 					continue
 				}
-			} else {
-				if _, err := api.pool.Exec(c, `
-					INSERT INTO protobufs (name, content, version, active, content_sha256, import_path)
-					VALUES ($1, $2, $3, TRUE, $4, $5)
-					ON CONFLICT (name, content_sha256) DO UPDATE
-					SET content=EXCLUDED.content,
-						content_sha256=EXCLUDED.content_sha256,
-						version=EXCLUDED.version,
-						import_path=EXCLUDED.import_path,
-						active=TRUE,
-						deleted_at=NULL,
-						updated_at=NOW()`, name, string(canon), version, hash, importPath); err != nil {
-					api.logger.Error().Err(err).Str("name", name).Msg("Failed to insert/update protobuf without UID")
-					continue
+				if _, err := api.pool.Exec(c, `UPDATE protobufs SET active=FALSE WHERE name=$1 AND content_sha256<>$2 AND owner_id=$3`, name, hash, uid); err != nil {
+					api.logger.Error().Err(err).Str("name", name).Msg("Failed to deactivate other versions")
 				}
+				persisted++
 			}
-			if _, err := api.pool.Exec(c, `UPDATE protobufs SET active=FALSE WHERE name=$1 AND content_sha256<>$2 AND ((owner_id=$3) OR (owner_id IS NULL AND $3 IS NULL))`, name, hash, func() any {
-				if hasUID {
-					return uid
-				}
-				return nil
-			}()); err != nil {
-				api.logger.Error().Err(err).Str("name", name).Msg("Failed to deactivate other versions")
-			}
-			persisted++
-		}
 
-		api.logger.Info().Int("persistedCount", persisted).Msg("Persisted uploaded global protobufs to database (versioned, hash-deduped, paths, owner scoped)")
-		if err := api.registry.ReloadDescriptors(); err != nil {
-			api.logger.Warn().Err(err).Msg("ReloadDescriptors after upload failed")
+			api.logger.Info().Int("persistedCount", persisted).Msg("Persisted uploaded global protobufs to database (versioned, hash-deduped, paths, owner scoped)")
 		}
 	}
 
@@ -263,12 +238,9 @@ func (api *API) registerCollectionProtobuf(c *gin.Context) {
 		return
 	}
 
-	// Validate collection exists when scope is collection
+	// Validate collection exists and is owned when scope is collection
 	if req.Scope == "collection" {
-		var exists bool
-		err := api.pool.QueryRow(c, "SELECT EXISTS(SELECT 1 FROM collections WHERE id = $1)", *req.CollectionID).Scan(&exists)
-		if err != nil || !exists {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "collection not found"})
+		if _, ok := api.requireCollectionOwned(c, *req.CollectionID); !ok {
 			return
 		}
 	}
@@ -278,9 +250,14 @@ func (api *API) registerCollectionProtobuf(c *gin.Context) {
 	var err error
 
 	if req.Scope == "global" {
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
 		err = api.pool.QueryRow(c,
-			"INSERT INTO protobufs (name, content) VALUES ($1, $2) RETURNING id",
-			req.Name, req.Content).Scan(&id)
+			"INSERT INTO protobufs (name, content, owner_id) VALUES ($1, $2, $3) RETURNING id",
+			req.Name, req.Content, user.UserID).Scan(&id)
 	} else {
 		err = api.pool.QueryRow(c,
 			`INSERT INTO collection_protobufs (collection_id, name, content)
@@ -295,11 +272,6 @@ func (api *API) registerCollectionProtobuf(c *gin.Context) {
 		api.logger.Error().Err(err).Msg("Failed to register protobuf")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to register protobuf"})
 		return
-	}
-
-	// Reload protobuf descriptors in the registry
-	if err := api.registry.ReloadDescriptors(); err != nil {
-		api.logger.Warn().Err(err).Msg("Failed to reload protobuf descriptors")
 	}
 
 	c.JSON(http.StatusCreated, gin.H{"id": id, "message": "Protobuf registered successfully"})
@@ -328,61 +300,34 @@ func (api *API) listGlobalProtobufs(c *gin.Context) {
 		}
 	}
 
-	// Scope by owner_id; legacy rows with NULL owner_id are considered global (visible to everyone or only to users without owner_id? We will show only user-owned rows for now.)
-	uid, hasUID := api.getUserID(c)
-	api.logger.Info().Bool("hasUID", hasUID).Str("uid", uid.String()).Msg("listGlobalProtobufs: user authentication status")
+	// Scope by owner_id for the authenticated user.
+	user, ok := api.authUserFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+		return
+	}
+	uid := user.UserID
 	var rows pgx.Rows
 	var err error
-	if hasUID {
-		if !lastUpdated.IsZero() || lastName != "" {
-			api.logger.Info().Str("uid", uid.String()).Time("lastUpdated", lastUpdated).Str("lastName", lastName).Int("limit", limit+1).Msg("listGlobalProtobufs: executing paginated query with UID")
-			rows, err = api.pool.Query(c,
-				`SELECT id, name, content, version, import_path, created_at, updated_at
-				 FROM protobufs
-				 WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1 AND (updated_at, name) < ($2, $3)
-				 ORDER BY updated_at DESC, name ASC
-				 LIMIT $4`, uid, lastUpdated, lastName, limit+1)
-		} else {
-			api.logger.Info().Str("uid", uid.String()).Int("limit", limit+1).Msg("listGlobalProtobufs: executing simple query with UID")
-			rows, err = api.pool.Query(c,
-				`SELECT id, name, content, version, import_path, created_at, updated_at
-				 FROM protobufs
-				 WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1
-				 ORDER BY updated_at DESC, name ASC
-				 LIMIT $2`, uid, limit+1)
-		}
+	if !lastUpdated.IsZero() || lastName != "" {
+		rows, err = api.pool.Query(c,
+			`SELECT id, name, content, version, import_path, created_at, updated_at
+			 FROM protobufs
+			 WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1 AND (updated_at, name) < ($2, $3)
+			 ORDER BY updated_at DESC, name ASC
+			 LIMIT $4`, uid, lastUpdated, lastName, limit+1)
 	} else {
-		// No user_id; return only legacy global rows with NULL owner_id
-		if !lastUpdated.IsZero() || lastName != "" {
-			rows, err = api.pool.Query(c,
-				`SELECT id, name, content, version, import_path, created_at, updated_at
-				 FROM protobufs
-				 WHERE deleted_at IS NULL AND active=TRUE AND owner_id IS NULL AND (updated_at, name) < ($1, $2)
-				 ORDER BY updated_at DESC, name ASC
-				 LIMIT $3`, lastUpdated, lastName, limit+1)
-		} else {
-			rows, err = api.pool.Query(c,
-				`SELECT id, name, content, version, import_path, created_at, updated_at
-				 FROM protobufs
-				 WHERE deleted_at IS NULL AND active=TRUE AND owner_id IS NULL
-				 ORDER BY updated_at DESC, name ASC
-				 LIMIT $1`, limit+1)
-		}
+		rows, err = api.pool.Query(c,
+			`SELECT id, name, content, version, import_path, created_at, updated_at
+			 FROM protobufs
+			 WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1
+			 ORDER BY updated_at DESC, name ASC
+			 LIMIT $2`, uid, limit+1)
 	}
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to query global protobufs")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch global protobufs"})
 		return
-	}
-	api.logger.Info().Msg("listGlobalProtobufs: database query executed successfully")
-
-	// Debug: Check if there are any protobufs in the database at all
-	var totalCount int
-	err2 := api.pool.QueryRow(c, `SELECT COUNT(*) FROM protobufs WHERE deleted_at IS NULL`).Scan(&totalCount)
-	if err2 != nil {
-		api.logger.Error().Err(err2).Msg("Failed to count total protobufs")
-	} else {
-		api.logger.Info().Int("totalProtobufs", totalCount).Msg("listGlobalProtobufs: total protobufs in database")
 	}
 	defer rows.Close()
 
@@ -429,23 +374,24 @@ func (api *API) deleteGlobalProtobuf(c *gin.Context) {
 		versionPtr = &v
 	}
 	if api.pool != nil {
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
 		if versionPtr == nil {
-			if _, err := api.pool.Exec(c, `UPDATE protobufs SET deleted_at=NOW() WHERE name=$1 AND deleted_at IS NULL`, name); err != nil {
+			if _, err := api.pool.Exec(c, `UPDATE protobufs SET deleted_at=NOW() WHERE name=$1 AND owner_id=$2 AND deleted_at IS NULL`, name, user.UserID); err != nil {
 				api.logger.Error().Err(err).Str("name", name).Msg("Failed to soft-delete global protos")
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete protobufs"})
 				return
 			}
 		} else {
-			if _, err := api.pool.Exec(c, `UPDATE protobufs SET deleted_at=NOW() WHERE name=$1 AND version=$2 AND deleted_at IS NULL`, name, *versionPtr); err != nil {
+			if _, err := api.pool.Exec(c, `UPDATE protobufs SET deleted_at=NOW() WHERE name=$1 AND version=$2 AND owner_id=$3 AND deleted_at IS NULL`, name, *versionPtr, user.UserID); err != nil {
 				api.logger.Error().Err(err).Str("name", name).Str("version", *versionPtr).Msg("Failed to soft-delete global proto version")
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete protobuf"})
 				return
 			}
 		}
-	}
-	// Reload registry to reflect deletion
-	if err := api.registry.ReloadDescriptors(); err != nil {
-		api.logger.Warn().Err(err).Msg("ReloadDescriptors after global delete failed")
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Global proto deleted"})
 }

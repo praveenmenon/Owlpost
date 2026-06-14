@@ -503,12 +503,12 @@ func (api *API) ensureSampleSeeded(ctx context.Context, uid uuid.UUID, ownerSub 
 	if hasUID {
 		if colExists {
 			// Migration applied - include is_sample column
-			if _, err := tx.Exec(ctx, `INSERT INTO collections (id, name, description, is_sample, owner_id) VALUES ($1,$2,$3,true,$4)`, colID, sampleCollectionName, desc, uid); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO collections (id, name, description, is_sample, owner_id, owner_sub) VALUES ($1,$2,$3,true,$4,$5)`, colID, sampleCollectionName, desc, uid, ownerSub); err != nil {
 				return err
 			}
 		} else {
 			// Migration not applied - omit is_sample column
-			if _, err := tx.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id) VALUES ($1,$2,$3,$4)`, colID, sampleCollectionName, desc, uid); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id, owner_sub) VALUES ($1,$2,$3,$4,$5)`, colID, sampleCollectionName, desc, uid, ownerSub); err != nil {
 				return err
 			}
 		}
