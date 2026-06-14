@@ -35,6 +35,12 @@ import {
 } from "./deep-link-utils.js";
 import { getAppIcon, resolveAppIconPath } from "./appIcon.js";
 
+// Dev `electron .` uses the same product name as packaged builds, so userData and
+// single-instance locks collide with /Applications/Owlpost.app. Use an isolated profile.
+if (!app.isPackaged) {
+  app.setPath("userData", path.join(app.getPath("userData"), "electron-dev"));
+}
+
 // TS 5.9+ does not surface TypedEmitter `.on()` on AppUpdater's mixin base class.
 type AutoUpdaterWithEvents = typeof autoUpdater & {
   on(event: "error", listener: (error: Error, message?: string) => void): void;
@@ -2039,6 +2045,9 @@ async function handleDeepLink(url: string): Promise<void> {
 // Windows/Linux: reuse the running instance when the browser opens datahopper://
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
+  log.warn(
+    "[APP] Another Owlpost instance is already running. Close Owlpost.app (or other Electron dev instances) and retry.",
+  );
   app.quit();
 } else {
   app.on("second-instance", (_event, commandLine) => {

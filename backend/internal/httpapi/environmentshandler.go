@@ -3,38 +3,24 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Environments
 func (api *API) listEnvironments(c *gin.Context) {
 	if api.pool != nil {
 		ctx := c.Request.Context()
-		uid, ok := api.getUserID(c)
-		var rows pgx.Rows
-		var err error
-		if ok {
-			rows, err = api.pool.Query(ctx, `SELECT name, variables FROM environments WHERE owner_id=$1 ORDER BY name`, uid)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				rows, err = api.pool.Query(ctx, `SELECT name, variables FROM environments WHERE owner_sub=$1 ORDER BY name`, ownerSub)
-			} else {
-				rows, err = api.pool.Query(ctx, `SELECT name, variables FROM environments ORDER BY name`)
-			}
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
 		}
+		ownerWhere := environmentOwnerWhereSQL()
+		rows, err := api.pool.Query(ctx,
+			`SELECT name, variables FROM environments WHERE `+ownerWhere+` ORDER BY name`,
+			user.UserID, user.Sub)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to query environments")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list environments"})
@@ -74,29 +60,19 @@ func (api *API) createEnvironment(c *gin.Context) {
 
 	if api.pool != nil {
 		ctx := c.Request.Context()
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
 		if env.Variables == nil {
 			env.Variables = map[string]string{}
 		}
 		buf, _ := json.Marshal(env.Variables)
-		uid, has := api.getUserID(c)
-		var err error
-		if has {
-			_, err = api.pool.Exec(ctx, `INSERT INTO environments(name, variables, owner_id) VALUES ($1,$2,$3) ON CONFLICT (owner_id, name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf, uid)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				_, err = api.pool.Exec(ctx, `INSERT INTO environments(name, variables, owner_sub) VALUES ($1,$2,$3) ON CONFLICT (owner_sub, name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf, ownerSub)
-			} else {
-				_, err = api.pool.Exec(ctx, `INSERT INTO environments(name, variables) VALUES ($1,$2) ON CONFLICT (name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf)
-			}
-		}
+		_, err := api.pool.Exec(ctx,
+			`INSERT INTO environments(name, variables, owner_id, owner_sub) VALUES ($1,$2,$3,$4)
+			 ON CONFLICT (owner_id, name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`,
+			env.Name, buf, user.UserID, user.Sub)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to upsert environment")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save environment"})
@@ -126,30 +102,18 @@ func (api *API) updateEnvironment(c *gin.Context) {
 	env.Name = name
 	if api.pool != nil {
 		ctx := c.Request.Context()
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
 		if env.Variables == nil {
 			env.Variables = map[string]string{}
 		}
 		buf, _ := json.Marshal(env.Variables)
-		uid, has := api.getUserID(c)
-		var ct pgconn.CommandTag
-		var err error
-		if has {
-			ct, err = api.pool.Exec(ctx, `UPDATE environments SET variables=$3, updated_at=NOW() WHERE name=$1 AND owner_id=$2`, name, uid, buf)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				ct, err = api.pool.Exec(ctx, `UPDATE environments SET variables=$3, updated_at=NOW() WHERE name=$1 AND owner_sub=$2`, name, ownerSub, buf)
-			} else {
-				ct, err = api.pool.Exec(ctx, `UPDATE environments SET variables=$2, updated_at=NOW() WHERE name=$1`, name, buf)
-			}
-		}
+		ct, err := api.pool.Exec(ctx,
+			`UPDATE environments SET variables=$3, updated_at=NOW() WHERE name=$1 AND (owner_id = $2 OR (owner_sub = $4 AND owner_sub <> ''))`,
+			name, user.UserID, buf, user.Sub)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to update environment")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update environment"})
@@ -175,7 +139,14 @@ func (api *API) deleteEnvironment(c *gin.Context) {
 	name := c.Param("name")
 	if api.pool != nil {
 		ctx := c.Request.Context()
-		ct, err := api.pool.Exec(ctx, `DELETE FROM environments WHERE name=$1`, name)
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
+		ct, err := api.pool.Exec(ctx,
+			`DELETE FROM environments WHERE name=$1 AND (owner_id = $2 OR (owner_sub = $3 AND owner_sub <> ''))`,
+			name, user.UserID, user.Sub)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to delete environment")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete environment"})

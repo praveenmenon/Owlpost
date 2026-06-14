@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
@@ -22,151 +24,41 @@ import (
 func (api *API) listCollections(c *gin.Context) {
 	if api.pool != nil {
 		ctx := c.Request.Context()
-		// Check if migration was applied (is_sample column exists)
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
+
 		var colExists bool
 		_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='is_sample')`).Scan(&colExists)
-		// Filter by owner_id if present; fall back to owner_sub for legacy
-		uid, ok := api.getUserID(c)
-		var ownerSub string
-		if sp, ok2 := c.Get("session_profile"); ok2 {
-			if m, ok3 := sp.(map[string]any); ok3 {
-				if s, ok4 := m["sub"].(string); ok4 {
-					ownerSub = strings.TrimSpace(s)
-				}
-			}
-		}
-		var rows pgx.Rows
-		var err error
-		// Use conditional SELECT based on migration status
-		if colExists {
-			if ok {
-				rows, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
-			} else {
-				if ownerSub != "" {
-					rows, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
-				} else {
-					rows, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections ORDER BY created_at ASC`)
-				}
-			}
-		} else {
-			// Migration not applied - use old query without is_sample
-			api.logger.Warn().Msg("Migration not applied - using old query")
-			if ok {
-				rows, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
-			} else {
-				if ownerSub != "" {
-					rows, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
-				} else {
-					rows, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
-				}
-			}
-		}
+
+		collections, err := api.scanCollectionsForUser(ctx, user, colExists)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to query collections")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list collections"})
 			return
 		}
-		defer rows.Close()
-		hasJSONCols := api.requestsTableHasJSONBodyColumns(ctx)
-		collections := make([]*types.Collection, 0)
-		for rows.Next() {
-			var id uuid.UUID
-			var name string
-			var desc sql.NullString
-			var isSample bool
-			var createdAt time.Time
-			var scanErr error
-			if colExists {
-				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt)
-			} else {
-				scanErr = rows.Scan(&id, &name, &desc, &createdAt)
-				isSample = false // Default when migration not applied
-			}
-			if scanErr != nil {
-				continue
-			}
-			requests := api.loadCollectionRequestsCompat(ctx, id, name, hasJSONCols)
-			collections = append(collections, &types.Collection{
-				ID:          id.String(),
-				Name:        name,
-				Description: desc.String,
-				IsSample:    isSample,
-				ProtoRoots:  []string{},
-				Variables:   map[string]string{},
-				Requests:    requests,
-				CreatedAt:   createdAt,
-				UpdatedAt:   createdAt,
-			})
-		}
 
-		// Ensure sample collection exists (seeds once per user if missing).
-		// This runs regardless of collection count - it checks if sample exists, not total count.
+		uid := user.UserID
+		ownerSub := user.Sub
 		if err := api.ensureSampleSeeded(ctx, uid, ownerSub); err != nil {
 			api.logger.Warn().Err(err).Msg("Failed to seed sample collection")
 		} else {
-			// Re-query to include the seeded sample (if it was just created).
-			// Check if sample is already in current list to avoid unnecessary re-query.
 			hasSampleInList := false
-			for _, c := range collections {
-				if c.IsSample || c.Name == "Sample Collection" {
+			for _, col := range collections {
+				if col.IsSample || col.Name == sampleCollectionName {
 					hasSampleInList = true
 					break
 				}
 			}
-			// Only re-query if sample wasn't in the list (it was just created).
 			if !hasSampleInList {
-				// Re-query to include the seeded sample.
 				api.logger.Info().Msg("Re-querying collections after seeding sample")
-				var rows2 pgx.Rows
-				if colExists {
-					if ok {
-						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
-					} else if ownerSub != "" {
-						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
-					} else {
-						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, is_sample, created_at FROM collections ORDER BY created_at ASC`)
-					}
-				} else {
-					if ok {
-						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_id=$1 ORDER BY created_at ASC`, uid)
-					} else if ownerSub != "" {
-						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections WHERE owner_sub=$1 ORDER BY created_at ASC`, ownerSub)
-					} else {
-						rows2, err = api.pool.Query(ctx, `SELECT id, name, description, created_at FROM collections ORDER BY created_at ASC`)
-					}
-				}
-				if err == nil {
-					defer rows2.Close()
-					collections = collections[:0]
-					for rows2.Next() {
-						var id uuid.UUID
-						var name string
-						var desc sql.NullString
-						var isSample bool
-						var createdAt time.Time
-						var scanErr error
-						if colExists {
-							scanErr = rows2.Scan(&id, &name, &desc, &isSample, &createdAt)
-						} else {
-							scanErr = rows2.Scan(&id, &name, &desc, &createdAt)
-							isSample = false
-						}
-						if scanErr != nil {
-							continue
-						}
-						requests := api.loadCollectionRequestsCompat(ctx, id, name, hasJSONCols)
-						collections = append(collections, &types.Collection{
-							ID:          id.String(),
-							Name:        name,
-							Description: desc.String,
-							IsSample:    isSample,
-							ProtoRoots:  []string{},
-							Variables:   map[string]string{},
-							Requests:    requests,
-							CreatedAt:   createdAt,
-							UpdatedAt:   createdAt,
-						})
-					}
+				collections, err = api.scanCollectionsForUser(ctx, user, colExists)
+				if err != nil {
+					api.logger.Error().Err(err).Msg("Failed to re-query collections after sample seed")
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list collections"})
+					return
 				}
 			}
 		}
@@ -184,6 +76,59 @@ func (api *API) listCollections(c *gin.Context) {
 	c.JSON(http.StatusOK, collections)
 }
 
+func (api *API) scanCollectionsForUser(ctx context.Context, user AuthUser, colExists bool) ([]*types.Collection, error) {
+	ownerWhere := collectionOwnerWhereSQL("", 1, 2)
+	var rows pgx.Rows
+	var err error
+	if colExists {
+		rows, err = api.pool.Query(ctx,
+			`SELECT id, name, description, is_sample, created_at FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
+			user.UserID, user.Sub)
+	} else {
+		api.logger.Warn().Msg("Migration not applied - using old query without is_sample")
+		rows, err = api.pool.Query(ctx,
+			`SELECT id, name, description, created_at FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
+			user.UserID, user.Sub)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	hasJSONCols := api.requestsTableHasJSONBodyColumns(ctx)
+	collections := make([]*types.Collection, 0)
+	for rows.Next() {
+		var id uuid.UUID
+		var name string
+		var desc sql.NullString
+		var isSample bool
+		var createdAt time.Time
+		var scanErr error
+		if colExists {
+			scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt)
+		} else {
+			scanErr = rows.Scan(&id, &name, &desc, &createdAt)
+			isSample = false
+		}
+		if scanErr != nil {
+			continue
+		}
+		requests := api.loadCollectionRequestsCompat(ctx, id, name, hasJSONCols)
+		collections = append(collections, &types.Collection{
+			ID:          id.String(),
+			Name:        name,
+			Description: desc.String,
+			IsSample:    isSample,
+			ProtoRoots:  []string{},
+			Variables:   map[string]string{},
+			Requests:    requests,
+			CreatedAt:   createdAt,
+			UpdatedAt:   createdAt,
+		})
+	}
+	return collections, nil
+}
+
 func (api *API) createCollection(c *gin.Context) {
 	var req types.CreateCollectionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -193,31 +138,18 @@ func (api *API) createCollection(c *gin.Context) {
 
 	if api.pool != nil {
 		ctx := c.Request.Context()
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
 		id := uuid.New()
 		var desc sql.NullString
 		if strings.TrimSpace(req.Description) != "" {
 			desc = sql.NullString{String: req.Description, Valid: true}
 		}
-		uid, has := api.getUserID(c)
-		var err error
-		if has {
-			_, err = api.pool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id) VALUES ($1,$2,$3,$4)`, id, req.Name, desc, uid)
-		} else {
-			// legacy fallback to owner_sub
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				_, err = api.pool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_sub) VALUES ($1,$2,$3,$4)`, id, req.Name, desc, ownerSub)
-			} else {
-				_, err = api.pool.Exec(ctx, `INSERT INTO collections (id, name, description) VALUES ($1,$2,$3)`, id, req.Name, desc)
-			}
-		}
+		_, err := api.pool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id, owner_sub) VALUES ($1,$2,$3,$4,$5)`,
+			id, req.Name, desc, user.UserID, user.Sub)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to insert collection")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"})
@@ -249,12 +181,20 @@ func (api *API) getCollection(c *gin.Context) {
 	id := c.Param("id")
 	if api.pool != nil {
 		ctx := c.Request.Context()
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
 		var uuidID uuid.UUID
 		var name string
 		var desc sql.NullString
 		var isSample bool
 		var createdAt time.Time
-		row := api.pool.QueryRow(ctx, `SELECT id, name, description, is_sample, created_at FROM collections WHERE id=$1`, id)
+		ownerWhere := collectionOwnerWhereSQL("", 2, 3)
+		row := api.pool.QueryRow(ctx,
+			`SELECT id, name, description, is_sample, created_at FROM collections WHERE id=$1 AND `+ownerWhere,
+			id, user.UserID, user.Sub)
 		if err := row.Scan(&uuidID, &name, &desc, &isSample, &createdAt); err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
 			return
@@ -293,11 +233,19 @@ func (api *API) updateCollection(c *gin.Context) {
 
 	if api.pool != nil {
 		ctx := c.Request.Context()
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
 		var desc sql.NullString
 		if strings.TrimSpace(collection.Description) != "" {
 			desc = sql.NullString{String: collection.Description, Valid: true}
 		}
-		ct, err := api.pool.Exec(ctx, `UPDATE collections SET name=$2, description=$3 WHERE id=$1`, id, collection.Name, desc)
+		ownerWhere := collectionOwnerWhereSQL("", 4, 5)
+		ct, err := api.pool.Exec(ctx,
+			`UPDATE collections SET name=$2, description=$3 WHERE id=$1 AND `+ownerWhere,
+			id, collection.Name, desc, user.UserID, user.Sub)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to update collection")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection"})
@@ -325,7 +273,15 @@ func (api *API) deleteCollection(c *gin.Context) {
 	id := c.Param("id")
 	if api.pool != nil {
 		ctx := c.Request.Context()
-		ct, err := api.pool.Exec(ctx, `DELETE FROM collections WHERE id=$1`, id)
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
+		ownerWhere := collectionOwnerWhereSQL("", 2, 3)
+		ct, err := api.pool.Exec(ctx,
+			`DELETE FROM collections WHERE id=$1 AND `+ownerWhere,
+			id, user.UserID, user.Sub)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to delete collection")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete collection"})
@@ -354,9 +310,18 @@ func (api *API) listCollectionMessages(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "collection id is required"})
 		return
 	}
+	if _, ok := api.requireCollectionOwned(c, id); !ok {
+		return
+	}
+
+	user, ok := api.authUserFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+		return
+	}
 
 	// Ask registry for merged messageTypesWithPrecedence with collection precedence
-	messageTypesWithPrecedence, err := api.registry.GetMessageTypesWithPrecedence(id)
+	messageTypesWithPrecedence, err := api.registry.GetMessageTypesWithPrecedence(id, user.UserID)
 	if err != nil {
 		// For new collections with no protobufs, return empty array instead of error
 		api.logger.Info().Err(err).Str("collectionId", id).Msg("No protobufs found for collection, returning empty array")
@@ -371,6 +336,10 @@ func (api *API) listCollectionMessages(c *gin.Context) {
 func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 	collectionID := c.Param("id")
 	protoID := c.Param("protoId")
+
+	if _, ok := api.requireCollectionOwned(c, collectionID); !ok {
+		return
+	}
 
 	// Block deletion of demo.proto from sample collections
 	var isSample bool
@@ -415,8 +384,9 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 			}
 		}
 	}
-	// Global files (prefer import_path as key)
-	if grows, gerr := api.pool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL`); gerr == nil {
+	// Global files (prefer import_path as key) — scoped to authenticated user
+	user, _ := api.authUserFromContext(c)
+	if grows, gerr := api.pool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1`, user.UserID); gerr == nil {
 		defer grows.Close()
 		for grows.Next() {
 			var name, content string
@@ -433,7 +403,7 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 		}
 	}
 
-	if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+	if err := registry.TryCompileFileContents(fileContents, api.logger); err != nil {
 		depOK = false
 		depErr = err.Error()
 		// Parse missing imports from compiler output
@@ -473,11 +443,6 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 		}
 	}
 
-	// Reload protobuf descriptors in the registry
-	if err := api.registry.ReloadDescriptors(); err != nil {
-		api.logger.Warn().Err(err).Msg("Failed to reload protobuf descriptors")
-	}
-
 	resp := gin.H{"message": "Protobuf deleted successfully", "dependencyCheck": gin.H{"ok": depOK}}
 	if !depOK {
 		resp["dependencyCheck"].(gin.H)["error"] = depErr
@@ -493,9 +458,7 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 func (api *API) checkCollectionProtobufs(c *gin.Context) {
 	collectionID := c.Param("id")
 
-	_, hasUID := api.getUserID(c)
-	if !hasUID {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
+	if _, ok := api.requireCollectionOwned(c, collectionID); !ok {
 		return
 	}
 
@@ -521,6 +484,10 @@ func (api *API) checkCollectionProtobufs(c *gin.Context) {
 // listCollectionProtobufs returns all protobuf descriptors available for a collection
 func (api *API) listCollectionProtobufs(c *gin.Context) {
 	collectionID := c.Param("id")
+
+	if _, ok := api.requireCollectionOwned(c, collectionID); !ok {
+		return
+	}
 
 	// Pagination params for collection items
 	limit := 50
@@ -589,9 +556,11 @@ func (api *API) listCollectionProtobufs(c *gin.Context) {
 		}
 	}
 
-	// Get global protobufs (unchanged, not paginated here)
+	// Get global protobufs for the authenticated user
+	user, _ := api.authUserFromContext(c)
 	globalRows, err := api.pool.Query(c,
-		"SELECT id, name, content, version, import_path, created_at, updated_at FROM protobufs WHERE deleted_at IS NULL ORDER BY updated_at DESC, name ASC")
+		"SELECT id, name, content, version, import_path, created_at, updated_at FROM protobufs WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1 ORDER BY updated_at DESC, name ASC",
+		user.UserID)
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to query global protobufs")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch global protobufs"})

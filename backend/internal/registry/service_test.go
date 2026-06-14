@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/rs/zerolog"
 )
 
 // ---------------------------------------------------------------------------
@@ -234,6 +236,38 @@ func TestRegisterFromVirtualFS_EmptyMap(t *testing.T) {
 	err := service.RegisterFromVirtualFS(map[string][]byte{})
 	if err == nil {
 		t.Fatal("Expected error for empty map")
+	}
+}
+
+func TestNewEphemeralFromVirtualFS_Isolated(t *testing.T) {
+	logger := zerolog.New(nil).Level(zerolog.Disabled)
+	filesA := map[string][]byte{
+		"a.proto": []byte(`syntax = "proto3"; package pkgA; message MsgA { string x = 1; }`),
+	}
+	filesB := map[string][]byte{
+		"b.proto": []byte(`syntax = "proto3"; package pkgB; message MsgB { string x = 1; }`),
+	}
+	regA, err := NewEphemeralFromVirtualFS(filesA, logger)
+	if err != nil {
+		t.Fatalf("NewEphemeralFromVirtualFS A failed: %v", err)
+	}
+	regB, err := NewEphemeralFromVirtualFS(filesB, logger)
+	if err != nil {
+		t.Fatalf("NewEphemeralFromVirtualFS B failed: %v", err)
+	}
+	typesA, _ := regA.ListMessageTypes()
+	typesB, _ := regB.ListMessageTypes()
+	assertContains(t, typesA, "pkgA.MsgA")
+	assertContains(t, typesB, "pkgB.MsgB")
+	for _, tp := range typesA {
+		if tp == "pkgB.MsgB" {
+			t.Fatal("regA must not contain pkgB.MsgB")
+		}
+	}
+	for _, tp := range typesB {
+		if tp == "pkgA.MsgA" {
+			t.Fatal("regB must not contain pkgA.MsgA")
+		}
 	}
 }
 

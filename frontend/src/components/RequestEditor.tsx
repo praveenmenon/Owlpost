@@ -940,6 +940,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     resolvedHeaders,
     requestId: requestId ?? '',
     timeoutSeconds,
+    collectionId: collection?.id,
   });
   const bidiStream = useBidiStream({
     protoMessage: activeRpcMethod?.inputType ?? protoMessage ?? '',
@@ -949,6 +950,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     resolvedHeaders,
     requestId: requestId ?? '',
     timeoutSeconds,
+    collectionId: collection?.id,
   });
   const [isEndingStream, setIsEndingStream] = useState(false);
 
@@ -1196,6 +1198,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             fields: effectiveBody.map((b) => ({ path: b.path, value: b.value })),
             errorResponseType: errorResponseType || undefined,
             timeoutSeconds,
+            collectionId: collection?.id,
           });
           serverStreamIdRef.current = streamId;
           setServerStreamStatus('streaming');
@@ -1212,6 +1215,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 errorResponseType: errResponseType,
                 bodyBase64: data.chunkBase64,
                 status: 200,
+                collectionId: collection?.id,
               });
               setServerStreamResponses((prev) => [...prev, { index: data.index, timestamp: new Date(), decoded: dec.decoded || '', rawBase64: data.chunkBase64 }]);
             } catch (e) {

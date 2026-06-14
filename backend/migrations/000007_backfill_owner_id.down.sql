@@ -1,0 +1,1 @@
+-- owner_id backfill is data-only; down migration is a no-op.

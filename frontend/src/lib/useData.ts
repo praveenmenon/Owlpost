@@ -14,8 +14,8 @@ import {
   MessageType, 
   CreateCollectionRequest, 
   CreateRequestRequest, 
-  UpdateRequestRequest,
-  RunRequest,
+  UpdateRequestRequest, 
+  RunRequest, 
   RunResponse,
   Request,
   RPCMethod,
@@ -34,8 +34,7 @@ export const useCollections = (enabled: boolean = true) => {
     'collections',
     async () => {
       try {
-        const data = await collectionsApi.list();
-        return data;
+        return await collectionsApi.list();
       } catch (_error) {
         return [];
       }

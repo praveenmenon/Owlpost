@@ -69,6 +69,7 @@ export interface UseClientStreamOptions {
   resolvedHeaders: Record<string, string>;
   requestId: string;
   timeoutSeconds?: number;
+  collectionId?: string;
 }
 
 export interface UseClientStreamReturn {
@@ -220,7 +221,8 @@ export function useClientStream(
           streamId,
           opts.protoMessage,
           msg.content,
-          opts.errorResponseType
+          opts.errorResponseType,
+          opts.collectionId
         );
         const sendDurationMs = Math.round(performance.now() - start);
         if (!result.ok) {
@@ -281,7 +283,7 @@ export function useClientStream(
         }
       }
     },
-    [streamState.streamId, streamState.status, streamState.messagesSent, messages, opts.protoMessage, opts.errorResponseType, addTimelineEntry]
+    [streamState.streamId, streamState.status, streamState.messagesSent, messages, opts.protoMessage, opts.errorResponseType, opts.collectionId, addTimelineEntry]
   );
 
   const endStream = useCallback(async () => {
@@ -289,7 +291,7 @@ export function useClientStream(
     if (!streamId || streamState.status === "idle" || streamState.status === "ended") return;
 
     try {
-      const runRes = await endClientStream(streamId, opts.responseType, opts.errorResponseType || "");
+      const runRes = await endClientStream(streamId, opts.responseType, opts.errorResponseType || "", opts.collectionId);
       setStreamState((s) => ({ ...s, status: "ended", endTime: new Date() }));
       addTimelineEntry("stream_ended", null, "Stream ended", { messagesSent: streamState.messagesSent });
       addTimelineEntry("response_received", null, "Response received", { status: runRes.status });
@@ -306,7 +308,7 @@ export function useClientStream(
       addTimelineEntry("error", null, err?.message || "Failed to end stream", {});
       throw err;
     }
-  }, [streamState.streamId, streamState.status, streamState.messagesSent, opts.responseType, opts.errorResponseType, addTimelineEntry]);
+  }, [streamState.streamId, streamState.status, streamState.messagesSent, opts.responseType, opts.errorResponseType, opts.collectionId, addTimelineEntry]);
 
   const cancelStream = useCallback(async () => {
     const streamId = streamIdRef.current ?? streamState.streamId;

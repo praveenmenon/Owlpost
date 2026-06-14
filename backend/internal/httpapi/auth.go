@@ -28,6 +28,7 @@ const (
 	sessKeyReturnTo   = "returnTo"    // optional post-login redirect target
 	sessKeyUserJSON   = "uj"          // compact JSON user object stored in session
 	sessKeyUserID     = "user_id"     // internal UUID of the user (string form)
+	sessKeyStaleOwnerIDs = "stale_owner_ids" // prior session user_ids pending ownership reclaim
 
 	defaultAppURL = "http://localhost:3000"
 )
@@ -248,6 +249,21 @@ type profile struct {
 	DisplayName *string
 	Email       *string
 	AvatarURL   *string
+}
+
+// lookupUserIDByIdentity returns the canonical user_id for an Auth0 identity without writes.
+func lookupUserIDByIdentity(ctx context.Context, pool *pgxpool.Pool, provider, subject string) (uuid.UUID, error) {
+	var userID uuid.UUID
+	err := pool.QueryRow(ctx,
+		`SELECT user_id FROM user_identities WHERE provider=$1 AND subject=$2`,
+		provider, subject).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return userID, nil
 }
 
 // ensureUserWithIdentity resolves (provider, subject) to a user_id.
@@ -648,9 +664,20 @@ func (api *API) authCallback(c *gin.Context) {
 
 	// Best-effort local user resolution/creation (do not break login on DB hiccups).
 	var userID uuid.UUID
+	var ownerSub string
 	if api.pool != nil { // only perform DB-backed user resolution when a pool is configured
 		rawSub, _ := user["sub"].(string)
+		ownerSub = strings.TrimSpace(rawSub)
 		prov, subj := parseProviderSubject(rawSub)
+
+		var priorSessionUserID uuid.UUID
+		if raw := sess.Get(sessKeyUserID); raw != nil {
+			if s, ok := raw.(string); ok {
+				if parsed, err := uuid.Parse(strings.TrimSpace(s)); err == nil {
+					priorSessionUserID = parsed
+				}
+			}
+		}
 
 		uid, err := ensureUserWithIdentity(ctx, api.pool, &api.logger, prov, subj, profile{
 			DisplayName: optString(user, "name"),
@@ -663,6 +690,23 @@ func (api *API) authCallback(c *gin.Context) {
 				Msg("ensureUserWithIdentity failed (continuing login)")
 		} else {
 			userID = uid
+			if priorSessionUserID != uuid.Nil && priorSessionUserID != userID && ownerSub != "" {
+				if _, err := api.reconcileStaleSessionUserID(ctx, priorSessionUserID, userID, ownerSub); err != nil {
+					api.logger.Warn().Err(err).
+						Str("staleUserID", priorSessionUserID.String()).
+						Str("canonicalUserID", userID.String()).
+						Msg("auth callback: stale session user_id reconciliation failed")
+				}
+			}
+			if ownerSub != "" {
+				if _, err := api.reclaimCollectionsByOwnerSub(ctx, userID, ownerSub); err != nil {
+					api.logger.Warn().Err(err).Str("sub", ownerSub).Msg("auth callback: owner_sub reclaim failed")
+				}
+			}
+			if priorSessionUserID != uuid.Nil && priorSessionUserID != userID {
+				staleJSON, _ := json.Marshal([]string{priorSessionUserID.String()})
+				sess.Set(sessKeyStaleOwnerIDs, string(staleJSON))
+			}
 		}
 	}
 

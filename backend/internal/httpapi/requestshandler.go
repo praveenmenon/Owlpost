@@ -4,11 +4,11 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -17,7 +17,6 @@ import (
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // Requests
@@ -31,31 +30,8 @@ func (api *API) createRequest(c *gin.Context) {
 
 	if api.pool != nil {
 		ctx := c.Request.Context()
-		collectionUUID, err := uuid.Parse(collectionID)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid collection ID"})
-			return
-		}
-		// Ownership check
-		uid, hasUID := api.getUserID(c)
-		var okOwner bool
-		if hasUID {
-			_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_id=$2)`, collectionUUID, uid).Scan(&okOwner)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM collections WHERE id=$1 AND owner_sub=$2)`, collectionUUID, ownerSub).Scan(&okOwner)
-			}
-		}
-		if !okOwner {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
+		collectionUUID, ok := api.requireCollectionOwned(c, collectionID)
+		if !ok {
 			return
 		}
 
@@ -64,7 +40,7 @@ func (api *API) createRequest(c *gin.Context) {
 		if strings.TrimSpace(req.URL) != "" {
 			url = sql.NullString{String: req.URL, Valid: true}
 		}
-		_, err = api.pool.Exec(ctx, `INSERT INTO requests (id, collection_id, name, verb, url) VALUES ($1,$2,$3,$4,$5)`, id, collectionUUID, req.Name, req.Method, url)
+		_, err := api.pool.Exec(ctx, `INSERT INTO requests (id, collection_id, name, verb, url) VALUES ($1,$2,$3,$4,$5)`, id, collectionUUID, req.Name, req.Method, url)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to insert request")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create request"})
@@ -94,27 +70,19 @@ func (api *API) getRequest(c *gin.Context) {
 	requestID := c.Param("requestId")
 	if api.pool != nil {
 		ctx := c.Request.Context()
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
 		var uuidID uuid.UUID
 		var rname, verb, url string
-		uid, hasUID := api.getUserID(c)
-		var row pgx.Row
-		if hasUID {
-			row = api.pool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3`, requestID, collectionID, uid)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				row = api.pool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3`, requestID, collectionID, ownerSub)
-			} else {
-				row = api.pool.QueryRow(ctx, `SELECT r.id, r.name, r.verb, r.url FROM requests r WHERE r.id=$1 AND r.collection_id=$2`, requestID, collectionID)
-			}
-		}
+		row := api.pool.QueryRow(ctx, `
+			SELECT r.id, r.name, r.verb, r.url FROM requests r
+			JOIN collections c ON r.collection_id = c.id
+			WHERE r.id = $1 AND r.collection_id = $2
+			  AND (c.owner_id = $3 OR (c.owner_sub = $4 AND c.owner_sub <> ''))`,
+			requestID, collectionID, user.UserID, user.Sub)
 		if err := row.Scan(&uuidID, &rname, &verb, &url); err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
 			return
@@ -142,23 +110,16 @@ func (api *API) updateRequest(c *gin.Context) {
 
 	if api.pool != nil {
 		ctx := c.Request.Context()
-		// Ownership pre-check
-		uid, hasUID := api.getUserID(c)
-		var allowed bool
-		if hasUID {
-			_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3)`, requestID, collectionID, uid).Scan(&allowed)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3)`, requestID, collectionID, ownerSub).Scan(&allowed)
-			}
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
+		allowed, err := api.requestInOwnedCollection(ctx, collectionID, requestID, user)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("request ownership check failed")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to verify request access"})
+			return
 		}
 		if !allowed {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
@@ -197,23 +158,16 @@ func (api *API) deleteRequest(c *gin.Context) {
 	requestID := c.Param("requestId")
 	if api.pool != nil {
 		ctx := c.Request.Context()
-		// Ownership pre-check
-		uid, hasUID := api.getUserID(c)
-		var allowed bool
-		if hasUID {
-			_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3)`, requestID, collectionID, uid).Scan(&allowed)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM requests r JOIN collections c ON r.collection_id=c.id WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3)`, requestID, collectionID, ownerSub).Scan(&allowed)
-			}
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
+		allowed, err := api.requestInOwnedCollection(ctx, collectionID, requestID, user)
+		if err != nil {
+			api.logger.Error().Err(err).Msg("request ownership check failed")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to verify request access"})
+			return
 		}
 		if !allowed {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
@@ -275,37 +229,18 @@ func (api *API) saveLastResponse(c *gin.Context) {
 		return
 	}
 
-	// Ownership check (same approach as other handlers)
+	// Ownership check
 	ctx := c.Request.Context()
-	uid, hasUID := api.getUserID(c)
-	var okOwner bool
-	if hasUID {
-		_ = api.pool.QueryRow(ctx, `
-			SELECT EXISTS(
-				SELECT 1
-				FROM requests r
-				JOIN collections c ON c.id=r.collection_id
-				WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_id=$3
-			)`, requestUUID, collectionUUID, uid).Scan(&okOwner)
-	} else {
-		// legacy fallback to owner_sub
-		var ownerSub string
-		if sp, ok := c.Get("session_profile"); ok {
-			if m, ok := sp.(map[string]any); ok {
-				if s, ok := m["sub"].(string); ok {
-					ownerSub = strings.TrimSpace(s)
-				}
-			}
-		}
-		if ownerSub != "" {
-			_ = api.pool.QueryRow(ctx, `
-				SELECT EXISTS(
-					SELECT 1
-					FROM requests r
-					JOIN collections c ON c.id=r.collection_id
-					WHERE r.id=$1 AND r.collection_id=$2 AND c.owner_sub=$3
-				)`, requestUUID, collectionUUID, ownerSub).Scan(&okOwner)
-		}
+	user, ok := api.authUserFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+		return
+	}
+	okOwner, err := api.requestInOwnedCollection(ctx, collectionUUID.String(), requestUUID.String(), user)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("saveLastResponse: ownership check failed")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to verify request access"})
+		return
 	}
 	if !okOwner {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Request not found"})
@@ -378,113 +313,44 @@ func (api *API) runRequest(c *gin.Context) {
 		}
 
 		ctx := c.Request.Context()
-
-		uid, hasUID := api.getUserID(c)
-		if hasUID {
-			// Update only if the request belongs to a collection owned by this user.
-			tag, updErr := api.pool.Exec(ctx, `
-				UPDATE requests r
-				SET last_response=$1, last_response_at=NOW()
-				FROM collections c
-				WHERE r.id=$2 AND r.collection_id=$3 AND c.id=r.collection_id AND c.owner_id=$4`,
-				buf, requestUUID, collectionUUID, uid,
-			)
-			if updErr != nil {
-				api.logger.Error().Err(updErr).Str("requestId", requestID).Str("collectionId", collectionID).Msg("Failed to save last response to database")
-				return
-			}
-			if tag.RowsAffected() == 0 {
-				api.logger.Warn().Str("requestId", requestID).Str("collectionId", collectionID).Msg("Skipping last response persistence: request not found or not owned by user")
-			}
-			return
-		}
-
-		// Legacy fallback to owner_sub when no internal user_id is available.
-		var ownerSub string
-		if sp, ok := c.Get("session_profile"); ok {
-			if m, ok := sp.(map[string]any); ok {
-				if s, ok := m["sub"].(string); ok {
-					ownerSub = strings.TrimSpace(s)
-				}
-			}
-		}
-		if ownerSub == "" {
+		user, ok := api.authUserFromContext(c)
+		if !ok {
 			api.logger.Warn().Str("requestId", requestID).Str("collectionId", collectionID).Msg("Skipping last response persistence: user not authenticated")
 			return
 		}
-
-		tag, updErr := api.pool.Exec(ctx, `
-			UPDATE requests r
-			SET last_response=$1, last_response_at=NOW()
-			FROM collections c
-			WHERE r.id=$2 AND r.collection_id=$3 AND c.id=r.collection_id AND c.owner_sub=$4`,
-			buf, requestUUID, collectionUUID, ownerSub,
-		)
-		if updErr != nil {
-			api.logger.Error().Err(updErr).Str("requestId", requestID).Str("collectionId", collectionID).Msg("Failed to save last response to database")
+		okOwner, err := api.requestInOwnedCollection(ctx, collectionUUID.String(), requestUUID.String(), user)
+		if err != nil {
+			api.logger.Error().Err(err).Str("requestId", requestID).Str("collectionId", collectionID).Msg("Failed to verify request ownership for last response persistence")
 			return
 		}
-		if tag.RowsAffected() == 0 {
+		if !okOwner {
 			api.logger.Warn().Str("requestId", requestID).Str("collectionId", collectionID).Msg("Skipping last response persistence: request not found or not owned by user")
+			return
+		}
+		_, updErr := api.pool.Exec(ctx, `UPDATE requests SET last_response=$3, last_response_at=NOW() WHERE id=$1 AND collection_id=$2`, requestUUID, collectionUUID, buf)
+		if updErr != nil {
+			api.logger.Error().Err(updErr).Str("requestId", requestID).Str("collectionId", collectionID).Msg("Failed to save last response to database")
 		}
 	}
 
-	// Load proto files for the collection so we can encode/decode properly
-	if req.CollectionId != "" {
-		// Get user ID for filtering global protobufs
-		uid, hasUID := api.getUserID(c)
-		if !hasUID {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "User not authenticated"})
+	// Load owner-scoped protos for encode/decode when collectionId is set or owner globals exist.
+	reqRunner, err := api.runnerForRequest(c, req.CollectionId)
+	if err != nil {
+		if errors.Is(err, ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
 			return
 		}
-
-		// Load collection protobufs
-		collectionProtos := []struct{ Name, Content string }{}
-		if rows, err := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, req.CollectionId); err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var name, content string
-				if scanErr := rows.Scan(&name, &content); scanErr == nil {
-					collectionProtos = append(collectionProtos, struct{ Name, Content string }{name, content})
-				}
-			}
+		if errors.Is(err, ErrInvalidCollectionID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
+			return
 		}
-
-		// Load global protobufs (user-scoped)
-		globalProtos := []struct{ Name, Content string }{}
-		if rows, err := api.pool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var name, content string
-				if scanErr := rows.Scan(&name, &content); scanErr == nil {
-					globalProtos = append(globalProtos, struct{ Name, Content string }{name, content})
-				}
-			}
-		}
-
-		// Build fileContents map with collection precedence
-		fileContents := make(map[string][]byte)
-		// Add globals first
-		for _, g := range globalProtos {
-			fileContents[filepath.ToSlash(g.Name)] = []byte(g.Content)
-		}
-		// Add collection files (overwrites globals if same name)
-		for _, p := range collectionProtos {
-			fileContents[filepath.ToSlash(p.Name)] = []byte(p.Content)
-		}
-
-		// Register proto files if we have any
-		if len(fileContents) > 0 {
-			if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
-				api.logger.Warn().Err(err).Str("collectionId", req.CollectionId).Msg("Failed to load proto files for collection")
-				// Continue anyway - the request might not need proto encoding/decoding
-			}
-		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
 
 	// Demo URLs are handled via a safe, in-process mock. This avoids any network calls and is safe for prod.
 	if isDemoURL(req.URL) {
-		mock, err := api.generateMockDemoResponse(&req)
+		mock, err := api.generateMockDemoResponse(reqRunner, &req)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to generate demo mock response")
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -504,16 +370,16 @@ func (api *API) runRequest(c *gin.Context) {
 	}
 
 	// Execute request
-	result, err := api.runner.Run(&req)
+	result, err := reqRunner.Run(&req)
 	if err != nil {
 		// If errorResponseType is provided, try to encode the error as a structured error response
 		if req.ErrorResponseType != "" {
 			errorFields := generateErrorResponseFields(req.ErrorResponseType, err.Error())
-			errorBytes, encodeErr := api.runner.EncodeBody(req.ErrorResponseType, errorFields)
+			errorBytes, encodeErr := reqRunner.EncodeBody(req.ErrorResponseType, errorFields)
 			if encodeErr == nil {
 				// Successfully encoded error response - decode it and return as RunRes
 				errorB64 := base64.StdEncoding.EncodeToString(errorBytes)
-				decoded, _ := api.runner.DecodeBody(req.ErrorResponseType, errorBytes)
+				decoded, _ := reqRunner.DecodeBody(req.ErrorResponseType, errorBytes)
 				errorResult := &runner.RunRes{
 					Status: 400,
 					Headers: map[string]string{
@@ -562,21 +428,21 @@ func isDemoURL(raw string) bool {
 	return demoPathRe.MatchString(trimmed)
 }
 
-func (api *API) generateMockDemoResponse(req *runner.RunReq) (*runner.RunRes, error) {
+func (api *API) generateMockDemoResponse(reqRunner *runner.Service, req *runner.RunReq) (*runner.RunRes, error) {
 	// For demo requests, we still run the protobuf encoding pipeline for the request body.
 	// This validates field types/oneofs and gives users realistic feedback.
 	requestProtoB64 := ""
 	if strings.TrimSpace(req.ProtoMessage) != "" && len(req.Body) > 0 {
-		encodedReq, err := api.runner.EncodeBody(req.ProtoMessage, req.Body)
+		encodedReq, err := reqRunner.EncodeBody(req.ProtoMessage, req.Body)
 		if err != nil {
 			// If errorResponseType is provided, try to encode the error as a structured error response
 			if req.ErrorResponseType != "" {
 				errorFields := generateErrorResponseFields(req.ErrorResponseType, err.Error())
-				errorBytes, encodeErr := api.runner.EncodeBody(req.ErrorResponseType, errorFields)
+				errorBytes, encodeErr := reqRunner.EncodeBody(req.ErrorResponseType, errorFields)
 				if encodeErr == nil {
 					// Successfully encoded error response - return it with 400 status
 					errorB64 := base64.StdEncoding.EncodeToString(errorBytes)
-					decoded, _ := api.runner.DecodeBody(req.ErrorResponseType, errorBytes)
+					decoded, _ := reqRunner.DecodeBody(req.ErrorResponseType, errorBytes)
 					return &runner.RunRes{
 						Status: 400,
 						Headers: map[string]string{
@@ -608,10 +474,10 @@ func (api *API) generateMockDemoResponse(req *runner.RunReq) (*runner.RunRes, er
 			{Path: "metadata.demo", Value: "true"},
 		}
 		errorType := "demo.v1.ErrorResponse"
-		encodedErr, encErr := api.runner.EncodeBody(errorType, errFields)
+		encodedErr, encErr := reqRunner.EncodeBody(errorType, errFields)
 		if encErr == nil {
 			errB64 := base64.StdEncoding.EncodeToString(encodedErr)
-			decoded, _ := api.runner.DecodeBody(errorType, encodedErr)
+			decoded, _ := reqRunner.DecodeBody(errorType, encodedErr)
 			return &runner.RunRes{
 				Status: 400,
 				Headers: map[string]string{
@@ -636,13 +502,13 @@ func (api *API) generateMockDemoResponse(req *runner.RunReq) (*runner.RunRes, er
 	fields := generateMockFieldsForType(respType, req, requestProtoB64)
 
 	// Encode the mock response as protobuf bytes.
-	encodedResp, err := api.runner.EncodeBody(respType, fields)
+	encodedResp, err := reqRunner.EncodeBody(respType, fields)
 	if err != nil {
 		return nil, err
 	}
 	respB64 := base64.StdEncoding.EncodeToString(encodedResp)
 
-	decoded, decErr := api.runner.DecodeBody(respType, encodedResp)
+	decoded, decErr := reqRunner.DecodeBody(respType, encodedResp)
 	decodeError := ""
 	if decErr != nil {
 		decodeError = decErr.Error()

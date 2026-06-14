@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 )
 
 // ProtoIssue describes a single proto compile or dependency problem.
@@ -218,9 +220,9 @@ func (api *API) loadCollectionProtoBundle(c *gin.Context, collectionID string) (
 		}
 	}
 
-	uid, hasUID := api.getUserID(c)
-	if hasUID && api.pool != nil {
-		if rows, gerr := api.pool.Query(c.Request.Context(), `SELECT name, content, import_path, version FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, uid); gerr == nil {
+	user, ok := api.authUserFromContext(c)
+	if ok && user.UserID != uuid.Nil && api.pool != nil {
+		if rows, gerr := api.pool.Query(c.Request.Context(), `SELECT name, content, import_path, version FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, user.UserID); gerr == nil {
 			defer rows.Close()
 			for rows.Next() {
 				var name, content string
@@ -239,7 +241,7 @@ func (api *API) compileProtoFileContents(fileContents map[string][]byte) ProtoCo
 	if len(fileContents) == 0 {
 		return ProtoCompileResult{OK: true}
 	}
-	if err := api.registry.RegisterFromVirtualFS(fileContents); err != nil {
+	if err := registry.TryCompileFileContents(fileContents, api.logger); err != nil {
 		depErr := err.Error()
 		missing, issues := parseProtoCompileErrors(depErr)
 		return ProtoCompileResult{
