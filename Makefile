@@ -1,4 +1,4 @@
-.PHONY: help build clean test dev backend frontend desktop db-migrate check-dev-config wait-for-backend install-deps install-frontend-deps install-desktop-deps check audit audit-backend audit-frontend audit-desktop check-desktop-pack ci ci-strict check-backend-strict check-frontend-strict check-mod-tidy
+.PHONY: help build clean test dev backend frontend desktop db-migrate db-migrate-soft check-dev-config check-dev-config-soft ensure-dev-db wait-for-backend install-deps install-frontend-deps install-desktop-deps build-sidecar test-desktop check audit audit-backend audit-frontend audit-desktop check-desktop-pack ci ci-strict check-backend-strict check-frontend-strict check-mod-tidy
 
 # Default target
 help:
@@ -8,7 +8,7 @@ help:
 	@echo "  dev          - Start both backend and frontend in development mode"
 	@echo "  backend      - Start only the backend server"
 	@echo "  frontend     - Start only the frontend dev server"
-	@echo "  desktop      - Run pending DB migrations, then start backend, frontend, and desktop app"
+	@echo "  desktop      - Build sidecar + desktop, then start frontend, Electron, and optional cloud backend"
 	@echo "  db-migrate   - Check and apply pending PostgreSQL migrations (uses backend/etc/config/config.dev.env)"
 	@echo ""
 	@echo "Building:"
@@ -23,6 +23,7 @@ help:
 	@echo "  test         - Run all tests (backend + frontend)"
 	@echo "  test-backend - Run backend tests"
 	@echo "  test-frontend - Run frontend tests"
+	@echo "  test-desktop  - Run desktop unit tests (workspace core)"
 	@echo ""
 	@echo "Quality:"
 	@echo "  check        - Run all pre-commit checks (typecheck, lint, build) - RECOMMENDED before push"
@@ -91,17 +92,54 @@ wait-for-backend:
 	echo "   Run 'make backend' in another terminal to see startup errors."; \
 	exit 1
 
-desktop: db-migrate check-dev-config install-desktop-deps
-	@echo "Starting Owlpost backend, frontend, and desktop app..."
-	@echo "Backend will run on port 8080"
-	@echo "Frontend dev server will run on port 3000"
+check-dev-config-soft:
+	@if [ ! -f backend/etc/config/config.dev.env ]; then \
+		echo "ℹ️  backend/etc/config/config.dev.env not found — guest-local desktop only."; \
+		echo "   For sign-in against cloud API: cp backend/etc/config/config.dev.env.template backend/etc/config/config.dev.env"; \
+	fi
+
+ensure-dev-db:
+	@if [ ! -f backend/etc/config/config.dev.env ]; then exit 0; fi
+	@if ! command -v docker >/dev/null 2>&1; then exit 0; fi
+	@if ! docker info >/dev/null 2>&1; then exit 0; fi
+	@if docker compose ps --status running db 2>/dev/null | grep -q db; then exit 0; fi
+	@if ! grep -Eq 'DATABASE_URL=postgres://.*@(localhost|127\.0\.0\.1)|DB_DSN=postgres://.*@(localhost|127\.0\.0\.1)' backend/etc/config/config.dev.env 2>/dev/null; then exit 0; fi
+	@echo "Starting PostgreSQL (docker compose db)..."
+	@docker compose up -d db
+	@i=0; \
+	while [ $$i -lt 45 ]; do \
+		if docker compose exec -T db pg_isready -U datahopper -d datahopper >/dev/null 2>&1; then \
+			echo "✓ PostgreSQL is ready"; \
+			exit 0; \
+		fi; \
+		i=$$((i + 1)); \
+		sleep 1; \
+	done; \
+	echo "⚠️  PostgreSQL did not become ready in time; migrations/backend may fail"
+
+db-migrate-soft:
+	@if [ -f backend/etc/config/config.dev.env ]; then \
+		cd backend && go run ./cmd/migrate || echo "⚠️  Database migrations skipped (is PostgreSQL running?)"; \
+	fi
+
+# One-command desktop dev: sidecar + Electron + frontend; cloud backend when config.dev.env exists.
+desktop: install-frontend-deps install-desktop-deps build-sidecar check-dev-config-soft
+	@echo "Starting Owlpost desktop dev stack..."
+	@echo "  • Sidecar:    desktop/dist/sidecar/owlpost-sidecar (spawned by Electron)"
+	@echo "  • Frontend:   http://localhost:3000"
+	@echo "  • Guest data: ~/OwlPost/"
 	@echo ""
 	@echo "Building desktop TypeScript..."
 	@cd desktop && npm run build
 	@echo ""
-	@cd backend && go run ./cmd/api & \
-	$(MAKE) wait-for-backend && \
-	cd desktop && npm run dev:with-web
+	@$(MAKE) -s ensure-dev-db
+	@$(MAKE) -s db-migrate-soft
+	@if [ -f backend/etc/config/config.dev.env ]; then \
+		echo "Starting cloud backend on :8080 (for sign-in)..."; \
+		(cd backend && go run ./cmd/api) & \
+		$(MAKE) wait-for-backend || echo "⚠️  Backend not available — continuing in guest-local mode"; \
+	fi
+	@cd desktop && npm run dev:with-web
 
 # Google Analytics 4 Measurement IDs
 GA4_DEV_ID ?= # leaving empty for dev
@@ -116,6 +154,13 @@ build-backend:
 	@mkdir -p dist
 	@cd backend && go build -o ../dist/owlpost ./cmd/api
 	@echo "Backend binary built: dist/owlpost"
+
+build-sidecar:
+	@echo "Building Owlpost sidecar binaries..."
+	@mkdir -p desktop/dist/sidecar
+	@cd backend && go build -o ../desktop/dist/sidecar/owlpost-sidecar ./cmd/sidecar
+	@cd backend && go build -o ../desktop/dist/sidecar/hello-sidecar ./cmd/hello-sidecar
+	@echo "Sidecar binaries built: desktop/dist/sidecar/"
 
 build-frontend:
 	@echo "Building Owlpost frontend..."
@@ -165,15 +210,19 @@ build-frontend-prod:
 	@echo "Frontend built: frontend/dist/"
 
 # Testing
-test: test-backend test-frontend
+test: test-backend test-frontend test-desktop
 
 test-backend:
 	@echo "Running backend tests..."
-	@cd backend && go test -v ./...
+	@cd backend && go test ./...
 
 test-frontend:
 	@echo "Running frontend tests..."
 	@cd frontend && npx vitest run
+
+test-desktop:
+	@echo "Running desktop tests..."
+	@cd desktop && npm run test:workspace
 
 # Dependencies
 install-deps:
@@ -277,6 +326,10 @@ check-desktop-pack:
 	@if [ ! -f desktop/out/main.js ]; then \
 		echo "Building desktop for pack check..."; \
 		cd desktop && npm run build; \
+	fi
+	@if [ ! -f desktop/dist/sidecar/owlpost-sidecar ]; then \
+		echo "Building sidecar binaries for pack check..."; \
+		$(MAKE) -s build-sidecar; \
 	fi
 	@cd desktop && SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false CSC_LINK= CSC_KEY_PASSWORD= APPLE_ID= APPLE_APP_SPECIFIC_PASSWORD= APPLE_TEAM_ID= DH_APPLE_ID= DH_APPLE_APP_SPECIFIC_PASSWORD= DH_APPLE_TEAM_ID= node scripts/run-electron-builder.js --dir --config.mac.identity=null && echo "✓ Desktop pack check passed"
 	@echo ""

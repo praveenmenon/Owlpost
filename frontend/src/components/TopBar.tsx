@@ -1,11 +1,12 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Settings, Pencil, Trash2, User, HelpCircle, LogOut } from 'lucide-react';
+import { Settings, Pencil, Trash2, User, HelpCircle, LogOut, LogIn } from 'lucide-react';
 import { Environment } from '../lib/types';
 import { type ThemeMode, getStoredTheme, applyTheme } from '../lib/theme';
 import { EnvironmentModal } from './EnvironmentModal';
 import { useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment } from '../lib/useData';
-import { logoutViaBackend } from '../lib/auth';
+import { logoutViaBackend, loginViaBackend } from '../lib/auth';
+import { isGuestLocalMode } from '../lib/config';
 import { cn } from '../lib/cn';
 import { requestPrimaryActionButtonClass } from './requestActionButton';
 import { LOGO_SRC, LOGO_SRCSET } from '../lib/logo';
@@ -361,16 +362,29 @@ export const TopBar: React.FC<TopBarProps> = ({
                       <span>Help Center</span>
                     </button>
                     <div className="my-2 border-t border-border" />
-                    <button
-                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm text-danger-fg hover:bg-danger/15"
-                      onClick={async () => {
-                        trackLogout('topbar');
-                        await logoutViaBackend('/');
-                      }}
-                    >
-                      <LogOut className="h-4 w-4" />
-                      <span>Sign Out</span>
-                    </button>
+                    {isGuestLocalMode() ? (
+                      <button
+                        className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
+                        onClick={() => {
+                          setShowProfileMenu(false);
+                          loginViaBackend('/app');
+                        }}
+                      >
+                        <LogIn className="h-4 w-4" />
+                        <span>Sign in</span>
+                      </button>
+                    ) : (
+                      <button
+                        className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm text-danger-fg hover:bg-danger/15"
+                        onClick={async () => {
+                          trackLogout('topbar');
+                          await logoutViaBackend();
+                        }}
+                      >
+                        <LogOut className="h-4 w-4" />
+                        <span>Sign Out</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

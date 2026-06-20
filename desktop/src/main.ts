@@ -34,6 +34,15 @@ import {
   DATAHOPPER_SCHEME,
 } from "./deep-link-utils.js";
 import { getAppIcon, resolveAppIconPath } from "./appIcon.js";
+import { startSidecar, stopSidecar, getSidecarBaseUrl } from "./sidecar-spawn.js";
+import {
+  ensureGuestWorkspace,
+  saveLocalCollection,
+  copyProtoIntoWorkspace,
+  listLocalProtos,
+  writeLocalProtos,
+  type LocalCollectionFile,
+} from "./local-workspace.js";
 
 // Dev `electron .` uses the same product name as packaged builds, so userData and
 // single-instance locks collide with /Applications/Owlpost.app. Use an isolated profile.
@@ -309,10 +318,10 @@ let backendBaseCache: string | null = null;
 async function resolveInitialPath(): Promise<string> {
   try {
     const hasSessionCookie = await hasBackendSessionCookie();
-    const nextPath = hasSessionCookie ? '/app' : '/';
+    const nextPath = hasSessionCookie ? '/app' : '/app';
     log.info('[STARTUP] initialAppPath selected:', nextPath);
     if (!hasSessionCookie) {
-      emitRendererLog('warn', '[STARTUP] No session cookie present; user must log in');
+      emitRendererLog('info', '[STARTUP] No session cookie; opening guest-local workspace');
     } else {
       emitRendererLog('info', '[STARTUP] Session detected, opening workspace');
     }
@@ -656,7 +665,6 @@ function registerCoreDesktopIpcHandlers(): void {
     }
   });
 
-  // Open external links in the system browser (avoid Electron blank popup windows)
   ipcMain.handle("dh:open-external", async (_evt, url: string) => {
     try {
       const raw = String(url || "").trim();
@@ -833,6 +841,18 @@ function registerCoreDesktopIpcHandlers(): void {
       log.error('[AUTO-UPDATE] Failed to clear pending update info:', err?.message);
     }
     return false;
+  });
+
+  ipcMain.handle("dh:get-sidecar-base", () => getSidecarBaseUrl());
+  ipcMain.handle("dh:guest-workspace-bootstrap", () => ensureGuestWorkspace());
+  ipcMain.handle("dh:guest-collection-save", (_evt, collection: LocalCollectionFile) => saveLocalCollection(collection));
+  ipcMain.handle("dh:guest-proto-copy", async (_evt, sourcePath: string) => {
+    const name = copyProtoIntoWorkspace(sourcePath);
+    return { name, protos: listLocalProtos() };
+  });
+  ipcMain.handle("dh:guest-proto-write", (_evt, files: Record<string, string>) => {
+    const protos = writeLocalProtos(files);
+    return { protos };
   });
 
   coreDesktopIpcHandlersRegistered = true;
@@ -1667,7 +1687,7 @@ async function createWindow(pathSuffix: string = '/') {
     if (isDesktopLogoutUrl(navigationUrl)) {
       event.preventDefault();
       log.info('[NAVIGATION] Intercepted desktop logout redirect:', navigationUrl);
-      let returnTo = '/';
+      let returnTo = '/app';
       try {
         const u = new URL(navigationUrl);
         const rt = u.searchParams.get('returnTo');
@@ -1963,10 +1983,10 @@ async function navigateMainWindow(pathSuffix: string): Promise<void> {
   focusMainWindow();
 }
 
-async function handleDesktopLogout(returnTo: string = "/"): Promise<void> {
+async function handleDesktopLogout(returnTo: string = "/app"): Promise<void> {
   await clearBackendSessionCookie("desktop-logout");
   emitRendererSessionChanged(false);
-  const pathSuffix = returnTo.startsWith("/") ? returnTo : "/";
+  const pathSuffix = returnTo.startsWith("/") ? returnTo : "/app";
   await navigateMainWindow(pathSuffix);
 }
 
@@ -2113,6 +2133,8 @@ app.whenReady().then(async () => {
   registerCoreDesktopIpcHandlers();
   registerUpdaterIpcHandlers();
 
+  await startSidecar();
+
   initialAppPath = await resolveInitialPath();
   
   if (!ipcHandlersRegistered) {
@@ -2132,7 +2154,7 @@ app.whenReady().then(async () => {
       return openAuthWindow(loginUrl);
     });
     ipcMain.handle("dh:complete-logout", async (_event, returnTo?: string) => {
-      const pathSuffix = typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : "/";
+      const pathSuffix = typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : "/app";
       await handleDesktopLogout(pathSuffix);
       return { ok: true };
     });
@@ -2166,6 +2188,7 @@ app.on("window-all-closed", () => {
 app.on("will-quit", () => {
   clearPeriodicUpdateInterval();
   flushDesktopSettingsNow();
+  stopSidecar();
 });
 
 app.on("activate", async () => {

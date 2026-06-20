@@ -613,6 +613,9 @@ jobs:
           GA4_PROD_ID: G-DRZ476XS3N
         run: npm ci
 
+      - name: Build Owlpost sidecar binaries
+        run: make build-sidecar
+
       - name: Build desktop (main/preload)
         working-directory: ./desktop
         env:
@@ -1010,6 +1013,9 @@ jobs:
         env:
           GA4_PROD_ID: G-DRZ476XS3N
         run: npm ci
+
+      - name: Build Owlpost sidecar binaries
+        run: make build-sidecar
 
       - name: Build desktop (main/preload)
         working-directory: ./desktop

@@ -96,7 +96,7 @@ const RootRouter: React.FC = () => {
     <BrowserRouter>
       <RouteChangeTracker />
       <Routes>
-        <Route path="/" element={<Navigate to="/home" replace />} />
+        <Route path="/" element={<Navigate to={isDesktop ? '/app' : '/home'} replace />} />
         <Route path="/home" element={isDesktop ? <DesktopHome /> : <Home />} />
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/docs" element={<DocsPage />} />
@@ -111,7 +111,7 @@ const RootRouter: React.FC = () => {
         <Route path="/profile" element={<App />} />
         <Route path="/login" element={<LoginRedirect />} />
         {/* Fallback to home for any unmatched routes */}
-        <Route path="*" element={<Navigate to="/home" replace />} />
+        <Route path="*" element={<Navigate to={isDesktop ? '/app' : '/home'} replace />} />
       </Routes>
     </BrowserRouter>
   )

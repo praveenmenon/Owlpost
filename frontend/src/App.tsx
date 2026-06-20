@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Navigate } from 'react-router-dom';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
@@ -8,14 +7,15 @@ import { VariablesPreview } from './components/VariablesPreview';
 import { PanelChrome } from './components/PanelChrome';
 import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods } from './lib/useData';
 import { preferencesApi } from './lib/api';
-import { getApiBase } from './lib/config';
+import { getApiBase, setGuestLocalMode, refreshSidecarBase, isGuestLocalMode } from './lib/config';
+import { reloadGuestSidecarProtos, getDeviceUserKey } from './lib/guestSidecar';
 import { Collection } from './lib/types';
 import { Archive } from 'lucide-react';
 import { UpdateNotification } from './components/UpdateNotification';
 import { ReleaseNotesModal } from './components/ReleaseNotesModal';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
-import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties, trackProtobufManagement } from './analytics';
+import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties, trackProtobufManagement, trackAppOpened, trackProtoLoaded, trackRpcMethodSelected } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { RegisterProtoWorkspace } from './components/RegisterProtoWorkspace';
@@ -26,6 +26,7 @@ import { useQueryClient } from 'react-query';
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
+  const [showCloudSwitchBanner, setShowCloudSwitchBanner] = useState(false);
 
   // Handle desktop logout redirect (after Auth0 redirects to web URL with ?desktop_logout=1)
   useEffect(() => {
@@ -34,7 +35,7 @@ function App() {
     if ((window as any).dh?.platform !== 'desktop') return;
 
     const returnTo = params.get('returnTo');
-    const pathSuffix = returnTo && returnTo.startsWith('/') ? returnTo : '/';
+    const pathSuffix = returnTo && returnTo.startsWith('/') ? returnTo : '/app';
 
     if ((window as any).dh?.completeLogout) {
       void (window as any).dh.completeLogout(pathSuffix);
@@ -57,6 +58,12 @@ function App() {
       const { getApiBase } = await import('./lib/config');
       const base = getApiBase();
 
+      // Guest desktop sessions don't need cloud auth probes; IPC notifies on sign-in.
+      if ((window as any).dh?.platform === 'desktop' && isGuestLocalMode()) {
+        setSession({ authenticated: false });
+        return;
+      }
+
       const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
       if (resp.status === 429) return;
       const data = await resp.json() as { authenticated: boolean; user?: any };
@@ -75,7 +82,9 @@ function App() {
       return;
     }
     const handleSessionChanged = (_event: unknown, payload?: { authenticated?: boolean }) => {
-      void payload;
+      if (payload?.authenticated && isGuestLocalMode()) {
+        setShowCloudSwitchBanner(true);
+      }
       refreshSession();
     };
     // @ts-ignore - electron IPC exposed via preload
@@ -129,6 +138,9 @@ function App() {
       (prevAuthRef.current === false || hadLoginPending);
 
     if (isRealSignIn) {
+      if (isGuestLocalMode()) {
+        setShowCloudSwitchBanner(true);
+      }
       const user = session.user;
       const authMethod = user?.sub?.split('|')[0] || 'unknown'; // e.g. 'google-oauth2', 'auth0'
       let isFirstSignIn = true;
@@ -159,10 +171,8 @@ function App() {
   }
   if (!session.authenticated) {
     const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
-    // Desktop UX: always show the DesktopHome login screen ("/home") when signed out.
-    // This prevents a brief flash of the /app "Log in with Auth0" screen before the app redirects.
     if (isDesktop) {
-      return <Navigate to="/home" replace />;
+      return <DesktopGuestApp />;
     }
     return (
       <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
@@ -182,10 +192,138 @@ function App() {
   }
 
   const userKey = (session.user && typeof session.user.sub === 'string' ? session.user.sub : 'anon');
-  return <MainArea userKey={userKey} />;
+  return (
+    <DesktopSignedInApp
+      userKey={userKey}
+      showCloudSwitchBanner={showCloudSwitchBanner}
+      onDismissCloudSwitchBanner={() => setShowCloudSwitchBanner(false)}
+    />
+  );
 }
 
-function MainArea({ userKey }: { userKey: string }) {
+function DesktopSignedInApp({
+  userKey: cloudUserKey,
+  showCloudSwitchBanner,
+  onDismissCloudSwitchBanner,
+}: {
+  userKey: string;
+  showCloudSwitchBanner: boolean;
+  onDismissCloudSwitchBanner: () => void;
+}) {
+  const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
+  const [deviceUserKey, setDeviceUserKey] = useState<string | null>(isDesktop ? null : cloudUserKey);
+
+  useEffect(() => {
+    if (!isDesktop) {
+      setDeviceUserKey(cloudUserKey);
+      return;
+    }
+    let cancelled = false;
+    getDeviceUserKey()
+      .then((key) => {
+        if (!cancelled) setDeviceUserKey(key);
+      })
+      .catch(() => {
+        if (!cancelled) setDeviceUserKey(cloudUserKey);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDesktop, cloudUserKey]);
+
+  if (isDesktop && !deviceUserKey) {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
+          <p className="mt-4 text-muted">Loading…</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <MainArea
+      userKey={deviceUserKey || cloudUserKey}
+      guestMode={false}
+      showCloudSwitchBanner={showCloudSwitchBanner}
+      onDismissCloudSwitchBanner={onDismissCloudSwitchBanner}
+    />
+  );
+}
+
+function DesktopGuestApp() {
+  const [installId, setInstallId] = useState<string | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setGuestLocalMode(true);
+    return () => setGuestLocalMode(false);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const dh = (window as any).dh;
+        if (!dh?.ensureGuestWorkspace) {
+          throw new Error('Guest workspace is unavailable in this build');
+        }
+        await refreshSidecarBase();
+        const boot = await dh.ensureGuestWorkspace();
+        if (cancelled) return;
+        if (boot?.protos) {
+          await reloadGuestSidecarProtos(boot.protos);
+          trackProtoLoaded(boot.installId, Object.keys(boot.protos || {}).length);
+        }
+        setInstallId(boot.installId);
+        trackAppOpened(boot.installId);
+        setAnalyticsUserProperties({ install_id: boot.installId, guest_mode: 'true' } as any);
+      } catch (err) {
+        if (!cancelled) {
+          setBootError(err instanceof Error ? err.message : 'Failed to start guest workspace');
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  if (bootError) {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+        <div className="text-center space-y-3 max-w-md px-6">
+          <h1 className="text-xl font-semibold">Could not start local workspace</h1>
+          <p className="text-muted text-sm">{bootError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!installId) {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
+          <p className="mt-4 text-muted">Preparing local workspace…</p>
+        </div>
+      </div>
+    );
+  }
+
+  return <MainArea userKey={installId} guestMode />;
+}
+
+function MainArea({
+  userKey,
+  guestMode: _guestMode = false,
+  showCloudSwitchBanner = false,
+  onDismissCloudSwitchBanner,
+}: {
+  userKey: string;
+  guestMode?: boolean;
+  showCloudSwitchBanner?: boolean;
+  onDismissCloudSwitchBanner?: () => void;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -242,8 +380,10 @@ function MainArea({ userKey }: { userKey: string }) {
       return false;
     }
   });
-
-  // Set GA4 user properties once data is loaded (fires once per session)
+  const showLocalDevNotice = showLocalDevDataNotice && !localDevNoticeDismissed;
+  const showCloudNotice = isDesktopApp && showCloudSwitchBanner;
+  const topNoticeCount = (showLocalDevNotice ? 1 : 0) + (showCloudNotice ? 1 : 0);
+  const mainRowTopMargin = topNoticeCount === 2 ? 'mt-20' : topNoticeCount === 1 ? 'mt-10' : '';
   const userPropsSetRef = useRef(false);
   useEffect(() => {
     if (collectionsLoading || environmentsLoading || userPropsSetRef.current) return;
@@ -385,6 +525,13 @@ function MainArea({ userKey }: { userKey: string }) {
       }
     }
   }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedCollectionRpcMethods]);
+
+  useEffect(() => {
+    if (!selectedRequest?.startsWith('rpc::')) return;
+    if (_guestMode || isGuestLocalMode()) {
+      trackRpcMethodSelected(userKey, selectedRequest.replace(/^rpc::/, ''), selectedCollection?.id);
+    }
+  }, [selectedRequest, userKey, selectedCollection?.id, _guestMode]);
 
   // Keep selected collection reference in sync with refreshed query data
   useEffect(() => {
@@ -638,7 +785,7 @@ function MainArea({ userKey }: { userKey: string }) {
           hasProtos={protosDone}
           onOpenProtoRegistry={() => handleOpenProtoRegistry()}
         />
-        {showLocalDevDataNotice && !localDevNoticeDismissed && (
+        {showLocalDevNotice && (
           <div className="fixed top-[var(--header-h)] left-0 right-0 z-40 flex items-center justify-center gap-3 px-4 py-2 bg-accent/15 border-b border-accent/30 text-sm text-fg">
             <span>
               Local dev mode: this app uses your <strong>local database</strong> (localhost). Collections from owlpostapp.com are not shown here.
@@ -658,9 +805,28 @@ function MainArea({ userKey }: { userKey: string }) {
             </button>
           </div>
         )}
+        {showCloudNotice && (
+          <div
+            className={`fixed left-0 right-0 z-40 flex items-center justify-center gap-3 px-4 py-2 bg-accent/15 border-b border-accent/30 text-sm text-fg ${
+              showLocalDevNotice ? 'top-[calc(var(--header-h)+2.5rem)]' : 'top-[var(--header-h)]'
+            }`}
+          >
+            <span>
+              You&apos;re now in your cloud workspace. Your local work is still saved on this device at ~/OwlPost/ — syncing is coming in a future update.
+            </span>
+            <button
+              type="button"
+              className="shrink-0 p-1 rounded hover:bg-accent/20"
+              aria-label="Dismiss"
+              onClick={() => onDismissCloudSwitchBanner?.()}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
       
       {/* Main row; reserve space for fixed footer to prevent overlap */}
-      <div className={`flex flex-1 min-h-0 pt-[var(--header-h)] pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''} ${showLocalDevDataNotice && !localDevNoticeDismissed ? 'mt-10' : ''}`}>
+      <div className={`flex flex-1 min-h-0 pt-[var(--header-h)] pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''} ${mainRowTopMargin}`}>
         <div
           className={`relative transition-[width] duration-150 h-full bg-card border-r border-border`}
           id="sidebar-width-wrapper"

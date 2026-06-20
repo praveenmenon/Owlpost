@@ -1,0 +1,117 @@
+/**
+ * Unit tests for local-workspace-core (run after `npm run build` in desktop/).
+ * Usage: node scripts/local-workspace.test.js
+ */
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const {
+  buildSampleCollection,
+  CURRENT_SAMPLE_SEED_VERSION,
+  ensureGuestWorkspaceAt,
+  getOrCreateInstallIdAt,
+  installIdFilePath,
+  seedSampleIfNeeded,
+} = require("../out/local-workspace-core.js");
+const { DEMO_PROTO_CONTENT } = require("../out/demo-proto-content.js");
+
+function test(name, fn) {
+  try {
+    fn();
+    console.log(`  ok: ${name}`);
+  } catch (err) {
+    console.error(`  FAIL: ${name}`);
+    throw err;
+  }
+}
+
+function tempDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+console.log("local-workspace-core tests");
+
+test("buildSampleCollection matches backend sample seed", () => {
+  const fixedNow = "2020-01-01T00:00:00.000Z";
+  const col = buildSampleCollection(fixedNow);
+  const nowSec = Math.floor(new Date(fixedNow).getTime() / 1000);
+  assert.equal(col.version, 1);
+  assert.equal(col.isSample, true);
+  assert.equal(col.demoEndpointPending, false);
+  assert.equal(col.sampleSeedVersion, CURRENT_SAMPLE_SEED_VERSION);
+  assert.equal(col.id, "sample");
+  assert.equal(col.requests.length, 4);
+  const createUser = col.requests.find((r) => r.name === "Create User (All Types)");
+  assert.ok(createUser);
+  const body = Object.fromEntries(createUser.body.map((f) => [f.path, f.value]));
+  assert.equal(body["user.created_at.seconds"], nowSec - 86400);
+  assert.equal(body["user.updated_at.seconds"], nowSec);
+  assert.equal(body["payment.payment_date.seconds"], nowSec);
+  assert.equal(body["requested_at.seconds"], nowSec);
+  const getUser = col.requests.find((r) => r.name === "Get User (Decoded Response)");
+  assert.ok(getUser);
+  assert.equal(getUser.url, "/api/demo/users/user-123");
+  assert.equal(getUser.method, "GET");
+});
+
+test("getOrCreateInstallIdAt is stable across calls", () => {
+  const userData = tempDir("owlpost-install-");
+  const a = getOrCreateInstallIdAt(userData);
+  const b = getOrCreateInstallIdAt(userData);
+  assert.equal(a, b);
+  assert.ok(fs.existsSync(installIdFilePath(userData)));
+});
+
+test("ensureGuestWorkspaceAt seeds protos and sample once", () => {
+  const root = tempDir("owlpost-ws-");
+  const userData = path.join(root, "userData");
+  const owlPost = path.join(root, "OwlPost");
+  fs.mkdirSync(userData, { recursive: true });
+
+  const boot1 = ensureGuestWorkspaceAt({ owlPostDir: owlPost, userDataDir: userData }, DEMO_PROTO_CONTENT);
+  assert.ok(boot1.installId);
+  assert.ok(boot1.protos["demo.proto"]);
+  assert.equal(boot1.collections.length, 1);
+  assert.equal(boot1.collections[0].demoEndpointPending, false);
+  assert.equal(boot1.collections[0].requests.length, 4);
+  assert.ok(boot1.protos["demo.proto"].includes("service UserService"));
+
+  const boot2 = ensureGuestWorkspaceAt({ owlPostDir: owlPost, userDataDir: userData }, DEMO_PROTO_CONTENT);
+  assert.equal(boot2.installId, boot1.installId);
+  assert.equal(Object.keys(boot2.protos).length, 1);
+});
+
+test("seedSampleIfNeeded upgrades stale sample seed version", () => {
+  const root = tempDir("owlpost-reseed-");
+  const userData = path.join(root, "userData");
+  const owlPost = path.join(root, "OwlPost");
+  fs.mkdirSync(path.join(owlPost, "collections"), { recursive: true });
+  fs.mkdirSync(path.join(owlPost, "protos"), { recursive: true });
+  fs.writeFileSync(
+    path.join(owlPost, "collections", "sample.json"),
+    JSON.stringify({
+      version: 1,
+      id: "sample",
+      name: "Sample Collection",
+      isSample: true,
+      demoEndpointPending: true,
+      sampleSeedVersion: 1,
+      protoRoots: [],
+      requests: [{ id: "old", name: "Old", method: "POST", url: "localhost:50051", headers: [], body: [] }],
+      createdAt: "2020-01-01T00:00:00.000Z",
+      updatedAt: "2020-01-01T00:00:00.000Z",
+    }),
+    "utf8",
+  );
+
+  seedSampleIfNeeded({ owlPostDir: owlPost, userDataDir: userData }, DEMO_PROTO_CONTENT);
+  const upgraded = JSON.parse(fs.readFileSync(path.join(owlPost, "collections", "sample.json"), "utf8"));
+  assert.equal(upgraded.sampleSeedVersion, CURRENT_SAMPLE_SEED_VERSION);
+  assert.equal(upgraded.requests.length, 4);
+  assert.equal(upgraded.demoEndpointPending, false);
+});
+
+console.log("all local-workspace-core tests passed");

@@ -521,6 +521,38 @@ func TestLegacyOwnerIDOnlyCollection_AfterBackfillMigration(t *testing.T) {
 	}
 }
 
+func TestSampleCollection_RefreshesStaleProto(t *testing.T) {
+	pool := requireIntegrationDB(t)
+	ctx := context.Background()
+	truncateAuthTestData(ctx, pool)
+	userA := seedUser(ctx, pool, "google-oauth2", "sample-stale-proto")
+	colID := seedCollection(ctx, pool, userA, sampleCollectionName)
+	_, _ = pool.Exec(ctx, `UPDATE collections SET is_sample=true WHERE id=$1`, colID)
+	_, _ = pool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,$2,true)
+		ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, userA.ID, sampleSeedPreferenceKey)
+	seedCollectionProto(ctx, pool, colID, demoProtoFilename, `syntax = "proto3";
+package demo.v1;
+message ErrorResponse { string code = 1; }`)
+
+	r := newIntegrationTestRouter(pool)
+	cookieA := sessionCookieForUser(r, userA.ID, userA.Sub, false)
+
+	w := doAPIRequest(r, http.MethodGet, "/api/collections", nil, cookieA)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	wRPC := doAPIRequest(r, http.MethodGet, "/api/collections/"+colID.String()+"/rpc-methods", nil, cookieA)
+	if wRPC.Code != http.StatusOK {
+		t.Fatalf("expected rpc-methods 200, got %d body=%s", wRPC.Code, wRPC.Body.String())
+	}
+	var methods []map[string]interface{}
+	_ = json.Unmarshal(wRPC.Body.Bytes(), &methods)
+	if len(methods) != 5 {
+		t.Fatalf("expected 5 rpc methods after proto refresh, got %d: %s", len(methods), wRPC.Body.String())
+	}
+}
+
 func containsSubstring(s, sub string) bool {
 	return len(sub) == 0 || (len(s) >= len(sub) && (s == sub || len(s) > 0 && stringContains(s, sub)))
 }

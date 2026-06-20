@@ -24,6 +24,13 @@ const (
 // Keep it stable so message types remain consistent for saved requests.
 const demoProtoFilename = "demo.proto"
 
+func demoProtoNeedsRefresh(content string) bool {
+	return !strings.Contains(content, "service UserService") ||
+		!strings.Contains(content, "message GetUserRequest") ||
+		!strings.Contains(content, "rpc StreamUsers") ||
+		strings.Contains(content, "GetUser(CreateUserRequest)")
+}
+
 // demoProtoContent is intentionally comprehensive: it includes scalar types, enums, oneofs, repeated, maps,
 // WKTs (Timestamp, Duration), nested messages, and optional fields so users can explore the full range.
 //
@@ -153,6 +160,10 @@ message CreateUserResponse {
   map<string, string> metadata = 6;
 }
 
+message GetUserRequest {
+  string user_id = 1;
+}
+
 message GetUserResponse {
   UserProfile user = 1;
   google.protobuf.Timestamp retrieved_at = 2;
@@ -199,6 +210,32 @@ message ErrorResponse {
   string code = 2;
   repeated string details = 3;
   map<string, string> metadata = 4;
+}
+
+message BatchCreateUsersResponse {
+  int32 created_count = 1;
+  repeated string user_ids = 2;
+  map<string, string> metadata = 3;
+}
+
+message WatchUserRequest {
+  string user_id = 1;
+  string action = 2;
+}
+
+message WatchUserEvent {
+  string user_id = 1;
+  string event_type = 2;
+  UserProfile user = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+}
+
+service UserService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+  rpc StreamUsers(ListUsersRequest) returns (stream UserProfile);
+  rpc BatchCreateUsers(stream CreateUserRequest) returns (BatchCreateUsersResponse);
+  rpc WatchUser(stream WatchUserRequest) returns (stream WatchUserEvent);
 }
 `
 
@@ -382,7 +419,12 @@ func (api *API) ensureSampleSeeded(ctx context.Context, uid uuid.UUID, ownerSub 
 	var colExists bool
 	_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='is_sample')`).Scan(&colExists)
 
-	// If already seeded (preference), do nothing.
+	// Always refresh stale sample proto + patch requests for existing installs.
+	if err := api.upgradeExistingSampleCollection(ctx, uid, ownerSub, hasUID, colExists); err != nil {
+		return err
+	}
+
+	// If already seeded (preference), done.
 	{
 		var seeded sql.NullBool
 		if hasUID {
@@ -442,7 +484,6 @@ func (api *API) ensureSampleSeeded(ctx context.Context, uid uuid.UUID, ownerSub 
 			return checkErr
 		}
 		if sampleExists {
-			// Sample already exists - update existing requests with errorResponseType if missing
 			var sampleColID uuid.UUID
 			if hasUID {
 				if colExists {
@@ -459,39 +500,13 @@ func (api *API) ensureSampleSeeded(ctx context.Context, uid uuid.UUID, ownerSub 
 					_ = tx.QueryRow(ctx, `SELECT id FROM collections WHERE owner_sub=$1 AND name=$2 LIMIT 1`, ownerSub, sampleCollectionName).Scan(&sampleColID)
 				}
 			}
-			
+
 			if sampleColID != uuid.Nil {
-				// Update the is_sample flag if migration is applied
-				if colExists {
-					_, _ = tx.Exec(ctx, `UPDATE collections SET is_sample=true WHERE id=$1`, sampleColID)
-				}
-				
-				// Update existing sample requests to add errorResponseType if missing
-				// Match by name and URL to update the correct requests
-				for _, r := range sampleRequests() {
-					if r.ErrorResponseFQMN != "" {
-						_, _ = tx.Exec(ctx, `
-							UPDATE requests 
-							SET error_response_message_fqmn = $1
-							WHERE collection_id = $2 
-							  AND name = $3 
-							  AND verb = $4 
-							  AND url = $5
-							  AND (error_response_message_fqmn IS NULL OR error_response_message_fqmn = '')
-						`, r.ErrorResponseFQMN, sampleColID, r.Name, r.Method, r.URL)
-					}
-				}
-				
-				// Also update the proto file if it doesn't include ErrorResponse
-				var protoContent string
-				if err := tx.QueryRow(ctx, `SELECT content FROM collection_protobufs WHERE collection_id=$1 AND name=$2`, sampleColID, demoProtoFilename).Scan(&protoContent); err == nil {
-					if !strings.Contains(protoContent, "message ErrorResponse") {
-						// Update proto to include ErrorResponse
-						_, _ = tx.Exec(ctx, `UPDATE collection_protobufs SET content=$1 WHERE collection_id=$2 AND name=$3`, demoProtoContent, sampleColID, demoProtoFilename)
-					}
+				if _, err := api.applySampleCollectionUpgrades(ctx, tx, sampleColID, colExists); err != nil {
+					return err
 				}
 			}
-			
+
 			// Mark as seeded and return.
 			_ = api.setSampleSeeded(ctx, tx, uid)
 			return tx.Commit(ctx)
@@ -564,6 +579,89 @@ func (api *API) ensureSampleSeeded(ctx context.Context, uid uuid.UUID, ownerSub 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func (api *API) upgradeExistingSampleCollection(ctx context.Context, uid uuid.UUID, ownerSub string, hasUID, colExists bool) error {
+	tx, err := api.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if hasUID {
+		_, _ = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, uid.String())
+	} else {
+		_, _ = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, ownerSub)
+	}
+
+	sampleColID, err := api.findSampleCollectionIDTx(ctx, tx, uid, ownerSub, hasUID, colExists)
+	if err != nil {
+		return err
+	}
+	if sampleColID == uuid.Nil {
+		return tx.Commit(ctx)
+	}
+
+	if _, err := api.applySampleCollectionUpgrades(ctx, tx, sampleColID, colExists); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (api *API) findSampleCollectionIDTx(ctx context.Context, tx pgx.Tx, uid uuid.UUID, ownerSub string, hasUID, colExists bool) (uuid.UUID, error) {
+	var sampleColID uuid.UUID
+	if hasUID {
+		if colExists {
+			_ = tx.QueryRow(ctx, `SELECT id FROM collections WHERE owner_id=$1 AND is_sample=true LIMIT 1`, uid).Scan(&sampleColID)
+		}
+		if sampleColID == uuid.Nil {
+			_ = tx.QueryRow(ctx, `SELECT id FROM collections WHERE owner_id=$1 AND name=$2 LIMIT 1`, uid, sampleCollectionName).Scan(&sampleColID)
+		}
+	} else {
+		if colExists {
+			_ = tx.QueryRow(ctx, `SELECT id FROM collections WHERE owner_sub=$1 AND is_sample=true LIMIT 1`, ownerSub).Scan(&sampleColID)
+		}
+		if sampleColID == uuid.Nil {
+			_ = tx.QueryRow(ctx, `SELECT id FROM collections WHERE owner_sub=$1 AND name=$2 LIMIT 1`, ownerSub, sampleCollectionName).Scan(&sampleColID)
+		}
+	}
+	return sampleColID, nil
+}
+
+func (api *API) applySampleCollectionUpgrades(ctx context.Context, tx pgx.Tx, sampleColID uuid.UUID, colExists bool) (bool, error) {
+	if colExists {
+		_, _ = tx.Exec(ctx, `UPDATE collections SET is_sample=true WHERE id=$1`, sampleColID)
+	}
+
+	for _, r := range sampleRequests() {
+		if r.ErrorResponseFQMN != "" {
+			_, _ = tx.Exec(ctx, `
+				UPDATE requests
+				SET error_response_message_fqmn = $1
+				WHERE collection_id = $2
+				  AND name = $3
+				  AND verb = $4
+				  AND url = $5
+				  AND (error_response_message_fqmn IS NULL OR error_response_message_fqmn = '')
+			`, r.ErrorResponseFQMN, sampleColID, r.Name, r.Method, r.URL)
+		}
+	}
+
+	var protoContent string
+	if err := tx.QueryRow(ctx, `SELECT content FROM collection_protobufs WHERE collection_id=$1 AND name=$2`, sampleColID, demoProtoFilename).Scan(&protoContent); err != nil {
+		return false, nil
+	}
+
+	needsRefresh := demoProtoNeedsRefresh(protoContent) || !strings.Contains(protoContent, "message ErrorResponse")
+	if !needsRefresh {
+		return false, nil
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE collection_protobufs SET content=$1 WHERE collection_id=$2 AND name=$3`, demoProtoContent, sampleColID, demoProtoFilename); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (api *API) setSampleSeeded(ctx context.Context, tx pgx.Tx, uid uuid.UUID) error {
