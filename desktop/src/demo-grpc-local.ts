@@ -3,8 +3,23 @@ import { getSidecarBaseUrl } from "./sidecar-spawn.js";
 
 const DEMO_GRPC_HOST = "demo.local";
 
+function demoGrpcHostname(target: string): string {
+  const trimmed = String(target || "").trim();
+  if (!trimmed) return "";
+  try {
+    const raw = trimmed.includes("://") ? trimmed : `http://${trimmed}`;
+    return new URL(raw).hostname.toLowerCase();
+  } catch {
+    const hostPort = trimmed.split("/")[0] ?? "";
+    const host = hostPort.startsWith("[")
+      ? hostPort.slice(1, hostPort.indexOf("]"))
+      : hostPort.split(":")[0];
+    return host.toLowerCase();
+  }
+}
+
 export function isDemoGrpcTarget(target: string): boolean {
-  return String(target || "").trim().toLowerCase() === DEMO_GRPC_HOST;
+  return demoGrpcHostname(target) === DEMO_GRPC_HOST;
 }
 
 async function postSidecarJSON<T>(path: string, body: unknown): Promise<T> {

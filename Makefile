@@ -136,8 +136,14 @@ desktop: install-frontend-deps install-desktop-deps build-sidecar check-dev-conf
 	@$(MAKE) -s db-migrate-soft
 	@if [ -f backend/etc/config/config.dev.env ]; then \
 		echo "Starting cloud backend on :8080 (for sign-in)..."; \
-		(cd backend && go run ./cmd/api) & \
-		$(MAKE) wait-for-backend || echo "⚠️  Backend not available — continuing in guest-local mode"; \
+		(cd backend && exec go run ./cmd/api) & \
+		backend_pid=$$!; \
+		if ! $(MAKE) wait-for-backend; then \
+			echo "⚠️  Backend not available — stopping spawned backend and continuing in guest-local mode"; \
+			kill $$backend_pid 2>/dev/null || true; \
+			pkill -P $$backend_pid 2>/dev/null || true; \
+			wait $$backend_pid 2>/dev/null || true; \
+		fi; \
 	fi
 	@cd desktop && npm run dev:with-web
 

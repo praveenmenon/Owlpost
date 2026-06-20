@@ -4,11 +4,27 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/praveenmenon/Owlpost/backend/internal/localapi"
 	"github.com/gin-gonic/gin"
+	"github.com/praveenmenon/Owlpost/backend/internal/localapi"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
-type encodeReq = localapi.EncodeRequest
+type encodeReq struct {
+	MessageType       string            `json:"messageType" binding:"required"`
+	Fields            []types.BodyField `json:"fields"`
+	ErrorResponseType string            `json:"errorResponseType,omitempty"`
+	CollectionID      string            `json:"collectionId,omitempty"`
+}
+
+func (r encodeReq) toLocal() localapi.EncodeRequest {
+	return localapi.EncodeRequest{
+		MessageType:       r.MessageType,
+		Fields:            r.Fields,
+		ErrorResponseType: r.ErrorResponseType,
+		CollectionID:      r.CollectionID,
+	}
+}
+
 type encodeRes = localapi.EncodeResponse
 
 func (api *API) encodeBody(c *gin.Context) {
@@ -31,7 +47,7 @@ func (api *API) encodeBody(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	res, err := localapi.EncodeBody(reqRunner, req)
+	res, err := localapi.EncodeBody(reqRunner, req.toLocal())
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -43,7 +59,24 @@ func (api *API) encodeBody(c *gin.Context) {
 	c.JSON(http.StatusOK, res)
 }
 
-type decodeReq = localapi.DecodeRequest
+type decodeReq struct {
+	ResponseType      string `json:"responseType"`
+	ErrorResponseType string `json:"errorResponseType"`
+	Status            int    `json:"status"`
+	BodyBase64        string `json:"bodyBase64" binding:"required"`
+	CollectionID      string `json:"collectionId,omitempty"`
+}
+
+func (r decodeReq) toLocal() localapi.DecodeRequest {
+	return localapi.DecodeRequest{
+		ResponseType:      r.ResponseType,
+		ErrorResponseType: r.ErrorResponseType,
+		Status:            r.Status,
+		BodyBase64:        r.BodyBase64,
+		CollectionID:      r.CollectionID,
+	}
+}
+
 type decodeRes = localapi.DecodeResponse
 
 func (api *API) decodeBody(c *gin.Context) {
@@ -66,7 +99,7 @@ func (api *API) decodeBody(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	res, err := localapi.DecodeBody(reqRunner, req)
+	res, err := localapi.DecodeBody(reqRunner, req.toLocal())
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
