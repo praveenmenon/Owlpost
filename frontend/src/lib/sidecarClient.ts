@@ -1,6 +1,11 @@
 import { crossFetch } from '../platform/transport';
 
 export class SidecarClientError extends Error {
+  /** Structured protobuf encode error (matches cloud /api/encode 400 body). */
+  isErrorResponse?: boolean;
+  decodedError?: string;
+  errorBodyBase64?: string;
+
   constructor(
     public status: number,
     message: string,
@@ -27,7 +32,25 @@ export async function sidecarFetch<T>(
   });
   const text = await response.text();
   if (!response.ok) {
-    throw new SidecarClientError(response.status, text || `HTTP ${response.status}`);
+    let errorData: Record<string, unknown> | null = null;
+    try {
+      errorData = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+    } catch {
+      // plain text error body
+    }
+    const message =
+      typeof errorData?.error === 'string'
+        ? errorData.error
+        : text || `HTTP ${response.status}`;
+    const err = new SidecarClientError(response.status, message);
+    if (errorData?.isError === true && typeof errorData.decoded === 'string') {
+      err.isErrorResponse = true;
+      err.decodedError = errorData.decoded;
+      if (typeof errorData.bodyBase64 === 'string') {
+        err.errorBodyBase64 = errorData.bodyBase64;
+      }
+    }
+    throw err;
   }
   if (!text) return {} as T;
   try {

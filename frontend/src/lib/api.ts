@@ -42,7 +42,13 @@ async function sidecarRequest<T>(path: string, init?: RequestInit): Promise<T> {
     return await sidecarFetch<T>(base, path, init);
   } catch (err) {
     if (err instanceof SidecarClientError) {
-      throw new ApiError(err.status, err.message);
+      const apiErr = new ApiError(err.status, err.message);
+      if (err.isErrorResponse && err.decodedError) {
+        (apiErr as any).isErrorResponse = true;
+        (apiErr as any).decodedError = err.decodedError;
+        (apiErr as any).errorBodyBase64 = err.errorBodyBase64;
+      }
+      throw apiErr;
     }
     throw err;
   }
@@ -96,7 +102,20 @@ async function encodeBodyRequest(body: Record<string, unknown>): Promise<{
   decoded?: string;
 }> {
   if (isGuestLocalMode()) {
-    return sidecarEncode(getSidecarBase(), body);
+    try {
+      return await sidecarEncode(getSidecarBase(), body);
+    } catch (err) {
+      if (err instanceof SidecarClientError) {
+        const apiErr = new ApiError(err.status, err.message);
+        if (err.isErrorResponse && err.decodedError) {
+          (apiErr as any).isErrorResponse = true;
+          (apiErr as any).decodedError = err.decodedError;
+          (apiErr as any).errorBodyBase64 = err.errorBodyBase64;
+        }
+        throw apiErr;
+      }
+      throw err;
+    }
   }
   return apiRequest('/api/encode', {
     method: 'POST',
@@ -644,6 +663,27 @@ function tryPrettyJson(input: string): { ok: true; pretty: string } | { ok: fals
   }
 }
 
+/** Demo client-stream batch (e.g. BatchCreateUsers) via sidecar mock — not unary /v1/demo/run. */
+async function runDemoClientStreamBatch(
+  data: RunRequest,
+  resolvedBodyMessages: { path: string; value: any }[][],
+): Promise<RunResponse> {
+  const fullMethod = '/' + String(data.requestId || '').replace(/^rpc::/, '');
+  const networkStart = performance.now();
+  const mock = await sidecarRequest<RunResponse>('/v1/demo/grpc/client-stream', {
+    method: 'POST',
+    body: JSON.stringify({
+      fullMethod,
+      messages: resolvedBodyMessages,
+    }),
+  });
+  return {
+    ...mock,
+    networkDurationMs: mock.networkDurationMs ?? Math.round(performance.now() - networkStart),
+    grpcStatus: mock.grpcStatus ?? 0,
+  };
+}
+
 /**
  * Desktop-only: execute a gRPC unary call via Electron's main process (@grpc/grpc-js).
  * Encoding and decoding still use the backend (/api/encode, /api/decode) because that's
@@ -679,6 +719,9 @@ async function runGrpcViaElectron(
 
   // 3a. Client streaming: encode each message and send as stream
   if (methodType === 'CLIENT_STREAMING' && resolvedBodyMessages && resolvedBodyMessages.length > 0 && data.protoMessage) {
+    if (isDemoURL(resolvedUrl)) {
+      return runDemoClientStreamBatch(data, resolvedBodyMessages);
+    }
     const encodeStart = performance.now();
     const requestBase64s: string[] = [];
     for (const fields of resolvedBodyMessages) {
@@ -1186,7 +1229,22 @@ export const runnerApi = {
       msg.map(({ path, value }) => ({ path, value: resolveText(value) }))
     );
 
+    const methodType = data.methodType || 'UNARY';
+    const isDemoClientStreamBatch =
+      isDemoURL(resolvedUrl) &&
+      isRpcRequest &&
+      methodType === 'CLIENT_STREAMING' &&
+      resolvedBodyMessages.length > 0;
+
+    // Desktop + RPC: real gRPC targets, or demo client-stream batch (sidecar mock inside runGrpcViaElectron)
+    if (isDesktopApp && isRpcRequest && window.dh?.grpcInvoke && (!isDemoURL(resolvedUrl) || isDemoClientStreamBatch)) {
+      return runGrpcViaElectron(data, resolvedUrl, resolvedHeaders, resolvedFields, resolvedBodyMessages);
+    }
+
     if (isDemoURL(resolvedUrl)) {
+      if (isDemoClientStreamBatch) {
+        return runDemoClientStreamBatch(data, resolvedBodyMessages);
+      }
       const demoPayload = {
         method: data.method,
         url: resolvedUrl,
@@ -1208,11 +1266,6 @@ export const runnerApi = {
         });
       }
       return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(demoPayload) });
-    }
-
-    // Desktop + RPC → use Electron's native gRPC path (skip demo virtual hosts)
-    if (isDesktopApp && isRpcRequest && window.dh?.grpcInvoke) {
-      return runGrpcViaElectron(data, resolvedUrl, resolvedHeaders, resolvedFields, resolvedBodyMessages);
     }
 
     const shouldLocal = isDesktopApp && !isRpcRequest;

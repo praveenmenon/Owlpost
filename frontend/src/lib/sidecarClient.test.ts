@@ -64,4 +64,32 @@ describe('sidecarClient', () => {
     await expect(sidecarFetch('http://127.0.0.1:1', '/v1/encode', { method: 'POST', body: '{}' }))
       .rejects.toMatchObject({ status: 400 });
   });
+
+  it('sidecarEncode attaches structured protobuf error metadata on HTTP 400', async () => {
+    const mockFetch = vi.mocked(fetch);
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          contentType: 'application/x-protobuf',
+          bodyBase64: 'encoded-error',
+          isError: true,
+          decoded: '{"message":"bad field","code":"VALIDATION_ERROR"}',
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await expect(
+      sidecarEncode('http://127.0.0.1:9999', {
+        messageType: 'demo.v1.Sample',
+        fields: [{ path: 'id', value: '1' }],
+        errorResponseType: 'demo.v1.ErrorResponse',
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      isErrorResponse: true,
+      decodedError: '{"message":"bad field","code":"VALIDATION_ERROR"}',
+      errorBodyBase64: 'encoded-error',
+    });
+  });
 });
