@@ -70,6 +70,7 @@ export interface UseBidiStreamOptions {
   resolvedHeaders: Record<string, string>;
   requestId: string;
   timeoutSeconds?: number;
+  collectionId?: string;
 }
 
 export interface UseBidiStreamReturn {
@@ -180,6 +181,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
             errorResponseType: errResponseType,
             bodyBase64: data.chunkBase64,
             status: 200,
+            collectionId: opts.collectionId,
           });
           addTimelineEntry("server_received", null, "Response received", { index: data.index, decoded: dec.decoded || "", rawBase64: data.chunkBase64 });
         } catch (e) {
@@ -209,7 +211,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
       setStreamState((s) => ({ ...s, status: "error", error: { code: "CONNECT", message } }));
       addTimelineEntry("error", null, message, {});
     }
-  }, [streamState.status, opts.resolvedUrl, opts.resolvedHeaders, opts.requestId, opts.timeoutSeconds, opts.responseType, opts.errorResponseType, addTimelineEntry]);
+  }, [streamState.status, opts.resolvedUrl, opts.resolvedHeaders, opts.requestId, opts.timeoutSeconds, opts.responseType, opts.errorResponseType, opts.collectionId, addTimelineEntry]);
 
   const sendMessage = useCallback(
     async (tabIndex: number) => {
@@ -225,7 +227,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
       });
       const start = performance.now();
       try {
-        const result = await sendBidiStreamMessage(streamId, opts.protoMessage, msg.content, opts.errorResponseType);
+        const result = await sendBidiStreamMessage(streamId, opts.protoMessage, msg.content, opts.errorResponseType, opts.collectionId);
         const sendDurationMs = Math.round(performance.now() - start);
         const requestBase64 = result.requestBase64 ?? "";
         if (!result.ok) {
@@ -274,7 +276,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
         addTimelineEntry("error", msg.id, message, { tabIndex });
       }
     },
-    [streamState.streamId, streamState.status, messages, opts.protoMessage, opts.errorResponseType, addTimelineEntry]
+    [streamState.streamId, streamState.status, messages, opts.protoMessage, opts.errorResponseType, opts.collectionId, addTimelineEntry]
   );
 
   const endStream = useCallback(async () => {

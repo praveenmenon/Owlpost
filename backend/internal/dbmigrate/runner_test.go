@@ -1,4 +1,4 @@
-package migrate
+package dbmigrate
 
 import (
 	"context"

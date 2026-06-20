@@ -1,4 +1,4 @@
-package migrate
+package dbmigrate
 
 import (
 	"context"
@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/praveenmenon/Owlpost/backend/internal/database/integration"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database/postgres"
@@ -182,7 +184,7 @@ func GetStatus(ctx context.Context, databaseURL, migrationsDir string) (Status, 
 // RunMigrations runs all pending migrations using golang-migrate.
 // Returns true when at least one migration was applied.
 func RunMigrations(databaseURL string) (bool, error) {
-	return RunMigrationsFromDir(databaseURL, "migrations")
+	return RunMigrationsFromDir(databaseURL, integration.DefaultMigrationsDir())
 }
 
 func errIfDirtyMigration(before Status) error {
@@ -251,7 +253,7 @@ func runMigrationsFromDir(ctx context.Context, databaseURL, migrationsDir string
 
 // RunMigrationsFromEnv runs migrations using DATABASE_URL environment variable.
 func RunMigrationsFromEnv() (bool, error) {
-	databaseURL := os.Getenv("DATABASE_URL")
+	databaseURL := integration.DatabaseURLFromEnv()
 	if databaseURL == "" {
 		return false, fmt.Errorf("DATABASE_URL environment variable is required")
 	}
@@ -260,7 +262,7 @@ func RunMigrationsFromEnv() (bool, error) {
 
 // GetMigrationVersion returns the current migration version.
 func GetMigrationVersion(databaseURL string) (uint, bool, error) {
-	m, err := newMigrator(context.Background(), databaseURL, "migrations")
+	m, err := newMigrator(context.Background(), databaseURL, integration.DefaultMigrationsDir())
 	if err != nil {
 		return 0, false, err
 	}
@@ -278,7 +280,7 @@ func GetMigrationVersion(databaseURL string) (uint, bool, error) {
 
 // RollbackMigration rolls back the last migration.
 func RollbackMigration(databaseURL string) error {
-	m, err := newMigrator(context.Background(), databaseURL, "migrations")
+	m, err := newMigrator(context.Background(), databaseURL, integration.DefaultMigrationsDir())
 	if err != nil {
 		return err
 	}

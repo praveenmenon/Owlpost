@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/http"
 
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
@@ -9,9 +10,10 @@ import (
 )
 
 type encodeReq struct {
-	MessageType      string            `json:"messageType" binding:"required"`
-	Fields           []types.BodyField `json:"fields"`
-	ErrorResponseType string           `json:"errorResponseType,omitempty"` // Optional: if encoding fails, try to encode error response
+	MessageType       string            `json:"messageType" binding:"required"`
+	Fields            []types.BodyField `json:"fields"`
+	ErrorResponseType string            `json:"errorResponseType,omitempty"` // Optional: if encoding fails, try to encode error response
+	CollectionID      string            `json:"collectionId,omitempty"`
 }
 
 type encodeRes struct {
@@ -28,15 +30,28 @@ func (api *API) encodeBody(c *gin.Context) {
 		return
 	}
 
-	bytes, err := api.runner.EncodeBody(req.MessageType, req.Fields)
+	reqRunner, err := api.runnerForRequest(c, req.CollectionID)
+	if err != nil {
+		if errors.Is(err, ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
+			return
+		}
+		if errors.Is(err, ErrInvalidCollectionID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	bytes, err := reqRunner.EncodeBody(req.MessageType, req.Fields)
 	if err != nil {
 		// If errorResponseType is provided, try to encode the error as a structured error response
 		if req.ErrorResponseType != "" {
 			errorFields := generateErrorResponseFields(req.ErrorResponseType, err.Error())
-			errorBytes, encodeErr := api.runner.EncodeBody(req.ErrorResponseType, errorFields)
+			errorBytes, encodeErr := reqRunner.EncodeBody(req.ErrorResponseType, errorFields)
 			if encodeErr == nil {
 				// Successfully encoded error response - decode it for the frontend
-				decoded, _ := api.runner.DecodeBody(req.ErrorResponseType, errorBytes)
+				decoded, _ := reqRunner.DecodeBody(req.ErrorResponseType, errorBytes)
 				// Return it with 400 status but include decoded error for frontend display
 				c.JSON(http.StatusBadRequest, encodeRes{
 					ContentType: "application/x-protobuf",
@@ -63,6 +78,7 @@ type decodeReq struct {
 	ErrorResponseType string `json:"errorResponseType"`
 	Status            int    `json:"status"`
 	BodyBase64        string `json:"bodyBase64" binding:"required"`
+	CollectionID      string `json:"collectionId,omitempty"`
 }
 
 type decodeRes struct {
@@ -97,7 +113,20 @@ func (api *API) decodeBody(c *gin.Context) {
 		return
 	}
 
-	decoded, err := api.runner.DecodeBody(msgType, body)
+	reqRunner, err := api.runnerForRequest(c, req.CollectionID)
+	if err != nil {
+		if errors.Is(err, ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
+			return
+		}
+		if errors.Is(err, ErrInvalidCollectionID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	decoded, err := reqRunner.DecodeBody(msgType, body)
 	if err != nil {
 		c.JSON(http.StatusOK, decodeRes{Decoded: "", DecodeError: err.Error()})
 		return

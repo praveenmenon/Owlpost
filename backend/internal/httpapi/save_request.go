@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"database/sql"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -51,6 +52,11 @@ func (api *API) saveRequest(c *gin.Context) {
 		return
 	}
 
+	user, ok := api.requireAuthUser(c)
+	if !ok {
+		return
+	}
+
 	var payload SaveRequestPayload
 	if err := c.ShouldBindJSON(&payload); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -92,45 +98,19 @@ func (api *API) saveRequest(c *gin.Context) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Determine requesting user
-	uid, hasUID := api.getUserID(c)
-	var ownerSub string
-	if !hasUID {
-		if sp, ok := c.Get("session_profile"); ok {
-			if m, ok := sp.(map[string]any); ok {
-				if s, ok := m["sub"].(string); ok {
-					ownerSub = strings.TrimSpace(s)
-				}
-			}
-		}
-	}
+	ownerWhere := collectionOwnerWhereSQL("collections", 2, 3)
 
 	// 1) Resolve/Upsert collection under this owner only
 	var colID uuid.UUID
 	if payload.Collection.ID != nil {
-		// ID provided: must belong to owner
-		if hasUID {
-			row := tx.QueryRow(ctx, `SELECT id FROM collections WHERE id=$1 AND owner_id=$2`, payload.Collection.ID, uid)
-			if err := row.Scan(&colID); err != nil {
-				if err == pgx.ErrNoRows {
-					c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
-					return
-				}
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection"})
+		row := tx.QueryRow(ctx, fmt.Sprintf(`SELECT id FROM collections WHERE id=$1 AND %s`, ownerWhere),
+			payload.Collection.ID, user.UserID, user.Sub)
+		if err := row.Scan(&colID); err != nil {
+			if err == pgx.ErrNoRows {
+				c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
 				return
 			}
-		} else if ownerSub != "" {
-			row := tx.QueryRow(ctx, `SELECT id FROM collections WHERE id=$1 AND owner_sub=$2`, payload.Collection.ID, ownerSub)
-			if err := row.Scan(&colID); err != nil {
-				if err == pgx.ErrNoRows {
-					c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
-					return
-				}
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection"})
-				return
-			}
-		} else {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection"})
 			return
 		}
 		// Optional update if name/description provided (still owner-scoped)
@@ -138,53 +118,33 @@ func (api *API) saveRequest(c *gin.Context) {
 			newName := payload.Collection.Name
 			newDesc := payload.Collection.Description
 			if newName != nil || newDesc != nil {
-				if _, err := tx.Exec(ctx, `UPDATE collections SET name=COALESCE($2,name), description=COALESCE($3,description) WHERE id=$1`, colID, newName, newDesc); err != nil {
+				_, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE collections SET name=COALESCE($4,name), description=COALESCE($5,description) WHERE id=$1 AND %s`, ownerWhere),
+					colID, user.UserID, user.Sub, newName, newDesc)
+				if err != nil {
 					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection"})
 					return
 				}
 			}
 		}
 	} else if payload.Collection.Name != nil {
-		// Resolve by (owner, name) or create
-		if hasUID {
-			row := tx.QueryRow(ctx, `SELECT id FROM collections WHERE owner_id=$1 AND name=$2`, uid, payload.Collection.Name)
-			if err := row.Scan(&colID); err != nil {
-				if err == pgx.ErrNoRows {
-					colID = uuid.New()
-					desc := sql.NullString{}
-					if payload.Collection.Description != nil {
-						desc.String, desc.Valid = *payload.Collection.Description, true
-					}
-					if _, err := tx.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id) VALUES ($1,$2,$3,$4)`, colID, *payload.Collection.Name, desc, uid); err != nil {
-						c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"})
-						return
-					}
-				} else {
-					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection by name"})
+		row := tx.QueryRow(ctx, fmt.Sprintf(`SELECT id FROM collections WHERE name=$1 AND %s`, ownerWhere),
+			*payload.Collection.Name, user.UserID, user.Sub)
+		if err := row.Scan(&colID); err != nil {
+			if err == pgx.ErrNoRows {
+				colID = uuid.New()
+				desc := sql.NullString{}
+				if payload.Collection.Description != nil {
+					desc.String, desc.Valid = *payload.Collection.Description, true
+				}
+				if _, err := tx.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id, owner_sub) VALUES ($1,$2,$3,$4,$5)`,
+					colID, *payload.Collection.Name, desc, nullUUID(user.UserID), user.Sub); err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"})
 					return
 				}
+			} else {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection by name"})
+				return
 			}
-		} else if ownerSub != "" {
-			row := tx.QueryRow(ctx, `SELECT id FROM collections WHERE owner_sub=$1 AND name=$2`, ownerSub, payload.Collection.Name)
-			if err := row.Scan(&colID); err != nil {
-				if err == pgx.ErrNoRows {
-					colID = uuid.New()
-					desc := sql.NullString{}
-					if payload.Collection.Description != nil {
-						desc.String, desc.Valid = *payload.Collection.Description, true
-					}
-					if _, err := tx.Exec(ctx, `INSERT INTO collections (id, name, description, owner_sub) VALUES ($1,$2,$3,$4)`, colID, *payload.Collection.Name, desc, ownerSub); err != nil {
-						c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"})
-						return
-					}
-				} else {
-					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch collection by name"})
-					return
-				}
-			}
-		} else {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-			return
 		}
 	} else {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "collection id or name required"})
@@ -294,6 +254,13 @@ func (api *API) saveRequest(c *gin.Context) {
 		Request:    map[string]any{"id": reqID, "collectionId": colID, "name": payload.Request.Name, "verb": verb, "url": payload.Request.URL, "headers": payload.Request.Headers, "bodyModel": payload.Request.BodyModel, "httpBodyMode": payload.Request.HttpBodyMode, "rawJsonBody": payload.Request.RawJSONBody, "protoMessageFqmn": payload.Request.ProtoMessageFQMN, "timeoutMs": payload.Request.TimeoutMS},
 	}
 	c.JSON(http.StatusOK, resp)
+}
+
+func nullUUID(id uuid.UUID) any {
+	if id == uuid.Nil {
+		return nil
+	}
+	return id
 }
 
 func isValidHTTPVerb(v string) bool {

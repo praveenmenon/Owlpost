@@ -12,7 +12,8 @@ import (
 
 	"github.com/praveenmenon/Owlpost/backend/internal/config"
 	"github.com/praveenmenon/Owlpost/backend/internal/httpapi"
-	"github.com/praveenmenon/Owlpost/backend/internal/migrate"
+	"github.com/praveenmenon/Owlpost/backend/internal/database/integration"
+	"github.com/praveenmenon/Owlpost/backend/internal/dbmigrate"
 	"github.com/praveenmenon/Owlpost/backend/internal/redisclient"
 	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
@@ -127,13 +128,10 @@ func (s *Server) initDatabase() (*pgxpool.Pool, error) {
 		return nil, err
 	}
 
-	migrationsDir := strings.TrimSpace(os.Getenv("MIGRATIONS_DIR"))
-	if migrationsDir == "" {
-		migrationsDir = "migrations"
-	}
+	migrationsDir := integration.DefaultMigrationsDir()
 	migrateCtx, migrateCancel := context.WithTimeout(s.ctx, s.config.MigrationTimeout)
 	defer migrateCancel()
-	if _, err := migrate.RunMigrationsFromDirContext(migrateCtx, dsn, migrationsDir); err != nil {
+	if _, err := dbmigrate.RunMigrationsFromDirContext(migrateCtx, dsn, migrationsDir); err != nil {
 		pool.Close()
 		return nil, err
 	}

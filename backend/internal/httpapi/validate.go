@@ -15,6 +15,7 @@ import (
 	"github.com/bufbuild/protocompile"
 	"github.com/bufbuild/protocompile/reporter"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 // ValidationIssue represents a single validation issue
@@ -95,23 +96,33 @@ func (api *API) validateProtos(c *gin.Context) {
 		fileContents[name] = content
 	}
 
-	// Seed validation workspace with globals and optional collection protos from DB
+	user, ok := api.requireAuthUser(c)
+	if !ok {
+		return
+	}
+
+	// Seed validation workspace with owner-scoped globals and optional collection protos from DB
 	if api.pool != nil {
-		rows, err := api.pool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL AND active=TRUE ORDER BY name`)
-		if err == nil {
-			for rows.Next() {
-				var name string
-				var content []byte
-				if err := rows.Scan(&name, &content); err == nil {
-					if _, exists := fileContents[name]; !exists {
-						fileContents[name] = content
+		if user.UserID != uuid.Nil {
+			rows, err := api.pool.Query(c, `SELECT name, content FROM protobufs WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1 ORDER BY name`, user.UserID)
+			if err == nil {
+				for rows.Next() {
+					var name string
+					var content []byte
+					if err := rows.Scan(&name, &content); err == nil {
+						if _, exists := fileContents[name]; !exists {
+							fileContents[name] = content
+						}
 					}
 				}
+				rows.Close()
 			}
-			rows.Close()
 		}
 		if vals, ok := form.Value["collectionId"]; ok && len(vals) > 0 && strings.TrimSpace(vals[0]) != "" {
 			collectionID := strings.TrimSpace(vals[0])
+			if _, ok := api.requireCollectionOwned(c, collectionID); !ok {
+				return
+			}
 			crows, err := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID)
 			if err == nil {
 				for crows.Next() {
