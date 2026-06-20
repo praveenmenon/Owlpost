@@ -120,17 +120,59 @@ export function ensureDemoProto(layout: WorkspaceLayout, demoProtoContent: strin
   }
 }
 
+export function sanitizeProtoRelativePath(filename: string): string {
+  const normalized = filename.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!normalized || normalized.includes("\0")) {
+    throw new Error("invalid proto path");
+  }
+  const parts = normalized.split("/").filter(Boolean);
+  if (parts.length === 0) {
+    throw new Error("proto path is required");
+  }
+  for (const part of parts) {
+    if (part === ".." || part === ".") {
+      throw new Error("proto path must not contain .. or . segments");
+    }
+  }
+  const safe = parts.join("/");
+  if (!safe.endsWith(".proto")) {
+    throw new Error("proto files must end with .proto");
+  }
+  return safe;
+}
+
+function walkProtosAt(dir: string, prefix: string, protos: Record<string, string>): void {
+  for (const entry of fs.readdirSync(dir)) {
+    const full = path.join(dir, entry);
+    const stat = fs.statSync(full);
+    if (stat.isDirectory()) {
+      const nextPrefix = prefix ? `${prefix}/${entry}` : entry;
+      walkProtosAt(full, nextPrefix, protos);
+      continue;
+    }
+    if (!entry.endsWith(".proto")) continue;
+    const rel = prefix ? `${prefix}/${entry}` : entry;
+    protos[rel.replace(/\\/g, "/")] = fs.readFileSync(full, "utf8");
+  }
+}
+
 export function readProtosAt(owlPostDir: string): Record<string, string> {
   const protos: Record<string, string> = {};
   const dir = owlPostProtosDir(owlPostDir);
   if (!fs.existsSync(dir)) return protos;
-  for (const entry of fs.readdirSync(dir)) {
-    if (!entry.endsWith(".proto")) continue;
-    const full = path.join(dir, entry);
-    if (!fs.statSync(full).isFile()) continue;
-    protos[entry] = fs.readFileSync(full, "utf8");
-  }
+  walkProtosAt(dir, "", protos);
   return protos;
+}
+
+export function writeProtosAt(owlPostDir: string, files: Record<string, string>): void {
+  const dir = owlPostProtosDir(owlPostDir);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [filename, content] of Object.entries(files)) {
+    const safeRel = sanitizeProtoRelativePath(filename);
+    const dest = path.join(dir, safeRel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, content, "utf8");
+  }
 }
 
 export function readCollectionsAt(owlPostDir: string): LocalCollectionFile[] {

@@ -22,28 +22,27 @@ function sidecarBinaryName(kind: SidecarKind): string {
 }
 
 function resolveSidecarBinaryPath(kind: SidecarKind): string | null {
-  const name = sidecarBinaryName(kind);
-  const candidates: string[] = [];
+  const names =
+    process.platform === "win32"
+      ? [sidecarBinaryName(kind), kind]
+      : [kind];
+  const baseDirs: string[] = [];
 
   if (app.isPackaged) {
-    candidates.push(path.join(process.resourcesPath, "sidecar", name));
+    baseDirs.push(path.join(process.resourcesPath, "sidecar"));
   } else {
-    candidates.push(path.join(__dirname, "..", "dist", "sidecar", name));
+    baseDirs.push(path.join(__dirname, "..", "dist", "sidecar"));
   }
 
-  for (const p of candidates) {
-    if (fs.existsSync(p)) {
-      return p;
+  for (const name of names) {
+    for (const dir of baseDirs) {
+      const p = path.join(dir, name);
+      if (fs.existsSync(p)) {
+        return p;
+      }
     }
   }
   return null;
-}
-
-function resolvePreferredSidecarKind(): SidecarKind {
-  if (resolveSidecarBinaryPath("owlpost-sidecar")) {
-    return "owlpost-sidecar";
-  }
-  return "hello-sidecar";
 }
 
 function sidecarPortFilePath(): string {
@@ -76,6 +75,40 @@ function readPortFile(filePath: string, timeoutMs: number): Promise<SidecarPortI
   });
 }
 
+/** Wait for the sidecar port file, failing fast if the child exits or errors first. */
+function waitForSidecarReady(
+  portFile: string,
+  proc: ChildProcess,
+  timeoutMs: number,
+): Promise<SidecarPortInfo> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      proc.off("error", onError);
+      proc.off("exit", onExit);
+      fn();
+    };
+    const onError = (err: Error) => {
+      finish(() => reject(new Error(`sidecar spawn failed: ${err.message}`)));
+    };
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      finish(() =>
+        reject(new Error(`sidecar exited before ready: code=${code ?? "?"} signal=${signal ?? ""}`)),
+      );
+    };
+
+    proc.on("error", onError);
+    proc.on("exit", onExit);
+    readPortFile(portFile, timeoutMs)
+      .then((info) => finish(() => resolve(info)))
+      .catch((err: unknown) =>
+        finish(() => reject(err instanceof Error ? err : new Error(String(err)))),
+      );
+  });
+}
+
 export function getSidecarBaseUrl(): string | null {
   return sidecarBaseUrl;
 }
@@ -85,10 +118,9 @@ export async function startSidecar(): Promise<string | null> {
     return sidecarBaseUrl;
   }
 
-  const kind = resolvePreferredSidecarKind();
-  const binaryPath = resolveSidecarBinaryPath(kind);
+  const binaryPath = resolveSidecarBinaryPath("owlpost-sidecar");
   if (!binaryPath) {
-    log.warn("[sidecar] binary not found; guest-local mode unavailable");
+    log.warn("[sidecar] owlpost-sidecar binary not found; guest-local mode unavailable");
     return null;
   }
 
@@ -120,16 +152,22 @@ export async function startSidecar(): Promise<string | null> {
   sidecarProcess.stderr?.on("data", (chunk: Buffer) => {
     log.warn(`[sidecar] ${chunk.toString().trim()}`);
   });
-  sidecarProcess.on("exit", (code, signal) => {
-    log.info(`[sidecar] exited code=${code} signal=${signal}`);
-    sidecarProcess = null;
-    sidecarBaseUrl = null;
-  });
+  try {
+    const info = await waitForSidecarReady(portFile, sidecarProcess, 15_000);
+    sidecarBaseUrl = `http://127.0.0.1:${info.port}`;
+    log.info(`[sidecar] owlpost-sidecar ready at ${sidecarBaseUrl}`);
 
-  const info = await readPortFile(portFile, 15_000);
-  sidecarBaseUrl = `http://127.0.0.1:${info.port}`;
-  log.info(`[sidecar] ${kind} ready at ${sidecarBaseUrl}`);
-  return sidecarBaseUrl;
+    sidecarProcess.on("exit", (code, signal) => {
+      log.info(`[sidecar] exited code=${code} signal=${signal}`);
+      sidecarProcess = null;
+      sidecarBaseUrl = null;
+    });
+    return sidecarBaseUrl;
+  } catch (err) {
+    log.warn("[sidecar] failed to start; continuing without guest-local API:", err);
+    stopSidecar();
+    return null;
+  }
 }
 
 export function stopSidecar(): void {

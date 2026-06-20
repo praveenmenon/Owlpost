@@ -62,7 +62,9 @@ type AutoUpdaterWithEvents = typeof autoUpdater & {
 const autoUpdaterEvents = autoUpdater as AutoUpdaterWithEvents;
 
 let win: BrowserWindow | null = null;
-let initialAppPath: string = '/';
+/** Guest-local and signed-in desktop sessions both load the workspace route. */
+const DESKTOP_WORKSPACE_PATH = '/app';
+let initialAppPath: string = DESKTOP_WORKSPACE_PATH;
 let ipcHandlersRegistered = false;
 let coreDesktopIpcHandlersRegistered = false;
 let updaterIpcHandlersRegistered = false;
@@ -318,20 +320,19 @@ let backendBaseCache: string | null = null;
 async function resolveInitialPath(): Promise<string> {
   try {
     const hasSessionCookie = await hasBackendSessionCookie();
-    const nextPath = hasSessionCookie ? '/app' : '/app';
-    log.info('[STARTUP] initialAppPath selected:', nextPath);
+    log.info('[STARTUP] initialAppPath selected:', DESKTOP_WORKSPACE_PATH);
     if (!hasSessionCookie) {
       emitRendererLog('info', '[STARTUP] No session cookie; opening guest-local workspace');
     } else {
       emitRendererLog('info', '[STARTUP] Session detected, opening workspace');
     }
-    return nextPath;
+    return DESKTOP_WORKSPACE_PATH;
   } catch (err: any) {
     log.error('[STARTUP] Failed to resolve initial path:', err?.message);
-    emitRendererLog('error', '[STARTUP] Failed to resolve initial path; defaulting to home', {
+    emitRendererLog('error', '[STARTUP] Failed to resolve initial path; defaulting to guest workspace', {
       error: err?.message
     });
-    return '/';
+    return DESKTOP_WORKSPACE_PATH;
   }
 }
 
@@ -2133,7 +2134,10 @@ app.whenReady().then(async () => {
   registerCoreDesktopIpcHandlers();
   registerUpdaterIpcHandlers();
 
-  await startSidecar();
+  const sidecarBase = await startSidecar();
+  if (!sidecarBase) {
+    log.warn("[STARTUP] Sidecar unavailable; guest-local API features degraded");
+  }
 
   initialAppPath = await resolveInitialPath();
   

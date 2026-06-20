@@ -13,6 +13,7 @@ import {
   owlPostProtosDir,
   readCollectionsAt,
   readProtosAt,
+  writeProtosAt,
   secretsDirPath,
   getOrCreateInstallIdAt,
   installIdFilePath,
@@ -75,13 +76,7 @@ export function writeLocalProto(filename: string, content: string): void {
 
 export function writeLocalProtos(files: Record<string, string>): Record<string, string> {
   ensureWorkspaceLayout(workspaceLayout());
-  for (const [filename, content] of Object.entries(files)) {
-    const safeName = path.basename(filename.replace(/\\/g, "/"));
-    if (!safeName.endsWith(".proto")) {
-      throw new Error("proto files must end with .proto");
-    }
-    fs.writeFileSync(path.join(OWLPOST_PROTOS_DIR, safeName), content, "utf8");
-  }
+  writeProtosAt(OWLPOST_DIR, files);
   return listLocalProtos();
 }
 

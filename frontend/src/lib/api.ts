@@ -1449,6 +1449,43 @@ export type SaveRequestResponse = {
   request: Record<string, any>;
 };
 
+/** Map save-request API payload to the on-disk guest Request shape (method, body[], headers[], etc.). */
+function guestRequestFromSavePayload(
+  reqPayload: SaveRequestPayload['request'],
+  requestId: string,
+  existing?: Request,
+): Record<string, unknown> {
+  const now = new Date().toISOString();
+  const headers = Object.entries(reqPayload.headers || {})
+    .filter(([key]) => key.trim())
+    .map(([key, value]) => ({ key: key.trim(), value: String(value ?? '') }));
+  const body = Object.entries(reqPayload.bodyModel || {})
+    .filter(([path]) => path)
+    .map(([path, value]) => ({ path, value }));
+  const timeoutSeconds =
+    reqPayload.timeoutMs != null && reqPayload.timeoutMs > 0
+      ? Math.round(reqPayload.timeoutMs / 1000)
+      : undefined;
+
+  return {
+    id: requestId,
+    name: reqPayload.name,
+    method: reqPayload.verb.toUpperCase(),
+    url: reqPayload.url,
+    ...(reqPayload.grpcFullMethod ? { grpcFullMethod: reqPayload.grpcFullMethod } : {}),
+    ...(reqPayload.httpBodyMode ? { httpBodyMode: reqPayload.httpBodyMode } : {}),
+    ...(reqPayload.rawJsonBody !== undefined ? { rawJsonBody: reqPayload.rawJsonBody } : {}),
+    headers,
+    body,
+    ...(reqPayload.protoMessageFqmn ? { protoMessage: reqPayload.protoMessageFqmn } : {}),
+    ...(reqPayload.responseMessageFqmn ? { responseType: reqPayload.responseMessageFqmn } : {}),
+    ...(reqPayload.errorResponseMessageFqmn ? { errorResponseType: reqPayload.errorResponseMessageFqmn } : {}),
+    ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+}
+
 export const saveRequest = async (payload: SaveRequestPayload): Promise<SaveRequestResponse> => {
   if (isGuestLocalMode()) {
     const collectionId = payload.collection.id;
@@ -1458,21 +1495,8 @@ export const saveRequest = async (payload: SaveRequestPayload): Promise<SaveRequ
     const current = await collectionsApi.get(collectionId);
     const reqPayload = payload.request;
     const requestId = reqPayload.id || `local-req-${Date.now()}`;
-    const newRequest: Record<string, unknown> = {
-      id: requestId,
-      name: reqPayload.name,
-      verb: reqPayload.verb.toUpperCase(),
-      url: reqPayload.url,
-      grpcFullMethod: reqPayload.grpcFullMethod,
-      httpBodyMode: reqPayload.httpBodyMode,
-      rawJsonBody: reqPayload.rawJsonBody,
-      headers: reqPayload.headers || {},
-      bodyModel: reqPayload.bodyModel || {},
-      protoMessageFqmn: reqPayload.protoMessageFqmn,
-      responseMessageFqmn: reqPayload.responseMessageFqmn,
-      errorResponseMessageFqmn: reqPayload.errorResponseMessageFqmn,
-      timeoutMs: reqPayload.timeoutMs,
-    };
+    const existingReq = (current.requests || []).find((r) => r.id === requestId);
+    const newRequest = guestRequestFromSavePayload(reqPayload, requestId, existingReq);
     const requests = [...(current.requests || [])];
     const idx = requests.findIndex((r) => r.id === requestId);
     if (idx >= 0) {

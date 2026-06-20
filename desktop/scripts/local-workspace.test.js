@@ -14,7 +14,10 @@ const {
   ensureGuestWorkspaceAt,
   getOrCreateInstallIdAt,
   installIdFilePath,
+  readProtosAt,
+  sanitizeProtoRelativePath,
   seedSampleIfNeeded,
+  writeProtosAt,
 } = require("../out/local-workspace-core.js");
 const { DEMO_PROTO_CONTENT } = require("../out/demo-proto-content.js");
 
@@ -112,6 +115,25 @@ test("seedSampleIfNeeded upgrades stale sample seed version", () => {
   assert.equal(upgraded.sampleSeedVersion, CURRENT_SAMPLE_SEED_VERSION);
   assert.equal(upgraded.requests.length, 4);
   assert.equal(upgraded.demoEndpointPending, false);
+});
+
+test("sanitizeProtoRelativePath keeps nested relative paths", () => {
+  assert.equal(sanitizeProtoRelativePath("admin/types.proto"), "admin/types.proto");
+  assert.equal(sanitizeProtoRelativePath("billing\\types.proto"), "billing/types.proto");
+  assert.throws(() => sanitizeProtoRelativePath("../escape.proto"));
+});
+
+test("writeProtosAt preserves nested proto layout", () => {
+  const root = tempDir("owlpost-protos-");
+  writeProtosAt(root, {
+    "admin/types.proto": "syntax = \"proto3\";",
+    "billing/types.proto": "syntax = \"proto3\"; package billing;",
+  });
+  const protos = readProtosAt(root);
+  assert.equal(Object.keys(protos).length, 2);
+  assert.ok(protos["admin/types.proto"]);
+  assert.ok(protos["billing/types.proto"]);
+  assert.ok(protos["billing/types.proto"].includes("package billing"));
 });
 
 console.log("all local-workspace-core tests passed");

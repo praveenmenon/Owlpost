@@ -158,8 +158,13 @@ build-backend:
 build-sidecar:
 	@echo "Building Owlpost sidecar binaries..."
 	@mkdir -p desktop/dist/sidecar
+ifeq ($(OS),Windows_NT)
+	@cd backend && go build -o ../desktop/dist/sidecar/owlpost-sidecar.exe ./cmd/sidecar
+	@cd backend && go build -o ../desktop/dist/sidecar/hello-sidecar.exe ./cmd/hello-sidecar
+else
 	@cd backend && go build -o ../desktop/dist/sidecar/owlpost-sidecar ./cmd/sidecar
 	@cd backend && go build -o ../desktop/dist/sidecar/hello-sidecar ./cmd/hello-sidecar
+endif
 	@echo "Sidecar binaries built: desktop/dist/sidecar/"
 
 build-frontend:
@@ -327,7 +332,7 @@ check-desktop-pack:
 		echo "Building desktop for pack check..."; \
 		cd desktop && npm run build; \
 	fi
-	@if [ ! -f desktop/dist/sidecar/owlpost-sidecar ]; then \
+	@if [ ! -f desktop/dist/sidecar/owlpost-sidecar ] && [ ! -f desktop/dist/sidecar/owlpost-sidecar.exe ]; then \
 		echo "Building sidecar binaries for pack check..."; \
 		$(MAKE) -s build-sidecar; \
 	fi
