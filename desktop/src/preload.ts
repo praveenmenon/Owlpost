@@ -223,6 +223,7 @@ contextBridge.exposeInMainWorld("dh", {
   sidecarBase: "" as string,
   guestLocalMode: false as boolean,
   getSidecarBase: () => ipcRenderer.invoke("dh:get-sidecar-base") as Promise<string | null>,
+  reloadSidecarProtos: () => ipcRenderer.invoke("dh:reload-sidecar-protos") as Promise<boolean>,
   ensureGuestWorkspace: () => ipcRenderer.invoke("dh:guest-workspace-bootstrap"),
   saveGuestCollection: (collection: Record<string, unknown>) =>
     ipcRenderer.invoke("dh:guest-collection-save", collection),
@@ -364,6 +365,7 @@ declare global {
       sidecarBase?: string;
       guestLocalMode?: boolean;
       getSidecarBase?: () => Promise<string | null>;
+      reloadSidecarProtos?: () => Promise<boolean>;
       ensureGuestWorkspace?: () => Promise<{
         installId: string;
         owlPostDir: string;

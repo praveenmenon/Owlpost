@@ -255,6 +255,29 @@ func loadDemoProtoForTest(t *testing.T) string {
 	return string(content)
 }
 
+func TestSidecarHTTP_DemoGrpcRequiresProtos(t *testing.T) {
+	router := newTestRouter(t)
+
+	streamBody, _ := json.Marshal(map[string]any{
+		"method":       "POST",
+		"url":          "http://demo.local/demo.v1.UserService/StreamUsers",
+		"protoMessage": "demo.v1.ListUsersRequest",
+		"body": []map[string]any{
+			{"path": "page_size", "value": 2},
+		},
+	})
+	wStream := httptest.NewRecorder()
+	reqStream := httptest.NewRequest(http.MethodPost, "/v1/demo/grpc/server-stream", bytes.NewReader(streamBody))
+	reqStream.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(wStream, reqStream)
+	if wStream.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 without protos, got %d body=%s", wStream.Code, wStream.Body.String())
+	}
+	if !strings.Contains(wStream.Body.String(), "no protos loaded") {
+		t.Fatalf("expected no protos loaded error, got %s", wStream.Body.String())
+	}
+}
+
 func TestSidecarHTTP_DemoRunAndRegistryMessages(t *testing.T) {
 	router := newTestRouter(t)
 	demoProto := loadDemoProtoForTest(t)

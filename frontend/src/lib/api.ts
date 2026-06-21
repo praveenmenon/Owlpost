@@ -16,7 +16,7 @@ import {
 } from './types';
 import { getApiBase, isGuestLocalMode, getSidecarBase } from './config';
 import { sidecarFetch, SidecarClientError, sidecarDecode, sidecarEncode } from './sidecarClient';
-import { filesToProtoMap, reloadGuestSidecarProtos } from './guestSidecar';
+import { filesToProtoMap, reloadGuestSidecarProtos, preferSidecarForDemoMocks, shouldUseSidecarCodec } from './guestSidecar';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from './constants';
 import { demoGrpcRunUrl } from './sampleDemoGrpc';
 import { formatRequestError } from './requestErrorMessage';
@@ -101,7 +101,7 @@ async function encodeBodyRequest(body: Record<string, unknown>): Promise<{
   isError?: boolean;
   decoded?: string;
 }> {
-  if (isGuestLocalMode()) {
+  if (shouldUseSidecarCodec(body.messageType)) {
     try {
       return await sidecarEncode(getSidecarBase(), body);
     } catch (err) {
@@ -127,7 +127,7 @@ async function decodeBodyRequest(body: Record<string, unknown>): Promise<{
   decoded: string;
   decodeError?: string;
 }> {
-  if (isGuestLocalMode()) {
+  if (shouldUseSidecarCodec(body.responseType)) {
     return sidecarDecode(getSidecarBase(), body);
   }
   return apiRequest('/api/decode', {
@@ -1259,7 +1259,7 @@ export const runnerApi = {
         collectionId: data.collectionId,
         requestId: data.requestId,
       };
-      if (isGuestLocalMode()) {
+      if (preferSidecarForDemoMocks()) {
         return sidecarRequest<RunResponse>('/v1/demo/run', {
           method: 'POST',
           body: JSON.stringify(demoPayload),

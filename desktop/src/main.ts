@@ -35,6 +35,7 @@ import {
 } from "./deep-link-utils.js";
 import { getAppIcon, resolveAppIconPath } from "./appIcon.js";
 import { startSidecar, stopSidecar, getSidecarBaseUrl } from "./sidecar-spawn.js";
+import { loadWorkspaceProtosIntoSidecar } from "./sidecar-protos.js";
 import {
   ensureGuestWorkspace,
   saveLocalCollection,
@@ -845,14 +846,16 @@ function registerCoreDesktopIpcHandlers(): void {
   });
 
   ipcMain.handle("dh:get-sidecar-base", () => getSidecarBaseUrl());
+  ipcMain.handle("dh:reload-sidecar-protos", () => loadWorkspaceProtosIntoSidecar());
   ipcMain.handle("dh:guest-workspace-bootstrap", () => ensureGuestWorkspace());
   ipcMain.handle("dh:guest-collection-save", (_evt, collection: LocalCollectionFile) => saveLocalCollection(collection));
   ipcMain.handle("dh:guest-proto-copy", async (_evt, sourcePath: string) => {
     const name = copyProtoIntoWorkspace(sourcePath);
     return { name, protos: listLocalProtos() };
   });
-  ipcMain.handle("dh:guest-proto-write", (_evt, files: Record<string, string>) => {
+  ipcMain.handle("dh:guest-proto-write", async (_evt, files: Record<string, string>) => {
     const protos = writeLocalProtos(files);
+    await loadWorkspaceProtosIntoSidecar();
     return { protos };
   });
 
@@ -2137,6 +2140,8 @@ app.whenReady().then(async () => {
   const sidecarBase = await startSidecar();
   if (!sidecarBase) {
     log.warn("[STARTUP] Sidecar unavailable; guest-local API features degraded");
+  } else {
+    await loadWorkspaceProtosIntoSidecar();
   }
 
   initialAppPath = await resolveInitialPath();

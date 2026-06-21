@@ -1,8 +1,26 @@
-import { getSidecarBase, refreshSidecarBase } from './config';
+import { getSidecarBase, refreshSidecarBase, isGuestLocalMode } from './config';
 import { sidecarFetch } from './sidecarClient';
 
 /** Stable install-ID key for device-local UI state (§1.5). */
 let cachedDeviceUserKey: string | null = null;
+
+export function isDemoProtoMessage(fqn: unknown): boolean {
+  return typeof fqn === 'string' && fqn.startsWith('demo.v1.');
+}
+
+/** Desktop demo mocks (demo.local, /api/demo) encode/decode and run via the loopback sidecar. */
+export function preferSidecarForDemoMocks(): boolean {
+  if (isGuestLocalMode()) return true;
+  if (typeof window === 'undefined' || (window as any).dh?.platform !== 'desktop') return false;
+  return !!getSidecarBase();
+}
+
+/** Signed-in desktop still needs ~/OwlPost demo protos in the sidecar for gRPC stream mocks. */
+export function shouldUseSidecarCodec(messageType: unknown): boolean {
+  if (isGuestLocalMode()) return true;
+  if (!isDemoProtoMessage(messageType)) return false;
+  return preferSidecarForDemoMocks();
+}
 
 export async function getDeviceUserKey(): Promise<string> {
   if (cachedDeviceUserKey) return cachedDeviceUserKey;
@@ -29,8 +47,28 @@ export function filesToProtoMap(files: File[]): Promise<Record<string, string>> 
   ).then((entries) => Object.fromEntries(entries));
 }
 
-/** Load all workspace protos into the sidecar live registry (boot + post-register). */
+function dispatchProtosUpdated(): void {
+  try {
+    window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated'));
+  } catch {
+    // ignore
+  }
+}
+
+/** Load all workspace protos into the sidecar live registry (boot + post-register + sign-in). */
 export async function reloadGuestSidecarProtos(protos?: Record<string, string>): Promise<void> {
+  const dh = (window as any).dh;
+
+  if (!protos && dh?.reloadSidecarProtos) {
+    await refreshSidecarBase();
+    const ok = await dh.reloadSidecarProtos();
+    if (!ok) {
+      throw new Error('Failed to load workspace protos into sidecar');
+    }
+    dispatchProtosUpdated();
+    return;
+  }
+
   const sidecarBase = (await refreshSidecarBase()) || getSidecarBase();
   if (!sidecarBase) {
     throw new Error('Local sidecar is not running');
@@ -38,7 +76,6 @@ export async function reloadGuestSidecarProtos(protos?: Record<string, string>):
 
   let files = protos;
   if (!files) {
-    const dh = (window as any).dh;
     if (!dh?.ensureGuestWorkspace) {
       throw new Error('Guest workspace is unavailable');
     }
@@ -51,9 +88,5 @@ export async function reloadGuestSidecarProtos(protos?: Record<string, string>):
     body: JSON.stringify({ files }),
   });
 
-  try {
-    window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated'));
-  } catch {
-    // ignore
-  }
+  dispatchProtosUpdated();
 }

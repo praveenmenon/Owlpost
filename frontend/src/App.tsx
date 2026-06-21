@@ -85,6 +85,9 @@ function App() {
       if (payload?.authenticated && isGuestLocalMode()) {
         setShowCloudSwitchBanner(true);
       }
+      if (payload?.authenticated && (window as any).dh?.platform === 'desktop') {
+        void reloadGuestSidecarProtos().catch(() => {});
+      }
       refreshSession();
     };
     // @ts-ignore - electron IPC exposed via preload
@@ -219,13 +222,17 @@ function DesktopSignedInApp({
       return;
     }
     let cancelled = false;
-    getDeviceUserKey()
-      .then((key) => {
+    (async () => {
+      try {
+        // Signed-in desktop skips guest bootstrap; demo gRPC mocks still need sidecar protos.
+        await refreshSidecarBase();
+        await reloadGuestSidecarProtos();
+        const key = await getDeviceUserKey();
         if (!cancelled) setDeviceUserKey(key);
-      })
-      .catch(() => {
+      } catch {
         if (!cancelled) setDeviceUserKey(cloudUserKey);
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };

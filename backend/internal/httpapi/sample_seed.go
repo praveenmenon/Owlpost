@@ -24,11 +24,26 @@ const (
 // Keep it stable so message types remain consistent for saved requests.
 const demoProtoFilename = "demo.proto"
 
-func demoProtoNeedsRefresh(content string) bool {
-	return !strings.Contains(content, "service UserService") ||
-		!strings.Contains(content, "message GetUserRequest") ||
-		!strings.Contains(content, "rpc StreamUsers") ||
-		strings.Contains(content, "GetUser(CreateUserRequest)")
+// demoProtoIsKnownStaleStock reports whether content matches a defective or
+// outdated built-in sample template that should be replaced once. It returns
+// false for the current template and for user-customized protos so legitimate
+// edits are not overwritten when listing collections.
+func demoProtoIsKnownStaleStock(content string) bool {
+	if strings.TrimSpace(content) == strings.TrimSpace(demoProtoContent) {
+		return false
+	}
+	// Defective shipped template: GetUser incorrectly used CreateUserRequest.
+	if strings.Contains(content, "GetUser(CreateUserRequest)") {
+		return true
+	}
+	// Pre-ErrorResponse stock template: still has the original service shape.
+	if strings.Contains(content, "package demo.v1") &&
+		strings.Contains(content, "service UserService") &&
+		strings.Contains(content, "message CreateUserRequest") &&
+		!strings.Contains(content, "message ErrorResponse") {
+		return true
+	}
+	return false
 }
 
 // demoProtoContent is intentionally comprehensive: it includes scalar types, enums, oneofs, repeated, maps,
@@ -653,8 +668,7 @@ func (api *API) applySampleCollectionUpgrades(ctx context.Context, tx pgx.Tx, sa
 		return false, nil
 	}
 
-	needsRefresh := demoProtoNeedsRefresh(protoContent) || !strings.Contains(protoContent, "message ErrorResponse")
-	if !needsRefresh {
+	if !demoProtoIsKnownStaleStock(protoContent) {
 		return false, nil
 	}
 
