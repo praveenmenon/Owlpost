@@ -613,6 +613,11 @@ jobs:
           GA4_PROD_ID: G-DRZ476XS3N
         run: npm ci
 
+      - name: Set up Go
+        uses: actions/setup-go@v4
+        with:
+          go-version: '1.25.11'
+
       - name: Build Owlpost sidecar binaries
         run: make build-sidecar
 
@@ -1013,6 +1018,11 @@ jobs:
         env:
           GA4_PROD_ID: G-DRZ476XS3N
         run: npm ci
+
+      - name: Set up Go
+        uses: actions/setup-go@v4
+        with:
+          go-version: '1.25.11'
 
       - name: Build Owlpost sidecar binaries
         run: make build-sidecar
