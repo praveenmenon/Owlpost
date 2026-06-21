@@ -513,21 +513,33 @@ func generateMockFieldsForType(responseType string, req *runner.RunReq, requestP
 }
 
 func extractDemoUserID(rawURL string, body []types.BodyField) string {
-	if id := bodyStringOr(body, "user.id", ""); id != "" {
+	if id := demoUserIDFromPath(rawURL); id != "" {
 		return id
 	}
 	if id := bodyStringOr(body, "user_id", ""); id != "" {
 		return id
 	}
+	if id := bodyStringOr(body, "user.id", ""); id != "" {
+		return id
+	}
+	return "user-123"
+}
+
+func demoUserIDFromPath(rawURL string) string {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u == nil {
-		return "user-123"
+		return ""
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	for i := 0; i < len(parts); i++ {
-		if parts[i] == "users" && i+1 < len(parts) && parts[i+1] != "" {
-			return parts[i+1]
+		if parts[i] != "users" || i+1 >= len(parts) {
+			continue
 		}
+		id := parts[i+1]
+		if id == "" || id == "list" {
+			continue
+		}
+		return id
 	}
-	return "user-123"
+	return ""
 }

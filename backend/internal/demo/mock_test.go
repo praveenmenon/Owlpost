@@ -102,6 +102,28 @@ func TestGenerateMockResponse_GrpcCreateUser(t *testing.T) {
 	}
 }
 
+func TestGenerateMockResponse_GetUser_URLWinsOverStaleBody(t *testing.T) {
+	svc := testDemoRunner(t)
+	res, err := GenerateMockResponse(svc, &runner.RunReq{
+		Method:       "GET",
+		URL:          "/api/demo/users/url-user-456",
+		ResponseType: "demo.v1.GetUserResponse",
+		Body: []types.BodyField{
+			{Path: "user.id", Value: "stale-create-user-999"},
+			{Path: "user.first_name", Value: "John"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("GenerateMockResponse: %v", err)
+	}
+	if strings.Contains(res.Decoded, "stale-create-user-999") {
+		t.Fatalf("stale body user.id must not override URL path: %s", res.Decoded)
+	}
+	if !strings.Contains(res.Decoded, "url-user-456") {
+		t.Fatalf("decoded missing URL user id: %s", res.Decoded)
+	}
+}
+
 func TestGenerateMockResponse_GrpcGetUser(t *testing.T) {
 	svc := testDemoRunner(t)
 	res, err := GenerateMockResponse(svc, &runner.RunReq{
