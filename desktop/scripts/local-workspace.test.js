@@ -11,6 +11,8 @@ const path = require("node:path");
 const {
   buildSampleCollection,
   CURRENT_SAMPLE_SEED_VERSION,
+  demoProtoIsKnownStaleStock,
+  ensureDemoProto,
   ensureGuestWorkspaceAt,
   getOrCreateInstallIdAt,
   installIdFilePath,
@@ -134,6 +136,104 @@ test("writeProtosAt preserves nested proto layout", () => {
   assert.ok(protos["admin/types.proto"]);
   assert.ok(protos["billing/types.proto"]);
   assert.ok(protos["billing/types.proto"].includes("package billing"));
+});
+
+test("demoProtoIsKnownStaleStock matches cloud sample upgrade rules", () => {
+  assert.equal(demoProtoIsKnownStaleStock(DEMO_PROTO_CONTENT, DEMO_PROTO_CONTENT), false);
+
+  const defective = `${DEMO_PROTO_CONTENT}\nrpc GetUser(CreateUserRequest) returns (GetUserResponse);`;
+  assert.equal(demoProtoIsKnownStaleStock(defective, DEMO_PROTO_CONTENT), true);
+
+  const preError = `syntax = "proto3";
+package demo.v1;
+
+service UserService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+}
+
+message CreateUserRequest {
+  string name = 1;
+}
+`;
+  assert.equal(demoProtoIsKnownStaleStock(preError, DEMO_PROTO_CONTENT), true);
+
+  const userEdited = `syntax = "proto3";
+package demo.v1;
+
+service UserService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+}
+
+message CreateUserRequest {
+  string name = 1;
+}
+
+message GetUserRequest {
+  string id = 1;
+}
+
+message ErrorResponse {
+  string code = 1;
+  string message = 2;
+}
+`;
+  assert.equal(demoProtoIsKnownStaleStock(userEdited, DEMO_PROTO_CONTENT), false);
+});
+
+test("ensureDemoProto preserves user-edited proto without streaming RPCs", () => {
+  const root = tempDir("owlpost-proto-preserve-");
+  const userEdited = `syntax = "proto3";
+package demo.v1;
+
+service UserService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+}
+
+message CreateUserRequest {
+  string name = 1;
+}
+
+message GetUserRequest {
+  string id = 1;
+}
+
+message ErrorResponse {
+  string code = 1;
+  string message = 2;
+}
+`;
+  fs.mkdirSync(path.join(root, "protos"), { recursive: true });
+  fs.writeFileSync(path.join(root, "protos", "demo.proto"), userEdited, "utf8");
+
+  ensureDemoProto({ owlPostDir: root, userDataDir: path.join(root, "userData") }, DEMO_PROTO_CONTENT);
+
+  const after = fs.readFileSync(path.join(root, "protos", "demo.proto"), "utf8");
+  assert.equal(after, userEdited);
+  assert.ok(!after.includes("rpc StreamUsers"));
+});
+
+test("ensureDemoProto upgrades known stale stock templates", () => {
+  const root = tempDir("owlpost-proto-upgrade-");
+  const preError = `syntax = "proto3";
+package demo.v1;
+
+service UserService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+}
+
+message CreateUserRequest {
+  string name = 1;
+}
+`;
+  fs.mkdirSync(path.join(root, "protos"), { recursive: true });
+  fs.writeFileSync(path.join(root, "protos", "demo.proto"), preError, "utf8");
+
+  ensureDemoProto({ owlPostDir: root, userDataDir: path.join(root, "userData") }, DEMO_PROTO_CONTENT);
+
+  const after = fs.readFileSync(path.join(root, "protos", "demo.proto"), "utf8");
+  assert.equal(after, DEMO_PROTO_CONTENT);
 });
 
 console.log("all local-workspace-core tests passed");

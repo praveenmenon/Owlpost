@@ -98,7 +98,30 @@ export function seedSampleIfNeeded(layout: WorkspaceLayout, demoProtoContent: st
   }
 }
 
-/** Writes demo.proto when missing or when the sample service definition is stale. */
+/**
+ * Reports whether content matches a defective or outdated built-in sample template
+ * that should be replaced once. Returns false for the current template and for
+ * user-customized protos so legitimate edits are not overwritten on bootstrap.
+ */
+export function demoProtoIsKnownStaleStock(content: string, currentTemplate: string): boolean {
+  if (content.trim() === currentTemplate.trim()) {
+    return false;
+  }
+  if (content.includes("GetUser(CreateUserRequest)")) {
+    return true;
+  }
+  if (
+    content.includes("package demo.v1") &&
+    content.includes("service UserService") &&
+    content.includes("message CreateUserRequest") &&
+    !content.includes("message ErrorResponse")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** Writes demo.proto when missing or when the sample service definition is known stale stock. */
 export function ensureDemoProto(layout: WorkspaceLayout, demoProtoContent: string): void {
   const protoPath = path.join(owlPostProtosDir(layout.owlPostDir), DEMO_PROTO_FILENAME);
   if (!fs.existsSync(protoPath)) {
@@ -107,12 +130,7 @@ export function ensureDemoProto(layout: WorkspaceLayout, demoProtoContent: strin
   }
   try {
     const existing = fs.readFileSync(protoPath, "utf8");
-    const needsRefresh =
-      !existing.includes("service UserService") ||
-      !existing.includes("message GetUserRequest") ||
-      !existing.includes("rpc StreamUsers") ||
-      existing.includes("GetUser(CreateUserRequest)");
-    if (needsRefresh) {
+    if (demoProtoIsKnownStaleStock(existing, demoProtoContent)) {
       fs.writeFileSync(protoPath, demoProtoContent, "utf8");
     }
   } catch {
