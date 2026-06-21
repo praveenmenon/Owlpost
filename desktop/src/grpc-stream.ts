@@ -2,6 +2,14 @@ import * as grpc from "@grpc/grpc-js";
 import type { WebContents } from "electron";
 import log from "electron-log";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "./constants";
+import {
+  cancelDemoClientStream,
+  finishDemoClientStream,
+  isDemoClientStream,
+  isDemoGrpcTarget,
+  openDemoClientStream,
+  recordDemoClientStreamFields,
+} from "./demo-grpc-local.js";
 const STALE_SESSION_MS = 60_000;
 
 export interface GrpcStreamOpenOptions {
@@ -10,6 +18,8 @@ export interface GrpcStreamOpenOptions {
   timeoutMs?: number;
   metadata?: Record<string, string>;
   useTls?: boolean;
+  collectionId?: string;
+  demoMockViaSidecar?: boolean;
 }
 
 export interface GrpcStreamOpenResult {
@@ -19,6 +29,7 @@ export interface GrpcStreamOpenResult {
 export interface GrpcStreamSendOptions {
   streamId: string;
   requestBase64: string;
+  demoFields?: Array<{ path: string; value: unknown }>;
 }
 
 export interface GrpcStreamSendResult {
@@ -105,6 +116,16 @@ export async function handleGrpcStreamOpen(
   const fullMethod = opts.fullMethod?.trim();
   if (!target || !fullMethod) {
     throw new Error("grpc-stream-open: target and fullMethod are required");
+  }
+
+  if (isDemoGrpcTarget(target)) {
+    const streamId = nextStreamId();
+    openDemoClientStream(streamId, fullMethod, {
+      collectionId: opts.collectionId,
+      demoMockViaSidecar: opts.demoMockViaSidecar,
+    });
+    log.info(`[grpc-stream] Opened demo session ${streamId} for ${fullMethod}`);
+    return { streamId };
   }
 
   const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
@@ -212,6 +233,13 @@ export async function handleGrpcStreamSend(
   _event: unknown,
   opts: GrpcStreamSendOptions
 ): Promise<GrpcStreamSendResult> {
+  if (isDemoClientStream(opts.streamId)) {
+    if (opts.demoFields && opts.demoFields.length > 0) {
+      recordDemoClientStreamFields(opts.streamId, opts.demoFields);
+    }
+    return { ok: true, sentAt: Date.now() };
+  }
+
   const session = sessions.get(opts.streamId);
   if (!session) {
     throw new Error(`grpc-stream-send: unknown streamId ${opts.streamId}`);
@@ -243,6 +271,10 @@ export async function handleGrpcStreamEnd(
   _event: unknown,
   opts: { streamId: string }
 ): Promise<GrpcStreamEndResult> {
+  if (isDemoClientStream(opts.streamId)) {
+    return finishDemoClientStream(opts.streamId);
+  }
+
   const session = sessions.get(opts.streamId);
   if (!session) {
     throw new Error(`grpc-stream-end: unknown streamId ${opts.streamId}`);
@@ -275,6 +307,11 @@ export async function handleGrpcStreamCancel(
   _event: unknown,
   opts: { streamId: string }
 ): Promise<GrpcStreamCancelResult> {
+  if (isDemoClientStream(opts.streamId)) {
+    cancelDemoClientStream(opts.streamId);
+    return { cancelled: true };
+  }
+
   const session = sessions.get(opts.streamId);
   if (!session) {
     return { cancelled: false };

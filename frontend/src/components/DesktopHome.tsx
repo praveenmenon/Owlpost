@@ -38,15 +38,13 @@ export function DesktopHome() {
     (async () => {
       try {
         const base = getApiBase();
-        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
-        const data = await resp.json() as { authenticated: boolean };
+        await crossFetch(`${base}/me`, { credentials: 'include' });
         if (cancelled) return;
 
-        if (data?.authenticated) {
-          navigate('/app', { replace: true });
-        }
+        navigate('/app', { replace: true });
       } catch (_err) {
         if (cancelled) return;
+        navigate('/app', { replace: true });
       }
     })();
     return () => { cancelled = true; };
@@ -151,6 +149,14 @@ export function DesktopHome() {
               <Lock className="w-3.5 h-3.5" />
               Secure authentication via Auth0
             </div>
+
+            <button
+              type="button"
+              onClick={() => navigate('/app', { replace: true })}
+              className="mt-6 w-full px-8 py-3 rounded-lg text-sm font-medium border border-border text-fg hover:bg-accent/5 transition-colors"
+            >
+              Continue without account
+            </button>
           </div>
         </div>
       </div>

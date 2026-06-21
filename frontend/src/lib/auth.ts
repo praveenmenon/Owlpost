@@ -60,10 +60,10 @@ export function logoutViaBackend(returnTo = "/app") {
   const isDesktop = !!(window as any).dh && (window as any).dh.platform === 'desktop';
 
   if (isDesktop) {
-    // Desktop: call API directly and use an app:// returnTo so backend treats
-    // this as a desktop flow and clears Auth0 SSO before bouncing back.
+    // Desktop: always land in guest workspace after logout (matches cold-start /app path).
     const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
-    const rt = `app://index.html${returnTo}`;
+    const landingPath = '/app';
+    const rt = `app://index.html${landingPath}`;
     const url = `${base}/logout?returnTo=${encodeURIComponent(rt)}&source=desktop`;
     window.location.href = url;
   } else {

@@ -844,7 +844,7 @@ func (api *API) authLogout(c *gin.Context) {
 
 		// Use web URL + query param to signal desktop logout
 		webReturnURL := computeWebReturnURL()
-		returnTo = webReturnURL + "?desktop_logout=1"
+		returnTo = webReturnURL + "?desktop_logout=1&returnTo=%2Fapp"
 	} else if returnTo == "" || !(strings.HasPrefix(returnTo, "http://") || strings.HasPrefix(returnTo, "https://")) {
 		// Web logout: use safe web origin
 		returnTo = computeWebReturnURL()

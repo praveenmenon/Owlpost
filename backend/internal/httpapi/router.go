@@ -138,6 +138,9 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 
 		// Request execution
 		apiGroup.POST("/run", api.runRequest)
+		apiGroup.POST("/demo/grpc/client-stream", api.runDemoClientStream)
+		apiGroup.POST("/demo/grpc/server-stream", api.runDemoServerStream)
+		apiGroup.POST("/demo/grpc/bidi-chunk", api.runDemoBidiChunk)
 
 		// Encoding/Decoding helpers for desktop local execution (hybrid)
 		apiGroup.POST("/encode", api.encodeBody)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -167,6 +168,84 @@ func TestRunRequest_OwnCollection_DemoURL(t *testing.T) {
 		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
 	}
 	assertLastResponse(t, ctx, pool, reqA, "")
+}
+
+func TestRunDemoClientStream_OwnCollection(t *testing.T) {
+	pool := requireIntegrationDB(t)
+	ctx := context.Background()
+	truncateAuthTestData(ctx, pool)
+	userA := seedUser(ctx, pool, "google-oauth2", "demo-cs-a")
+	colA := seedCollection(ctx, pool, userA, "Demo CS Col A")
+	seedCollectionProto(ctx, pool, colA, demoProtoFilename, demoProtoContent)
+	r := newIntegrationTestRouter(pool)
+	cookieA := sessionCookieForUser(r, userA.ID, userA.Sub, false)
+
+	body := []byte(fmt.Sprintf(`{"fullMethod":"/demo.v1.UserService/BatchCreateUsers","collectionId":"%s","messages":[[{"path":"user.id","value":"a-1"}],[{"path":"user.id","value":"b-2"}]]}`,
+		colA.String()))
+	w := doAPIRequest(r, http.MethodPost, "/api/demo/grpc/client-stream", body, cookieA)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	decoded, _ := resp["decoded"].(string)
+	if !strings.Contains(decoded, "a-1") || !strings.Contains(decoded, "b-2") {
+		t.Fatalf("decoded missing ids: %s", decoded)
+	}
+}
+
+func TestRunDemoServerStream_OwnCollection(t *testing.T) {
+	pool := requireIntegrationDB(t)
+	ctx := context.Background()
+	truncateAuthTestData(ctx, pool)
+	userA := seedUser(ctx, pool, "google-oauth2", "demo-ss-a")
+	colA := seedCollection(ctx, pool, userA, "Demo SS Col A")
+	seedCollectionProto(ctx, pool, colA, demoProtoFilename, demoProtoContent)
+	r := newIntegrationTestRouter(pool)
+	cookieA := sessionCookieForUser(r, userA.ID, userA.Sub, false)
+
+	body := []byte(fmt.Sprintf(`{"method":"POST","url":"http://demo.local/demo.v1.UserService/StreamUsers","collectionId":"%s","protoMessage":"demo.v1.ListUsersRequest","body":[{"path":"page_size","value":2}]}`,
+		colA.String()))
+	w := doAPIRequest(r, http.MethodPost, "/api/demo/grpc/server-stream", body, cookieA)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	chunks, _ := resp["chunks"].([]any)
+	if len(chunks) != 2 {
+		t.Fatalf("expected 2 chunks, got %d", len(chunks))
+	}
+}
+
+func TestRunDemoBidiChunk_OwnCollection(t *testing.T) {
+	pool := requireIntegrationDB(t)
+	ctx := context.Background()
+	truncateAuthTestData(ctx, pool)
+	userA := seedUser(ctx, pool, "google-oauth2", "demo-bidi-a")
+	colA := seedCollection(ctx, pool, userA, "Demo Bidi Col A")
+	seedCollectionProto(ctx, pool, colA, demoProtoFilename, demoProtoContent)
+	r := newIntegrationTestRouter(pool)
+	cookieA := sessionCookieForUser(r, userA.ID, userA.Sub, false)
+
+	body := []byte(fmt.Sprintf(`{"fullMethod":"/demo.v1.UserService/WatchUser","collectionId":"%s","body":[{"path":"user_id","value":"watch-1"},{"path":"action","value":"subscribe"}],"sequence":0}`,
+		colA.String()))
+	w := doAPIRequest(r, http.MethodPost, "/api/demo/grpc/bidi-chunk", body, cookieA)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	chunk, _ := resp["chunkBase64"].(string)
+	if chunk == "" {
+		t.Fatal("expected chunkBase64")
+	}
 }
 
 func TestRunRequest_OwnCollection_LegacyOwnerSub(t *testing.T) {

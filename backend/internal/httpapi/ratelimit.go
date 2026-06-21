@@ -61,6 +61,9 @@ func isSupportPath(method, path string) bool {
 // Paths that use the expensive rate limit (POST only). Run, encode/decode, and proto management.
 var expensivePaths = map[string]struct{}{
 	"/api/run":                          {},
+	"/api/demo/grpc/client-stream":      {},
+	"/api/demo/grpc/server-stream":      {},
+	"/api/demo/grpc/bidi-chunk":         {},
 	"/api/encode":                       {},
 	"/api/decode":                       {},
 	"/api/protobufs/register":           {},

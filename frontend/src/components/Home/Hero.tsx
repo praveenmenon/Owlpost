@@ -17,7 +17,7 @@ export const Hero: React.FC = () => {
           style={{ color: '#22A7F2' }}
         >
           <span className="w-2 h-2 bg-[#22c55e] rounded-full animate-pulse" />
-          v0.1.45 — Now with 5 themes & dynamic field alignment
+          v0.1 — Try Owlpost locally with no account
         </div>
 
         <h1
@@ -39,7 +39,7 @@ export const Hero: React.FC = () => {
         </h1>
 
         <p className="text-[1.35rem] text-[#a1a1aa] mb-5 max-w-[700px] mx-auto leading-relaxed" style={{ fontSize: 'clamp(1.1rem, 2vw, 1.35rem)' }}>
-          Protobuf setup shouldn't take hours. Register your .proto files once, and start testing in minutes.
+          Download the desktop app, load a .proto, and explore unary gRPC locally — no sign-in required to get started.
         </p>
 
         <p className="text-base text-[#71717a] mb-12">
