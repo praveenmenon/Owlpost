@@ -231,7 +231,7 @@ test-frontend:
 	@echo "Running frontend tests..."
 	@cd frontend && npx vitest run
 
-test-desktop:
+test-desktop: install-desktop-deps
 	@echo "Running desktop tests..."
 	@cd desktop && npm run test:workspace
 

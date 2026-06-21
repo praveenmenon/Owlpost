@@ -8,18 +8,17 @@ export function isDemoProtoMessage(fqn: unknown): boolean {
   return typeof fqn === 'string' && fqn.startsWith('demo.v1.');
 }
 
-/** Desktop demo mocks (demo.local, /api/demo) encode/decode and run via the loopback sidecar. */
+/** Desktop demo mocks (demo.local, /api/demo) via loopback sidecar when it is running. */
 export function preferSidecarForDemoMocks(): boolean {
-  if (isGuestLocalMode()) return true;
   if (typeof window === 'undefined' || (window as any).dh?.platform !== 'desktop') return false;
   return !!getSidecarBase();
 }
 
-/** Signed-in desktop still needs ~/OwlPost demo protos in the sidecar for gRPC stream mocks. */
+/** Route encode/decode for demo (or all types in guest mode) through sidecar when available. */
 export function shouldUseSidecarCodec(messageType: unknown): boolean {
+  if (!preferSidecarForDemoMocks()) return false;
   if (isGuestLocalMode()) return true;
-  if (!isDemoProtoMessage(messageType)) return false;
-  return preferSidecarForDemoMocks();
+  return isDemoProtoMessage(messageType);
 }
 
 export async function getDeviceUserKey(): Promise<string> {

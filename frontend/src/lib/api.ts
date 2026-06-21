@@ -142,6 +142,9 @@ async function decodeBodyRequest(body: Record<string, unknown>): Promise<{
 // with backend/internal/httpapi/ratelimit.go if you need the fallback to be accurate.
 const EXPENSIVE_ENDPOINTS = [
   '/api/run',
+  '/api/demo/grpc/client-stream',
+  '/api/demo/grpc/server-stream',
+  '/api/demo/grpc/bidi-chunk',
   '/api/encode',
   '/api/decode',
   '/api/protobufs/register',
@@ -663,25 +666,58 @@ function tryPrettyJson(input: string): { ok: true; pretty: string } | { ok: fals
   }
 }
 
-/** Demo client-stream batch (e.g. BatchCreateUsers) via sidecar mock — not unary /v1/demo/run. */
+/** Demo client-stream batch (e.g. BatchCreateUsers) via sidecar or cloud mock. */
 async function runDemoClientStreamBatch(
   data: RunRequest,
   resolvedBodyMessages: { path: string; value: any }[][],
 ): Promise<RunResponse> {
   const fullMethod = '/' + String(data.requestId || '').replace(/^rpc::/, '');
   const networkStart = performance.now();
-  const mock = await sidecarRequest<RunResponse>('/v1/demo/grpc/client-stream', {
-    method: 'POST',
-    body: JSON.stringify({
-      fullMethod,
-      messages: resolvedBodyMessages,
-    }),
-  });
+  const payload = {
+    fullMethod,
+    messages: resolvedBodyMessages,
+    collectionId: data.collectionId,
+  };
+  const mock = preferSidecarForDemoMocks()
+    ? await sidecarRequest<RunResponse>('/v1/demo/grpc/client-stream', {
+        method: 'POST',
+        body: JSON.stringify({ fullMethod, messages: resolvedBodyMessages }),
+      })
+    : await apiRequest<RunResponse>('/api/demo/grpc/client-stream', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
   return {
     ...mock,
     networkDurationMs: mock.networkDurationMs ?? Math.round(performance.now() - networkStart),
     grpcStatus: mock.grpcStatus ?? 0,
   };
+}
+
+/** Fetch demo server-stream mock chunks (StreamUsers) via sidecar or cloud API. */
+export async function fetchDemoServerStreamChunks(opts: {
+  url: string;
+  protoMessage?: string;
+  fields: { path: string; value: any }[];
+  collectionId?: string;
+}): Promise<string[]> {
+  const payload = {
+    method: 'POST',
+    url: opts.url,
+    protoMessage: opts.protoMessage,
+    body: opts.fields,
+    collectionId: opts.collectionId,
+  };
+  const data = preferSidecarForDemoMocks()
+    ? await sidecarRequest<{ chunks?: string[] }>('/v1/demo/grpc/server-stream', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    : await apiRequest<{ chunks?: string[] }>('/api/demo/grpc/server-stream', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+  return data.chunks || [];
 }
 
 /**

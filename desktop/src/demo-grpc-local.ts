@@ -1,4 +1,6 @@
 import type { WebContents } from "electron";
+import { net, session } from "electron";
+import { getBackendBase } from "./backendBase.js";
 import { getSidecarBaseUrl } from "./sidecar-spawn.js";
 
 const DEMO_GRPC_HOST = "demo.local";
@@ -22,21 +24,57 @@ export function isDemoGrpcTarget(target: string): boolean {
   return demoGrpcHostname(target) === DEMO_GRPC_HOST;
 }
 
-async function postSidecarJSON<T>(path: string, body: unknown): Promise<T> {
-  const base = getSidecarBaseUrl();
-  if (!base) {
-    throw new Error("sidecar base URL is not available");
+async function cookieHeaderForUrl(url: string): Promise<string | undefined> {
+  try {
+    const cookies = await session.defaultSession.cookies.get({ url });
+    if (cookies.length === 0) return undefined;
+    return cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+  } catch {
+    return undefined;
   }
-  const res = await fetch(`${base.replace(/\/+$/, "")}${path}`, {
+}
+
+async function postJSON<T>(
+  url: string,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(extraHeaders || {}),
+  };
+  const res = await net.fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
   });
   const text = await res.text();
   if (!res.ok) {
-    throw new Error(text || `sidecar ${path} failed: HTTP ${res.status}`);
+    throw new Error(text || `HTTP ${res.status}`);
   }
   return text ? (JSON.parse(text) as T) : ({} as T);
+}
+
+/** POST demo mock JSON to sidecar when available, else authenticated cloud API. */
+async function postDemoMockJSON<T>(
+  sidecarPath: string,
+  apiPath: string,
+  body: unknown,
+): Promise<T> {
+  const sidecarBase = getSidecarBaseUrl();
+  if (sidecarBase) {
+    try {
+      return await postJSON<T>(`${sidecarBase.replace(/\/+$/, "")}${sidecarPath}`, body);
+    } catch {
+      // Sidecar unavailable or request failed — fall through to cloud when signed in.
+    }
+  }
+
+  const cloudUrl = `${getBackendBase()}${apiPath}`;
+  const headers: Record<string, string> = {};
+  const cookie = await cookieHeaderForUrl(cloudUrl);
+  if (cookie) headers.Cookie = cookie;
+  return postJSON<T>(cloudUrl, body, headers);
 }
 
 export async function simulateDemoServerStream(
@@ -44,10 +82,14 @@ export async function simulateDemoServerStream(
   streamId: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
-  const { chunks } = await postSidecarJSON<{ chunks: string[] }>("/v1/demo/grpc/server-stream", {
-    method: "POST",
-    ...payload,
-  });
+  const { chunks } = await postDemoMockJSON<{ chunks: string[] }>(
+    "/v1/demo/grpc/server-stream",
+    "/api/demo/grpc/server-stream",
+    {
+      method: "POST",
+      ...payload,
+    },
+  );
   let index = 0;
   for (const chunkBase64 of chunks || []) {
     const i = index;
@@ -99,10 +141,14 @@ export async function finishDemoClientStream(streamId: string): Promise<{
   }
   demoClientSessions.delete(streamId);
   const started = performance.now();
-  const mock = await postSidecarJSON<{ Raw?: string; raw?: string }>("/v1/demo/grpc/client-stream", {
-    fullMethod: session.fullMethod,
-    messages: session.messages,
-  });
+  const mock = await postDemoMockJSON<{ Raw?: string; raw?: string }>(
+    "/v1/demo/grpc/client-stream",
+    "/api/demo/grpc/client-stream",
+    {
+      fullMethod: session.fullMethod,
+      messages: session.messages,
+    },
+  );
   const raw = String(mock.Raw || mock.raw || "");
   const b64 = raw.startsWith("base64:") ? raw.slice("base64:".length) : raw;
   return {
@@ -147,11 +193,15 @@ export async function sendDemoBidiStreamMessage(
   }
   const seq = session.seq;
   session.seq += 1;
-  const { chunkBase64 } = await postSidecarJSON<{ chunkBase64: string }>("/v1/demo/grpc/bidi-chunk", {
-    fullMethod: session.fullMethod,
-    body: fields,
-    sequence: seq,
-  });
+  const { chunkBase64 } = await postDemoMockJSON<{ chunkBase64: string }>(
+    "/v1/demo/grpc/bidi-chunk",
+    "/api/demo/grpc/bidi-chunk",
+    {
+      fullMethod: session.fullMethod,
+      body: fields,
+      sequence: seq,
+    },
+  );
   if (!session.webContents.isDestroyed()) {
     session.webContents.send("dh:grpc-bidi-stream-chunk", {
       streamId,

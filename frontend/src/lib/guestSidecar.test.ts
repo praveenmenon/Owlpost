@@ -24,14 +24,25 @@ describe('guestSidecar demo helpers', () => {
     expect(isDemoProtoMessage(undefined)).toBe(false);
   });
 
-  it('preferSidecarForDemoMocks is true in guest mode', () => {
+  it('preferSidecarForDemoMocks is true in guest mode when sidecar is up', () => {
     setGuestLocalMode(true);
     expect(preferSidecarForDemoMocks()).toBe(true);
+  });
+
+  it('preferSidecarForDemoMocks is false in guest mode when sidecar is down', () => {
+    setGuestLocalMode(true);
+    vi.stubGlobal('window', { dh: { platform: 'desktop', sidecarBase: '' } });
+    expect(preferSidecarForDemoMocks()).toBe(false);
   });
 
   it('preferSidecarForDemoMocks is true on signed-in desktop when sidecar is up', () => {
     setGuestLocalMode(false);
     expect(preferSidecarForDemoMocks()).toBe(true);
+  });
+
+  it('preferSidecarForDemoMocks is false on web', () => {
+    vi.stubGlobal('window', { dh: undefined });
+    expect(preferSidecarForDemoMocks()).toBe(false);
   });
 
   it('shouldUseSidecarCodec routes demo.v1 through sidecar on signed-in desktop', () => {
@@ -40,8 +51,14 @@ describe('guestSidecar demo helpers', () => {
     expect(shouldUseSidecarCodec('myapp.v1.Request')).toBe(false);
   });
 
-  it('shouldUseSidecarCodec uses sidecar for all types in guest mode', () => {
+  it('shouldUseSidecarCodec uses sidecar for all types in guest mode when sidecar is up', () => {
     setGuestLocalMode(true);
     expect(shouldUseSidecarCodec('myapp.v1.Request')).toBe(true);
+  });
+
+  it('shouldUseSidecarCodec falls back when guest sidecar is down', () => {
+    setGuestLocalMode(true);
+    vi.stubGlobal('window', { dh: { platform: 'desktop', sidecarBase: '' } });
+    expect(shouldUseSidecarCodec('demo.v1.ListUsersRequest')).toBe(false);
   });
 });

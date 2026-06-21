@@ -16,7 +16,7 @@ import { useClientStream } from '../hooks/useClientStream';
 import { useBidiStream } from '../hooks/useBidiStream';
 
 import { useRunRequest, useCollectionMessageTypes, useCollectionRPCMethods } from '../lib/useData';
-import { protoApi, saveRequest as saveRequestApi, startServerStream, cancelServerStream, decodeProtobufChunk } from '../lib/api';
+import { protoApi, saveRequest as saveRequestApi, startServerStream, cancelServerStream, decodeProtobufChunk, fetchDemoServerStreamChunks, isDemoURL } from '../lib/api';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from '../lib/constants';
 import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
@@ -1230,6 +1230,50 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           body.forEach((b) => { if (b.path) merged[b.path] = b.value; });
           effectiveBody = Object.entries(merged).map(([path, value]) => ({ path, value }));
         }
+      }
+
+      if (isServerStreaming && isDemoURL(resolvedUrl || url) && !(typeof window !== 'undefined' && window.dh?.grpcServerStreamStart)) {
+        try {
+          const responseTypeForDecode = activeRpcMethod?.outputType ?? responseType;
+          const errResponseType = errorResponseType ?? '';
+          const chunks = await fetchDemoServerStreamChunks({
+            url: resolvedUrl || url,
+            protoMessage,
+            fields: effectiveBody.map((b) => ({ path: b.path, value: b.value })),
+            collectionId: collection?.id,
+          });
+          setServerStreamStatus('streaming');
+          setServerStreamResponses([]);
+          setServerStreamError(null);
+          setServerStreamErrorCode(null);
+          const entries: ServerStreamResponseEntry[] = [];
+          for (let i = 0; i < chunks.length; i++) {
+            const chunkBase64 = chunks[i];
+            try {
+              const dec = await decodeProtobufChunk({
+                responseType: responseTypeForDecode,
+                errorResponseType: errResponseType,
+                bodyBase64: chunkBase64,
+                status: 200,
+                collectionId: collection?.id,
+              });
+              entries.push({ index: i, timestamp: new Date(), decoded: dec.decoded || '', rawBase64: chunkBase64 });
+            } catch (e) {
+              entries.push({ index: i, timestamp: new Date(), decoded: `[decode error: ${String(e)}]`, rawBase64: chunkBase64 });
+            }
+            setServerStreamResponses([...entries]);
+            if (i < chunks.length - 1) {
+              await new Promise((r) => setTimeout(r, 120));
+            }
+          }
+          setServerStreamStatus('ended');
+        } catch (err) {
+          console.error('Failed to run demo server stream:', err);
+          setServerStreamStatus('error');
+          setServerStreamError(err instanceof Error ? err.message : 'Failed to start stream');
+        }
+        setIsLoading(false);
+        return;
       }
 
       if (isServerStreaming && typeof window !== 'undefined' && window.dh?.grpcServerStreamStart) {

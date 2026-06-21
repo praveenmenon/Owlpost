@@ -407,3 +407,109 @@ func (api *API) runRequest(c *gin.Context) {
 
 	c.JSON(http.StatusOK, result)
 }
+
+// runDemoClientStream generates an in-process mock for demo client-streaming RPCs (e.g. BatchCreateUsers).
+func (api *API) runDemoClientStream(c *gin.Context) {
+	var req struct {
+		FullMethod   string              `json:"fullMethod" binding:"required"`
+		Messages     [][]types.BodyField `json:"messages" binding:"required"`
+		CollectionId string              `json:"collectionId"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	reqRunner, err := api.runnerForRequest(c, req.CollectionId)
+	if err != nil {
+		if errors.Is(err, ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
+			return
+		}
+		if errors.Is(err, ErrInvalidCollectionID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	mock, err := demo.GenerateMockClientStreamResponse(reqRunner, req.FullMethod, req.Messages)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to generate demo client-stream mock response")
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, mock)
+}
+
+// runDemoServerStream generates in-process mock chunks for demo server-streaming RPCs (e.g. StreamUsers).
+func (api *API) runDemoServerStream(c *gin.Context) {
+	var req runner.RunReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !demo.IsDemoURL(req.URL) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "url is not a demo endpoint"})
+		return
+	}
+
+	reqRunner, err := api.runnerForRequest(c, req.CollectionId)
+	if err != nil {
+		if errors.Is(err, ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
+			return
+		}
+		if errors.Is(err, ErrInvalidCollectionID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	chunks, err := demo.GenerateMockServerStream(reqRunner, &req)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to generate demo server-stream mock")
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"chunks": chunks})
+}
+
+// runDemoBidiChunk generates one in-process mock chunk for demo bidi-streaming RPCs (e.g. WatchUser).
+func (api *API) runDemoBidiChunk(c *gin.Context) {
+	var req struct {
+		FullMethod   string            `json:"fullMethod" binding:"required"`
+		Body         []types.BodyField `json:"body"`
+		Sequence     int               `json:"sequence"`
+		CollectionId string            `json:"collectionId"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	reqRunner, err := api.runnerForRequest(c, req.CollectionId)
+	if err != nil {
+		if errors.Is(err, ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
+			return
+		}
+		if errors.Is(err, ErrInvalidCollectionID) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid collection id"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	chunk, err := demo.GenerateMockBidiStreamChunk(reqRunner, req.FullMethod, req.Body, req.Sequence)
+	if err != nil {
+		api.logger.Error().Err(err).Msg("Failed to generate demo bidi-stream mock chunk")
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"chunkBase64": chunk})
+}
