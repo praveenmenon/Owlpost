@@ -33,6 +33,11 @@ const (
 	defaultAppURL = "http://localhost:3000"
 )
 
+func isDesktopOAuthDeepLink(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	return strings.HasPrefix(trimmed, "datahopper://") || strings.HasPrefix(trimmed, "datahopper-dev://")
+}
+
 // setupAuth registers all authentication-related routes.
 // Session middleware must be attached globally (see session.go).
 // router may be *gin.Engine or a group (e.g. auth rate limit group).
@@ -411,7 +416,7 @@ func (api *API) authLogin(c *gin.Context) {
 	// For desktop flows with deep-link support, modify returnTo
 	if source == "desktop" {
 		// Desktop flows should always use deep-link callback
-		if returnToRaw != "" && strings.HasPrefix(returnToRaw, "datahopper://") {
+		if returnToRaw != "" && isDesktopOAuthDeepLink(returnToRaw) {
 			// If returnTo is already a deep-link, keep it
 			sess.Set(sessKeyReturnTo, returnToRaw)
 		} else {
@@ -587,7 +592,7 @@ func (api *API) authCallback(c *gin.Context) {
 				returnTo = appURL
 			}
 
-			desktopFlow := source == "desktop" || strings.HasPrefix(returnTo, "datahopper://") || strings.HasPrefix(returnTo, "app://")
+			desktopFlow := source == "desktop" || isDesktopOAuthDeepLink(returnTo) || strings.HasPrefix(returnTo, "app://")
 			if desktopFlow {
 				deepLink, hasSession := buildDesktopDeepLink(c, returnTo)
 
@@ -742,7 +747,7 @@ func (api *API) authCallback(c *gin.Context) {
 
 	// Get returnTo from session
 	returnTo, _ := sess.Get(sessKeyReturnTo).(string)
-	isDesktopFlow := source == "desktop" || strings.HasPrefix(returnTo, "datahopper://") || strings.HasPrefix(returnTo, "app://")
+	isDesktopFlow := source == "desktop" || isDesktopOAuthDeepLink(returnTo) || strings.HasPrefix(returnTo, "app://")
 	// source is already retrieved earlier in this function for callback URL computation
 
 	if returnTo == "" {
@@ -751,7 +756,7 @@ func (api *API) authCallback(c *gin.Context) {
 
 	// If returnTo is a deep-link, redirect to it directly
 	// This will activate the desktop app via the registered datahopper:// protocol handler
-	if strings.HasPrefix(returnTo, "datahopper://") {
+	if isDesktopOAuthDeepLink(returnTo) {
 		deepLink, hasSession := buildDesktopDeepLink(c, returnTo)
 
 		if v, ok := user["name"].(string); ok && strings.TrimSpace(v) != "" {
@@ -873,7 +878,7 @@ func (api *API) authLogout(c *gin.Context) {
 // set by sess.Save(), NOT from c.Cookie() which reads from the request (stale cookie from browser).
 func buildDesktopDeepLink(c *gin.Context, candidate string) (string, bool) {
 	target := strings.TrimSpace(candidate)
-	if target == "" || !strings.HasPrefix(target, "datahopper://") {
+	if target == "" || !isDesktopOAuthDeepLink(target) {
 		target = "datahopper://callback"
 	}
 

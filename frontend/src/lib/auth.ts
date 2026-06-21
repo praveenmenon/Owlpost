@@ -35,7 +35,8 @@ function loginInternal(returnTo: string, screenHint?: 'signup') {
   if (isDesktop) {
     const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
     // Use deep-link protocol for callback
-    const deepLinkReturn = 'datahopper://callback';
+    const scheme = String((window as any).dh?.oauthCallbackScheme || 'datahopper');
+    const deepLinkReturn = `${scheme}://callback`;
     const url = `${base}/login?returnTo=${encodeURIComponent(deepLinkReturn)}&source=desktop${screenHint ? `&screen_hint=${encodeURIComponent(screenHint)}` : ''}`;
 
     if ((window as any).dh?.openAuthWindow) {

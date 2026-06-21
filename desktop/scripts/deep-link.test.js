@@ -10,6 +10,8 @@ const {
   buildProtocolClientCheckArgs,
   isDesktopLogoutUrl,
   DATAHOPPER_SCHEME,
+  DATAHOPPER_DEV_SCHEME,
+  getOAuthScheme,
 } = require("../out/deep-link-utils.js");
 
 function test(name, fn) {
@@ -51,13 +53,23 @@ test("getProtocolRegistrationArgs is empty when packaged", () => {
   assert.deepEqual(reg, {});
 });
 
-test("buildProtocolClientCheckArgs for dev mode", () => {
+test("extractDeepLinkFromArgv finds dev scheme URL in argv", () => {
+  const url = "datahopper-dev://callback?session=abc";
+  assert.equal(extractDeepLinkFromArgv(["electron", ".", url]), url);
+});
+
+test("buildProtocolClientCheckArgs for dev mode uses datahopper-dev", () => {
   const args = buildProtocolClientCheckArgs(
     ["electron", "."],
     "/electron",
     true
   );
-  assert.deepEqual(args, [DATAHOPPER_SCHEME, "/electron", "."]);
+  assert.deepEqual(args, [DATAHOPPER_DEV_SCHEME, "/electron", "."]);
+});
+
+test("getOAuthScheme selects scheme by mode", () => {
+  assert.equal(getOAuthScheme(true), DATAHOPPER_DEV_SCHEME);
+  assert.equal(getOAuthScheme(false), DATAHOPPER_SCHEME);
 });
 
 test("buildProtocolClientCheckArgs for packaged app", () => {

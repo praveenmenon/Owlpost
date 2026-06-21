@@ -20,6 +20,7 @@ declare global {
     dh?: {
       platform: "desktop";
       apiBase?: string;
+      oauthCallbackScheme?: string;
       request: (opts: {
         url: string;
         method: string;

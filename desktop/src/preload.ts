@@ -29,6 +29,8 @@ const defaultApiBase = process.env.DESKTOP_API_URL && process.env.DESKTOP_API_UR
 
 contextBridge.exposeInMainWorld("dh", {
   platform: "desktop" as const,
+  /** datahopper:// (packaged) vs datahopper-dev:// (electron .) — avoids OAuth handler collisions on macOS. */
+  oauthCallbackScheme: process.defaultApp ? "datahopper-dev" : "datahopper",
   os: process.platform as "darwin" | "win32" | "linux",
   apiBase: defaultApiBase as unknown as string,
   request: (opts: {
@@ -244,6 +246,7 @@ declare global {
   interface Window {
     dh?: {
       platform: "desktop";
+      oauthCallbackScheme?: "datahopper" | "datahopper-dev";
       os?: "darwin" | "win32" | "linux";
       apiBase?: string;
       request: (opts: {

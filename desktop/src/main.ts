@@ -31,7 +31,11 @@ import {
   extractDeepLinkFromArgv,
   getProtocolRegistrationArgs,
   isDesktopLogoutUrl,
+  getOAuthScheme,
+  oauthCallbackPrefix,
+  isAnyOAuthDeepLink,
   DATAHOPPER_SCHEME,
+  DATAHOPPER_DEV_SCHEME,
 } from "./deep-link-utils.js";
 import { getAppIcon, resolveAppIconPath } from "./appIcon.js";
 import { startSidecar, stopSidecar, getSidecarBaseUrl } from "./sidecar-spawn.js";
@@ -1679,9 +1683,9 @@ async function createWindow(pathSuffix: string = '/') {
   // This prevents the WebView from trying to load datahopper:// URLs
   // and instead triggers the protocol handler
   win.webContents.on('will-navigate', (event, navigationUrl) => {
-    if (navigationUrl.startsWith('datahopper://')) {
+    if (isAnyOAuthDeepLink(navigationUrl)) {
       event.preventDefault();
-      log.info('[NAVIGATION] Intercepted datahopper:// navigation in WebView:', navigationUrl);
+      log.info('[NAVIGATION] Intercepted OAuth deep-link navigation in WebView:', navigationUrl);
       log.info('[NAVIGATION] Re-routing intercepted URL through app protocol handler');
       emitRendererLog('info', '[NAVIGATION] Intercepted deep-link inside WebView', { navigationUrl });
       enqueueDeepLink(navigationUrl);
@@ -1934,22 +1938,31 @@ async function ensureMainWindow(pathSuffix: string = '/app'): Promise<BrowserWin
 
 function registerDatahopperProtocol() {
   const defaultApp = !!process.defaultApp;
+  const scheme = getOAuthScheme(defaultApp);
   const reg = getProtocolRegistrationArgs(process.argv, process.execPath, defaultApp);
+
+  // Packaged builds always reclaim datahopper:// so dev Electron cannot steal OAuth callbacks.
+  if (!defaultApp) {
+    app.setAsDefaultProtocolClient(scheme);
+    log.info("[PROTOCOL] Registered packaged OAuth scheme", { scheme });
+    return;
+  }
+
   const isRegistered =
     reg.execPath && reg.args
-      ? app.isDefaultProtocolClient(DATAHOPPER_SCHEME, reg.execPath, reg.args)
-      : app.isDefaultProtocolClient(DATAHOPPER_SCHEME);
+      ? app.isDefaultProtocolClient(scheme, reg.execPath, reg.args)
+      : app.isDefaultProtocolClient(scheme);
   if (isRegistered) {
-    log.info("[PROTOCOL] datahopper:// already registered", { defaultApp });
+    log.info("[PROTOCOL] OAuth scheme already registered", { scheme, defaultApp });
     return;
   }
 
   if (reg.execPath && reg.args) {
-    app.setAsDefaultProtocolClient(DATAHOPPER_SCHEME, reg.execPath, reg.args);
+    app.setAsDefaultProtocolClient(scheme, reg.execPath, reg.args);
   } else {
-    app.setAsDefaultProtocolClient(DATAHOPPER_SCHEME);
+    app.setAsDefaultProtocolClient(scheme);
   }
-  log.info("[PROTOCOL] Registered datahopper:// protocol handler", { defaultApp });
+  log.info("[PROTOCOL] Registered OAuth scheme", { scheme, defaultApp });
 }
 
 function enqueueDeepLink(url: string) {
@@ -1997,12 +2010,17 @@ async function handleDesktopLogout(returnTo: string = "/app"): Promise<void> {
 async function handleDeepLink(url: string): Promise<void> {
   log.info("[PROTOCOL] Received deep-link:", url);
   emitRendererLog("info", "[PROTOCOL] Received deep-link", { url });
+  const callbackPrefix = oauthCallbackPrefix(!!process.defaultApp);
+  const isAuthCallback =
+    url.startsWith(`${callbackPrefix}`) ||
+    url.startsWith(`${DATAHOPPER_SCHEME}://callback`) ||
+    url.startsWith(`${DATAHOPPER_DEV_SCHEME}://callback`);
   win?.webContents.send("dh:track-event", "desktop_deep_link_received", {
-    link_type: url.startsWith("datahopper://callback") ? "auth_callback" : "other",
+    link_type: isAuthCallback ? "auth_callback" : "other",
     event_category: "Desktop",
   });
 
-  if (url.startsWith("datahopper://callback")) {
+  if (isAuthCallback) {
     try {
       const urlObj = new URL(url);
       const hasCodeParam = urlObj.searchParams.has("code");
@@ -2039,7 +2057,7 @@ async function handleDeepLink(url: string): Promise<void> {
         emitRendererLog("info", "[PROTOCOL] Deep-link without code param; assuming authenticated");
         await navigateMainWindow("/app");
       } else {
-        const callbackUrl = url.replace("datahopper://callback", getBackendBase() + "/callback");
+        const callbackUrl = url.replace(/^datahopper-dev:\/\/callback|^datahopper:\/\/callback/, getBackendBase() + "/callback");
         try {
           const { nextLocation } = await completeAuthCallback(callbackUrl);
           log.info("[PROTOCOL] Auth callback completed", { originalNextLocation: nextLocation });
@@ -2059,7 +2077,7 @@ async function handleDeepLink(url: string): Promise<void> {
     return;
   }
 
-  if (url.startsWith("datahopper://")) {
+  if (isAnyOAuthDeepLink(url)) {
     log.info("[PROTOCOL] Other deep-link route:", url);
     await ensureMainWindow("/");
     focusMainWindow();

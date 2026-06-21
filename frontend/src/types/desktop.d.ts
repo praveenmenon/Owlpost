@@ -6,6 +6,8 @@ declare global {
       platform: "desktop";
       os?: "darwin" | "win32" | "linux";
       apiBase?: string;
+      /** datahopper (packaged) or datahopper-dev (make desktop) — must match Auth0 redirect */
+      oauthCallbackScheme?: string;
       // Core request bridge
       request: (opts: {
         url: string;
