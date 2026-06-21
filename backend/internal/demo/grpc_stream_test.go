@@ -26,6 +26,20 @@ func TestGenerateMockServerStream_StreamUsers(t *testing.T) {
 	}
 }
 
+func TestGenerateMockServerStream_HostOnlyDemoURLFails(t *testing.T) {
+	svc := testDemoRunner(t)
+	_, err := GenerateMockServerStream(svc, &runner.RunReq{
+		URL:  "demo.local:50051",
+		Body: []types.BodyField{{Path: "page_size", Value: 2}},
+	})
+	if err == nil {
+		t.Fatal("expected error for host-only demo gRPC URL")
+	}
+	if !strings.Contains(err.Error(), "not a demo gRPC URL") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 func TestGenerateMockClientStream_BatchCreateUsers(t *testing.T) {
 	svc := testDemoRunner(t)
 	res, err := GenerateMockClientStreamResponse(svc, "/demo.v1.UserService/BatchCreateUsers", [][]types.BodyField{

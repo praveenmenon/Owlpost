@@ -9,9 +9,12 @@ export function isDemoProtoMessage(fqn: unknown): boolean {
 }
 
 /** Desktop demo mocks (demo.local, /api/demo) via loopback sidecar when it is running. */
-export function preferSidecarForDemoMocks(): boolean {
+export function preferSidecarForDemoMocks(collectionId?: string | null): boolean {
   if (typeof window === 'undefined' || (window as any).dh?.platform !== 'desktop') return false;
-  return !!getSidecarBase();
+  if (!getSidecarBase()) return false;
+  // Cloud collections need owner-scoped protos; sidecar only has workspace protos.
+  if (!isGuestLocalMode() && collectionId) return false;
+  return true;
 }
 
 /** Route encode/decode for demo (or all types in guest mode) through sidecar when available. */

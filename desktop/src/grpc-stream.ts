@@ -18,6 +18,8 @@ export interface GrpcStreamOpenOptions {
   timeoutMs?: number;
   metadata?: Record<string, string>;
   useTls?: boolean;
+  collectionId?: string;
+  demoMockViaSidecar?: boolean;
 }
 
 export interface GrpcStreamOpenResult {
@@ -118,7 +120,10 @@ export async function handleGrpcStreamOpen(
 
   if (isDemoGrpcTarget(target)) {
     const streamId = nextStreamId();
-    openDemoClientStream(streamId, fullMethod);
+    openDemoClientStream(streamId, fullMethod, {
+      collectionId: opts.collectionId,
+      demoMockViaSidecar: opts.demoMockViaSidecar,
+    });
     log.info(`[grpc-stream] Opened demo session ${streamId} for ${fullMethod}`);
     return { streamId };
   }

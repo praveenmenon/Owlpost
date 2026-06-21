@@ -1238,6 +1238,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           const errResponseType = errorResponseType ?? '';
           const chunks = await fetchDemoServerStreamChunks({
             url: resolvedUrl || url,
+            requestId: requestId || '',
             protoMessage,
             fields: effectiveBody.map((b) => ({ path: b.path, value: b.value })),
             collectionId: collection?.id,

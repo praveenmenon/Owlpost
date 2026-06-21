@@ -18,7 +18,7 @@ import { getApiBase, isGuestLocalMode, getSidecarBase } from './config';
 import { sidecarFetch, SidecarClientError, sidecarDecode, sidecarEncode } from './sidecarClient';
 import { filesToProtoMap, reloadGuestSidecarProtos, preferSidecarForDemoMocks, shouldUseSidecarCodec } from './guestSidecar';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from './constants';
-import { demoGrpcRunUrl } from './sampleDemoGrpc';
+import { demoGrpcRunUrl, resolveDemoGrpcRunUrl } from './sampleDemoGrpc';
 import { formatRequestError } from './requestErrorMessage';
 import { crossFetch } from '../platform/transport';
 import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, trackProtobufError } from '../analytics';
@@ -678,10 +678,10 @@ async function runDemoClientStreamBatch(
     messages: resolvedBodyMessages,
     collectionId: data.collectionId,
   };
-  const mock = preferSidecarForDemoMocks()
+  const mock = preferSidecarForDemoMocks(data.collectionId)
     ? await sidecarRequest<RunResponse>('/v1/demo/grpc/client-stream', {
         method: 'POST',
-        body: JSON.stringify({ fullMethod, messages: resolvedBodyMessages }),
+        body: JSON.stringify(payload),
       })
     : await apiRequest<RunResponse>('/api/demo/grpc/client-stream', {
         method: 'POST',
@@ -697,18 +697,19 @@ async function runDemoClientStreamBatch(
 /** Fetch demo server-stream mock chunks (StreamUsers) via sidecar or cloud API. */
 export async function fetchDemoServerStreamChunks(opts: {
   url: string;
+  requestId?: string;
   protoMessage?: string;
   fields: { path: string; value: any }[];
   collectionId?: string;
 }): Promise<string[]> {
   const payload = {
     method: 'POST',
-    url: opts.url,
+    url: resolveDemoGrpcRunUrl(opts.url, opts.requestId),
     protoMessage: opts.protoMessage,
     body: opts.fields,
     collectionId: opts.collectionId,
   };
-  const data = preferSidecarForDemoMocks()
+  const data = preferSidecarForDemoMocks(opts.collectionId)
     ? await sidecarRequest<{ chunks?: string[] }>('/v1/demo/grpc/server-stream', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -965,6 +966,7 @@ export async function openClientStream(opts: {
   requestId: string;
   timeoutSeconds?: number;
   useTls?: boolean;
+  collectionId?: string;
 }): Promise<{ streamId: string }> {
   if (!window.dh?.grpcStreamOpen) throw new Error('grpcStreamOpen is not available (desktop only)');
   let rawUrl = opts.resolvedUrl.trim();
@@ -989,6 +991,8 @@ export async function openClientStream(opts: {
     timeoutMs,
     metadata: opts.resolvedHeaders,
     useTls,
+    collectionId: opts.collectionId,
+    demoMockViaSidecar: preferSidecarForDemoMocks(opts.collectionId),
   });
 }
 
@@ -1099,6 +1103,8 @@ export async function startServerStream(opts: {
         responseType: 'demo.v1.UserProfile',
         body: opts.fields,
         methodType: 'SERVER_STREAMING',
+        collectionId: opts.collectionId,
+        demoMockViaSidecar: preferSidecarForDemoMocks(opts.collectionId),
       }
     : undefined;
   return window.dh.grpcServerStreamStart({
@@ -1125,6 +1131,7 @@ export async function openBidiStream(opts: {
   requestId: string;
   timeoutSeconds?: number;
   useTls?: boolean;
+  collectionId?: string;
 }): Promise<{ streamId: string }> {
   if (!window.dh?.grpcBidiStreamOpen) throw new Error('grpcBidiStreamOpen is not available (desktop only)');
   let rawUrl = opts.resolvedUrl.trim();
@@ -1149,6 +1156,8 @@ export async function openBidiStream(opts: {
     timeoutMs,
     metadata: opts.resolvedHeaders,
     useTls,
+    collectionId: opts.collectionId,
+    demoMockViaSidecar: preferSidecarForDemoMocks(opts.collectionId),
   });
 }
 
@@ -1295,7 +1304,7 @@ export const runnerApi = {
         collectionId: data.collectionId,
         requestId: data.requestId,
       };
-      if (preferSidecarForDemoMocks()) {
+      if (preferSidecarForDemoMocks(data.collectionId)) {
         return sidecarRequest<RunResponse>('/v1/demo/run', {
           method: 'POST',
           body: JSON.stringify(demoPayload),

@@ -4,7 +4,12 @@
  */
 
 const assert = require("node:assert/strict");
-const { isDemoGrpcTarget } = require("../out/demo-grpc-local.js");
+const {
+  isDemoGrpcTarget,
+  isDemoServerStream,
+  openDemoServerStream,
+  cancelDemoServerStream,
+} = require("../out/demo-grpc-local.js");
 
 function test(name, fn) {
   try {
@@ -32,4 +37,13 @@ test("isDemoGrpcTarget rejects other hosts", () => {
   assert.equal(isDemoGrpcTarget("localhost:50051"), false);
   assert.equal(isDemoGrpcTarget("demo.localhost:50051"), false);
   assert.equal(isDemoGrpcTarget(""), false);
+});
+
+test("demo server stream cancel removes session", () => {
+  const streamId = "ss-test-cancel-1";
+  assert.equal(isDemoServerStream(streamId), false);
+  openDemoServerStream(streamId);
+  assert.equal(isDemoServerStream(streamId), true);
+  cancelDemoServerStream(streamId);
+  assert.equal(isDemoServerStream(streamId), false);
 });

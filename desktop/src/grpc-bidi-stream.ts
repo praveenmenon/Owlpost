@@ -18,6 +18,8 @@ export interface BidiStreamOpenOptions {
   timeoutMs?: number;
   metadata?: Record<string, string>;
   useTls?: boolean;
+  collectionId?: string;
+  demoMockViaSidecar?: boolean;
 }
 
 interface BidiStreamSession {
@@ -74,7 +76,10 @@ export async function handleGrpcBidiStreamOpen(
   const webContents = event.sender;
 
   if (isDemoGrpcTarget(target)) {
-    openDemoBidiStream(streamId, fullMethod, webContents);
+    openDemoBidiStream(streamId, fullMethod, webContents, {
+      collectionId: opts.collectionId,
+      demoMockViaSidecar: opts.demoMockViaSidecar,
+    });
     log.info(`[grpc-bidi-stream] Opened demo ${streamId} for ${fullMethod}`);
     return { streamId };
   }

@@ -55,6 +55,8 @@ contextBridge.exposeInMainWorld("dh", {
     timeoutMs?: number;
     metadata?: Record<string, string>;
     useTls?: boolean;
+    collectionId?: string;
+    demoMockViaSidecar?: boolean;
   }) => ipcRenderer.invoke("dh:grpc-stream-open", opts),
   grpcStreamSend: (opts: {
     streamId: string;
@@ -81,6 +83,8 @@ contextBridge.exposeInMainWorld("dh", {
       url: string;
       protoMessage?: string;
       body?: Array<{ path: string; value: unknown }>;
+      collectionId?: string;
+      demoMockViaSidecar?: boolean;
     };
   }) => ipcRenderer.invoke("dh:grpc-server-stream-start", opts),
   grpcServerStreamCancel: (opts: { streamId: string }) =>
@@ -106,6 +110,8 @@ contextBridge.exposeInMainWorld("dh", {
     timeoutMs?: number;
     metadata?: Record<string, string>;
     useTls?: boolean;
+    collectionId?: string;
+    demoMockViaSidecar?: boolean;
   }) => ipcRenderer.invoke("dh:grpc-bidi-stream-open", opts),
   grpcBidiStreamSend: (opts: {
     streamId: string;
@@ -270,6 +276,8 @@ declare global {
         timeoutMs?: number;
         metadata?: Record<string, string>;
         useTls?: boolean;
+        collectionId?: string;
+        demoMockViaSidecar?: boolean;
       }) => Promise<{ streamId: string }>;
       grpcStreamSend: (opts: {
         streamId: string;
@@ -299,6 +307,8 @@ declare global {
           url: string;
           protoMessage?: string;
           body?: Array<{ path: string; value: unknown }>;
+          collectionId?: string;
+          demoMockViaSidecar?: boolean;
         };
       }) => Promise<{ streamId: string }>;
       grpcServerStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;

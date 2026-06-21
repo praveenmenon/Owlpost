@@ -42,6 +42,8 @@ declare global {
         timeoutMs?: number;
         metadata?: Record<string, string>;
         useTls?: boolean;
+        collectionId?: string;
+        demoMockViaSidecar?: boolean;
       }) => Promise<{ streamId: string }>;
       grpcStreamSend: (opts: {
         streamId: string;
@@ -73,6 +75,8 @@ declare global {
           url: string;
           protoMessage?: string;
           body?: Array<{ path: string; value: unknown }>;
+          collectionId?: string;
+          demoMockViaSidecar?: boolean;
         };
       }) => Promise<{ streamId: string }>;
       grpcServerStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;
@@ -86,6 +90,8 @@ declare global {
         timeoutMs?: number;
         metadata?: Record<string, string>;
         useTls?: boolean;
+        collectionId?: string;
+        demoMockViaSidecar?: boolean;
       }) => Promise<{ streamId: string }>;
       grpcBidiStreamSend: (opts: {
         streamId: string;

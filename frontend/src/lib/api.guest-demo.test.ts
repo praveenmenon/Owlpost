@@ -18,6 +18,11 @@ describe('isDemoURL', () => {
     expect(isDemoURL('https://example.com/api/collections')).toBe(false);
     expect(isDemoURL('')).toBe(false);
   });
+
+  it('detects host-only demo.local gRPC targets', () => {
+    expect(isDemoURL('demo.local:50051')).toBe(true);
+    expect(isDemoURL('http://demo.local:50051')).toBe(true);
+  });
 });
 
 describe('normalizeMessageFieldsResponse', () => {

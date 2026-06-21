@@ -60,14 +60,14 @@ async function postDemoMockJSON<T>(
   sidecarPath: string,
   apiPath: string,
   body: unknown,
+  opts?: { preferSidecar?: boolean },
 ): Promise<T> {
+  const preferSidecar = opts?.preferSidecar !== false;
   const sidecarBase = getSidecarBaseUrl();
-  if (sidecarBase) {
-    try {
-      return await postJSON<T>(`${sidecarBase.replace(/\/+$/, "")}${sidecarPath}`, body);
-    } catch {
-      // Sidecar unavailable or request failed — fall through to cloud when signed in.
-    }
+  if (preferSidecar && sidecarBase) {
+    // Sidecar is running — use it exclusively so application errors are not masked
+    // by a cloud fallback (guest mode often has no session cookies).
+    return postJSON<T>(`${sidecarBase.replace(/\/+$/, "")}${sidecarPath}`, body);
   }
 
   const cloudUrl = `${getBackendBase()}${apiPath}`;
@@ -77,37 +77,74 @@ async function postDemoMockJSON<T>(
   return postJSON<T>(cloudUrl, body, headers);
 }
 
+const demoServerStreamSessions = new Set<string>();
+
+export function isDemoServerStream(streamId: string): boolean {
+  return demoServerStreamSessions.has(streamId);
+}
+
+export function openDemoServerStream(streamId: string): void {
+  demoServerStreamSessions.add(streamId);
+}
+
+export function cancelDemoServerStream(streamId: string): void {
+  demoServerStreamSessions.delete(streamId);
+}
+
 export async function simulateDemoServerStream(
   webContents: WebContents,
   streamId: string,
   payload: Record<string, unknown>,
 ): Promise<void> {
-  const { chunks } = await postDemoMockJSON<{ chunks: string[] }>(
-    "/v1/demo/grpc/server-stream",
-    "/api/demo/grpc/server-stream",
-    {
-      method: "POST",
-      ...payload,
-    },
-  );
-  let index = 0;
-  for (const chunkBase64 of chunks || []) {
-    const i = index;
-    index += 1;
-    await new Promise((r) => setTimeout(r, 120));
-    if (!webContents.isDestroyed()) {
-      webContents.send("dh:grpc-server-stream-chunk", { streamId, chunkBase64, index: i });
+  try {
+    const preferSidecar = payload.demoMockViaSidecar !== false;
+    const { chunks } = await postDemoMockJSON<{ chunks: string[] }>(
+      "/v1/demo/grpc/server-stream",
+      "/api/demo/grpc/server-stream",
+      {
+        method: "POST",
+        ...payload,
+      },
+      { preferSidecar },
+    );
+    if (!demoServerStreamSessions.has(streamId)) {
+      return;
     }
-  }
-  await new Promise((r) => setTimeout(r, 40));
-  if (!webContents.isDestroyed()) {
-    webContents.send("dh:grpc-server-stream-end", { streamId });
+    let index = 0;
+    for (const chunkBase64 of chunks || []) {
+      if (!demoServerStreamSessions.has(streamId)) {
+        return;
+      }
+      const i = index;
+      index += 1;
+      await new Promise((r) => setTimeout(r, 120));
+      if (!demoServerStreamSessions.has(streamId)) {
+        return;
+      }
+      if (!webContents.isDestroyed()) {
+        webContents.send("dh:grpc-server-stream-chunk", { streamId, chunkBase64, index: i });
+      }
+    }
+    if (!demoServerStreamSessions.has(streamId)) {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 40));
+    if (!demoServerStreamSessions.has(streamId)) {
+      return;
+    }
+    if (!webContents.isDestroyed()) {
+      webContents.send("dh:grpc-server-stream-end", { streamId });
+    }
+  } finally {
+    demoServerStreamSessions.delete(streamId);
   }
 }
 
 interface DemoClientStreamSession {
   fullMethod: string;
   messages: Array<Array<{ path: string; value: unknown }>>;
+  collectionId?: string;
+  preferSidecar: boolean;
 }
 
 const demoClientSessions = new Map<string, DemoClientStreamSession>();
@@ -116,8 +153,17 @@ export function isDemoClientStream(streamId: string): boolean {
   return demoClientSessions.has(streamId);
 }
 
-export function openDemoClientStream(streamId: string, fullMethod: string): void {
-  demoClientSessions.set(streamId, { fullMethod, messages: [] });
+export function openDemoClientStream(
+  streamId: string,
+  fullMethod: string,
+  opts?: { collectionId?: string; demoMockViaSidecar?: boolean },
+): void {
+  demoClientSessions.set(streamId, {
+    fullMethod,
+    messages: [],
+    collectionId: opts?.collectionId,
+    preferSidecar: opts?.demoMockViaSidecar !== false,
+  });
 }
 
 export function recordDemoClientStreamFields(
@@ -147,7 +193,9 @@ export async function finishDemoClientStream(streamId: string): Promise<{
     {
       fullMethod: session.fullMethod,
       messages: session.messages,
+      collectionId: session.collectionId,
     },
+    { preferSidecar: session.preferSidecar },
   );
   const raw = String(mock.Raw || mock.raw || "");
   const b64 = raw.startsWith("base64:") ? raw.slice("base64:".length) : raw;
@@ -167,6 +215,8 @@ interface DemoBidiSession {
   fullMethod: string;
   seq: number;
   webContents: WebContents;
+  collectionId?: string;
+  preferSidecar: boolean;
 }
 
 const demoBidiSessions = new Map<string, DemoBidiSession>();
@@ -179,8 +229,15 @@ export function openDemoBidiStream(
   streamId: string,
   fullMethod: string,
   webContents: WebContents,
+  opts?: { collectionId?: string; demoMockViaSidecar?: boolean },
 ): void {
-  demoBidiSessions.set(streamId, { fullMethod, seq: 0, webContents });
+  demoBidiSessions.set(streamId, {
+    fullMethod,
+    seq: 0,
+    webContents,
+    collectionId: opts?.collectionId,
+    preferSidecar: opts?.demoMockViaSidecar !== false,
+  });
 }
 
 export async function sendDemoBidiStreamMessage(
@@ -200,7 +257,9 @@ export async function sendDemoBidiStreamMessage(
       fullMethod: session.fullMethod,
       body: fields,
       sequence: seq,
+      collectionId: session.collectionId,
     },
+    { preferSidecar: session.preferSidecar },
   );
   if (!session.webContents.isDestroyed()) {
     session.webContents.send("dh:grpc-bidi-stream-chunk", {

@@ -40,6 +40,16 @@ describe('guestSidecar demo helpers', () => {
     expect(preferSidecarForDemoMocks()).toBe(true);
   });
 
+  it('preferSidecarForDemoMocks is false on signed-in desktop when collectionId is set', () => {
+    setGuestLocalMode(false);
+    expect(preferSidecarForDemoMocks('col-123')).toBe(false);
+  });
+
+  it('preferSidecarForDemoMocks stays true in guest mode even with collectionId', () => {
+    setGuestLocalMode(true);
+    expect(preferSidecarForDemoMocks('local-col-1')).toBe(true);
+  });
+
   it('preferSidecarForDemoMocks is false on web', () => {
     vi.stubGlobal('window', { dh: undefined });
     expect(preferSidecarForDemoMocks()).toBe(false);

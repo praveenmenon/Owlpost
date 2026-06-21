@@ -2,7 +2,13 @@ import * as grpc from "@grpc/grpc-js";
 import type { WebContents } from "electron";
 import log from "electron-log";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "./constants";
-import { isDemoGrpcTarget, simulateDemoServerStream } from "./demo-grpc-local.js";
+import {
+  cancelDemoServerStream,
+  isDemoGrpcTarget,
+  isDemoServerStream,
+  openDemoServerStream,
+  simulateDemoServerStream,
+} from "./demo-grpc-local.js";
 
 export interface ServerStreamStartOptions {
   target: string;
@@ -15,6 +21,8 @@ export interface ServerStreamStartOptions {
     url: string;
     protoMessage?: string;
     body?: Array<{ path: string; value: unknown }>;
+    collectionId?: string;
+    demoMockViaSidecar?: boolean;
   };
 }
 
@@ -56,10 +64,13 @@ export async function handleGrpcServerStreamStart(
 
   if (isDemoGrpcTarget(target) && opts.demoRun) {
     log.info(`[grpc-server-stream] Demo stream ${streamId} for ${fullMethod}`);
+    openDemoServerStream(streamId);
     void simulateDemoServerStream(webContents, streamId, {
       url: opts.demoRun.url,
       protoMessage: opts.demoRun.protoMessage || "",
       body: opts.demoRun.body || [],
+      collectionId: opts.demoRun.collectionId,
+      demoMockViaSidecar: opts.demoRun.demoMockViaSidecar,
     }).catch((err) => {
       log.warn(`[grpc-server-stream] Demo stream error: ${streamId}`, err);
       if (!webContents.isDestroyed()) {
@@ -144,6 +155,12 @@ export async function handleGrpcServerStreamCancel(
   _event: unknown,
   opts: { streamId: string }
 ): Promise<{ cancelled: boolean }> {
+  if (isDemoServerStream(opts.streamId)) {
+    cancelDemoServerStream(opts.streamId);
+    log.info(`[grpc-server-stream] Cancelled demo ${opts.streamId}`);
+    return { cancelled: true };
+  }
+
   const session = serverStreamSessions.get(opts.streamId);
   if (!session) return { cancelled: false };
   try {
