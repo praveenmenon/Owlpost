@@ -1603,9 +1603,13 @@ async function openAuthWindow(loginUrl: string): Promise<OpenAuthWindowResult> {
     const detail = healthError || `HTTP ${healthStatus ?? 'unreachable'}`;
     log.error('[AUTH] Backend not reachable; refusing to open browser', { backendBase, detail });
     emitRendererLog('error', '[AUTH] Backend not reachable', { backendBase, detail });
+    const isLocalDevApi = /localhost|127\.0\.0\.1/.test(backendBase);
+    const helpText = isLocalDevApi
+      ? 'This build is pointed at a local API. To sign in from source, run "make desktop" from the repo (starts the API on :8080). Downloaded builds should use the cloud API — reinstall from owlpostapp.com/download or rebuild with DESKTOP_API_URL set.\n\nTo use Owlpost without signing in, choose "Continue without account" on the welcome screen.'
+      : 'Check your internet connection and try again. If the problem persists, visit owlpostapp.com/support.';
     dialog.showErrorBox(
       'Backend not reachable',
-      `Owlpost could not reach the API at ${backendBase}.\n\nStart the stack with "make desktop" from the repo root and ensure backend/etc/config/config.dev.env exists with your Auth0 credentials.\n\n(${detail})`
+      `Owlpost could not reach the API at ${backendBase}.\n\n${helpText}\n\n(${detail})`
     );
     return { ok: false, blocked: true };
   }

@@ -571,36 +571,15 @@ jobs:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: npm run build
-
-      - name: Verify DESKTOP_API_URL injection
-        working-directory: ./desktop
+          DESKTOP_REQUIRE_CLOUD_API: "1"
         shell: bash
         run: |
-          echo "=== Checking compiled files for API URL ==="
-          echo "Looking for: ${{ vars.DESKTOP_API_URL }}"
-          
-          if grep -q "${{ vars.DESKTOP_API_URL }}" out/preload.js; then
-            echo "✓ preload.js contains the API URL"
-            grep -n "dh-api-dev" out/preload.js | head -3
-          else
-            echo "✗ ERROR: preload.js does NOT contain the API URL"
-            echo "Contents of preload.js (first 50 lines):"
-            head -50 out/preload.js
+          set -euo pipefail
+          if [ -z "${DESKTOP_API_URL}" ]; then
+            echo "::error::GitHub variable DESKTOP_API_URL is empty; desktop builds would default to localhost:8080"
             exit 1
           fi
-          
-          if grep -q "${{ vars.DESKTOP_API_URL }}" out/main.js; then
-            echo "✓ main.js contains the API URL"
-          else
-            echo "✗ ERROR: main.js does NOT contain the API URL"
-          fi
-          
-          if grep -q "${{ vars.DESKTOP_API_URL }}" out/backendBase.js; then
-            echo "✓ backendBase.js contains the API URL"
-          else
-            echo "✗ ERROR: backendBase.js does NOT contain the API URL"
-          fi
+          npm run build
 
       - name: Verify desktop pack (electron-builder schema/deps)
         working-directory: ./desktop
@@ -910,36 +889,15 @@ jobs:
           GA4_DEV_ID: ""
           DH_CHANNEL: ${{ env.DH_CHANNEL }}
           DESKTOP_API_URL: ${{ vars.DESKTOP_API_URL }}
-        run: npm run build
-
-      - name: Verify DESKTOP_API_URL injection
-        working-directory: ./desktop
+          DESKTOP_REQUIRE_CLOUD_API: "1"
         shell: bash
         run: |
-          echo "=== Checking compiled files for API URL ==="
-          echo "Looking for: ${{ vars.DESKTOP_API_URL }}"
-          
-          if grep -q "${{ vars.DESKTOP_API_URL }}" out/preload.js; then
-            echo "✓ preload.js contains the API URL"
-            grep -n "dh-api-dev" out/preload.js | head -3
-          else
-            echo "✗ ERROR: preload.js does NOT contain the API URL"
-            echo "Contents of preload.js (first 50 lines):"
-            head -50 out/preload.js
+          set -euo pipefail
+          if [ -z "${DESKTOP_API_URL}" ]; then
+            echo "::error::GitHub variable DESKTOP_API_URL is empty; desktop builds would default to localhost:8080"
             exit 1
           fi
-          
-          if grep -q "${{ vars.DESKTOP_API_URL }}" out/main.js; then
-            echo "✓ main.js contains the API URL"
-          else
-            echo "✗ ERROR: main.js does NOT contain the API URL"
-          fi
-          
-          if grep -q "${{ vars.DESKTOP_API_URL }}" out/backendBase.js; then
-            echo "✓ backendBase.js contains the API URL"
-          else
-            echo "✗ ERROR: backendBase.js does NOT contain the API URL"
-          fi
+          npm run build
 
       - name: Verify desktop pack (electron-builder schema/deps)
         working-directory: ./desktop
