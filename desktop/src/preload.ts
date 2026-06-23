@@ -231,13 +231,27 @@ contextBridge.exposeInMainWorld("dh", {
   sidecarBase: "" as string,
   guestLocalMode: false as boolean,
   getSidecarBase: () => ipcRenderer.invoke("dh:get-sidecar-base") as Promise<string | null>,
-  reloadSidecarProtos: () => ipcRenderer.invoke("dh:reload-sidecar-protos") as Promise<boolean>,
+  reloadSidecarProtos: (collectionId?: string) =>
+    ipcRenderer.invoke("dh:reload-sidecar-protos", collectionId) as Promise<boolean>,
   ensureGuestWorkspace: () => ipcRenderer.invoke("dh:guest-workspace-bootstrap"),
+  listGuestCollections: () => ipcRenderer.invoke("dh:guest-collections-list") as Promise<Record<string, unknown>[]>,
   saveGuestCollection: (collection: Record<string, unknown>) =>
     ipcRenderer.invoke("dh:guest-collection-save", collection),
-  copyGuestProto: (sourcePath: string) => ipcRenderer.invoke("dh:guest-proto-copy", sourcePath),
-  writeGuestProtos: (files: Record<string, string>) =>
-    ipcRenderer.invoke("dh:guest-proto-write", files) as Promise<{ protos: Record<string, string> }>,
+  copyGuestProto: (sourcePath: string, collectionId?: string) =>
+    ipcRenderer.invoke("dh:guest-proto-copy", sourcePath, collectionId),
+  writeGuestProtos: (payload: {
+    scope: "global" | "collection";
+    collectionId?: string;
+    files: Record<string, string>;
+  }) => ipcRenderer.invoke("dh:guest-proto-write", payload),
+  listGuestProtos: (payload: { scope: "global" | "collection"; collectionId?: string }) =>
+    ipcRenderer.invoke("dh:guest-proto-list", payload),
+  deleteGuestProto: (payload: { scope: "global" | "collection"; collectionId?: string; name: string }) =>
+    ipcRenderer.invoke("dh:guest-proto-delete", payload),
+  loadSidecarProtosForCollection: (collectionId: string) =>
+    ipcRenderer.invoke("dh:load-sidecar-protos-for-collection", collectionId) as Promise<{ ok: boolean }>,
+  recomputeGuestCollectionStats: (collectionId: string) =>
+    ipcRenderer.invoke("dh:recompute-guest-collection-stats", collectionId),
 
   secretsGetEnvironment: (ownerSub: string, envName: string) =>
     ipcRenderer.invoke("dh:secrets:get-environment", ownerSub, envName) as Promise<Record<string, string>>,

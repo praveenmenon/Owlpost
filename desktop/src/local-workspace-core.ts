@@ -7,6 +7,14 @@ export { buildSampleCollection, CURRENT_SAMPLE_SEED_VERSION };
 
 export const DEMO_PROTO_FILENAME = "demo.proto";
 export const SAMPLE_COLLECTION_FILENAME = "sample.json";
+export const SAMPLE_COLLECTION_ID = "sample";
+
+export interface LocalCollectionStats {
+  httpRequestCount: number;
+  rpcMethodCount: number;
+  itemCount: number;
+  protosReady: boolean;
+}
 
 export interface LocalCollectionFile {
   version: 1;
@@ -19,6 +27,7 @@ export interface LocalCollectionFile {
   protoRoots: string[];
   variables?: Record<string, string>;
   requests: Array<Record<string, unknown>>;
+  stats?: LocalCollectionStats;
   createdAt: string;
   updatedAt: string;
 }
@@ -35,20 +44,46 @@ export interface GuestWorkspaceBootstrap {
   collections: LocalCollectionFile[];
 }
 
+export type GuestProtoScope = "global" | "collection";
+
 export function owlPostProtosDir(owlPostDir: string): string {
   return path.join(owlPostDir, "protos");
+}
+
+export function globalProtosDir(owlPostDir: string): string {
+  return path.join(owlPostProtosDir(owlPostDir), "global");
 }
 
 export function owlPostCollectionsDir(owlPostDir: string): string {
   return path.join(owlPostDir, "collections");
 }
 
+export function collectionProtosDir(owlPostDir: string, collectionId: string): string {
+  const safeId = sanitizeCollectionIdForPath(collectionId);
+  return path.join(owlPostCollectionsDir(owlPostDir), safeId, "protos");
+}
+
 export function installIdFilePath(userDataDir: string): string {
   return path.join(userDataDir, "install-id.json");
 }
 
+export function workspaceMigrationsFilePath(userDataDir: string): string {
+  return path.join(userDataDir, "workspace-migrations.json");
+}
+
 export function secretsDirPath(userDataDir: string): string {
   return path.join(userDataDir, "secrets");
+}
+
+export function sanitizeCollectionIdForPath(collectionId: string): string {
+  const id = String(collectionId || "").trim();
+  if (!id) {
+    throw new Error("collection id is required");
+  }
+  if (id.includes("\0") || id.includes("/") || id.includes("\\") || id === "." || id === "..") {
+    throw new Error("invalid collection id for path");
+  }
+  return id;
 }
 
 export function getOrCreateInstallIdAt(userDataDir: string): string {
@@ -70,7 +105,7 @@ export function getOrCreateInstallIdAt(userDataDir: string): string {
 }
 
 export function ensureWorkspaceLayout(layout: WorkspaceLayout): void {
-  fs.mkdirSync(owlPostProtosDir(layout.owlPostDir), { recursive: true });
+  fs.mkdirSync(globalProtosDir(layout.owlPostDir), { recursive: true });
   fs.mkdirSync(owlPostCollectionsDir(layout.owlPostDir), { recursive: true });
   fs.mkdirSync(secretsDirPath(layout.userDataDir), { recursive: true });
 }
@@ -94,15 +129,12 @@ export function seedSampleIfNeeded(layout: WorkspaceLayout, demoProtoContent: st
   ensureDemoProto(layout, demoProtoContent);
   const samplePath = path.join(owlPostCollectionsDir(layout.owlPostDir), SAMPLE_COLLECTION_FILENAME);
   if (shouldReseedSample(samplePath)) {
-    fs.writeFileSync(samplePath, JSON.stringify(buildSampleCollection(), null, 2), "utf8");
+    const sample = buildSampleCollection() as LocalCollectionFile;
+    sample.stats = buildLocalCollectionStats(sample);
+    fs.writeFileSync(samplePath, JSON.stringify(sample, null, 2), "utf8");
   }
 }
 
-/**
- * Reports whether content matches a defective or outdated built-in sample template
- * that should be replaced once. Returns false for the current template and for
- * user-customized protos so legitimate edits are not overwritten on bootstrap.
- */
 export function demoProtoIsKnownStaleStock(content: string, currentTemplate: string): boolean {
   if (content.trim() === currentTemplate.trim()) {
     return false;
@@ -121,9 +153,10 @@ export function demoProtoIsKnownStaleStock(content: string, currentTemplate: str
   return false;
 }
 
-/** Writes demo.proto when missing or when the sample service definition is known stale stock. */
+/** Writes demo.proto under the sample collection proto dir. */
 export function ensureDemoProto(layout: WorkspaceLayout, demoProtoContent: string): void {
-  const protoPath = path.join(owlPostProtosDir(layout.owlPostDir), DEMO_PROTO_FILENAME);
+  const protoPath = path.join(collectionProtosDir(layout.owlPostDir, SAMPLE_COLLECTION_ID), DEMO_PROTO_FILENAME);
+  fs.mkdirSync(path.dirname(protoPath), { recursive: true });
   if (!fs.existsSync(protoPath)) {
     fs.writeFileSync(protoPath, demoProtoContent, "utf8");
     return;
@@ -160,6 +193,7 @@ export function sanitizeProtoRelativePath(filename: string): string {
 }
 
 function walkProtosAt(dir: string, prefix: string, protos: Record<string, string>): void {
+  if (!fs.existsSync(dir)) return;
   for (const entry of fs.readdirSync(dir)) {
     const full = path.join(dir, entry);
     const stat = fs.statSync(full);
@@ -174,14 +208,83 @@ function walkProtosAt(dir: string, prefix: string, protos: Record<string, string
   }
 }
 
-export function readProtosAt(owlPostDir: string): Record<string, string> {
+export interface GuestProtoListEntry {
+  name: string;
+  updatedAt?: string;
+}
+
+function listProtoEntriesAt(dir: string, prefix: string): GuestProtoListEntry[] {
+  const entries: GuestProtoListEntry[] = [];
+  if (!fs.existsSync(dir)) return entries;
+  for (const entry of fs.readdirSync(dir)) {
+    const full = path.join(dir, entry);
+    const stat = fs.statSync(full);
+    if (stat.isDirectory()) {
+      const nextPrefix = prefix ? `${prefix}/${entry}` : entry;
+      entries.push(...listProtoEntriesAt(full, nextPrefix));
+      continue;
+    }
+    if (!entry.endsWith(".proto")) continue;
+    const rel = (prefix ? `${prefix}/${entry}` : entry).replace(/\\/g, "/");
+    entries.push({ name: rel, updatedAt: stat.mtime.toISOString() });
+  }
+  return entries;
+}
+
+export function listProtoEntriesInDir(dir: string): GuestProtoListEntry[] {
+  return listProtoEntriesAt(dir, "");
+}
+
+function writeProtosToDir(dir: string, files: Record<string, string>): void {
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [filename, content] of Object.entries(files)) {
+    const safeRel = sanitizeProtoRelativePath(filename);
+    const dest = path.join(dir, safeRel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, content, "utf8");
+  }
+}
+
+export function readGlobalProtosAt(owlPostDir: string): Record<string, string> {
   const protos: Record<string, string> = {};
-  const dir = owlPostProtosDir(owlPostDir);
-  if (!fs.existsSync(dir)) return protos;
-  walkProtosAt(dir, "", protos);
+  walkProtosAt(globalProtosDir(owlPostDir), "", protos);
   return protos;
 }
 
+export function writeGlobalProtosAt(owlPostDir: string, files: Record<string, string>): Record<string, string> {
+  writeProtosToDir(globalProtosDir(owlPostDir), files);
+  return readGlobalProtosAt(owlPostDir);
+}
+
+export function readCollectionProtosAt(owlPostDir: string, collectionId: string): Record<string, string> {
+  const protos: Record<string, string> = {};
+  walkProtosAt(collectionProtosDir(owlPostDir, collectionId), "", protos);
+  return protos;
+}
+
+export function writeCollectionProtosAt(
+  owlPostDir: string,
+  collectionId: string,
+  files: Record<string, string>,
+): Record<string, string> {
+  writeProtosToDir(collectionProtosDir(owlPostDir, collectionId), files);
+  return readCollectionProtosAt(owlPostDir, collectionId);
+}
+
+/** @deprecated Legacy flat protos root; use mergeProtosForCollection instead. */
+export function readProtosAt(owlPostDir: string): Record<string, string> {
+  const protos: Record<string, string> = {};
+  const legacyDir = owlPostProtosDir(owlPostDir);
+  if (!fs.existsSync(legacyDir)) return protos;
+  for (const entry of fs.readdirSync(legacyDir)) {
+    const full = path.join(legacyDir, entry);
+    if (!fs.statSync(full).isFile() || !entry.endsWith(".proto")) continue;
+    protos[entry] = fs.readFileSync(full, "utf8");
+  }
+  return protos;
+}
+
+/** @deprecated Legacy flat write; use scoped write helpers. */
 export function writeProtosAt(owlPostDir: string, files: Record<string, string>): void {
   const dir = owlPostProtosDir(owlPostDir);
   fs.mkdirSync(dir, { recursive: true });
@@ -191,6 +294,39 @@ export function writeProtosAt(owlPostDir: string, files: Record<string, string>)
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, content, "utf8");
   }
+}
+
+export function mergeProtosForCollection(owlPostDir: string, collectionId: string): Record<string, string> {
+  const merged: Record<string, string> = { ...readGlobalProtosAt(owlPostDir) };
+  const collectionProtos = readCollectionProtosAt(owlPostDir, collectionId);
+  for (const [name, content] of Object.entries(collectionProtos)) {
+    merged[name] = content;
+  }
+  return merged;
+}
+
+export function countPlainHttpRequests(requests: Array<Record<string, unknown>>): number {
+  let n = 0;
+  for (const req of requests) {
+    const grpc = req.grpcFullMethod ?? req.grpc_full_method;
+    if (typeof grpc === "string" && grpc.trim()) continue;
+    n += 1;
+  }
+  return n;
+}
+
+export function buildLocalCollectionStats(
+  collection: Pick<LocalCollectionFile, "requests">,
+  rpcMethodCount = 0,
+  protosReady = true,
+): LocalCollectionStats {
+  const httpRequestCount = countPlainHttpRequests(collection.requests || []);
+  return {
+    httpRequestCount,
+    rpcMethodCount,
+    itemCount: httpRequestCount + rpcMethodCount,
+    protosReady,
+  };
 }
 
 export function readCollectionsAt(owlPostDir: string): LocalCollectionFile[] {
@@ -211,14 +347,74 @@ export function readCollectionsAt(owlPostDir: string): LocalCollectionFile[] {
   return collections;
 }
 
+function readWorkspaceMigrations(userDataDir: string): Record<string, boolean> {
+  const filePath = workspaceMigrationsFilePath(userDataDir);
+  try {
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, boolean>;
+      return parsed && typeof parsed === "object" ? parsed : {};
+    }
+  } catch {
+    // ignore
+  }
+  return {};
+}
+
+function markWorkspaceMigration(userDataDir: string, key: string): void {
+  const filePath = workspaceMigrationsFilePath(userDataDir);
+  const current = readWorkspaceMigrations(userDataDir);
+  current[key] = true;
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(current, null, 2), "utf8");
+}
+
+/** One-time migration from flat ~/OwlPost/protos/*.proto to scoped layout. */
+export function migrateLegacyFlatProtosIfNeeded(layout: WorkspaceLayout): void {
+  const migrations = readWorkspaceMigrations(layout.userDataDir);
+  if (migrations.protoScopeV1) {
+    return;
+  }
+
+  const legacyDir = owlPostProtosDir(layout.owlPostDir);
+  if (fs.existsSync(legacyDir)) {
+    for (const entry of fs.readdirSync(legacyDir)) {
+      const full = path.join(legacyDir, entry);
+      if (!fs.statSync(full).isFile() || !entry.endsWith(".proto")) continue;
+
+      if (entry === DEMO_PROTO_FILENAME) {
+        const dest = path.join(collectionProtosDir(layout.owlPostDir, SAMPLE_COLLECTION_ID), DEMO_PROTO_FILENAME);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        if (!fs.existsSync(dest)) {
+          fs.renameSync(full, dest);
+        } else {
+          fs.unlinkSync(full);
+        }
+        continue;
+      }
+
+      const globalDest = path.join(globalProtosDir(layout.owlPostDir), entry);
+      fs.mkdirSync(path.dirname(globalDest), { recursive: true });
+      if (!fs.existsSync(globalDest)) {
+        fs.renameSync(full, globalDest);
+      } else {
+        fs.unlinkSync(full);
+      }
+    }
+  }
+
+  markWorkspaceMigration(layout.userDataDir, "protoScopeV1");
+}
+
 export function ensureGuestWorkspaceAt(layout: WorkspaceLayout, demoProtoContent: string): GuestWorkspaceBootstrap {
   ensureWorkspaceLayout(layout);
+  migrateLegacyFlatProtosIfNeeded(layout);
   const installId = getOrCreateInstallIdAt(layout.userDataDir);
   seedSampleIfNeeded(layout, demoProtoContent);
+  const collections = readCollectionsAt(layout.owlPostDir);
   return {
     installId,
     owlPostDir: layout.owlPostDir,
-    protos: readProtosAt(layout.owlPostDir),
-    collections: readCollectionsAt(layout.owlPostDir),
+    protos: mergeProtosForCollection(layout.owlPostDir, SAMPLE_COLLECTION_ID),
+    collections,
   };
 }

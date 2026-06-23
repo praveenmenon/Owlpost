@@ -181,5 +181,6 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 	}
 
 	api.logger.Info().Msg("All API routes registered")
+	api.StartRPCStatsBackfill()
 	return nil
 }

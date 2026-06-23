@@ -18,6 +18,7 @@ import { loadEnvironmentForEditor } from '../lib/persistEnvironment';
 import { saveEnvironmentFromModal } from '../lib/saveEnvironmentFromModal';
 import { useQueryClient } from 'react-query';
 import { hasProtoCompileIssue } from '../lib/protoIssueUtils';
+import { getCollectionItemCount } from '../lib/collectionStats';
 import { ProtoDependencyWarning } from './ProtoDependencyWarning';
 import { PanelChrome } from './PanelChrome';
 import { EnvironmentModal } from './EnvironmentModal';
@@ -495,9 +496,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           </span>
                         )}
                         {(() => {
-                          const plainReqCount = (collection.requests || []).filter((r) => !(r as { grpcFullMethod?: string }).grpcFullMethod).length;
-                          const rpcCount = (methodsByCollectionId[collection.id] ?? []).length;
-                          const total = plainReqCount + rpcCount;
+                          const total = getCollectionItemCount(collection);
                           return total > 0 ? (
                             <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full flex-shrink-0">
                               {total}

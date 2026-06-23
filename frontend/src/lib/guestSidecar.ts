@@ -57,13 +57,35 @@ function dispatchProtosUpdated(): void {
   }
 }
 
-/** Load all workspace protos into the sidecar live registry (boot + post-register + sign-in). */
-export async function reloadGuestSidecarProtos(protos?: Record<string, string>): Promise<void> {
+/** Ensure the sidecar registry has protos for encode/decode/run (guest mode only). */
+export async function ensureGuestSidecarProtosBeforeCodec(collectionId: unknown): Promise<void> {
+  if (!isGuestLocalMode()) return;
+  const id = typeof collectionId === 'string' ? collectionId.trim() : '';
+  if (!id) return;
+  await loadGuestSidecarProtosForCollection(id);
+}
+
+/** Load merged global+collection protos for a collection into the sidecar registry. */
+export async function loadGuestSidecarProtosForCollection(collectionId: string): Promise<void> {
+  const dh = (window as any).dh;
+  if (dh?.loadSidecarProtosForCollection) {
+    await refreshSidecarBase();
+    await dh.loadSidecarProtosForCollection(collectionId);
+    return;
+  }
+  await reloadGuestSidecarProtos(undefined, collectionId);
+}
+
+/** Load workspace protos into the sidecar live registry (boot + post-register + sign-in). */
+export async function reloadGuestSidecarProtos(
+  protos?: Record<string, string>,
+  collectionId?: string,
+): Promise<void> {
   const dh = (window as any).dh;
 
   if (!protos && dh?.reloadSidecarProtos) {
     await refreshSidecarBase();
-    const ok = await dh.reloadSidecarProtos();
+    const ok = await dh.reloadSidecarProtos(collectionId);
     if (!ok) {
       throw new Error('Failed to load workspace protos into sidecar');
     }

@@ -16,10 +16,16 @@ const {
   ensureGuestWorkspaceAt,
   getOrCreateInstallIdAt,
   installIdFilePath,
-  readProtosAt,
   sanitizeProtoRelativePath,
+  sanitizeCollectionIdForPath,
   seedSampleIfNeeded,
-  writeProtosAt,
+  mergeProtosForCollection,
+  writeCollectionProtosAt,
+  writeGlobalProtosAt,
+  readGlobalProtosAt,
+  globalProtosDir,
+  migrateLegacyFlatProtosIfNeeded,
+  SAMPLE_COLLECTION_ID,
 } = require("../out/local-workspace-core.js");
 const { DEMO_PROTO_CONTENT } = require("../out/demo-proto-content.js");
 
@@ -83,6 +89,9 @@ test("ensureGuestWorkspaceAt seeds protos and sample once", () => {
   assert.equal(boot1.collections[0].demoEndpointPending, false);
   assert.equal(boot1.collections[0].requests.length, 4);
   assert.ok(boot1.protos["demo.proto"].includes("service UserService"));
+  assert.ok(
+    fs.existsSync(path.join(owlPost, "collections", SAMPLE_COLLECTION_ID, "protos", "demo.proto")),
+  );
 
   const boot2 = ensureGuestWorkspaceAt({ owlPostDir: owlPost, userDataDir: userData }, DEMO_PROTO_CONTENT);
   assert.equal(boot2.installId, boot1.installId);
@@ -125,13 +134,13 @@ test("sanitizeProtoRelativePath keeps nested relative paths", () => {
   assert.throws(() => sanitizeProtoRelativePath("../escape.proto"));
 });
 
-test("writeProtosAt preserves nested proto layout", () => {
+test("writeGlobalProtosAt preserves nested proto layout", () => {
   const root = tempDir("owlpost-protos-");
-  writeProtosAt(root, {
+  writeGlobalProtosAt(root, {
     "admin/types.proto": "syntax = \"proto3\";",
     "billing/types.proto": "syntax = \"proto3\"; package billing;",
   });
-  const protos = readProtosAt(root);
+  const protos = readGlobalProtosAt(root);
   assert.equal(Object.keys(protos).length, 2);
   assert.ok(protos["admin/types.proto"]);
   assert.ok(protos["billing/types.proto"]);
@@ -204,12 +213,13 @@ message ErrorResponse {
   string message = 2;
 }
 `;
-  fs.mkdirSync(path.join(root, "protos"), { recursive: true });
-  fs.writeFileSync(path.join(root, "protos", "demo.proto"), userEdited, "utf8");
+  const sampleProtoDir = path.join(root, "collections", SAMPLE_COLLECTION_ID, "protos");
+  fs.mkdirSync(sampleProtoDir, { recursive: true });
+  fs.writeFileSync(path.join(sampleProtoDir, "demo.proto"), userEdited, "utf8");
 
   ensureDemoProto({ owlPostDir: root, userDataDir: path.join(root, "userData") }, DEMO_PROTO_CONTENT);
 
-  const after = fs.readFileSync(path.join(root, "protos", "demo.proto"), "utf8");
+  const after = fs.readFileSync(path.join(sampleProtoDir, "demo.proto"), "utf8");
   assert.equal(after, userEdited);
   assert.ok(!after.includes("rpc StreamUsers"));
 });
@@ -227,13 +237,48 @@ message CreateUserRequest {
   string name = 1;
 }
 `;
-  fs.mkdirSync(path.join(root, "protos"), { recursive: true });
-  fs.writeFileSync(path.join(root, "protos", "demo.proto"), preError, "utf8");
+  const sampleProtoDir = path.join(root, "collections", SAMPLE_COLLECTION_ID, "protos");
+  fs.mkdirSync(sampleProtoDir, { recursive: true });
+  fs.writeFileSync(path.join(sampleProtoDir, "demo.proto"), preError, "utf8");
 
   ensureDemoProto({ owlPostDir: root, userDataDir: path.join(root, "userData") }, DEMO_PROTO_CONTENT);
 
-  const after = fs.readFileSync(path.join(root, "protos", "demo.proto"), "utf8");
+  const after = fs.readFileSync(path.join(sampleProtoDir, "demo.proto"), "utf8");
   assert.equal(after, DEMO_PROTO_CONTENT);
+});
+
+test("mergeProtosForCollection merges global and collection files", () => {
+  const root = tempDir("owlpost-merge-");
+  writeGlobalProtosAt(root, { "global.proto": "syntax = \"proto3\"; package g;" });
+  writeCollectionProtosAt(root, SAMPLE_COLLECTION_ID, {
+    "demo.proto": "syntax = \"proto3\"; package d;",
+    "global.proto": "syntax = \"proto3\"; package collection_wins;",
+  });
+  const merged = mergeProtosForCollection(root, SAMPLE_COLLECTION_ID);
+  assert.equal(Object.keys(merged).length, 2);
+  assert.ok(merged["global.proto"].includes("collection_wins"));
+  assert.ok(merged["demo.proto"].includes("package d"));
+});
+
+test("migrateLegacyFlatProtosIfNeeded moves flat protos to scoped dirs", () => {
+  const root = tempDir("owlpost-migrate-");
+  const userData = path.join(root, "userData");
+  fs.mkdirSync(userData, { recursive: true });
+  fs.mkdirSync(path.join(root, "protos"), { recursive: true });
+  fs.writeFileSync(path.join(root, "protos", "demo.proto"), DEMO_PROTO_CONTENT, "utf8");
+  fs.writeFileSync(path.join(root, "protos", "shared.proto"), "syntax = \"proto3\"; package shared;", "utf8");
+
+  migrateLegacyFlatProtosIfNeeded({ owlPostDir: root, userDataDir: userData });
+
+  assert.ok(fs.existsSync(path.join(root, "collections", SAMPLE_COLLECTION_ID, "protos", "demo.proto")));
+  assert.ok(fs.existsSync(path.join(globalProtosDir(root), "shared.proto")));
+  assert.equal(readGlobalProtosAt(root)["shared.proto"]?.includes("package shared"), true);
+});
+
+test("sanitizeCollectionIdForPath rejects unsafe ids", () => {
+  assert.equal(sanitizeCollectionIdForPath("sample"), "sample");
+  assert.throws(() => sanitizeCollectionIdForPath("../evil"));
+  assert.throws(() => sanitizeCollectionIdForPath("a/b"));
 });
 
 console.log("all local-workspace-core tests passed");

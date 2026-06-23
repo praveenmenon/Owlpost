@@ -4,25 +4,41 @@ import os from "node:os";
 import { app } from "electron";
 import log from "electron-log";
 import { DEMO_PROTO_CONTENT } from "./demo-proto-content.js";
+import { getSidecarBaseUrl } from "./sidecar-spawn.js";
 import {
   type LocalCollectionFile,
   type GuestWorkspaceBootstrap,
+  type GuestProtoScope,
+  type LocalCollectionStats,
   ensureGuestWorkspaceAt,
   ensureWorkspaceLayout,
   owlPostCollectionsDir,
-  owlPostProtosDir,
+  globalProtosDir,
+  collectionProtosDir,
   readCollectionsAt,
-  readProtosAt,
-  writeProtosAt,
-  secretsDirPath,
+  readGlobalProtosAt,
+  readCollectionProtosAt,
+  writeGlobalProtosAt,
+  writeCollectionProtosAt,
+  mergeProtosForCollection,
+  buildLocalCollectionStats,
+  sanitizeCollectionIdForPath,
+  sanitizeProtoRelativePath,
+  listProtoEntriesInDir,
+  SAMPLE_COLLECTION_FILENAME,
+  SAMPLE_COLLECTION_ID,
   getOrCreateInstallIdAt,
   installIdFilePath,
 } from "./local-workspace-core.js";
 
-export type { LocalCollectionFile, GuestWorkspaceBootstrap } from "./local-workspace-core.js";
+export type {
+  LocalCollectionFile,
+  GuestWorkspaceBootstrap,
+  GuestProtoScope,
+  LocalCollectionStats,
+} from "./local-workspace-core.js";
 
 export const OWLPOST_DIR = path.join(os.homedir(), "OwlPost");
-export const OWLPOST_PROTOS_DIR = owlPostProtosDir(OWLPOST_DIR);
 export const OWLPOST_COLLECTIONS_DIR = owlPostCollectionsDir(OWLPOST_DIR);
 
 function workspaceLayout() {
@@ -59,37 +75,145 @@ export function getLocalCollection(id: string): LocalCollectionFile | null {
 
 export function saveLocalCollection(collection: LocalCollectionFile): LocalCollectionFile {
   ensureWorkspaceLayout(workspaceLayout());
-  const fileName = collection.isSample ? "sample.json" : `${collection.id}.json`;
-  const updated = { ...collection, version: 1 as const, updatedAt: new Date().toISOString() };
+  const fileName = collection.isSample ? SAMPLE_COLLECTION_FILENAME : `${collection.id}.json`;
+  const updated: LocalCollectionFile = {
+    ...collection,
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    stats: collection.stats ?? buildLocalCollectionStats(collection),
+  };
   fs.writeFileSync(path.join(OWLPOST_COLLECTIONS_DIR, fileName), JSON.stringify(updated, null, 2), "utf8");
   return updated;
 }
 
-export function listLocalProtos(): Record<string, string> {
+export function writeGuestProtosScoped(input: {
+  scope: GuestProtoScope;
+  collectionId?: string;
+  files: Record<string, string>;
+}): Record<string, string> {
   ensureWorkspaceLayout(workspaceLayout());
-  return readProtosAt(OWLPOST_DIR);
+  if (input.scope === "global") {
+    return writeGlobalProtosAt(OWLPOST_DIR, input.files);
+  }
+  if (!input.collectionId?.trim()) {
+    throw new Error("collectionId is required for collection-scoped protos");
+  }
+  return writeCollectionProtosAt(OWLPOST_DIR, input.collectionId, input.files);
 }
 
-export function writeLocalProto(filename: string, content: string): void {
-  writeLocalProtos({ [filename]: content });
-}
-
-export function writeLocalProtos(files: Record<string, string>): Record<string, string> {
+export function listGuestProtosScoped(input: {
+  scope: GuestProtoScope;
+  collectionId?: string;
+}): Array<{ name: string; updatedAt?: string }> {
   ensureWorkspaceLayout(workspaceLayout());
-  writeProtosAt(OWLPOST_DIR, files);
-  return listLocalProtos();
+  if (input.scope === "global") {
+    return listProtoEntriesInDir(globalProtosDir(OWLPOST_DIR));
+  }
+  if (!input.collectionId?.trim()) {
+    throw new Error("collectionId is required for collection-scoped protos");
+  }
+  return listProtoEntriesInDir(collectionProtosDir(OWLPOST_DIR, input.collectionId));
 }
 
-export function copyProtoIntoWorkspace(sourcePath: string): string {
+export function deleteGuestProtoScoped(input: {
+  scope: GuestProtoScope;
+  collectionId?: string;
+  name: string;
+}): void {
+  ensureWorkspaceLayout(workspaceLayout());
+  const safeName = sanitizeProtoRelativePath(input.name);
+  let baseDir: string;
+  if (input.scope === "global") {
+    baseDir = globalProtosDir(OWLPOST_DIR);
+  } else {
+    if (!input.collectionId?.trim()) {
+      throw new Error("collectionId is required for collection-scoped protos");
+    }
+    baseDir = collectionProtosDir(OWLPOST_DIR, input.collectionId);
+  }
+  const target = path.join(baseDir, safeName);
+  if (fs.existsSync(target)) {
+    fs.unlinkSync(target);
+  }
+}
+
+export async function loadSidecarProtosForCollection(collectionId: string): Promise<Record<string, string>> {
+  const safeId = sanitizeCollectionIdForPath(collectionId);
+  const merged = mergeProtosForCollection(OWLPOST_DIR, safeId);
+  const base = getSidecarBaseUrl();
+  if (!base) {
+    throw new Error("Local sidecar is not running");
+  }
+  const res = await fetch(`${base.replace(/\/+$/, "")}/v1/protos/load`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ files: merged }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`sidecar protos/load failed: HTTP ${res.status} ${text}`);
+  }
+  return merged;
+}
+
+/** Count RPC methods via ephemeral compile — does not replace the live sidecar registry. */
+export async function countRpcMethodsFromProtoFiles(
+  files: Record<string, string>,
+): Promise<{ count: number; protosReady: boolean }> {
+  const base = getSidecarBaseUrl();
+  if (!base || Object.keys(files).length === 0) {
+    return { count: 0, protosReady: false };
+  }
+  try {
+    const res = await fetch(`${base.replace(/\/+$/, "")}/v1/protos/validate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ files }),
+    });
+    if (!res.ok) {
+      return { count: 0, protosReady: false };
+    }
+    const data = (await res.json()) as { rpcMethodCount?: number };
+    return { count: Number(data.rpcMethodCount ?? 0), protosReady: true };
+  } catch {
+    return { count: 0, protosReady: false };
+  }
+}
+
+export async function recomputeGuestCollectionStats(collectionId: string): Promise<LocalCollectionStats | null> {
+  const col = getLocalCollection(collectionId);
+  if (!col) return null;
+  try {
+    const merged = mergeProtosForCollection(OWLPOST_DIR, collectionId);
+    const { count, protosReady } = await countRpcMethodsFromProtoFiles(merged);
+    const stats = buildLocalCollectionStats(col, count, protosReady);
+    saveLocalCollection({ ...col, stats });
+    return stats;
+  } catch (err) {
+    log.warn("[workspace] failed to recompute guest collection stats", { collectionId, err });
+    const stats = buildLocalCollectionStats(col, 0, false);
+    saveLocalCollection({ ...col, stats });
+    return stats;
+  }
+}
+
+export async function recomputeAllGuestCollectionStats(): Promise<void> {
+  for (const col of listLocalCollections()) {
+    await recomputeGuestCollectionStats(col.id);
+  }
+}
+
+export function copyProtoIntoCollectionWorkspace(sourcePath: string, collectionId: string): string {
   ensureWorkspaceLayout(workspaceLayout());
   const safeName = path.basename(sourcePath);
   if (!safeName.endsWith(".proto")) {
     throw new Error("only .proto files are supported");
   }
-  const dest = path.join(OWLPOST_PROTOS_DIR, safeName);
+  const dest = path.join(collectionProtosDir(OWLPOST_DIR, collectionId), safeName);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(sourcePath, dest);
   return safeName;
 }
 
-// Re-export for tests that need path helpers without Electron.
-export { installIdFilePath, secretsDirPath };
+// Re-export for tests
+export { installIdFilePath, SAMPLE_COLLECTION_ID };

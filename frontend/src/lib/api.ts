@@ -18,7 +18,13 @@ import { getApiBase, isGuestLocalMode, getSidecarBase } from './config';
 import { readGuestEnvironments, writeGuestEnvironments } from './guestEnvironments';
 import { persistLastResponse } from './lastResponseBridge';
 import { sidecarFetch, SidecarClientError, sidecarDecode, sidecarEncode } from './sidecarClient';
-import { filesToProtoMap, reloadGuestSidecarProtos, preferSidecarForDemoMocks, shouldUseSidecarCodec } from './guestSidecar';
+import {
+  filesToProtoMap,
+  loadGuestSidecarProtosForCollection,
+  ensureGuestSidecarProtosBeforeCodec,
+  preferSidecarForDemoMocks,
+  shouldUseSidecarCodec,
+} from './guestSidecar';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from './constants';
 import { demoGrpcRunUrl, resolveDemoGrpcRunUrl } from './sampleDemoGrpc';
 import { formatRequestError } from './requestErrorMessage';
@@ -76,6 +82,14 @@ async function listSidecarMessageTypes(): Promise<MessageType[]> {
 }
 
 function mapLocalCollection(file: Record<string, any>): Collection {
+  const stats = file.stats
+    ? {
+        httpRequestCount: Number(file.stats.httpRequestCount ?? 0),
+        rpcMethodCount: Number(file.stats.rpcMethodCount ?? 0),
+        itemCount: Number(file.stats.itemCount ?? 0),
+        protosReady: Boolean(file.stats.protosReady ?? true),
+      }
+    : undefined;
   return {
     id: String(file.id),
     name: String(file.name),
@@ -84,6 +98,7 @@ function mapLocalCollection(file: Record<string, any>): Collection {
     protoRoots: Array.isArray(file.protoRoots) ? file.protoRoots : [],
     variables: file.variables,
     requests: (file.requests || []) as Request[],
+    stats,
     createdAt: String(file.createdAt || new Date().toISOString()),
     updatedAt: String(file.updatedAt || new Date().toISOString()),
   };
@@ -104,6 +119,7 @@ async function encodeBodyRequest(body: Record<string, unknown>): Promise<{
   decoded?: string;
 }> {
   if (shouldUseSidecarCodec(body.messageType)) {
+    await ensureGuestSidecarProtosBeforeCodec(body.collectionId);
     try {
       return await sidecarEncode(getSidecarBase(), body);
     } catch (err) {
@@ -130,6 +146,7 @@ async function decodeBodyRequest(body: Record<string, unknown>): Promise<{
   decodeError?: string;
 }> {
   if (shouldUseSidecarCodec(body.responseType)) {
+    await ensureGuestSidecarProtosBeforeCodec(body.collectionId);
     return sidecarDecode(getSidecarBase(), body);
   }
   return apiRequest('/api/decode', {
@@ -361,8 +378,7 @@ export const protoApi = {
       }
       try {
         const fileMap = await filesToProtoMap(files);
-        const { protos } = await dh.writeGuestProtos(fileMap);
-        await reloadGuestSidecarProtos(protos);
+        await dh.writeGuestProtos({ scope: 'global', files: fileMap });
       } catch (error: any) {
         trackProtobufError('registration', error?.message || 'File registration failed', 'global');
         throw error;
@@ -407,7 +423,9 @@ export const protoApi = {
   /** Get message fields. Pass collectionId when resolving collection-scoped message types so the backend loads that collection's protos first. */
   getMessageFields: async (fqn: string, collectionId?: string | null): Promise<MessageFieldsResponse> => {
     if (isGuestLocalMode()) {
-      void collectionId;
+      if (collectionId) {
+        await loadGuestSidecarProtosForCollection(collectionId);
+      }
       const data = await sidecarRequest<MessageFieldsResponse | MessageField[]>(
         `/v1/registry/messages/${encodeURIComponent(fqn)}/fields`,
       );
@@ -419,9 +437,11 @@ export const protoApi = {
   },
 
   /** Get message schema. Pass collectionId when resolving collection-scoped message types so the backend loads that collection's protos first. */
-  getMessageSchema: (fqn: string, collectionId?: string | null): Promise<MessageSchemaMeta> => {
+  getMessageSchema: async (fqn: string, collectionId?: string | null): Promise<MessageSchemaMeta> => {
     if (isGuestLocalMode()) {
-      void collectionId;
+      if (collectionId) {
+        await loadGuestSidecarProtosForCollection(collectionId);
+      }
       return sidecarRequest(`/v1/registry/messages/${encodeURIComponent(fqn)}/schema`);
     }
     const path = `/api/registry/messages/${encodeURIComponent(fqn)}/schema`;
@@ -494,6 +514,11 @@ export const protoApi = {
 export const collectionsApi = {
   list: async (): Promise<Collection[]> => {
     if (isGuestLocalMode()) {
+      const dh = (window as any).dh;
+      if (dh?.listGuestCollections) {
+        const rows = await dh.listGuestCollections();
+        return (rows || []).map((c: Record<string, any>) => mapLocalCollection(c));
+      }
       const boot = await guestWorkspaceBootstrap();
       return (boot.collections || []).map((c: Record<string, any>) => mapLocalCollection(c));
     }
@@ -502,6 +527,13 @@ export const collectionsApi = {
 
   get: async (id: string): Promise<Collection> => {
     if (isGuestLocalMode()) {
+      const dh = (window as any).dh;
+      if (dh?.listGuestCollections) {
+        const rows = await dh.listGuestCollections();
+        const found = (rows || []).find((c: Record<string, any>) => c.id === id);
+        if (!found) throw new ApiError(404, 'collection not found');
+        return mapLocalCollection(found);
+      }
       const boot = await guestWorkspaceBootstrap();
       const found = (boot.collections || []).find((c: Record<string, any>) => c.id === id);
       if (!found) throw new ApiError(404, 'collection not found');
@@ -515,7 +547,7 @@ export const collectionsApi = {
       const now = new Date().toISOString();
       const collection = mapLocalCollection({
         version: 1,
-        id: `local-${Date.now()}`,
+        id: crypto.randomUUID(),
         name: data.name,
         description: data.description,
         protoRoots: data.protoRoots || [],
@@ -1658,15 +1690,16 @@ export const collectionProtobufApi = {
     collectionId?: string;
   }) => {
     if (isGuestLocalMode()) {
-      void payload.scope;
-      void payload.collectionId;
       const dh = (window as any).dh;
       if (!dh?.writeGuestProtos) {
         throw new ApiError(503, 'Guest proto registration is unavailable');
       }
       try {
-        const { protos } = await dh.writeGuestProtos({ [payload.name]: payload.content });
-        await reloadGuestSidecarProtos(protos);
+        await dh.writeGuestProtos({
+          scope: payload.scope,
+          collectionId: payload.collectionId,
+          files: { [payload.name]: payload.content },
+        });
         return { ok: true };
       } catch (error: any) {
         trackProtobufError('registration', error?.message || 'Collection protobuf registration failed', payload.scope, payload.collectionId);
@@ -1688,7 +1721,12 @@ export const collectionProtobufApi = {
   listGlobal: async (opts?: { cursor?: string; limit?: number; search?: string }) => {
     if (isGuestLocalMode()) {
       void opts;
-      return { global: [] };
+      const dh = (window as any).dh;
+      if (!dh?.listGuestProtos) {
+        return { global: [] };
+      }
+      const global = await dh.listGuestProtos({ scope: 'global' });
+      return { global };
     }
     const q = new URLSearchParams();
     if (opts?.cursor) q.set('cursor', opts.cursor);
@@ -1700,6 +1738,20 @@ export const collectionProtobufApi = {
 
   // Delete a global protobuf (soft delete). If version provided, deletes only that version.
   deleteGlobal: async (name: string, version?: string) => {
+    if (isGuestLocalMode()) {
+      void version;
+      const dh = (window as any).dh;
+      if (!dh?.deleteGuestProto) {
+        throw new ApiError(503, 'Guest proto deletion is unavailable');
+      }
+      try {
+        await dh.deleteGuestProto({ scope: 'global', name });
+        return { ok: true };
+      } catch (error: any) {
+        trackProtobufError('deletion', error?.message || 'Global protobuf deletion failed', 'global');
+        throw error;
+      }
+    }
     const vq = version ? `?version=${encodeURIComponent(version)}` : '';
     try {
       return await apiRequest(`/api/protobufs/${encodeURIComponent(name)}${vq}`, { method: 'DELETE' });
@@ -1712,9 +1764,13 @@ export const collectionProtobufApi = {
   // List all protobuf descriptors for a collection (including global ones)
   listForCollection: async (collectionId: string, opts?: { cursor?: string; limit?: number; search?: string }) => {
     if (isGuestLocalMode()) {
-      void collectionId;
       void opts;
-      return { collection: [{ name: 'demo.proto' }] };
+      const dh = (window as any).dh;
+      if (!dh?.listGuestProtos) {
+        return { collection: [] };
+      }
+      const collection = await dh.listGuestProtos({ scope: 'collection', collectionId });
+      return { collection };
     }
     const q = new URLSearchParams();
     if (opts?.cursor) q.set('cursor', opts.cursor);
@@ -1731,7 +1787,13 @@ export const collectionProtobufApi = {
   // Get message types for a collection (parsed from protobuf content)
   getMessageTypes: async (collectionId: string) => {
     if (isGuestLocalMode()) {
-      void collectionId;
+      const dh = (window as any).dh;
+      if (dh?.loadSidecarProtosForCollection) {
+        const loaded = await dh.loadSidecarProtosForCollection(collectionId);
+        if (loaded?.fileCount === 0) return [];
+      } else {
+        await loadGuestSidecarProtosForCollection(collectionId);
+      }
       const types = await listSidecarMessageTypes();
       return types.map((t) => t.fqName);
     }
@@ -1739,13 +1801,29 @@ export const collectionProtobufApi = {
   },
 
   // Delete a collection-specific protobuf descriptor
-  delete: async (collectionId: string, protoId: string) =>
-    apiRequest(`/api/collections/${collectionId}/protobufs/${protoId}`, { method: 'DELETE' }),
+  delete: async (collectionId: string, protoId: string) => {
+    if (isGuestLocalMode()) {
+      const dh = (window as any).dh;
+      if (!dh?.deleteGuestProto) {
+        throw new ApiError(503, 'Guest proto deletion is unavailable');
+      }
+      await dh.deleteGuestProto({ scope: 'collection', collectionId, name: protoId });
+      return { ok: true };
+    }
+    return apiRequest(`/api/collections/${collectionId}/protobufs/${protoId}`, { method: 'DELETE' });
+  },
 
   // List RPC methods discovered from proto files in a collection
   listRPCMethods: async (collectionId: string) => {
     if (isGuestLocalMode()) {
-      void collectionId;
+      if (!collectionId) return [];
+      const dh = (window as any).dh;
+      if (dh?.loadSidecarProtosForCollection) {
+        const loaded = await dh.loadSidecarProtosForCollection(collectionId);
+        if (loaded?.fileCount === 0) return [];
+      } else {
+        await loadGuestSidecarProtosForCollection(collectionId);
+      }
       return sidecarRequest<import('./types').RPCMethod[]>('/v1/rpc-methods');
     }
     return apiRequest<import('./types').RPCMethod[]>(`/api/collections/${collectionId}/rpc-methods`);

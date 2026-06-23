@@ -676,28 +676,45 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   };
 
   useEffect(() => {
-    if (protoMessage) {
-      setIsLoadingMessageFields(true);
-      (async () => {
-        try {
-          const r = await protoApi.getMessageFields(protoMessage, collection?.id);
-          setMessageFields(r.fields ?? []);
-        } catch {
-          setMessageFields([]);
-        }
-        try {
-          setSchema(await protoApi.getMessageSchema(protoMessage, collection?.id));
-        } catch {
-          setSchema(null);
-        } finally {
-          setIsLoadingMessageFields(false);
-        }
-      })();
-    } else {
+    if (!protoMessage) {
       setMessageFields([]);
       setSchema(null);
       setIsLoadingMessageFields(false);
+      return;
     }
+
+    const fetchCollectionId = collection?.id;
+    let cancelled = false;
+
+    setMessageFields([]);
+    setSchema(null);
+    setIsLoadingMessageFields(true);
+
+    (async () => {
+      try {
+        const r = await protoApi.getMessageFields(protoMessage, fetchCollectionId);
+        if (cancelled) return;
+        const loadedFields = r.fields ?? [];
+        setMessageFields(loadedFields);
+      } catch {
+        if (cancelled) return;
+        setMessageFields([]);
+      }
+      try {
+        const nextSchema = await protoApi.getMessageSchema(protoMessage, fetchCollectionId);
+        if (cancelled) return;
+        setSchema(nextSchema);
+      } catch {
+        if (cancelled) return;
+        setSchema(null);
+      } finally {
+        if (!cancelled) setIsLoadingMessageFields(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [protoMessage, collection?.id]);
 
   useEffect(() => {
@@ -901,6 +918,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const handleHttpBodyModeChange = React.useCallback((next: HttpBodyMode) => {
     setHttpBodyMode(next);
   }, []);
+
   // Hide Request Body for saved GET/DELETE/HEAD/OPTIONS requests without a Request Message Type
   // when body mode selection is unavailable (e.g. gRPC). HTTP requests always show the body tab.
   const shouldHideRequestBody =
@@ -2326,7 +2344,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                           ) : messageFields?.length ? (
                             <JsonSkinBodyEditor
                               ref={bodyEditorRef}
-                              key={bidiStream.messages[0]?.id ?? 0}
+                              key={`${collection?.id ?? ''}:${protoMessage}`}
                               protoMessage={protoMessage}
                               fields={messageFields}
                               values={bidiStream.messages[0]?.content ?? body}
@@ -2386,7 +2404,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                           ) : messageFields?.length ? (
                             <JsonSkinBodyEditor
                               ref={bodyEditorRef}
-                              key={clientStream.messages[0]?.id ?? 0}
+                              key={`${collection?.id ?? ''}:${protoMessage}`}
                               protoMessage={protoMessage}
                               fields={messageFields}
                               values={clientStream.messages[0]?.content ?? body}
@@ -2447,6 +2465,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     ) : messageFields?.length ? (
                       <JsonSkinBodyEditor
                         ref={bodyEditorRef}
+                        key={`${collection?.id ?? ''}:${protoMessage}`}
                         protoMessage={protoMessage}
                         fields={messageFields}
                         values={body}
@@ -2456,6 +2475,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         onSend={handleSend}
                         toolbarPortalRef={jsonSkinToolbarRef}
                       />
+                    ) : isGrpcUi ? (
+                      <div className="text-center py-4 text-muted text-sm">
+                        {protoMessage ? 'Loading message fields...' : 'No message type selected or fields not loaded.'}
+                      </div>
                     ) : (
                       <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3">
                       <BodyEditor

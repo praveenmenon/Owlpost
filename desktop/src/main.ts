@@ -54,9 +54,14 @@ import {
 import {
   ensureGuestWorkspace,
   saveLocalCollection,
-  copyProtoIntoWorkspace,
-  listLocalProtos,
-  writeLocalProtos,
+  copyProtoIntoCollectionWorkspace,
+  writeGuestProtosScoped,
+  listGuestProtosScoped,
+  deleteGuestProtoScoped,
+  loadSidecarProtosForCollection,
+  recomputeGuestCollectionStats,
+  recomputeAllGuestCollectionStats,
+  listLocalCollections,
   type LocalCollectionFile,
 } from "./local-workspace.js";
 
@@ -900,17 +905,108 @@ function registerCoreDesktopIpcHandlers(): void {
   });
 
   ipcMain.handle("dh:get-sidecar-base", () => getSidecarBaseUrl());
-  ipcMain.handle("dh:reload-sidecar-protos", () => loadWorkspaceProtosIntoSidecar());
-  ipcMain.handle("dh:guest-workspace-bootstrap", () => ensureGuestWorkspace());
-  ipcMain.handle("dh:guest-collection-save", (_evt, collection: LocalCollectionFile) => saveLocalCollection(collection));
-  ipcMain.handle("dh:guest-proto-copy", async (_evt, sourcePath: string) => {
-    const name = copyProtoIntoWorkspace(sourcePath);
-    return { name, protos: listLocalProtos() };
+  ipcMain.handle("dh:reload-sidecar-protos", (_evt, collectionId?: unknown) => {
+    const id = typeof collectionId === "string" && collectionId.trim() ? collectionId.trim() : "sample";
+    return loadWorkspaceProtosIntoSidecar(id);
   });
-  ipcMain.handle("dh:guest-proto-write", async (_evt, files: Record<string, string>) => {
-    const protos = writeLocalProtos(files);
-    await loadWorkspaceProtosIntoSidecar();
-    return { protos };
+  ipcMain.handle("dh:guest-workspace-bootstrap", async () => {
+    const boot = ensureGuestWorkspace();
+    await recomputeAllGuestCollectionStats().catch((err) => {
+      log.warn("[workspace] stats recompute on bootstrap failed", err);
+    });
+    return {
+      ...boot,
+      collections: listLocalCollections(),
+    };
+  });
+  ipcMain.handle("dh:guest-collection-save", (_evt, collection: LocalCollectionFile) => saveLocalCollection(collection));
+  ipcMain.handle("dh:guest-collections-list", () => listLocalCollections());
+  ipcMain.handle("dh:guest-proto-copy", async (_evt, sourcePath: string, collectionId?: unknown) => {
+    const colId = typeof collectionId === "string" && collectionId.trim() ? collectionId.trim() : "sample";
+    const name = copyProtoIntoCollectionWorkspace(sourcePath, colId);
+    await loadSidecarProtosForCollection(colId);
+    await recomputeGuestCollectionStats(colId);
+    return { name, collectionId: colId };
+  });
+  ipcMain.handle(
+    "dh:guest-proto-write",
+    async (
+      _evt,
+      payload: { scope?: string; collectionId?: string; files?: Record<string, string> },
+    ) => {
+      const scope = payload?.scope === "global" ? "global" : "collection";
+      const files = payload?.files || {};
+      const protos = writeGuestProtosScoped({
+        scope,
+        collectionId: payload?.collectionId,
+        files,
+      });
+      const collectionId =
+        scope === "collection" && payload?.collectionId?.trim()
+          ? payload.collectionId.trim()
+          : "sample";
+      if (scope === "collection") {
+        await loadSidecarProtosForCollection(collectionId);
+        await recomputeGuestCollectionStats(collectionId);
+      } else {
+        for (const col of listLocalCollections()) {
+          await recomputeGuestCollectionStats(col.id);
+        }
+      }
+      return { protos, scope, collectionId: payload?.collectionId };
+    },
+  );
+  ipcMain.handle(
+    "dh:guest-proto-list",
+    (_evt, payload: { scope?: string; collectionId?: string }) => {
+      const scope = payload?.scope === "global" ? "global" : "collection";
+      return listGuestProtosScoped({ scope, collectionId: payload?.collectionId });
+    },
+  );
+  ipcMain.handle(
+    "dh:guest-proto-delete",
+    async (_evt, payload: { scope?: string; collectionId?: string; name?: string }) => {
+      const scope = payload?.scope === "global" ? "global" : "collection";
+      if (!payload?.name?.trim()) {
+        throw new Error("proto name is required");
+      }
+      deleteGuestProtoScoped({
+        scope,
+        collectionId: payload?.collectionId,
+        name: payload.name,
+      });
+      try {
+        if (scope === "collection" && payload.collectionId?.trim()) {
+          await loadSidecarProtosForCollection(payload.collectionId);
+          await recomputeGuestCollectionStats(payload.collectionId);
+        } else if (scope === "global") {
+          for (const col of listLocalCollections()) {
+            await recomputeGuestCollectionStats(col.id);
+          }
+        }
+      } catch (err) {
+        log.warn("[workspace] sidecar reload after proto delete failed", {
+          scope,
+          collectionId: payload?.collectionId,
+          name: payload?.name,
+          err,
+        });
+      }
+      return { ok: true };
+    },
+  );
+  ipcMain.handle("dh:load-sidecar-protos-for-collection", async (_evt, collectionId: unknown) => {
+    if (typeof collectionId !== "string" || !collectionId.trim()) {
+      throw new Error("collectionId is required");
+    }
+    const merged = await loadSidecarProtosForCollection(collectionId.trim());
+    return { ok: true, fileCount: Object.keys(merged).length };
+  });
+  ipcMain.handle("dh:recompute-guest-collection-stats", async (_evt, collectionId: unknown) => {
+    if (typeof collectionId !== "string" || !collectionId.trim()) {
+      throw new Error("collectionId is required");
+    }
+    return recomputeGuestCollectionStats(collectionId.trim());
   });
 
   coreDesktopIpcHandlersRegistered = true;

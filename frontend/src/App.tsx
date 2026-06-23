@@ -5,13 +5,13 @@ import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
 import { PanelChrome } from './components/PanelChrome';
-import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods, useMigrateEnvironmentSecrets } from './lib/useData';
+import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods, refreshCollections, useMigrateEnvironmentSecrets } from './lib/useData';
 import { mergeEnvironmentVariables, resolveEnvironmentMeta } from './lib/secretVariables';
 import { getLocalEnvironmentSecrets } from './lib/environmentSecrets';
 import { preferencesApi } from './lib/api';
 import { getApiBase, setGuestLocalMode, refreshSidecarBase, isGuestLocalMode } from './lib/config';
-import { reloadGuestSidecarProtos, getDeviceUserKey } from './lib/guestSidecar';
-import { Collection } from './lib/types';
+import { reloadGuestSidecarProtos, loadGuestSidecarProtosForCollection, getDeviceUserKey } from './lib/guestSidecar';
+import { Collection, Environment } from './lib/types';
 import { Archive } from 'lucide-react';
 import { UpdateNotification } from './components/UpdateNotification';
 import { ReleaseNotesModal } from './components/ReleaseNotesModal';
@@ -25,6 +25,15 @@ import { OnboardingProvider } from './components/onboarding/OnboardingProvider';
 import { ConfirmDialogProvider } from './components/ConfirmDialogProvider';
 import { X } from 'lucide-react';
 import { useQueryClient } from 'react-query';
+
+const EMPTY_COLLECTIONS: Collection[] = [];
+const EMPTY_ENVIRONMENTS: Environment[] = [];
+
+function requestSelectionIdForRequest(req: { id: string; grpcFullMethod?: string }): string {
+  return req.grpcFullMethod ? `rpc::${req.grpcFullMethod}` : req.id;
+}
+
+const EMPTY_SECRETS: Record<string, string> = {};
 
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
@@ -352,11 +361,16 @@ function MainArea({
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
   const hasRestoredFromStorageRef = useRef(false);
+  const collectionRestoreAttemptedRef = useRef(false);
   const [hasAttemptedRestore, setHasAttemptedRestore] = useState(false);
 
   // Data fetching (always enabled here; we are past auth gate)
-  const { data: collections = [], isLoading: collectionsLoading } = useCollections(true);
-  const { data: environments = [], isLoading: environmentsLoading } = useEnvironments(true);
+  const collectionsQuery = useCollections(true);
+  const collections = collectionsQuery.data ?? EMPTY_COLLECTIONS;
+  const collectionsLoading = collectionsQuery.isLoading;
+  const environmentsQuery = useEnvironments(true);
+  const environments = environmentsQuery.data ?? EMPTY_ENVIRONMENTS;
+  const environmentsLoading = environmentsQuery.isLoading;
   useMigrateEnvironmentSecrets(ownerSub, environments);
   const { data: messageTypes = [], isLoading: messageTypesLoading } = useMessageTypes(true);
   const { data: collectionProtoLists } = useCollectionProtobufs(selectedCollection ? selectedCollection.id : null);
@@ -366,7 +380,7 @@ function MainArea({
 
   useEffect(() => {
     if (!ownerSub?.trim() || !activeEnvironment) {
-      setActiveEnvSecrets({});
+      setActiveEnvSecrets((prev) => (Object.keys(prev).length === 0 ? prev : EMPTY_SECRETS));
       return;
     }
     let cancelled = false;
@@ -376,7 +390,7 @@ function MainArea({
     return () => {
       cancelled = true;
     };
-  }, [ownerSub, activeEnvironment, environments]);
+  }, [ownerSub, activeEnvironment]);
 
   const currentEnvironment = useMemo(() => {
     const env = environments.find((e) => e.name === activeEnvironment);
@@ -462,6 +476,7 @@ function MainArea({
     setProtoRegistryOpen(false);
     setProtoRegistryCollectionId(null);
     void refreshCollectionRPCMethods(queryClient);
+    void refreshCollections(queryClient);
     try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
   }, [protoRegistryCollectionId, queryClient]);
 
@@ -478,10 +493,17 @@ function MainArea({
   useEffect(() => {
     const onProtosUpdated = () => {
       void refreshCollectionRPCMethods(queryClient);
+      void refreshCollections(queryClient);
     };
     window.addEventListener('dh:firstRun:protos:updated', onProtosUpdated);
     return () => window.removeEventListener('dh:firstRun:protos:updated', onProtosUpdated);
   }, [queryClient]);
+
+  // Guest mode: load merged protos for the active collection before encode/run/RPC discovery.
+  useEffect(() => {
+    if (!isGuestLocalMode() || !selectedCollection?.id) return;
+    void loadGuestSidecarProtosForCollection(selectedCollection.id).catch(() => {});
+  }, [selectedCollection?.id]);
 
   // Restore previously selected environment: local first, one-time seed from cloud pref.
   useEffect(() => {
@@ -552,6 +574,13 @@ function MainArea({
   const collectionRequests = selectedCollection?.requests || [];
   const collectionRequestsSignature = collectionRequests.map((r: { id: string }) => r.id).join(',');
   const { data: selectedCollectionRpcMethods } = useCollectionRPCMethods(selectedCollection?.id);
+  const selectedRpcMethodsLoaded = selectedCollection?.id
+    ? selectedCollectionRpcMethods !== undefined
+    : true;
+  const selectedRpcMethodsSignature =
+    selectedCollectionRpcMethods === undefined
+      ? ''
+      : selectedCollectionRpcMethods.map((m) => m.fullMethod).join(',');
   useEffect(() => {
     if (!selectedCollection) return;
     const requests = collectionRequests;
@@ -559,17 +588,19 @@ function MainArea({
     const rpcInThisCollection = isRpcId && selectedCollectionRpcMethods?.some((m: { fullMethod: string }) => 'rpc::' + m.fullMethod === selectedRequest);
     const requestInCollection = selectedRequest && (rpcInThisCollection || requests.some((r: { id: string }) => r.id === selectedRequest));
     // Don't overwrite an RPC id until RPC methods have loaded; otherwise we'd replace it with first HTTP request.
-    const rpcMethodsNotLoadedYet = isRpcId && selectedCollectionRpcMethods === undefined;
+    const rpcMethodsNotLoadedYet = isRpcId && !selectedRpcMethodsLoaded;
     if (selectedRequest && !requestInCollection && !rpcMethodsNotLoadedYet) {
       if (requests.length > 0) {
-        setSelectedRequest(requests[0].id);
+        const firstReq = requests[0] as { id: string; grpcFullMethod?: string };
+        const resolvedSelection = requestSelectionIdForRequest(firstReq);
+        setSelectedRequest(resolvedSelection);
       } else if (selectedCollectionRpcMethods?.length) {
         setSelectedRequest(`rpc::${selectedCollectionRpcMethods[0].fullMethod}`);
-      } else if (selectedCollectionRpcMethods !== undefined) {
+      } else if (selectedRpcMethodsLoaded) {
         setSelectedRequest(null);
       }
     }
-  }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedCollectionRpcMethods]);
+  }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedRpcMethodsLoaded, selectedRpcMethodsSignature]);
 
   useEffect(() => {
     if (!selectedRequest?.startsWith('rpc::')) return;
@@ -579,33 +610,43 @@ function MainArea({
   }, [selectedRequest, userKey, selectedCollection?.id, _guestMode]);
 
   // Keep selected collection reference in sync with refreshed query data
+  const selectedCollectionId = selectedCollection?.id;
   useEffect(() => {
-    if (selectedCollection) {
-      const updated = collections.find(c => c.id === selectedCollection.id);
-      if (updated && updated !== selectedCollection) {
-        setSelectedCollection(updated);
-        // Check if selected request still exists in updated collection (RPC ids are always valid per collection)
-        // Only clear when we have a non-empty request list and the selection is not in it; when requests are empty (e.g. not loaded yet), leave selectedRequest so restore can keep it
-        if (selectedRequest && updated.requests && updated.requests.length > 0) {
-          const isRpcSelection = String(selectedRequest).startsWith('rpc::');
-          const requestExists = isRpcSelection || updated.requests.some(r => r.id === selectedRequest);
-          if (!requestExists) {
-            setSelectedRequest(null);
-            try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
-          }
-        }
-      }
-      // If the previously selected collection no longer exists (deleted), clear and allow restore logic to run
-      if (!updated) {
-        setSelectedCollection(null);
+    if (!selectedCollectionId) return;
+    const updated = collections.find((c) => c.id === selectedCollectionId);
+    if (!updated) {
+      setSelectedCollection(null);
+      setSelectedRequest(null);
+      try {
+        localStorage.removeItem(`lastCollectionId:${userKey}`);
+        localStorage.removeItem(`lastRequestId:${userKey}`);
+      } catch {}
+      return;
+    }
+    setSelectedCollection((prev) => {
+      if (!prev || prev.id !== selectedCollectionId) return prev;
+      const stats = updated.stats;
+      const prevStats = prev.stats;
+      const needsSync =
+        updated.updatedAt !== prev.updatedAt ||
+        updated.name !== prev.name ||
+        (updated.requests?.length ?? 0) !== (prev.requests?.length ?? 0) ||
+        stats?.itemCount !== prevStats?.itemCount ||
+        stats?.rpcMethodCount !== prevStats?.rpcMethodCount ||
+        stats?.protosReady !== prevStats?.protosReady;
+      return needsSync ? updated : prev;
+    });
+    // Check if selected request still exists in updated collection (RPC ids are always valid per collection)
+    // Only clear when we have a non-empty request list and the selection is not in it; when requests are empty (e.g. not loaded yet), leave selectedRequest so restore can keep it
+    if (selectedRequest && updated.requests && updated.requests.length > 0) {
+      const isRpcSelection = String(selectedRequest).startsWith('rpc::');
+      const requestExists = isRpcSelection || updated.requests.some((r) => r.id === selectedRequest);
+      if (!requestExists) {
         setSelectedRequest(null);
-        try { 
-          localStorage.removeItem(`lastCollectionId:${userKey}`);
-          localStorage.removeItem(`lastRequestId:${userKey}`);
-        } catch {}
+        try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
       }
     }
-  }, [collections, selectedCollection, selectedRequest, userKey]);
+  }, [collections, selectedCollectionId, selectedRequest, userKey]);
 
   // Persist last-opened collection id
   useEffect(() => {
@@ -622,7 +663,7 @@ function MainArea({
       // Clear only when we have a collection but no request (user cleared selection). Do not clear when both are null (initial load before restore).
       try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
     }
-  }, [selectedCollection, selectedRequest, userKey]);
+  }, [selectedCollection?.id, selectedRequest, userKey]);
 
   // Persist variables panel collapsed state (desktop: settings.json; web: localStorage).
   const variablesPanelMountedRef = useRef(false);
@@ -719,15 +760,18 @@ function MainArea({
     }).catch(() => {});
   }, []);
 
-  // Restore last-opened collection and request, or auto-select when only one exists
+  // Restore last-opened collection and request once when collections first become available
   useEffect(() => {
-    if (collectionsLoading) return;
+    if (collectionsLoading || collectionRestoreAttemptedRef.current) return;
+    if (collections.length === 0) return;
+
+    collectionRestoreAttemptedRef.current = true;
+
     let lastCollectionId = '';
     try { lastCollectionId = localStorage.getItem(`lastCollectionId:${userKey}`) || ''; } catch {}
-    const fromLast = lastCollectionId ? collections.find(c => c.id === lastCollectionId) : null;
+    const fromLast = lastCollectionId ? collections.find((c) => c.id === lastCollectionId) : null;
 
-    const applyRestore = () => {
-      if (!fromLast) return;
+    if (fromLast) {
       hasRestoredFromStorageRef.current = true;
       let lastRequestId = '';
       try { lastRequestId = localStorage.getItem(`lastRequestId:${userKey}`) || ''; } catch {}
@@ -743,53 +787,41 @@ function MainArea({
         if (isRpcId) {
           setSelectedRequest(lastRequestId);
         } else if (fromLast.requests && fromLast.requests.length > 0) {
-          const restoredRequest = fromLast.requests.find(r => r.id === lastRequestId);
+          const restoredRequest = fromLast.requests.find((r) => r.id === lastRequestId);
           if (restoredRequest) {
-            const grpcFm = (restoredRequest as { grpcFullMethod?: string }).grpcFullMethod;
-            setSelectedRequest(grpcFm ? `rpc::${grpcFm}` : lastRequestId);
+            setSelectedRequest(requestSelectionIdForRequest(restoredRequest as { id: string; grpcFullMethod?: string }));
           } else {
-            setSelectedRequest(fromLast.requests[0].id);
+            const firstReq = fromLast.requests[0] as { id: string; grpcFullMethod?: string };
+            setSelectedRequest(requestSelectionIdForRequest(firstReq));
           }
         }
       } else if (fromLast.requests && fromLast.requests.length > 0) {
-        setSelectedRequest(fromLast.requests[0].id);
-      }
-    };
-
-    // Case 1: No selection yet — try restore from localStorage, or pick first
-    if (!selectedCollection) {
-      if (fromLast) {
-        applyRestore();
-        setHasAttemptedRestore(true);
-        return;
-      }
-      if (collections.length === 1) {
-        setSelectedCollection(collections[0]);
-        trackCollectionSelection(
-          collections[0].id,
-          collections[0].name,
-          collections[0].requests?.length || 0,
-          'auto_select'
-        );
-        if (collections[0].requests && collections[0].requests.length > 0) {
-          setSelectedRequest(collections[0].requests[0].id);
-        }
-      } else if (collections.length > 0) {
-        setSelectedCollection(collections[0]);
-        if (collections[0].requests && collections[0].requests.length > 0) {
-          setSelectedRequest(collections[0].requests[0].id);
-        }
+        const firstReq = fromLast.requests[0] as { id: string; grpcFullMethod?: string };
+        setSelectedRequest(requestSelectionIdForRequest(firstReq));
       }
       setHasAttemptedRestore(true);
       return;
     }
 
-    // Case 2: We already have a selection but never restored from storage (e.g. collections were empty on first run)
-    if (!hasRestoredFromStorageRef.current && fromLast) {
-      applyRestore();
+    if (collections.length === 1) {
+      setSelectedCollection(collections[0]);
+      trackCollectionSelection(
+        collections[0].id,
+        collections[0].name,
+        collections[0].requests?.length || 0,
+        'auto_select'
+      );
+      if (collections[0].requests && collections[0].requests.length > 0) {
+        setSelectedRequest(requestSelectionIdForRequest(collections[0].requests[0] as { id: string; grpcFullMethod?: string }));
+      }
+    } else if (collections.length > 0) {
+      setSelectedCollection(collections[0]);
+      if (collections[0].requests && collections[0].requests.length > 0) {
+        setSelectedRequest(requestSelectionIdForRequest(collections[0].requests[0] as { id: string; grpcFullMethod?: string }));
+      }
     }
     setHasAttemptedRestore(true);
-  }, [collectionsLoading, collections, selectedCollection, userKey]);
+  }, [collectionsLoading, collections, userKey]);
 
   const handleRequestSelect = (collectionId: string, requestId: string) => {
     const collection = collections.find(c => c.id === collectionId);
@@ -962,7 +994,12 @@ function MainArea({
               onSaved={(colId, reqId) => {
                 const col = collections.find(c => c.id === colId) || null;
                 if (col) setSelectedCollection(col);
-                setSelectedRequest(reqId);
+                const savedReq = col?.requests?.find((r) => r.id === reqId);
+                setSelectedRequest(
+                  savedReq
+                    ? requestSelectionIdForRequest(savedReq as { id: string; grpcFullMethod?: string })
+                    : reqId
+                );
               }}
             />
           </div>

@@ -442,6 +442,44 @@ func TestSampleCollection_SeededOnList(t *testing.T) {
 	}
 }
 
+func TestListCollections_IncludesStats(t *testing.T) {
+	pool := requireIntegrationDB(t)
+	ctx := context.Background()
+	truncateAuthTestData(ctx, pool)
+	userA := seedUser(ctx, pool, "google-oauth2", "stats-list")
+	r := newIntegrationTestRouter(pool)
+	cookieA := sessionCookieForUser(r, userA.ID, userA.Sub, false)
+
+	w := doAPIRequest(r, http.MethodGet, "/api/collections", nil, cookieA)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+	var cols []map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &cols); err != nil {
+		t.Fatal(err)
+	}
+	if len(cols) == 0 {
+		t.Fatal("expected at least one collection")
+	}
+	for _, c := range cols {
+		stats, ok := c["stats"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("collection missing stats: %v", c)
+		}
+		for _, key := range []string{"httpRequestCount", "rpcMethodCount", "itemCount", "protosReady"} {
+			if _, present := stats[key]; !present {
+				t.Fatalf("stats missing %s: %v", key, stats)
+			}
+		}
+		if isSample, _ := c["isSample"].(bool); isSample {
+			rpcCount, _ := stats["rpcMethodCount"].(float64)
+			if rpcCount < 1 {
+				t.Fatalf("expected sample collection rpcMethodCount >= 1, got %v", stats)
+			}
+		}
+	}
+}
+
 func TestSampleCollection_OwnedByUser(t *testing.T) {
 	pool := requireIntegrationDB(t)
 	ctx := context.Background()

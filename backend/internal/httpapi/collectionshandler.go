@@ -78,12 +78,19 @@ func (api *API) listCollections(c *gin.Context) {
 
 func (api *API) scanCollectionsForUser(ctx context.Context, user AuthUser, colExists bool) ([]*types.Collection, error) {
 	ownerWhere := collectionOwnerWhereSQL("", 1, 2)
+	hasRPCStats := api.collectionsTableHasRPCStatsColumns(ctx)
 	var rows pgx.Rows
 	var err error
 	if colExists {
-		rows, err = api.pool.Query(ctx,
-			`SELECT id, name, description, is_sample, created_at FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
-			user.UserID, user.Sub)
+		if hasRPCStats {
+			rows, err = api.pool.Query(ctx,
+				`SELECT id, name, description, is_sample, created_at, rpc_method_count, protos_ready FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
+				user.UserID, user.Sub)
+		} else {
+			rows, err = api.pool.Query(ctx,
+				`SELECT id, name, description, is_sample, created_at FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
+				user.UserID, user.Sub)
+		}
 	} else {
 		api.logger.Warn().Msg("Migration not applied - using old query without is_sample")
 		rows, err = api.pool.Query(ctx,
@@ -103,9 +110,15 @@ func (api *API) scanCollectionsForUser(ctx context.Context, user AuthUser, colEx
 		var desc sql.NullString
 		var isSample bool
 		var createdAt time.Time
+		var rpcMethodCount int
+		var protosReady bool = true
 		var scanErr error
 		if colExists {
-			scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt)
+			if hasRPCStats {
+				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt, &rpcMethodCount, &protosReady)
+			} else {
+				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt)
+			}
 		} else {
 			scanErr = rows.Scan(&id, &name, &desc, &createdAt)
 			isSample = false
@@ -114,7 +127,7 @@ func (api *API) scanCollectionsForUser(ctx context.Context, user AuthUser, colEx
 			continue
 		}
 		requests := api.loadCollectionRequestsCompat(ctx, id, name, hasJSONCols)
-		collections = append(collections, &types.Collection{
+		col := &types.Collection{
 			ID:          id.String(),
 			Name:        name,
 			Description: desc.String,
@@ -124,7 +137,11 @@ func (api *API) scanCollectionsForUser(ctx context.Context, user AuthUser, colEx
 			Requests:    requests,
 			CreatedAt:   createdAt,
 			UpdatedAt:   createdAt,
-		})
+		}
+		if hasRPCStats {
+			col.Stats = buildCollectionStats(requests, rpcMethodCount, protosReady)
+		}
+		collections = append(collections, col)
 	}
 	return collections, nil
 }
@@ -450,6 +467,7 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 			resp["dependencyCheck"].(gin.H)["missing"] = missing
 		}
 	}
+	api.recomputeCollectionRPCStatsByIDBestEffort(c.Request.Context(), collectionID)
 	c.JSON(http.StatusOK, resp)
 }
 

@@ -599,7 +599,13 @@ func (api *API) ensureSampleSeeded(ctx context.Context, uid uuid.UUID, ownerSub 
 	if err := api.setSampleSeedVersion(ctx, tx, uid, CURRENT_SAMPLE_SEED_VERSION); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if hasUID {
+		api.recomputeCollectionRPCStatsBestEffort(ctx, uid, colID.String())
+	}
+	return nil
 }
 
 func (api *API) upgradeExistingSampleCollection(ctx context.Context, uid uuid.UUID, ownerSub string, hasUID, colExists bool) error {
@@ -627,7 +633,13 @@ func (api *API) upgradeExistingSampleCollection(ctx context.Context, uid uuid.UU
 		return err
 	}
 
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if hasUID {
+		api.recomputeCollectionRPCStatsBestEffort(ctx, uid, sampleColID.String())
+	}
+	return nil
 }
 
 func (api *API) upgradeSampleCollectionTx(ctx context.Context, tx pgx.Tx, sampleColID uuid.UUID, uid uuid.UUID, ownerSub string, hasUID, colExists bool) error {

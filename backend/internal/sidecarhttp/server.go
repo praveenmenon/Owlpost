@@ -100,11 +100,16 @@ func (s *State) NewRouter() *gin.Engine {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		if _, err := registry.NewEphemeralFromVirtualFS(contents, s.logger); err != nil {
+		reg, err := registry.NewEphemeralFromVirtualFS(contents, s.logger)
+		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"ok": true, "fileCount": len(contents)})
+		rpcMethodCount := 0
+		if methods, listErr := reg.ListRPCMethods(); listErr == nil {
+			rpcMethodCount = len(methods)
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true, "fileCount": len(contents), "rpcMethodCount": rpcMethodCount})
 	})
 
 	v1.POST("/protos/load", func(c *gin.Context) {
@@ -115,6 +120,14 @@ func (s *State) NewRouter() *gin.Engine {
 		}
 		contents, err := parseProtoFilesBody(req.Files)
 		if err != nil {
+			if err.Error() == "no proto files provided" {
+				s.mu.Lock()
+				s.reg = nil
+				s.runner = nil
+				s.mu.Unlock()
+				c.JSON(http.StatusOK, gin.H{"ok": true, "fileCount": 0})
+				return
+			}
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
@@ -128,7 +141,7 @@ func (s *State) NewRouter() *gin.Engine {
 	v1.GET("/rpc-methods", func(c *gin.Context) {
 		reg, err := s.registry()
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusOK, []any{})
 			return
 		}
 		methods, err := reg.ListRPCMethods()
@@ -142,7 +155,7 @@ func (s *State) NewRouter() *gin.Engine {
 	v1.GET("/registry/messages", func(c *gin.Context) {
 		reg, err := s.registry()
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			c.JSON(http.StatusOK, []any{})
 			return
 		}
 		types, err := reg.ListMessageTypes()
