@@ -300,7 +300,7 @@ export const DownloadPage: React.FC = () => {
                       border: '1px solid rgba(251, 191, 36, 0.3)',
                     }}
                   >
-                    Coming Q2 2026
+                    Coming Q3 2026
                   </div>
                   <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
                     <img
