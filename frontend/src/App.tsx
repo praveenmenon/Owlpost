@@ -5,7 +5,9 @@ import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
 import { PanelChrome } from './components/PanelChrome';
-import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods } from './lib/useData';
+import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods, useMigrateEnvironmentSecrets } from './lib/useData';
+import { mergeEnvironmentVariables, resolveEnvironmentMeta } from './lib/secretVariables';
+import { getLocalEnvironmentSecrets } from './lib/environmentSecrets';
 import { preferencesApi } from './lib/api';
 import { getApiBase, setGuestLocalMode, refreshSidecarBase, isGuestLocalMode } from './lib/config';
 import { reloadGuestSidecarProtos, getDeviceUserKey } from './lib/guestSidecar';
@@ -252,6 +254,7 @@ function DesktopSignedInApp({
   return (
     <MainArea
       userKey={deviceUserKey || cloudUserKey}
+      ownerSub={cloudUserKey}
       guestMode={false}
       showCloudSwitchBanner={showCloudSwitchBanner}
       onDismissCloudSwitchBanner={onDismissCloudSwitchBanner}
@@ -322,11 +325,13 @@ function DesktopGuestApp() {
 
 function MainArea({
   userKey,
+  ownerSub = '',
   guestMode: _guestMode = false,
   showCloudSwitchBanner = false,
   onDismissCloudSwitchBanner,
 }: {
   userKey: string;
+  ownerSub?: string;
   guestMode?: boolean;
   showCloudSwitchBanner?: boolean;
   onDismissCloudSwitchBanner?: () => void;
@@ -341,14 +346,8 @@ function MainArea({
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(320); // px
   const [isResizing, setIsResizing] = useState<boolean>(false);
-  const [variablesPanelCollapsed, setVariablesPanelCollapsed] = useState<boolean>(() => {
-    try {
-      const stored = localStorage.getItem(`variablesPanelCollapsed:${userKey}`);
-      return stored === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [variablesPanelCollapsed, setVariablesPanelCollapsed] = useState<boolean>(false);
+  const variablesPanelMigratedRef = useRef(false);
   const [variablesPanelWidth, setVariablesPanelWidth] = useState<number>(320);
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
@@ -358,11 +357,37 @@ function MainArea({
   // Data fetching (always enabled here; we are past auth gate)
   const { data: collections = [], isLoading: collectionsLoading } = useCollections(true);
   const { data: environments = [], isLoading: environmentsLoading } = useEnvironments(true);
+  useMigrateEnvironmentSecrets(ownerSub, environments);
   const { data: messageTypes = [], isLoading: messageTypesLoading } = useMessageTypes(true);
   const { data: collectionProtoLists } = useCollectionProtobufs(selectedCollection ? selectedCollection.id : null);
   const { data: globalProtoCount = 0 } = useGlobalProtobufsCount();
 
-  const currentEnvironment = environments.find(env => env.name === activeEnvironment);
+  const [activeEnvSecrets, setActiveEnvSecrets] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!ownerSub?.trim() || !activeEnvironment) {
+      setActiveEnvSecrets({});
+      return;
+    }
+    let cancelled = false;
+    getLocalEnvironmentSecrets(ownerSub, activeEnvironment).then((secrets) => {
+      if (!cancelled) setActiveEnvSecrets(secrets);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ownerSub, activeEnvironment, environments]);
+
+  const currentEnvironment = useMemo(() => {
+    const env = environments.find((e) => e.name === activeEnvironment);
+    if (!env) return undefined;
+    const mergedVars = mergeEnvironmentVariables({
+      cloudEnv: env,
+      localSecrets: activeEnvSecrets,
+      variableMeta: resolveEnvironmentMeta(env),
+    });
+    return { ...env, variables: mergedVars };
+  }, [environments, activeEnvironment, activeEnvSecrets]);
 
   // Calculate count of user-created (non-sample) collections for onboarding
   const userCollectionsCount = useMemo(() => 
@@ -458,55 +483,68 @@ function MainArea({
     return () => window.removeEventListener('dh:firstRun:protos:updated', onProtosUpdated);
   }, [queryClient]);
 
-  // Restore previously selected environment on first load (backend pref first, then local)
+  // Restore previously selected environment: local first, one-time seed from cloud pref.
   useEffect(() => {
-    if (environmentsLoading) return; // wait until envs are loaded to avoid defaulting early
+    if (environmentsLoading) return;
     (async () => {
       let candidate = '';
       try {
-        const pref = await preferencesApi.get();
-        const fromBackend = pref?.activeEnvironment as string | undefined;
-        candidate = fromBackend || localStorage.getItem(`activeEnvironment:${userKey}`) || '';
-      } catch {
         candidate = localStorage.getItem(`activeEnvironment:${userKey}`) || '';
+      } catch {}
+      if (!candidate) {
+        try {
+          const pref = await preferencesApi.get();
+          const fromBackend = pref?.activeEnvironment as string | undefined;
+          if (fromBackend) {
+            candidate = fromBackend;
+            localStorage.setItem(`activeEnvironment:${userKey}`, fromBackend);
+          }
+        } catch {}
       }
       if (candidate && environments.length > 0 && environments.find(env => env.name === candidate)) {
         setActiveEnvironment(candidate);
-        // Track environment restoration
         trackEnvironmentSelection(candidate, 'restore');
       }
-      // Mark restore complete only after we have considered preferences/local and envs are available
       setHasRestoredEnv(true);
     })();
   }, [environmentsLoading, environments, userKey]);
 
-  // Persist active environment selection (only after initial restore completes)
+  // Persist active environment selection locally only (device context).
   useEffect(() => {
     if (!hasRestoredEnv) return;
     if (activeEnvironment) {
       localStorage.setItem(`activeEnvironment:${userKey}`, activeEnvironment);
-      // Best-effort sync to backend
-      try { preferencesApi.update({ activeEnvironment }); } catch {}
     } else {
       localStorage.removeItem(`activeEnvironment:${userKey}`);
-      try { preferencesApi.update({ activeEnvironment: '' }); } catch {}
     }
   }, [activeEnvironment, hasRestoredEnv, userKey]);
 
   // If the stored/active environment no longer exists, clear it.
-  // After restore finishes, if nothing is set, default to first environment.
+  // After restore finishes, if nothing is set locally or in cloud pref, default to first environment.
   useEffect(() => {
     if (environmentsLoading) return;
     if (activeEnvironment && !environments.find(env => env.name === activeEnvironment)) {
       setActiveEnvironment('');
     }
-    // If nothing restored and nothing in localStorage, default to first env
-    if (hasRestoredEnv && !activeEnvironment && environments.length > 0 && !localStorage.getItem(`activeEnvironment:${userKey}`)) {
-      const first = environments[0].name;
-      setActiveEnvironment(first);
-      try { preferencesApi.update({ activeEnvironment: first }); } catch {}
-      // Track auto-selection of first environment
-      trackEnvironmentSelection(first, 'auto_select');
+    if (hasRestoredEnv && !activeEnvironment && environments.length > 0) {
+      let hasStored = false;
+      try {
+        hasStored = !!localStorage.getItem(`activeEnvironment:${userKey}`);
+      } catch {}
+      if (!hasStored) {
+        (async () => {
+          let cloudPref = '';
+          try {
+            const pref = await preferencesApi.get();
+            cloudPref = pref?.activeEnvironment || '';
+          } catch {}
+          if (!cloudPref) {
+            const first = environments[0].name;
+            setActiveEnvironment(first);
+            trackEnvironmentSelection(first, 'auto_select');
+          }
+        })();
+      }
     }
   }, [environmentsLoading, environments, activeEnvironment, hasRestoredEnv, userKey]);
 
@@ -586,30 +624,45 @@ function MainArea({
     }
   }, [selectedCollection, selectedRequest, userKey]);
 
-  // Persist variables panel collapsed state (localStorage + desktop main process so it survives quit).
-  // Skip the very first run (mount with default/stale value) to avoid overwriting the main-process
-  // truth before restoration. After that, always persist -- even if restoration hasn't finished yet --
-  // so user actions taken during the async window are never lost.
+  // Persist variables panel collapsed state (desktop: settings.json; web: localStorage).
   const variablesPanelMountedRef = useRef(false);
   useEffect(() => {
     if (!variablesPanelMountedRef.current) {
       variablesPanelMountedRef.current = true;
       return;
     }
+    if ((window as any).dh?.saveVariablesPanelCollapsed) {
+      (window as any).dh.saveVariablesPanelCollapsed(variablesPanelCollapsed, userKey).catch(() => {});
+      return;
+    }
     try {
       localStorage.setItem(`variablesPanelCollapsed:${userKey}`, String(variablesPanelCollapsed));
     } catch {}
-    if ((window as any).dh?.saveVariablesPanelCollapsed) {
-      (window as any).dh.saveVariablesPanelCollapsed(variablesPanelCollapsed, userKey).catch(() => {});
-    }
   }, [variablesPanelCollapsed, userKey]);
 
-  // Desktop: restore variables panel state from main process on load (survives full quit)
+  // Restore variables panel: desktop settings first; one-time legacy localStorage migration.
   useEffect(() => {
-    if (!(window as any).dh?.getVariablesPanelCollapsed) return;
-    (window as any).dh.getVariablesPanelCollapsed(userKey).then((mainCollapsed: boolean) => {
-      setVariablesPanelCollapsed((prev) => (prev !== mainCollapsed ? mainCollapsed : prev));
-    }).catch(() => {});
+    if ((window as any).dh?.getVariablesPanelCollapsed) {
+      (async () => {
+        try {
+          let collapsed = await (window as any).dh.getVariablesPanelCollapsed(userKey);
+          if (!variablesPanelMigratedRef.current) {
+            variablesPanelMigratedRef.current = true;
+            const legacy = localStorage.getItem(`variablesPanelCollapsed:${userKey}`);
+            if (legacy === 'true' && !collapsed) {
+              collapsed = true;
+              await (window as any).dh.saveVariablesPanelCollapsed(true, userKey);
+            }
+          }
+          setVariablesPanelCollapsed((prev) => (prev !== collapsed ? collapsed : prev));
+        } catch {}
+      })();
+      return;
+    }
+    try {
+      const stored = localStorage.getItem(`variablesPanelCollapsed:${userKey}`);
+      if (stored === 'true') setVariablesPanelCollapsed(true);
+    } catch {}
   }, [userKey]);
 
   // Persist sidebar collapsed/width to main process (desktop) so it survives quit.
@@ -781,12 +834,12 @@ function MainArea({
       >
       <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
         <TopBar 
+          ownerSub={ownerSub}
           environments={environments}
           activeEnvironment={activeEnvironment}
           onEnvironmentChange={(name) => {
             setActiveEnvironment(name);
             if (name) localStorage.setItem(`activeEnvironment:${userKey}`, name);
-            try { preferencesApi.update({ activeEnvironment: name }); } catch {}
           }}
           showEnvironmentSelector={hasRestoredEnv}
           hasProtos={protosDone}
@@ -853,6 +906,7 @@ function MainArea({
           ) : (
             <Sidebar 
               userKey={userKey}
+              ownerSub={ownerSub}
               collections={collections}
               selectedCollection={selectedCollection}
               selectedRequest={selectedRequest}
@@ -862,7 +916,6 @@ function MainArea({
               onEnvironmentCreated={(name) => {
                 setActiveEnvironment(name);
                 localStorage.setItem(`activeEnvironment:${userKey}`, name);
-                try { preferencesApi.update({ activeEnvironment: name }); } catch {}
               }}
               onCollapse={() => setSidebarCollapsed(true)}
               onOpenProtoRegistry={handleOpenProtoRegistry}
@@ -897,6 +950,7 @@ function MainArea({
           <div className="flex-1 min-h-0 flex flex-col">
             <RequestEditor 
               userKey={userKey}
+              ownerSub={ownerSub}
               collections={collections}
               collection={selectedCollection}
               requestId={selectedRequest}

@@ -41,6 +41,17 @@ import { getAppIcon, resolveAppIconPath } from "./appIcon.js";
 import { startSidecar, stopSidecar, getSidecarBaseUrl } from "./sidecar-spawn.js";
 import { loadWorkspaceProtosIntoSidecar } from "./sidecar-protos.js";
 import {
+  getEnvironmentSecrets,
+  saveEnvironmentSecrets,
+  mergeEnvironmentSecrets,
+  listEnvironmentSecretKeys,
+} from "./secrets-store.js";
+import {
+  getLastResponse,
+  saveLastResponse,
+  deleteLastResponse,
+} from "./last-response-store.js";
+import {
   ensureGuestWorkspace,
   saveLocalCollection,
   copyProtoIntoWorkspace,
@@ -767,6 +778,45 @@ function registerCoreDesktopIpcHandlers(): void {
     const settings = readDesktopSettings();
     settings.localExec = enabled;
     return writeDesktopSettings(settings);
+  });
+
+  ipcMain.handle("dh:secrets:get-environment", (_evt, ownerSub: unknown, envName: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string") return {};
+    return getEnvironmentSecrets(app.getPath("userData"), ownerSub, envName);
+  });
+  ipcMain.handle("dh:secrets:save-environment", (_evt, ownerSub: unknown, envName: unknown, variables: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string" || !variables || typeof variables !== "object") {
+      throw new Error("invalid secrets save payload");
+    }
+    saveEnvironmentSecrets(app.getPath("userData"), ownerSub, envName, variables as Record<string, string>);
+    return true;
+  });
+  ipcMain.handle("dh:secrets:merge-environment", (_evt, ownerSub: unknown, envName: unknown, incoming: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string" || !incoming || typeof incoming !== "object") {
+      throw new Error("invalid secrets merge payload");
+    }
+    return mergeEnvironmentSecrets(app.getPath("userData"), ownerSub, envName, incoming as Record<string, string>);
+  });
+  ipcMain.handle("dh:secrets:list-keys", (_evt, ownerSub: unknown, envName: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string") return [];
+    return listEnvironmentSecretKeys(app.getPath("userData"), ownerSub, envName);
+  });
+
+  ipcMain.handle("dh:last-response:get", (_evt, ownerSub: unknown, requestId: unknown) => {
+    if (typeof ownerSub !== "string" || typeof requestId !== "string") return null;
+    return getLastResponse(app.getPath("userData"), ownerSub, requestId);
+  });
+  ipcMain.handle("dh:last-response:save", (_evt, ownerSub: unknown, requestId: unknown, response: unknown) => {
+    if (typeof ownerSub !== "string" || typeof requestId !== "string" || !response || typeof response !== "object") {
+      throw new Error("invalid last-response save payload");
+    }
+    saveLastResponse(app.getPath("userData"), ownerSub, requestId, response as Record<string, unknown>);
+    return true;
+  });
+  ipcMain.handle("dh:last-response:delete", (_evt, ownerSub: unknown, requestId: unknown) => {
+    if (typeof ownerSub !== "string" || typeof requestId !== "string") return false;
+    deleteLastResponse(app.getPath("userData"), ownerSub, requestId);
+    return true;
   });
 
   // Check for pending release notes (shown after auto-update restart)
@@ -1510,6 +1560,24 @@ type OpenAuthWindowResult =
   | { ok: false; blocked: true }
   | { ok: false; blocked: false };
 
+function normalizeDesktopOAuthLoginUrl(loginUrl: string): string {
+  const registeredScheme = getOAuthScheme(!!process.defaultApp);
+  try {
+    const u = new URL(loginUrl);
+    if (u.searchParams.get("source") !== "desktop") {
+      return loginUrl;
+    }
+    const normalizedReturnTo = `${registeredScheme}://callback`;
+    if (u.searchParams.get("returnTo") !== normalizedReturnTo) {
+      u.searchParams.set("returnTo", normalizedReturnTo);
+      return u.toString();
+    }
+  } catch {
+    /* keep original loginUrl */
+  }
+  return loginUrl;
+}
+
 async function openAuthWindow(loginUrl: string): Promise<OpenAuthWindowResult> {
   try {
     // Ensure URL is valid; fallback to backend /login if not
@@ -1518,6 +1586,8 @@ async function openAuthWindow(loginUrl: string): Promise<OpenAuthWindowResult> {
     const base = getBackendBase();
     loginUrl = `${base}/login?source=desktop`;
   }
+
+  loginUrl = normalizeDesktopOAuthLoginUrl(loginUrl);
 
   const backendBase = getBackendBase();
   let healthStatus: number | null = null;

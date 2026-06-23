@@ -15,6 +15,7 @@ import type { ServerStreamResponseEntry } from './ServerStreamResponseTimeline';
 import { useClientStream } from '../hooks/useClientStream';
 import { useBidiStream } from '../hooks/useBidiStream';
 
+import { loadLastResponse, migrateCloudLastResponseToLocal } from '../lib/lastResponseBridge';
 import { useRunRequest, useCollectionMessageTypes, useCollectionRPCMethods } from '../lib/useData';
 import { protoApi, saveRequest as saveRequestApi, startServerStream, cancelServerStream, decodeProtobufChunk, fetchDemoServerStreamChunks, isDemoURL } from '../lib/api';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from '../lib/constants';
@@ -36,7 +37,7 @@ import { isJsonBodyModeEnabled } from '../lib/features';
 import { formatRequestError } from '../lib/requestErrorMessage';
 import { cloneBody, cloneHeaders, hasNewRequestDraft, hasRequestChanges, snapshotFromEditorState, type RequestEditorSnapshot } from '../lib/requestDirty';
 import { loadPerRequestUiState, patchPerRequestUiState, type RequestEditorLeftTab } from '../lib/requestEditorUiState';
-import { useConfirm } from './ConfirmDialogProvider';
+import { useConfirm } from './confirmDialogContext';
 import { confirmClearAll, confirmFillSample } from '../lib/requestBodyActions';
 import { addUrlHistoryEntry } from '../lib/urlHistory';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -44,6 +45,7 @@ import { PanelChrome } from './PanelChrome';
 
 interface RequestEditorProps {
   userKey?: string;
+  ownerSub?: string;
   collections?: Collection[];
   collection: Collection | null;
   requestId: string | null;
@@ -68,6 +70,7 @@ function getGrpcMethodTypeBadgeClass(methodType: string): string {
 
 export const RequestEditor: React.FC<RequestEditorProps> = ({
   userKey = '',
+  ownerSub = '',
   collections = [],
   collection,
   requestId,
@@ -138,6 +141,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   } | null>(null);
 
   const runRequest = useRunRequest();
+
+  const applyLastResponse = React.useCallback(async (reqId: string, cloudLast?: Record<string, any> | null) => {
+    if (!ownerSub?.trim() || !reqId) {
+      setResponse(cloudLast ?? null);
+      return;
+    }
+    const resolved = await loadLastResponse(ownerSub, reqId, cloudLast ?? null);
+    setResponse(resolved);
+    if (cloudLast) {
+      migrateCloudLastResponseToLocal(ownerSub, reqId, cloudLast).catch(() => {});
+    }
+  }, [ownerSub]);
   const queryClient = useQueryClient();
   const lastRequestIdRef = useRef<string | null>(null);
   const lastCollectionIdRef = useRef<string>('');
@@ -329,7 +344,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           if (savedReq) {
             const bodyCopy = cloneBody(savedReq.body ?? []);
             setBody(bodyCopy);
-            setResponse(savedReq.lastResponse ?? null);
+            void applyLastResponse(savedReq?.id || requestId, savedReq.lastResponse ?? null);
           }
         }
       }
@@ -428,11 +443,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             rawJsonBody: '',
             timeoutSeconds: savedReq?.timeoutSeconds ?? DEFAULT_REQUEST_TIMEOUT_SECONDS,
           });
-          if (savedReq?.lastResponse) {
-            setResponse(savedReq.lastResponse);
-          } else {
-            setResponse(null);
-          }
+          void applyLastResponse(savedReq?.id || requestId, savedReq?.lastResponse ?? null);
         }
         lastRequestIdRef.current = requestId;
         lastCollectionIdRef.current = collection.id;
@@ -490,9 +501,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             rawJsonBody: request.rawJsonBody || '',
             timeoutSeconds: request.timeoutSeconds || DEFAULT_REQUEST_TIMEOUT_SECONDS,
           });
-          if ((request as any).lastResponse) {
-            setResponse((request as any).lastResponse);
-          } else {
+          void applyLastResponse(request.id, (request as any).lastResponse ?? null);
+          if (!(request as any).lastResponse) {
             try {
               const cached = localStorage.getItem(`requestResp:${requestId}`);
               setResponse(cached ? JSON.parse(cached) : null);
@@ -1378,6 +1388,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       (requestData as any).collectionId = collection?.id || undefined;
       (requestData as any).requestId = effectiveRequestId;
+      (requestData as any).ownerSub = ownerSub || undefined;
       if (isGrpcUi) {
         (requestData as any).methodType = activeRpcMethod?.methodType || 'UNARY';
       }

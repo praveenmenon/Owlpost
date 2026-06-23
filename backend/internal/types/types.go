@@ -72,8 +72,15 @@ type Collection struct {
 
 // Environment represents a set of variables for different contexts
 type Environment struct {
-	Name      string            `json:"name"`
-	Variables map[string]string `json:"variables"`
+	Name         string                       `json:"name"`
+	Variables    map[string]string            `json:"variables"`
+	SecretKeys   []string                     `json:"secretKeys,omitempty"`
+	VariableMeta map[string]VariableMetaEntry `json:"variableMeta,omitempty"`
+}
+
+// VariableMetaEntry marks per-variable secret classification from the client.
+type VariableMetaEntry struct {
+	IsSecret bool `json:"isSecret"`
 }
 
 // CreateCollectionRequest represents the request to create a collection

@@ -11,7 +11,7 @@ import { JSON_EDITOR_LINE_HEIGHT_CLASS, jsonEditorGutterClassName } from './resp
 import { protoApi } from '../lib/api';
 import { trackBodyEditorInteraction } from '../analytics';
 import { buildRealisticSampleBody, clearBodyValues } from '../lib/bodySampleFill';
-import { useConfirm } from './ConfirmDialogProvider';
+import { useConfirm } from './confirmDialogContext';
 import { confirmClearAll, confirmFillSample } from '../lib/requestBodyActions';
 import {
   bodySemanticallyEqual,

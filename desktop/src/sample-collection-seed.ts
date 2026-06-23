@@ -1,4 +1,4 @@
-/** Keep in sync with backend/internal/httpapi/sample_seed.go sampleRequests(). */
+/** Keep in sync with backend CURRENT_SAMPLE_SEED_VERSION in internal/httpapi/sample_seed.go */
 export const CURRENT_SAMPLE_SEED_VERSION = 2;
 
 const SAFE_INT64 = 9007199254740991;

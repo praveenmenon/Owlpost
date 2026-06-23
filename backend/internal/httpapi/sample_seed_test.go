@@ -80,3 +80,81 @@ message Widget {
 		}
 	})
 }
+
+func TestDemoProtoIsReplaceableStock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("current template is not replaceable", func(t *testing.T) {
+		t.Parallel()
+		if demoProtoIsReplaceableStock(demoProtoContent) {
+			t.Fatal("expected current demo proto content to be fresh")
+		}
+	})
+
+	t.Run("HTTP-only demo.v1 stock is replaceable", func(t *testing.T) {
+		t.Parallel()
+		httpOnly := `syntax = "proto3";
+package demo.v1;
+
+message CreateUserRequest {
+  string name = 1;
+}
+
+message ErrorResponse {
+  string code = 1;
+}
+`
+		if !demoProtoIsReplaceableStock(httpOnly) {
+			t.Fatal("expected HTTP-only demo.v1 stock to be replaceable")
+		}
+	})
+
+	t.Run("unary-only demo.v1 with ErrorResponse is replaceable on v1 bump", func(t *testing.T) {
+		t.Parallel()
+		unaryOnly := `syntax = "proto3";
+package demo.v1;
+
+service UserService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+}
+
+message CreateUserRequest {
+  string name = 1;
+}
+
+message GetUserRequest {
+  string id = 1;
+}
+
+message ErrorResponse {
+  string code = 1;
+  string message = 2;
+}
+`
+		if !demoProtoIsReplaceableStock(unaryOnly) {
+			t.Fatal("expected unary-only stock demo.v1 proto to be replaceable")
+		}
+	})
+
+	t.Run("custom package is not replaceable", func(t *testing.T) {
+		t.Parallel()
+		custom := `syntax = "proto3";
+package myapp.v1;
+
+message Widget {
+  string id = 1;
+}
+`
+		if demoProtoIsReplaceableStock(custom) {
+			t.Fatal("expected unrelated custom proto to be preserved")
+		}
+	})
+
+	t.Run("proto with streaming RPCs is not replaceable", func(t *testing.T) {
+		t.Parallel()
+		if demoProtoIsReplaceableStock(demoProtoContent) {
+			t.Fatal("expected current streaming template to be non-replaceable")
+		}
+	})
+}

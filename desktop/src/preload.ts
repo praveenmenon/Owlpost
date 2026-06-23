@@ -238,6 +238,22 @@ contextBridge.exposeInMainWorld("dh", {
   copyGuestProto: (sourcePath: string) => ipcRenderer.invoke("dh:guest-proto-copy", sourcePath),
   writeGuestProtos: (files: Record<string, string>) =>
     ipcRenderer.invoke("dh:guest-proto-write", files) as Promise<{ protos: Record<string, string> }>,
+
+  secretsGetEnvironment: (ownerSub: string, envName: string) =>
+    ipcRenderer.invoke("dh:secrets:get-environment", ownerSub, envName) as Promise<Record<string, string>>,
+  secretsSaveEnvironment: (ownerSub: string, envName: string, variables: Record<string, string>) =>
+    ipcRenderer.invoke("dh:secrets:save-environment", ownerSub, envName, variables) as Promise<boolean>,
+  secretsMergeEnvironment: (ownerSub: string, envName: string, incoming: Record<string, string>) =>
+    ipcRenderer.invoke("dh:secrets:merge-environment", ownerSub, envName, incoming) as Promise<Record<string, string>>,
+  secretsListKeys: (ownerSub: string, envName: string) =>
+    ipcRenderer.invoke("dh:secrets:list-keys", ownerSub, envName) as Promise<string[]>,
+
+  lastResponseGet: (ownerSub: string, requestId: string) =>
+    ipcRenderer.invoke("dh:last-response:get", ownerSub, requestId) as Promise<Record<string, unknown> | null>,
+  lastResponseSave: (ownerSub: string, requestId: string, response: Record<string, unknown>) =>
+    ipcRenderer.invoke("dh:last-response:save", ownerSub, requestId, response) as Promise<boolean>,
+  lastResponseDelete: (ownerSub: string, requestId: string) =>
+    ipcRenderer.invoke("dh:last-response:delete", ownerSub, requestId) as Promise<boolean>,
 });
 
 // Exposed window.dh with apiBase

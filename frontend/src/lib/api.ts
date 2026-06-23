@@ -15,6 +15,8 @@ import {
   ValidationResponse 
 } from './types';
 import { getApiBase, isGuestLocalMode, getSidecarBase } from './config';
+import { readGuestEnvironments, writeGuestEnvironments } from './guestEnvironments';
+import { persistLastResponse } from './lastResponseBridge';
 import { sidecarFetch, SidecarClientError, sidecarDecode, sidecarEncode } from './sidecarClient';
 import { filesToProtoMap, reloadGuestSidecarProtos, preferSidecarForDemoMocks, shouldUseSidecarCodec } from './guestSidecar';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from './constants';
@@ -581,26 +583,77 @@ export const requestsApi = {
 // Environments API
 export const environmentsApi = {
   list: async (): Promise<Environment[]> => {
-    if (isGuestLocalMode()) return [];
+    if (isGuestLocalMode()) {
+      const boot = await guestWorkspaceBootstrap();
+      return readGuestEnvironments(boot.installId);
+    }
     return apiRequest('/api/environments');
   },
 
-  create: (data: Omit<Environment, 'name'> & { name: string }): Promise<Environment> =>
-    apiRequest('/api/environments', {
+  create: async (data: Omit<Environment, 'name'> & { name: string }): Promise<Environment> => {
+    if (isGuestLocalMode()) {
+      const boot = await guestWorkspaceBootstrap();
+      const envs = readGuestEnvironments(boot.installId);
+      if (envs.some((e) => e.name === data.name)) {
+        throw new ApiError(409, 'environment already exists');
+      }
+      const created: Environment = {
+        name: data.name,
+        variables: data.variables || {},
+        secretKeys: data.secretKeys,
+        variableMeta: data.variableMeta,
+      };
+      writeGuestEnvironments(boot.installId, [...envs, created]);
+      return created;
+    }
+    return apiRequest('/api/environments', {
       method: 'POST',
       body: JSON.stringify(data),
-    }),
+    });
+  },
 
-  update: (name: string, data: Partial<Environment>): Promise<Environment> =>
-    apiRequest(`/api/environments/${name}`, {
+  update: async (name: string, data: Partial<Environment>): Promise<Environment> => {
+    if (isGuestLocalMode()) {
+      const boot = await guestWorkspaceBootstrap();
+      const envs = readGuestEnvironments(boot.installId);
+      const idx = envs.findIndex((e) => e.name === name);
+      if (idx < 0) {
+        throw new ApiError(404, 'environment not found');
+      }
+      const nextName = data.name?.trim() || name;
+      if (nextName !== name && envs.some((e) => e.name === nextName)) {
+        throw new ApiError(409, 'environment already exists');
+      }
+      const updated: Environment = {
+        ...envs[idx],
+        ...data,
+        name: nextName,
+        variables: data.variables ?? envs[idx].variables ?? {},
+      };
+      const next = envs.filter((_, i) => i !== idx);
+      next.push(updated);
+      writeGuestEnvironments(boot.installId, next);
+      return updated;
+    }
+    return apiRequest(`/api/environments/${name}`, {
       method: 'PUT',
       body: JSON.stringify(data),
-    }),
+    });
+  },
 
-  delete: (name: string): Promise<void> =>
-    apiRequest(`/api/environments/${name}`, {
+  delete: async (name: string): Promise<void> => {
+    if (isGuestLocalMode()) {
+      const boot = await guestWorkspaceBootstrap();
+      writeGuestEnvironments(
+        boot.installId,
+        readGuestEnvironments(boot.installId).filter((e) => e.name !== name),
+      );
+      return;
+    }
+    return apiRequest(`/api/environments/${name}`, {
       method: 'DELETE',
-    }),
+    });
+  },
 };
 
 // Request Runner API
@@ -821,15 +874,8 @@ async function runGrpcViaElectron(
       const requestId = String(data.requestId || '');
       const isRealRequestId = requestId && !requestId.startsWith('rpc::');
       if (collectionId && isRealRequestId && !isGuestLocalMode()) {
-        const MAX_PERSIST_SIZE = 1 * 1024 * 1024;
-        let serialized = JSON.stringify(runRes);
-        if (serialized.length > MAX_PERSIST_SIZE) {
-          serialized = JSON.stringify({ ...runRes, raw: '[Response too large to persist]' });
-        }
-        await apiRequest(`/api/collections/${encodeURIComponent(collectionId)}/requests/${encodeURIComponent(requestId)}/last-response`, {
-          method: 'POST',
-          body: serialized,
-        });
+        const ownerSub = String((data as any)?.ownerSub || '');
+        await persistLastResponse(ownerSub, collectionId, requestId, runRes as unknown as Record<string, unknown>);
       }
     } catch { /* best-effort */ }
     return runRes;
@@ -944,15 +990,8 @@ async function runGrpcViaElectron(
     const requestId = String(data.requestId || '');
     const isRealRequestId = requestId && !requestId.startsWith('rpc::');
     if (collectionId && isRealRequestId && !isGuestLocalMode()) {
-      const MAX_PERSIST_SIZE = 1 * 1024 * 1024;
-      let serialized = JSON.stringify(runRes);
-      if (serialized.length > MAX_PERSIST_SIZE) {
-        serialized = JSON.stringify({ ...runRes, raw: '[Response too large to persist]' });
-      }
-      await apiRequest(`/api/collections/${encodeURIComponent(collectionId)}/requests/${encodeURIComponent(requestId)}/last-response`, {
-        method: 'POST',
-        body: serialized,
-      });
+      const ownerSub = String((data as any)?.ownerSub || '');
+      await persistLastResponse(ownerSub, collectionId, requestId, runRes as unknown as Record<string, unknown>);
     }
   } catch { /* best-effort */ }
 
@@ -1478,15 +1517,8 @@ export const runnerApi = {
       const requestId = String((data as any)?.requestId || '');
       const isRealRequestId = requestId && !requestId.startsWith('rpc::');
       if (collectionId && isRealRequestId && !isGuestLocalMode()) {
-        const MAX_PERSIST_SIZE = 1 * 1024 * 1024; // 1 MB
-        let serialized = JSON.stringify(runRes);
-        if (serialized.length > MAX_PERSIST_SIZE) {
-          serialized = JSON.stringify({ ...runRes, raw: '[Response too large to persist]' });
-        }
-        await apiRequest(`/api/collections/${encodeURIComponent(collectionId)}/requests/${encodeURIComponent(requestId)}/last-response`, {
-          method: 'POST',
-          body: serialized,
-        });
+        const ownerSub = String((data as any)?.ownerSub || '');
+        await persistLastResponse(ownerSub, collectionId, requestId, runRes as unknown as Record<string, unknown>);
       }
     } catch {
       // Best-effort only; UI still shows response even if persistence fails.

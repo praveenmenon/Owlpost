@@ -1,4 +1,5 @@
 import { useQuery, useQueries, useMutation, useQueryClient, QueryClient } from 'react-query';
+import { useEffect } from 'react';
 import { 
   collectionsApi, 
   environmentsApi, 
@@ -8,6 +9,8 @@ import {
   ApiError,
   collectionProtobufApi
 } from './api';
+import { migrateCloudSecretsToLocal } from './environmentSecrets';
+import { isGuestLocalMode } from './config';
 import { 
   Collection, 
   Environment, 
@@ -140,6 +143,27 @@ export const useDeleteRequest = () => {
 export const useEnvironments = (enabled: boolean = true) => {
   return useQuery<Environment[], ApiError>('environments', environmentsApi.list, { enabled });
 };
+
+/** Lazy copy cloud secret values to local store (additive, idempotent). */
+export function useMigrateEnvironmentSecrets(ownerSub: string, environments: Environment[]) {
+  useEffect(() => {
+    if (!ownerSub?.trim() || isGuestLocalMode() || environments.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (const env of environments) {
+        if (cancelled) return;
+        try {
+          await migrateCloudSecretsToLocal(ownerSub, env);
+        } catch {
+          // best-effort migration; cloud fallback remains available
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ownerSub, environments]);
+}
 
 export const useCreateEnvironment = () => {
   const queryClient = useQueryClient();

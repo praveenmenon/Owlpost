@@ -35,31 +35,45 @@ export function applyTheme(mode: ThemeMode) {
 }
 
 export function setTheme(mode: ThemeMode) {
-  try { localStorage.setItem(STORAGE_KEY, mode); } catch {}
   applyTheme(mode);
-  
-  // On desktop, also persist to the main process for smooth window startup
-  // This ensures the next launch uses the correct background color
-  if (typeof window !== 'undefined' && (window as any).dh?.saveThemePreference) {
-    (window as any).dh.saveThemePreference(mode).catch(() => {
-      // Silently ignore errors - localStorage is the primary source
-    });
+  const isDesktop = typeof window !== 'undefined' && !!(window as any).dh?.saveThemePreference;
+  if (isDesktop) {
+    (window as any).dh.saveThemePreference(mode).catch(() => {});
+    return;
   }
+  try { localStorage.setItem(STORAGE_KEY, mode); } catch {}
+}
+
+/** One-time migration: copy legacy localStorage theme keys into desktop settings.json. */
+export async function migrateThemeToDesktopSettings(): Promise<void> {
+  if (!(window as any).dh?.getThemePreference || !(window as any).dh?.saveThemePreference) return;
+  try {
+    const existing = await (window as any).dh.getThemePreference();
+    if (existing && existing !== 'system') return;
+    const stored = getStoredTheme();
+    let legacy: ThemeMode | null = null;
+    if (!stored) {
+      const raw = localStorage.getItem('theme');
+      if (raw === 'dark' || raw === 'light') legacy = raw;
+    }
+    const mode = stored ?? legacy;
+    if (mode) {
+      await (window as any).dh.saveThemePreference(mode);
+      applyTheme(mode);
+    }
+  } catch {}
 }
 
 export function initThemeEarly() {
   let stored = getStoredTheme();
   if (!stored) {
-    // Migrate from legacy key 'theme'
     try {
       const legacy = localStorage.getItem('theme');
       if (legacy === 'dark' || legacy === 'light') {
         stored = legacy as ThemeMode;
-        localStorage.setItem('themeMode', stored);
       }
     } catch {}
   }
-  // Default to dark for developer-facing landing
   applyTheme(stored ?? 'dark');
 }
 

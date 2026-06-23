@@ -85,6 +85,8 @@ export interface Collection {
 export interface Environment {
   name: string;
   variables: Record<string, string>;
+  secretKeys?: string[];
+  variableMeta?: Record<string, { isSecret?: boolean }>;
 }
 
 // API request/response types
@@ -137,6 +139,7 @@ export interface RunRequest {
   variables: Record<string, string>;
   collectionId?: string;
   requestId?: string;
+  ownerSub?: string;
   /** gRPC method type – used to select unary vs streaming call path */
   methodType?: 'UNARY' | 'SERVER_STREAMING' | 'CLIENT_STREAMING' | 'BIDI_STREAMING';
   /** For client streaming: array of request bodies (one per message). When set, used instead of body. */
