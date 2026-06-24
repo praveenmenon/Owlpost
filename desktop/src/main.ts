@@ -31,6 +31,7 @@ import {
   extractDeepLinkFromArgv,
   getProtocolRegistrationArgs,
   isDesktopLogoutUrl,
+  parseDesktopLogoutReturnTo,
   getOAuthScheme,
   oauthCallbackPrefix,
   isAnyOAuthDeepLink,
@@ -1863,24 +1864,27 @@ async function createWindow(pathSuffix: string = '/') {
     }
 
     if (isDesktopLogoutUrl(navigationUrl)) {
-      event.preventDefault();
-      log.info('[NAVIGATION] Intercepted desktop logout redirect:', navigationUrl);
-      let returnTo = '/app';
-      try {
-        const u = new URL(navigationUrl);
-        const rt = u.searchParams.get('returnTo');
-        if (rt && rt.startsWith('/')) {
-          returnTo = rt;
-        }
-      } catch {
-        // use default returnTo
-      }
-      void handleDesktopLogout(returnTo);
+      void handleDesktopLogoutNavigation(event, navigationUrl, "will-navigate");
       return;
     }
 
     log.info('[NAVIGATION] will-navigate ->', navigationUrl);
     emitRendererLog('info', '[NAVIGATION] will-navigate', { navigationUrl });
+  });
+
+  win.webContents.on('will-redirect', (event, navigationUrl) => {
+    if (isAnyOAuthDeepLink(navigationUrl)) {
+      event.preventDefault();
+      log.info('[NAVIGATION] Intercepted OAuth deep-link redirect in WebView:', navigationUrl);
+      emitRendererLog('info', '[NAVIGATION] Intercepted deep-link redirect inside WebView', { navigationUrl });
+      enqueueDeepLink(navigationUrl);
+      return;
+    }
+
+    if (isDesktopLogoutUrl(navigationUrl)) {
+      void handleDesktopLogoutNavigation(event, navigationUrl, "will-redirect");
+      return;
+    }
   });
   
   // Trigger update check when user closes the window (before destroy).
@@ -2168,6 +2172,21 @@ async function navigateMainWindow(pathSuffix: string): Promise<void> {
   log.info("[PROTOCOL] Navigating main window", { targetUrl, pathSuffix });
   await mainWin.loadURL(targetUrl);
   focusMainWindow();
+}
+
+async function handleDesktopLogoutNavigation(
+  event: { preventDefault: () => void },
+  navigationUrl: string,
+  source: "will-navigate" | "will-redirect",
+): Promise<void> {
+  if (!isDesktopLogoutUrl(navigationUrl)) {
+    return;
+  }
+  event.preventDefault();
+  const returnTo = parseDesktopLogoutReturnTo(navigationUrl);
+  log.info(`[NAVIGATION] Intercepted desktop logout ${source}:`, navigationUrl);
+  emitRendererLog("info", `[NAVIGATION] Intercepted desktop logout ${source}`, { navigationUrl, returnTo });
+  void handleDesktopLogout(returnTo);
 }
 
 async function handleDesktopLogout(returnTo: string = "/app"): Promise<void> {

@@ -150,6 +150,18 @@ func (api *API) createEnvironment(c *gin.Context) {
 				   secret_keys=EXCLUDED.secret_keys,
 				   updated_at=NOW()`,
 				env.Name, varsBuf, write.secretKeysJSON, user.UserID, user.Sub)
+		case caps.hasVariableMeta:
+			variableMetaJSON := write.variableMetaJSON
+			if len(variableMetaJSON) == 0 {
+				variableMetaJSON = []byte("{}")
+			}
+			_, err = api.pool.Exec(ctx,
+				`INSERT INTO environments(name, variables, variable_meta, owner_id, owner_sub) VALUES ($1,$2,$3,$4,$5)
+				 ON CONFLICT (owner_id, name) DO UPDATE SET
+				   variables=EXCLUDED.variables,
+				   variable_meta=CASE WHEN $6 THEN EXCLUDED.variable_meta ELSE environments.variable_meta END,
+				   updated_at=NOW()`,
+				env.Name, varsBuf, variableMetaJSON, user.UserID, user.Sub, write.updateVariableMeta)
 		default:
 			_, err = api.pool.Exec(ctx,
 				`INSERT INTO environments(name, variables, owner_id, owner_sub) VALUES ($1,$2,$3,$4)
@@ -230,6 +242,16 @@ func (api *API) updateEnvironment(c *gin.Context) {
 				 RETURNING secret_keys`,
 				name, user.UserID, varsBuf, write.secretKeysJSON, write.updateSecretKeys, user.Sub).
 				Scan(&secretKeysJSON)
+		case caps.hasVariableMeta:
+			err = api.pool.QueryRow(ctx,
+				`UPDATE environments SET
+				   variables=$3,
+				   variable_meta=CASE WHEN $5 THEN $4::jsonb ELSE variable_meta END,
+				   updated_at=NOW()
+				 WHERE name=$1 AND (owner_id = $2 OR (owner_sub = $6 AND owner_sub <> ''))
+				 RETURNING variable_meta`,
+				name, user.UserID, varsBuf, write.variableMetaJSON, write.updateVariableMeta, user.Sub).
+				Scan(&variableMetaJSON)
 		default:
 			ct, execErr := api.pool.Exec(ctx,
 				`UPDATE environments SET variables=$3, updated_at=NOW()

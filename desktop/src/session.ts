@@ -24,7 +24,10 @@ function matchesBackendHost(domain?: string | null, sourceUrl?: string): boolean
     const cookieHost =
       normalizeDomain(domain) ??
       (sourceUrl ? normalizeDomain(new URL(sourceUrl).hostname) : null);
-    return !!cookieHost && cookieHost === backendHost;
+    if (!cookieHost) return false;
+    if (cookieHost === backendHost) return true;
+    // Parent domain cookie (e.g. .owlpostapp.com) matches www.owlpostapp.com API host.
+    return backendHost === cookieHost || backendHost.endsWith("." + cookieHost);
   } catch {
     return false;
   }
@@ -51,6 +54,27 @@ function baseCookie(): Electron.CookiesSetDetails {
   return cookie;
 }
 
+/**
+ * URLs to pass to cookies.remove for a given backend origin (unit-testable).
+ */
+export function sessionCookieRemovalTargets(backendOrigin: string): string[] {
+  const targets = new Set<string>();
+  try {
+    const u = new URL(backendOrigin);
+    targets.add(u.origin);
+    targets.add(`${u.protocol}//${u.hostname}`);
+    const parts = u.hostname.split(".").filter(Boolean);
+    if (parts.length >= 2) {
+      const parent = parts.slice(-2).join(".");
+      targets.add(`${u.protocol}//${parent}`);
+      targets.add(`${u.protocol}//.${parent}`);
+    }
+  } catch {
+    targets.add(backendOrigin);
+  }
+  return [...targets];
+}
+
 export function isBackendSessionCookie(cookie: { name?: string; domain?: string }, sourceUrl?: string): boolean {
   return cookie.name === SESSION_COOKIE_NAME && matchesBackendHost(cookie.domain, sourceUrl);
 }
@@ -62,6 +86,10 @@ export async function hasBackendSessionCookie(): Promise<boolean> {
     { url: backend.origin },
     { domain: backend.hostname },
   ];
+  const parts = backend.hostname.split(".").filter(Boolean);
+  if (parts.length >= 2) {
+    filters.push({ domain: "." + parts.slice(-2).join(".") } as any);
+  }
   for (const filter of filters) {
     try {
       const cookies = await defaultSession.cookies.get(filter as any);
@@ -89,9 +117,42 @@ export async function setBackendSessionCookie(value: string, explicitExpiry?: nu
 export async function clearBackendSessionCookie(reason: string) {
   try {
     const backend = getBackendUrl();
-    await session.defaultSession.cookies.remove(backend.origin, SESSION_COOKIE_NAME);
-    await session.defaultSession.cookies.flushStore();
-    log.info("[SESSION] Cleared backend session cookie", { reason });
+    const defaultSession = session.defaultSession;
+    const seen = new Set<string>();
+
+    const allCookies = await defaultSession.cookies.get({});
+    for (const cookie of allCookies) {
+      if (cookie.name !== SESSION_COOKIE_NAME) continue;
+      if (!matchesBackendHost(cookie.domain, backend.origin)) continue;
+      const key = `${cookie.domain ?? ""}|${cookie.path ?? "/"}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const removalUrl = cookie.domain
+        ? `${backend.protocol}//${normalizeDomain(cookie.domain)}`
+        : backend.origin;
+      try {
+        await defaultSession.cookies.remove(removalUrl, SESSION_COOKIE_NAME);
+      } catch (err: any) {
+        log.warn("[SESSION] cookies.remove failed for stored cookie", {
+          reason,
+          removalUrl,
+          domain: cookie.domain,
+          error: err?.message,
+        });
+      }
+    }
+
+    for (const target of sessionCookieRemovalTargets(backend.origin)) {
+      try {
+        await defaultSession.cookies.remove(target, SESSION_COOKIE_NAME);
+      } catch {
+        // best-effort
+      }
+    }
+
+    await defaultSession.cookies.flushStore();
+    log.info("[SESSION] Cleared backend session cookie", { reason, removedVariants: seen.size });
   } catch (err: any) {
     log.warn("[SESSION] Failed to clear backend session cookie", { reason, error: err?.message });
   }
@@ -136,4 +197,3 @@ export async function syncBackendSetCookie(
   log.info("[SESSION] Synced backend session cookie from response");
   return "signed-in";
 }
-

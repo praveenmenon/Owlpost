@@ -830,10 +830,12 @@ func (api *API) authLogout(c *gin.Context) {
 
 	sess := sessions.Default(c)
 
-	// Check if this is a desktop logout by looking at the source in session
-	source := ""
-	if s := sess.Get("source"); s != nil {
-		source = s.(string)
+	// Check if this is a desktop logout by looking at the source in session or query
+	source := strings.TrimSpace(c.Query("source"))
+	if source == "" {
+		if s := sess.Get("source"); s != nil {
+			source = s.(string)
+		}
 	}
 
 	returnTo := strings.TrimSpace(c.Query("returnTo"))
@@ -847,23 +849,17 @@ func (api *API) authLogout(c *gin.Context) {
 			Str("returnTo", returnTo).
 			Msg("Desktop logout: will redirect through Auth0 with web returnTo")
 
-		// Use web URL + query param to signal desktop logout
-		webReturnURL := computeWebReturnURL()
+		// Use web origin + query param to signal desktop logout.
+		// Must stay on the site root (or another Auth0 Allowed Logout URL); /desktop-logout
+		// paths are rejected by Auth0 until explicitly whitelisted in the tenant.
+		webReturnURL := strings.TrimRight(computeWebReturnURL(), "/")
 		returnTo = webReturnURL + "?desktop_logout=1&returnTo=%2Fapp"
 	} else if returnTo == "" || !(strings.HasPrefix(returnTo, "http://") || strings.HasPrefix(returnTo, "https://")) {
 		// Web logout: use safe web origin
 		returnTo = computeWebReturnURL()
 	}
 
-	sess.Clear()
-	sess.Options(sessions.Options{
-		Path:     "/",
-		MaxAge:   -1,   // delete cookie immediately
-		Secure:   true, // run.app is HTTPS-only
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode, // adjust to NoneMode if you need cross-site
-	})
-	_ = sess.Save()
+	clearSessionCookies(c)
 
 	logoutURL := fmt.Sprintf("https://%s/v2/logout?client_id=%s&returnTo=%s",
 		domain, url.QueryEscape(clientID), url.QueryEscape(returnTo))
@@ -1159,15 +1155,7 @@ func (api *API) authDeleteAccount(c *gin.Context) {
 	}
 
 	// Clear session cookie immediately.
-	sess.Clear()
-	sess.Options(sessions.Options{
-		Path:     "/",
-		MaxAge:   -1,
-		Secure:   true,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
-	_ = sess.Save()
+	clearSessionCookies(c)
 
 	api.logger.Info().
 		Str("ownerSub", ownerSub).
