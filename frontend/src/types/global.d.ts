@@ -20,6 +20,7 @@ declare global {
     dh?: {
       platform: "desktop";
       apiBase?: string;
+      oauthCallbackScheme?: string;
       request: (opts: {
         url: string;
         method: string;
@@ -81,6 +82,34 @@ declare global {
       // Menu command listeners (from native menu bar)
       onMenuCommand: (callback: (command: string) => void) => void;
       removeMenuCommandListener: () => void;
+
+      // Guest/local workspace (desktop only)
+      ensureGuestWorkspace?: () => Promise<{
+        installId: string;
+        owlPostDir?: string;
+        protos?: Record<string, string>;
+        collections?: Array<Record<string, unknown>>;
+      }>;
+      saveGuestCollection?: (collection: Record<string, unknown>) => Promise<Record<string, unknown>>;
+      copyGuestProto?: (sourcePath: string, collectionId?: string) => Promise<{ name: string; collectionId: string }>;
+      writeGuestProtos?: (payload: {
+        scope: 'global' | 'collection';
+        collectionId?: string;
+        files: Record<string, string>;
+      }) => Promise<{ protos?: Record<string, string> }>;
+      listGuestProtos?: (payload: {
+        scope: 'global' | 'collection';
+        collectionId?: string;
+      }) => Promise<Array<{ name: string }>>;
+      deleteGuestProto?: (payload: {
+        scope: 'global' | 'collection';
+        collectionId?: string;
+        name: string;
+      }) => Promise<{ ok: boolean }>;
+      loadSidecarProtosForCollection?: (collectionId: string) => Promise<{ ok: boolean; fileCount?: number }>;
+      recomputeGuestCollectionStats?: (collectionId: string) => Promise<unknown>;
+      listGuestCollections?: () => Promise<Array<Record<string, unknown>>>;
+      reloadSidecarProtos?: (collectionId?: string) => Promise<boolean>;
 
       // Analytics event forwarding (main process -> renderer -> GA4)
       onTrackEvent?: (callback: (eventName: string, params: Record<string, any>) => void) => void;

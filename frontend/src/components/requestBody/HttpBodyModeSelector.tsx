@@ -1,7 +1,7 @@
 import React from 'react';
 import { cn } from '../../lib/cn';
 import type { HttpBodyMode } from '../../lib/types';
-import { requestBodyToolbarButtonClass } from './RequestBodyToolbarButton';
+import { requestBodyToolbarButtonClass } from './requestBodyToolbarButtonClass';
 
 const OPTIONS: { value: HttpBodyMode; label: string }[] = [
   { value: 'none', label: 'None' },

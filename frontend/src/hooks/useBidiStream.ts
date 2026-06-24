@@ -163,6 +163,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
         resolvedHeaders: opts.resolvedHeaders,
         requestId: opts.requestId,
         timeoutSeconds: opts.timeoutSeconds,
+        collectionId: opts.collectionId,
       });
       messagesSentRef.current = 0;
       streamIdRef.current = streamId;

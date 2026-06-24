@@ -214,6 +214,9 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 			}
 
 			api.logger.Info().Int("persistedCount", persisted).Msg("Persisted uploaded global protobufs to database (versioned, hash-deduped, paths, owner scoped)")
+			if uid != uuid.Nil {
+				api.recomputeAllCollectionsForOwnerAsync(uid)
+			}
 		}
 	}
 
@@ -272,6 +275,15 @@ func (api *API) registerCollectionProtobuf(c *gin.Context) {
 		api.logger.Error().Err(err).Msg("Failed to register protobuf")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to register protobuf"})
 		return
+	}
+
+	ctx := c.Request.Context()
+	if req.Scope == "global" {
+		if user, ok := api.authUserFromContext(c); ok {
+			api.recomputeAllCollectionsForOwnerAsync(user.UserID)
+		}
+	} else if req.Scope == "collection" && req.CollectionID != nil {
+		api.recomputeCollectionRPCStatsByIDBestEffort(ctx, *req.CollectionID)
 	}
 
 	c.JSON(http.StatusCreated, gin.H{"id": id, "message": "Protobuf registered successfully"})
@@ -392,6 +404,9 @@ func (api *API) deleteGlobalProtobuf(c *gin.Context) {
 				return
 			}
 		}
+	}
+	if user, ok := api.authUserFromContext(c); ok {
+		api.recomputeAllCollectionsForOwnerAsync(user.UserID)
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Global proto deleted"})
 }

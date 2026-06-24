@@ -17,7 +17,7 @@ class CannySectionErrorBoundary extends Component<
       return (
         <div className="rounded-lg border border-border bg-card p-6 text-center">
           <p className="text-sm text-muted mb-4">
-            Feedback board is temporarily unavailable. You can still browse the FAQ above or email support@owlpost.dev.
+            Feedback board is temporarily unavailable. You can still browse the FAQ above or email owlpostapp@gmail.com.
           </p>
         </div>
       );

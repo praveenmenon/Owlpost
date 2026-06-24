@@ -1,9 +1,39 @@
 /** Pure helpers for datahopper:// deep-link and protocol registration (unit-testable). */
 
+/** Packaged Owlpost OAuth callback scheme (electron-builder registers this). */
 export const DATAHOPPER_SCHEME = "datahopper";
 
+/** Dev `electron .` uses a separate scheme so it does not steal packaged app handlers. */
+export const DATAHOPPER_DEV_SCHEME = "datahopper-dev";
+
+export function getOAuthScheme(defaultApp: boolean): string {
+  return defaultApp ? DATAHOPPER_DEV_SCHEME : DATAHOPPER_SCHEME;
+}
+
+export function isOAuthDeepLink(url: string, defaultApp: boolean): boolean {
+  const scheme = getOAuthScheme(defaultApp);
+  return url.startsWith(`${scheme}://`);
+}
+
+export function oauthCallbackPrefix(defaultApp: boolean): string {
+  return `${getOAuthScheme(defaultApp)}://callback`;
+}
+
+export function isAnyOAuthDeepLink(url: string): boolean {
+  return (
+    url.startsWith(`${DATAHOPPER_SCHEME}://`) ||
+    url.startsWith(`${DATAHOPPER_DEV_SCHEME}://`)
+  );
+}
+
 export function extractDeepLinkFromArgv(argv: string[]): string | null {
-  return argv.find((arg) => arg.startsWith(`${DATAHOPPER_SCHEME}://`)) ?? null;
+  return (
+    argv.find(
+      (arg) =>
+        arg.startsWith(`${DATAHOPPER_SCHEME}://`) ||
+        arg.startsWith(`${DATAHOPPER_DEV_SCHEME}://`),
+    ) ?? null
+  );
 }
 
 export type ProtocolRegistrationArgs = {
@@ -18,7 +48,7 @@ export type ProtocolRegistrationArgs = {
 export function getProtocolRegistrationArgs(
   argv: string[],
   execPath: string,
-  defaultApp: boolean
+  defaultApp: boolean,
 ): ProtocolRegistrationArgs {
   if (defaultApp) {
     return { execPath, args: argv.slice(1) };
@@ -29,13 +59,14 @@ export function getProtocolRegistrationArgs(
 export function buildProtocolClientCheckArgs(
   argv: string[],
   execPath: string,
-  defaultApp: boolean
+  defaultApp: boolean,
 ): [string, ...string[]] {
+  const scheme = getOAuthScheme(defaultApp);
   const reg = getProtocolRegistrationArgs(argv, execPath, defaultApp);
   if (reg.execPath && reg.args) {
-    return [DATAHOPPER_SCHEME, reg.execPath, ...reg.args];
+    return [scheme, reg.execPath, ...reg.args];
   }
-  return [DATAHOPPER_SCHEME];
+  return [scheme];
 }
 
 export function isDesktopLogoutUrl(navigationUrl: string): boolean {

@@ -1,4 +1,5 @@
 import { useQuery, useQueries, useMutation, useQueryClient, QueryClient } from 'react-query';
+import { useEffect } from 'react';
 import { 
   collectionsApi, 
   environmentsApi, 
@@ -8,6 +9,8 @@ import {
   ApiError,
   collectionProtobufApi
 } from './api';
+import { migrateCloudSecretsToLocal } from './environmentSecrets';
+import { isGuestLocalMode } from './config';
 import { 
   Collection, 
   Environment, 
@@ -22,10 +25,19 @@ import {
   ProtoDependencyCheck,
 } from './types';
 
+/** Stable empty list — avoid new [] literals each render (useEffect dep churn). */
+const EMPTY_RPC_METHODS: RPCMethod[] = [];
+
 /** Invalidate and refetch all collection RPC method queries (sidebar icons + gRPC list). */
 export async function refreshCollectionRPCMethods(queryClient: QueryClient) {
   await queryClient.invalidateQueries(['collectionRPCMethods']);
   await queryClient.refetchQueries(['collectionRPCMethods'], { active: true });
+}
+
+/** Refresh collection list (stats badges after proto register/delete). */
+export async function refreshCollections(queryClient: QueryClient) {
+  await queryClient.invalidateQueries('collections');
+  await queryClient.refetchQueries('collections', { active: true });
 }
 
 // Collections
@@ -141,6 +153,27 @@ export const useEnvironments = (enabled: boolean = true) => {
   return useQuery<Environment[], ApiError>('environments', environmentsApi.list, { enabled });
 };
 
+/** Lazy copy cloud secret values to local store (additive, idempotent). */
+export function useMigrateEnvironmentSecrets(ownerSub: string, environments: Environment[]) {
+  useEffect(() => {
+    if (!ownerSub?.trim() || isGuestLocalMode() || environments.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (const env of environments) {
+        if (cancelled) return;
+        try {
+          await migrateCloudSecretsToLocal(ownerSub, env);
+        } catch {
+          // best-effort migration; cloud fallback remains available
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ownerSub, environments]);
+}
+
 export const useCreateEnvironment = () => {
   const queryClient = useQueryClient();
   return useMutation<Environment, ApiError, Environment>(
@@ -244,19 +277,20 @@ export const useCollectionRPCMethods = (collectionId: string | null | undefined)
     },
     {
       enabled: !!collectionId,
-      staleTime: 0,
+      staleTime: 30_000,
       retry: false,
+      refetchOnWindowFocus: false,
     }
   );
 
   // Treat errors as settled loads with an empty list so callers don't stay in "loading" forever.
   const data: RPCMethod[] | undefined = !collectionId
-    ? []
+    ? EMPTY_RPC_METHODS
     : query.isLoading && !query.isFetched
       ? undefined
       : query.isError
-        ? []
-        : (query.data ?? []);
+        ? EMPTY_RPC_METHODS
+        : (query.data ?? EMPTY_RPC_METHODS);
 
   const protoDependencyCheck =
     query.isError && query.error instanceof ApiError ? query.error.dependencyCheck : undefined;
@@ -276,8 +310,9 @@ export const useCollectionsRPCMethods = (collectionIds: string[]): CollectionsRP
       queryKey: ['collectionRPCMethods', id],
       queryFn: async () => collectionProtobufApi.listRPCMethods(id),
       enabled: !!id,
-      staleTime: 0,
+      staleTime: 30_000,
       retry: false,
+      refetchOnWindowFocus: false,
     }))
   );
   const methodsByCollectionId: Record<string, RPCMethod[]> = {};
@@ -286,13 +321,13 @@ export const useCollectionsRPCMethods = (collectionIds: string[]): CollectionsRP
     const result = results[i];
     if (result?.isLoading && !result.isFetched) return;
     if (result?.isError && result.error instanceof ApiError) {
-      methodsByCollectionId[id] = [];
+      methodsByCollectionId[id] = EMPTY_RPC_METHODS;
       if (result.error.dependencyCheck && result.error.dependencyCheck.ok === false) {
         protoIssuesByCollectionId[id] = result.error.dependencyCheck;
       }
       return;
     }
-    methodsByCollectionId[id] = result?.data ?? [];
+    methodsByCollectionId[id] = result?.data ?? EMPTY_RPC_METHODS;
   });
   return { methodsByCollectionId, protoIssuesByCollectionId };
 };

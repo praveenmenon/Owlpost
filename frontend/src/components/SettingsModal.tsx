@@ -1009,10 +1009,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="space-y-2">
                       <button
                         type="button"
-                        onClick={() => openExternal('mailto:support@owlpost.dev')}
+                        onClick={() => openExternal('mailto:owlpostapp@gmail.com')}
                         className="flex items-center gap-2 text-sm text-accent hover:underline"
                       >
-                        <span>support@owlpost.dev</span>
+                        <span>owlpostapp@gmail.com</span>
                       </button>
                     </div>
                   </div>

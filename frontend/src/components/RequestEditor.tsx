@@ -15,8 +15,9 @@ import type { ServerStreamResponseEntry } from './ServerStreamResponseTimeline';
 import { useClientStream } from '../hooks/useClientStream';
 import { useBidiStream } from '../hooks/useBidiStream';
 
+import { loadLastResponse, migrateCloudLastResponseToLocal } from '../lib/lastResponseBridge';
 import { useRunRequest, useCollectionMessageTypes, useCollectionRPCMethods } from '../lib/useData';
-import { protoApi, saveRequest as saveRequestApi, startServerStream, cancelServerStream, decodeProtobufChunk } from '../lib/api';
+import { protoApi, saveRequest as saveRequestApi, startServerStream, cancelServerStream, decodeProtobufChunk, fetchDemoServerStreamChunks, isDemoURL } from '../lib/api';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from '../lib/constants';
 import { MessageSchemaMeta } from '../lib/types';
 import { useQueryClient } from 'react-query';
@@ -29,12 +30,14 @@ import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass, req
 import { buildRealisticSampleBody, clearBodyValues, generateMinimalBody } from '../lib/bodySampleFill';
 import { resolveHttpBodyMode, validateJsonString, type JsonValidationResult } from '../lib/jsonBody';
 import { extractGrpcServerBaseFromSavedUrl, parseGrpcEndpoint } from '../lib/grpcEndpoint';
+import { DEMO_GRPC_SERVER, isSampleDemoGrpcFullMethod, sampleDemoGrpcUrl } from '../lib/sampleDemoGrpc';
+import { isBodyWithoutUserValues, sampleDemoGrpcBody } from '../lib/sampleDemoBody';
 import { loadHttpBodyMode, loadRawJsonBody, saveHttpBodyMode, saveRawJsonBody } from '../lib/jsonBodyModeStorage';
 import { isJsonBodyModeEnabled } from '../lib/features';
 import { formatRequestError } from '../lib/requestErrorMessage';
 import { cloneBody, cloneHeaders, hasNewRequestDraft, hasRequestChanges, snapshotFromEditorState, type RequestEditorSnapshot } from '../lib/requestDirty';
 import { loadPerRequestUiState, patchPerRequestUiState, type RequestEditorLeftTab } from '../lib/requestEditorUiState';
-import { useConfirm } from './ConfirmDialogProvider';
+import { useConfirm } from './confirmDialogContext';
 import { confirmClearAll, confirmFillSample } from '../lib/requestBodyActions';
 import { addUrlHistoryEntry } from '../lib/urlHistory';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -42,6 +45,7 @@ import { PanelChrome } from './PanelChrome';
 
 interface RequestEditorProps {
   userKey?: string;
+  ownerSub?: string;
   collections?: Collection[];
   collection: Collection | null;
   requestId: string | null;
@@ -66,6 +70,7 @@ function getGrpcMethodTypeBadgeClass(methodType: string): string {
 
 export const RequestEditor: React.FC<RequestEditorProps> = ({
   userKey = '',
+  ownerSub = '',
   collections = [],
   collection,
   requestId,
@@ -136,6 +141,18 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   } | null>(null);
 
   const runRequest = useRunRequest();
+
+  const applyLastResponse = React.useCallback(async (reqId: string, cloudLast?: Record<string, any> | null) => {
+    if (!ownerSub?.trim() || !reqId) {
+      setResponse(cloudLast ?? null);
+      return;
+    }
+    const resolved = await loadLastResponse(ownerSub, reqId, cloudLast ?? null);
+    setResponse(resolved);
+    if (cloudLast) {
+      migrateCloudLastResponseToLocal(ownerSub, reqId, cloudLast).catch(() => {});
+    }
+  }, [ownerSub]);
   const queryClient = useQueryClient();
   const lastRequestIdRef = useRef<string | null>(null);
   const lastCollectionIdRef = useRef<string>('');
@@ -327,7 +344,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           if (savedReq) {
             const bodyCopy = cloneBody(savedReq.body ?? []);
             setBody(bodyCopy);
-            setResponse(savedReq.lastResponse ?? null);
+            void applyLastResponse(savedReq?.id || requestId, savedReq.lastResponse ?? null);
           }
         }
       }
@@ -360,7 +377,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             server = localStorage.getItem(perRequestKey) || localStorage.getItem(legacyKey) || '';
           } catch {}
           if (server === 'null' || server === 'undefined') server = '';
-          urlVal = server ? server + rpcPathForLoad : '';
+          if (!server && collection.isSample && isSampleDemoGrpcFullMethod(fullMethod)) {
+            server = DEMO_GRPC_SERVER;
+            urlVal = sampleDemoGrpcUrl(fullMethod);
+          } else {
+            urlVal = server ? server + rpcPathForLoad : '';
+          }
         }
         setRpcServer(server === 'null' || server === 'undefined' ? '' : server);
         setUrl(urlVal);
@@ -369,15 +391,21 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         setErrorResponseType(savedReq?.errorResponseType || '');
         setTimeoutSeconds(savedReq?.timeoutSeconds ?? DEFAULT_REQUEST_TIMEOUT_SECONDS);
         setHeaders(cloneHeaders(savedReq?.headers ?? []));
-        if (isFirstLoadForRequest) {
-          const bodyFromSaved = savedReq?.body ?? [];
-          setBody(cloneBody(bodyFromSaved));
+        let initialBody = savedReq?.body ?? [];
+        if (
+          initialBody.length === 0 &&
+          collection.isSample &&
+          isSampleDemoGrpcFullMethod(fullMethod)
+        ) {
+          initialBody = sampleDemoGrpcBody(fullMethod);
         }
         const isClientStream = (rpc.methodType || '') === 'CLIENT_STREAMING';
         const isBidi = (rpc.methodType || '') === 'BIDI_STREAMING';
+        if (isFirstLoadForRequest) {
+          setBody(cloneBody(initialBody));
+        }
         if (isFirstLoadForRequest && (isClientStream || isBidi)) {
-          const bodyFromSaved = savedReq?.body ?? [];
-          const cloned = cloneBody(bodyFromSaved);
+          const cloned = cloneBody(initialBody);
           setClientStreamMessages([cloned]);
           // Seed stream hooks immediately so they show saved body. Mark so the stream effect does not overwrite with stale clientStreamMessages.
           if (isBidi) {
@@ -402,7 +430,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         const protoMessageChanged = currentProtoMessage !== newProtoMessage;
         setIsLoadingMessageFields(protoMessageChanged && !!newProtoMessage);
         if (isFirstLoadForRequest) {
-          const bodyFromSaved = savedReq?.body ?? [];
           baselineRef.current = snapshotFromEditorState({
             name: savedReq?.name || rpcName,
             method: savedReq?.method || rpc.httpMethod || 'POST',
@@ -411,16 +438,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             responseType: savedReq?.responseType || rpc.outputType || '',
             errorResponseType: savedReq?.errorResponseType || '',
             headers: cloneHeaders(savedReq?.headers ?? []),
-            body: cloneBody(bodyFromSaved),
+            body: cloneBody(initialBody),
             httpBodyMode: 'protobuf',
             rawJsonBody: '',
             timeoutSeconds: savedReq?.timeoutSeconds ?? DEFAULT_REQUEST_TIMEOUT_SECONDS,
           });
-          if (savedReq?.lastResponse) {
-            setResponse(savedReq.lastResponse);
-          } else {
-            setResponse(null);
-          }
+          void applyLastResponse(savedReq?.id || requestId, savedReq?.lastResponse ?? null);
         }
         lastRequestIdRef.current = requestId;
         lastCollectionIdRef.current = collection.id;
@@ -478,9 +501,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             rawJsonBody: request.rawJsonBody || '',
             timeoutSeconds: request.timeoutSeconds || DEFAULT_REQUEST_TIMEOUT_SECONDS,
           });
-          if ((request as any).lastResponse) {
-            setResponse((request as any).lastResponse);
-          } else {
+          void applyLastResponse(request.id, (request as any).lastResponse ?? null);
+          if (!(request as any).lastResponse) {
             try {
               const cached = localStorage.getItem(`requestResp:${requestId}`);
               setResponse(cached ? JSON.parse(cached) : null);
@@ -654,34 +676,69 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   };
 
   useEffect(() => {
-    if (protoMessage) {
-      setIsLoadingMessageFields(true);
-      (async () => {
-        try {
-          const r = await protoApi.getMessageFields(protoMessage, collection?.id);
-          setMessageFields(r.fields ?? []);
-        } catch {
-          setMessageFields([]);
-        }
-        try {
-          setSchema(await protoApi.getMessageSchema(protoMessage, collection?.id));
-        } catch {
-          setSchema(null);
-        } finally {
-          setIsLoadingMessageFields(false);
-        }
-      })();
-    } else {
+    if (!protoMessage) {
       setMessageFields([]);
       setSchema(null);
       setIsLoadingMessageFields(false);
+      return;
     }
+
+    const fetchCollectionId = collection?.id;
+    let cancelled = false;
+
+    setMessageFields([]);
+    setSchema(null);
+    setIsLoadingMessageFields(true);
+
+    (async () => {
+      try {
+        const r = await protoApi.getMessageFields(protoMessage, fetchCollectionId);
+        if (cancelled) return;
+        const loadedFields = r.fields ?? [];
+        setMessageFields(loadedFields);
+      } catch {
+        if (cancelled) return;
+        setMessageFields([]);
+      }
+      try {
+        const nextSchema = await protoApi.getMessageSchema(protoMessage, fetchCollectionId);
+        if (cancelled) return;
+        setSchema(nextSchema);
+      } catch {
+        if (cancelled) return;
+        setSchema(null);
+      } finally {
+        if (!cancelled) setIsLoadingMessageFields(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [protoMessage, collection?.id]);
 
   useEffect(() => {
-    if (!protoMessage || (body && body.length > 0) || !messageFields.length) return;
+    if (!protoMessage || !messageFields.length) return;
+
+    const fullMethod = requestId?.startsWith('rpc::') ? requestId.slice(5) : '';
+    const isSampleDemoGrpc =
+      !!collection?.isSample && !!fullMethod && isSampleDemoGrpcFullMethod(fullMethod);
+
+    if (isSampleDemoGrpc && isBodyWithoutUserValues(body)) {
+      const sample = sampleDemoGrpcBody(fullMethod);
+      setBody(sample);
+      if (
+        activeRpcMethod?.methodType === 'CLIENT_STREAMING' ||
+        activeRpcMethod?.methodType === 'BIDI_STREAMING'
+      ) {
+        setClientStreamMessages([cloneBody(sample)]);
+      }
+      return;
+    }
+
+    if (body.length > 0) return;
     setBody(generateMinimalBody(messageFields));
-  }, [protoMessage, messageFields]);
+  }, [protoMessage, messageFields, body, collection?.isSample, requestId, activeRpcMethod?.methodType]);
 
   // Auto-name from HTTP verb (not URL) while name remains auto-managed
   useEffect(() => {
@@ -861,6 +918,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const handleHttpBodyModeChange = React.useCallback((next: HttpBodyMode) => {
     setHttpBodyMode(next);
   }, []);
+
   // Hide Request Body for saved GET/DELETE/HEAD/OPTIONS requests without a Request Message Type
   // when body mode selection is unavailable (e.g. gRPC). HTTP requests always show the body tab.
   const shouldHideRequestBody =
@@ -987,6 +1045,20 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     }
     if (!isBidiStreaming) lastBidiStreamRpcRef.current = null;
   }, [isBidiStreaming, activeRpcMethod?.fullMethod]);
+
+  // Keep client/bidi stream hooks in sync when sample demo body is applied via clientStreamMessages.
+  React.useEffect(() => {
+    const streamBody = clientStreamMessages[0];
+    if (!streamBody?.length || isBodyWithoutUserValues(streamBody)) return;
+    if (isClientStreaming && isBodyWithoutUserValues(clientStream.messages[0]?.content ?? [])) {
+      clientStream.setMessagesFromBodies([streamBody]);
+      lastSeededClientKeyRef.current = activeRpcMethod?.fullMethod ?? null;
+    }
+    if (isBidiStreaming && isBodyWithoutUserValues(bidiStream.messages[0]?.content ?? [])) {
+      bidiStream.setMessagesFromBodies([streamBody]);
+      lastSeededBidiKeyRef.current = activeRpcMethod?.fullMethod ?? null;
+    }
+  }, [clientStreamMessages, isClientStreaming, isBidiStreaming, activeRpcMethod?.fullMethod, clientStream, bidiStream]);
 
   const isServerStreaming = activeRpcMethod?.methodType === 'SERVER_STREAMING';
   React.useEffect(() => {
@@ -1188,6 +1260,51 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         }
       }
 
+      if (isServerStreaming && isDemoURL(resolvedUrl || url) && !(typeof window !== 'undefined' && window.dh?.grpcServerStreamStart)) {
+        try {
+          const responseTypeForDecode = activeRpcMethod?.outputType ?? responseType;
+          const errResponseType = errorResponseType ?? '';
+          const chunks = await fetchDemoServerStreamChunks({
+            url: resolvedUrl || url,
+            requestId: requestId || '',
+            protoMessage,
+            fields: effectiveBody.map((b) => ({ path: b.path, value: b.value })),
+            collectionId: collection?.id,
+          });
+          setServerStreamStatus('streaming');
+          setServerStreamResponses([]);
+          setServerStreamError(null);
+          setServerStreamErrorCode(null);
+          const entries: ServerStreamResponseEntry[] = [];
+          for (let i = 0; i < chunks.length; i++) {
+            const chunkBase64 = chunks[i];
+            try {
+              const dec = await decodeProtobufChunk({
+                responseType: responseTypeForDecode,
+                errorResponseType: errResponseType,
+                bodyBase64: chunkBase64,
+                status: 200,
+                collectionId: collection?.id,
+              });
+              entries.push({ index: i, timestamp: new Date(), decoded: dec.decoded || '', rawBase64: chunkBase64 });
+            } catch (e) {
+              entries.push({ index: i, timestamp: new Date(), decoded: `[decode error: ${String(e)}]`, rawBase64: chunkBase64 });
+            }
+            setServerStreamResponses([...entries]);
+            if (i < chunks.length - 1) {
+              await new Promise((r) => setTimeout(r, 120));
+            }
+          }
+          setServerStreamStatus('ended');
+        } catch (err) {
+          console.error('Failed to run demo server stream:', err);
+          setServerStreamStatus('error');
+          setServerStreamError(err instanceof Error ? err.message : 'Failed to start stream');
+        }
+        setIsLoading(false);
+        return;
+      }
+
       if (isServerStreaming && typeof window !== 'undefined' && window.dh?.grpcServerStreamStart) {
         try {
           const { streamId } = await startServerStream({
@@ -1289,6 +1406,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
       (requestData as any).collectionId = collection?.id || undefined;
       (requestData as any).requestId = effectiveRequestId;
+      (requestData as any).ownerSub = ownerSub || undefined;
       if (isGrpcUi) {
         (requestData as any).methodType = activeRpcMethod?.methodType || 'UNARY';
       }
@@ -2090,10 +2208,36 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                           {bodySendHint}
                         </span>
                       )}
+                      {!requestBodyCollapsed && isGrpcUi && isRpcMethod && activeRpcMethod && (
+                        <div className="flex min-w-0 flex-1 items-center gap-4 overflow-hidden text-sm">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="text-muted font-medium flex-shrink-0">Request:</span>
+                            <span
+                              className="text-accent underline decoration-accent/30 underline-offset-2 truncate"
+                              title={protoMessage || undefined}
+                            >
+                              {protoMessage || '—'}
+                            </span>
+                          </div>
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="text-muted font-medium flex-shrink-0">Response:</span>
+                            <span
+                              className="text-accent underline decoration-accent/30 underline-offset-2 truncate"
+                              title={responseType || undefined}
+                            >
+                              {responseType || '—'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
                       {!requestBodyCollapsed && !isNoBodyMode && (
                         <div
                           ref={jsonSkinToolbarRef}
-                          className="ml-auto flex flex-1 min-w-0 items-center justify-end pointer-events-none"
+                          className={clsx(
+                            'flex min-w-0 items-center justify-end pointer-events-none',
+                            !(isGrpcUi && isRpcMethod && activeRpcMethod) && 'ml-auto flex-1',
+                            isGrpcUi && isRpcMethod && activeRpcMethod && 'flex-shrink-0',
+                          )}
                         />
                       )}
                     </div>
@@ -2168,18 +2312,6 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         </div>
                       </div>
                     )}
-                    {!requestBodyCollapsed && isGrpcUi && isRpcMethod && activeRpcMethod && (
-                      <div className="mb-3 flex items-center gap-6 text-sm border border-border rounded-md px-3 py-2 bg-card">
-                        <div className="flex items-center gap-2">
-                          <span className="text-muted font-medium">Request:</span>
-                          <span className="text-accent underline decoration-accent/30 underline-offset-2">{protoMessage || '—'}</span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-muted font-medium">Response:</span>
-                          <span className="text-accent underline decoration-accent/30 underline-offset-2">{responseType || '—'}</span>
-                        </div>
-                      </div>
-                    )}
                     {!requestBodyCollapsed ? (
                       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                         {isNoBodyMode ? (
@@ -2212,7 +2344,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                           ) : messageFields?.length ? (
                             <JsonSkinBodyEditor
                               ref={bodyEditorRef}
-                              key={bidiStream.messages[0]?.id ?? 0}
+                              key={`${collection?.id ?? ''}:${protoMessage}`}
                               protoMessage={protoMessage}
                               fields={messageFields}
                               values={bidiStream.messages[0]?.content ?? body}
@@ -2272,7 +2404,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                           ) : messageFields?.length ? (
                             <JsonSkinBodyEditor
                               ref={bodyEditorRef}
-                              key={clientStream.messages[0]?.id ?? 0}
+                              key={`${collection?.id ?? ''}:${protoMessage}`}
                               protoMessage={protoMessage}
                               fields={messageFields}
                               values={clientStream.messages[0]?.content ?? body}
@@ -2333,6 +2465,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     ) : messageFields?.length ? (
                       <JsonSkinBodyEditor
                         ref={bodyEditorRef}
+                        key={`${collection?.id ?? ''}:${protoMessage}`}
                         protoMessage={protoMessage}
                         fields={messageFields}
                         values={body}
@@ -2342,6 +2475,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         onSend={handleSend}
                         toolbarPortalRef={jsonSkinToolbarRef}
                       />
+                    ) : isGrpcUi ? (
+                      <div className="text-center py-4 text-muted text-sm">
+                        {protoMessage ? 'Loading message fields...' : 'No message type selected or fields not loaded.'}
+                      </div>
                     ) : (
                       <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3">
                       <BodyEditor

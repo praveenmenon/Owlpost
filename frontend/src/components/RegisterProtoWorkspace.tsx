@@ -2,7 +2,9 @@ import React from 'react';
 import { X, FileText, FolderOpen, Upload } from 'lucide-react';
 import { useQueryClient } from 'react-query';
 import { collectionProtobufApi, protoApi } from '../lib/api';
-import { useCollections, useCollectionRPCMethods, refreshCollectionRPCMethods } from '../lib/useData';
+import { useCollections, useCollectionRPCMethods, refreshCollectionRPCMethods, refreshCollections } from '../lib/useData';
+import { loadGuestSidecarProtosForCollection } from '../lib/guestSidecar';
+import { isGuestLocalMode } from '../lib/config';
 import { useScrollLock } from '../lib/useScrollLock';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ProtoDependencyWarning } from './ProtoDependencyWarning';
@@ -15,6 +17,21 @@ import {
   trackProtobufManagement,
   trackActivationMilestone
 } from '../analytics';
+
+function normalizeProtoEntry(p: {
+  id?: string;
+  name: string;
+  version?: string;
+  updatedAt?: string;
+  updated_at?: string;
+}) {
+  return {
+    id: p.id ?? p.name,
+    name: p.name,
+    version: p.version,
+    updatedAt: p.updatedAt || p.updated_at,
+  };
+}
 
 interface RegisterProtoWorkspaceProps {
   isOpen: boolean;
@@ -102,8 +119,11 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
     ok: boolean;
     missing?: string[];
     issues?: Array<{ File?: string; Type: string; Message?: string; Missing?: string; Location?: string; ConflictWith?: string }>;
-    referencedGlobals?: Array<{ name: string; importPath?: string; version?: string }>;
+    referencedGlobals?: Array<{ name: string; importPath?: string; version?: string; updatedAt?: string; updated_at?: string }>;
   } | null>(null);
+  const [globalProtoMetaByName, setGlobalProtoMetaByName] = React.useState<
+    Record<string, { updatedAt?: string; version?: string }>
+  >({});
   const [expandedIssueRows, setExpandedIssueRows] = React.useState<Record<string, boolean>>({});
 
   // Track workspace opening
@@ -202,7 +222,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         if (scope === 'global') {
           const res = await collectionProtobufApi.listGlobal({ limit: 50 });
           if (seq === fetchSeqRef.current) {
-            const protos = (res.global || []).map((p: any) => ({ id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt || p.updated_at }));
+            const protos = (res.global || []).map((p: any) => normalizeProtoEntry(p));
             setRegisteredProtos(protos);
             setCursor(res.nextCursor || null);
             setHasMore(!!res.nextCursor);
@@ -212,7 +232,8 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
           if (id) {
             const res = await collectionProtobufApi.listForCollection(id, { limit: 50 });
             if (seq === fetchSeqRef.current) {
-              setRegisteredProtos((res.collection || []).map((p: any) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt || p.updated_at })));
+              const protos = (res.collection || []).map((p: any) => normalizeProtoEntry(p));
+              setRegisteredProtos(protos);
               setCursor(res.nextCursor || null);
               setHasMore(!!res.nextCursor);
             }
@@ -241,14 +262,14 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         if (scope === 'global') {
           const res = await collectionProtobufApi.listGlobal({ limit: 50, cursor: cursor || undefined });
           if (seq !== fetchSeqRef.current) return;
-          const more = (res.global || []).map((p: any) => ({ id: p.id, name: p.name, version: p.version, updatedAt: p.updatedAt || p.updated_at }));
+          const more = (res.global || []).map((p: any) => normalizeProtoEntry(p));
           setRegisteredProtos(prev => [...prev, ...more]);
           setCursor(res.nextCursor || null);
           setHasMore(!!res.nextCursor);
         } else if (scope === 'collection' && selectedCollectionId) {
           const res = await collectionProtobufApi.listForCollection(selectedCollectionId, { limit: 50, cursor: cursor || undefined });
           if (seq !== fetchSeqRef.current) return;
-          const more = (res.collection || []).map((p: any) => ({ id: p.id, name: p.name, updatedAt: p.updatedAt || p.updated_at }));
+          const more = (res.collection || []).map((p: any) => normalizeProtoEntry(p));
           setRegisteredProtos(prev => [...prev, ...more]);
           setCursor(res.nextCursor || null);
           setHasMore(!!res.nextCursor);
@@ -308,6 +329,35 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
       cancelled = true;
     };
   }, [isOpen, scope, selectedCollectionId]);
+
+  React.useEffect(() => {
+    if (!isOpen || scope !== 'collection') {
+      setGlobalProtoMetaByName({});
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await collectionProtobufApi.listGlobal({ limit: 500 });
+        if (cancelled) return;
+        const map: Record<string, { updatedAt?: string; version?: string }> = {};
+        for (const p of res.global || []) {
+          const entry = normalizeProtoEntry(p);
+          map[entry.name] = { updatedAt: entry.updatedAt, version: entry.version };
+          const base = entry.name.split(/[\\/]/).pop();
+          if (base && base !== entry.name) {
+            map[base] = { updatedAt: entry.updatedAt, version: entry.version };
+          }
+        }
+        setGlobalProtoMetaByName(map);
+      } catch {
+        if (!cancelled) setGlobalProtoMetaByName({});
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, scope, registeredProtos.length]);
 
   // No dropdown now; collection list is always visible
 
@@ -445,11 +495,30 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
           }
           return okBases.has(f.name);
         });
-        for (const f of toRegister) {
-          const content = await f.text();
-          const nameForStorage = ((f as any)._relativePath as string) || f.name;
-          await collectionProtobufApi.register({ name: nameForStorage, content, scope: 'collection', collectionId: selectedCollectionId });
-          registeredCount++;
+        if (isGuestLocalMode()) {
+          const dh = (window as any).dh;
+          if (!dh?.writeGuestProtos) {
+            throw new Error('Guest proto registration is unavailable');
+          }
+          const fileMap: Record<string, string> = {};
+          for (const f of toRegister) {
+            const content = await f.text();
+            const nameForStorage = ((f as any)._relativePath as string) || f.name;
+            fileMap[nameForStorage.replace(/\\/g, '/')] = content;
+          }
+          await dh.writeGuestProtos({
+            scope: 'collection',
+            collectionId: selectedCollectionId,
+            files: fileMap,
+          });
+          registeredCount = Object.keys(fileMap).length;
+        } else {
+          for (const f of toRegister) {
+            const content = await f.text();
+            const nameForStorage = ((f as any)._relativePath as string) || f.name;
+            await collectionProtobufApi.register({ name: nameForStorage, content, scope: 'collection', collectionId: selectedCollectionId });
+            registeredCount++;
+          }
         }
       }
 
@@ -469,8 +538,6 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
       pushActivity('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
       showBanner('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
       setRunningMessage(null);
-      // Refresh lists and invalidate caches so other UIs see the new types
-      await refreshRegisteredProtos();
       // Ensure all dependent queries refresh so UI updates without a full reload
       queryClient.invalidateQueries('messageTypes');
       queryClient.refetchQueries('messageTypes');
@@ -484,6 +551,14 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
       }
       // Global protos affect every collection's compile graph — refresh all sidebar RPC state.
       await refreshCollectionRPCMethods(queryClient);
+      await refreshCollections(queryClient);
+      if (isGuestLocalMode()) {
+        const reloadId =
+          scope === 'collection' && selectedCollectionId
+            ? selectedCollectionId
+            : currentCollectionId || selectedCollectionId || 'sample';
+        await loadGuestSidecarProtosForCollection(reloadId).catch(() => {});
+      }
       try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated')); } catch {}
 
       if (scope === 'collection' && selectedCollectionId) {
@@ -512,12 +587,16 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         }
       }
     } catch (e: any) {
-      pushActivity('error', e?.message || 'Registration failed');
-      showBanner('error', e?.message || 'Registration failed');
+      const errMsg = e?.message || String(e) || 'Registration failed';
+      pushActivity('error', errMsg);
+      showBanner('error', errMsg);
       setRunningMessage(null);
       
       // Track registration error
-      trackProtobufError('registration', e?.message || 'Registration failed', scope, selectedCollectionId);
+      trackProtobufError('registration', errMsg, scope, selectedCollectionId);
+    } finally {
+      // Refresh even after partial failure so files already written appear in the list
+      await refreshRegisteredProtos().catch(() => {});
     }
   };
 
@@ -908,7 +987,9 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                       <tr className="text-left">
                         <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Filename</th>
                         <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Status</th>
-                        <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Version</th>
+                        {scope === 'global' && (
+                          <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Version</th>
+                        )}
                         <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Updated</th>
                         <th className="py-2 pr-4 text-[11px] uppercase tracking-wide text-muted">Actions</th>
                       </tr>
@@ -928,8 +1009,9 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                         const filtered = registeredProtos.filter(p => !searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase()));
                         filtered.sort((a, b) => (hasIssue(b.name) ? 1 : 0) - (hasIssue(a.name) ? 1 : 0));
                         const paged = filtered;
+                        const tableColSpan = scope === 'global' ? 5 : 4;
                         const rows: React.ReactNode[] = paged.map(p => (
-                          <React.Fragment key={p.id}>
+                          <React.Fragment key={p.id || p.name}>
                             <tr className="border-t border-border hover:bg-accent/10">
                               <td
                                 className={`py-2 pr-4 max-w-[420px] truncate text-fg ${
@@ -970,9 +1052,11 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                                   </span>
                                 )}
                               </td>
-                              <td className="py-2 pr-4">
-                                <span className="px-2 py-0.5 rounded bg-card text-fg text-xs">{p.version || '—'}</span>
-                              </td>
+                              {scope === 'global' && (
+                                <td className="py-2 pr-4">
+                                  <span className="px-2 py-0.5 rounded bg-card text-fg text-xs">{p.version || '—'}</span>
+                                </td>
+                              )}
                               <td className="py-2 pr-4 text-fg">{fromNow(p.updatedAt || p.updated_at)}</td>
                               <td className="py-2 pr-4">
                                 <div className="flex items-center gap-2">
@@ -1001,7 +1085,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                             </tr>
                             {expandedIssueRows[p.name] && hasIssue(p.name) && (
                               <tr className="bg-card/50">
-                                <td colSpan={5} className="px-4 py-3">
+                                <td colSpan={tableColSpan} className="px-4 py-3">
                                   <div className="space-y-2">
                                     {(depStatus!.issues || [])
                                       .filter(i => matchProtoIssueToFile(i, p.name))
@@ -1028,18 +1112,28 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                         if (scope === 'collection' && refs.length > 0) {
                           rows.push(
                             <tr key="ref-header" className="bg-card/30">
-                              <td colSpan={5} className="py-2 px-4 text-xs text-muted">
+                              <td colSpan={tableColSpan} className="py-2 px-4 text-xs text-muted">
                                 Referenced from Global ({refs.length})
                               </td>
                             </tr>
                           );
                           refs.forEach((g, idx) => {
+                            const refUpdatedAt =
+                              g.updatedAt || g.updated_at || globalProtoMetaByName[g.name]?.updatedAt;
                             rows.push(
                               <tr key={`ref-${g.name}-${idx}`} className="border-t border-border opacity-80">
                                 <td className="py-2 pr-4 text-fg">
-                                  <span title="Managed in Global; shown because this collection imports it." className="inline-flex items-center gap-2">
+                                  <span title="Managed in Global; shown because this collection imports it." className="inline-flex items-center gap-2 flex-wrap">
                                     {g.name}
-                                    <span className="ml-2 text-[11px] px-1.5 py-0.5 rounded-full border border-border text-muted">Global</span>
+                                    <span className="text-[11px] px-1.5 py-0.5 rounded-full border border-border text-muted">Global</span>
+                                    {(g.version || globalProtoMetaByName[g.name]?.version) && (
+                                      <span
+                                        className="text-[11px] px-1.5 py-0.5 rounded bg-card text-muted"
+                                        title={g.version || globalProtoMetaByName[g.name]?.version || ''}
+                                      >
+                                        {shortVersion(g.version || globalProtoMetaByName[g.name]?.version)}
+                                      </span>
+                                    )}
                                   </span>
                                 </td>
                                 <td className="py-2 pr-4">
@@ -1047,12 +1141,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                                     Referenced
                                   </span>
                                 </td>
-                                <td className="py-2 pr-4">
-                                  <span className="px-2 py-0.5 rounded bg-card text-fg text-[11px]" title={g.version || ''}>
-                                    {shortVersion(g.version)}
-                                  </span>
-                                </td>
-                                <td className="py-2 pr-4 text-muted">—</td>
+                                <td className="py-2 pr-4 text-fg">{fromNow(refUpdatedAt)}</td>
                                 <td className="py-2 pr-4 text-muted">—</td>
                               </tr>
                             );
@@ -1108,8 +1197,12 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
             onConfirm={async () => {
               try {
                 if (confirmDelete.scope === 'collection') {
-                  if (!selectedCollectionId || !confirmDelete.target?.id) return;
-                  const res: any = await collectionProtobufApi.delete(selectedCollectionId, String(confirmDelete.target.id));
+                  if (!selectedCollectionId || !confirmDelete.target?.name) return;
+                  const protoRef =
+                    confirmDelete.target.id != null
+                      ? String(confirmDelete.target.id)
+                      : confirmDelete.target.name;
+                  const res: any = await collectionProtobufApi.delete(selectedCollectionId, protoRef);
                   if (res && res.dependencyCheck && res.dependencyCheck.ok === false) {
                     const missing =
                       Array.isArray(res.dependencyCheck.missing) && res.dependencyCheck.missing.length > 0
@@ -1121,6 +1214,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                   }
                   await refreshRegisteredProtos();
                   await refreshCollectionRPCMethods(queryClient);
+                  await refreshCollections(queryClient);
                   queryClient.invalidateQueries(['collectionMessageTypes', selectedCollectionId]);
                   try {
                     pushActivity('info', 'Checking dependencies…');
@@ -1144,6 +1238,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                   queryClient.invalidateQueries('messageTypes');
                   queryClient.refetchQueries('messageTypes');
                   await refreshCollectionRPCMethods(queryClient);
+                  await refreshCollections(queryClient);
                   try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated')); } catch {}
                 }
               } catch (e: any) {

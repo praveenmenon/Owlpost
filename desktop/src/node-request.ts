@@ -3,6 +3,7 @@ import { getBackendBase } from './backendBase.js';
 import log from 'electron-log';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from './constants';
 import { syncBackendSetCookie } from "./session.js";
+import { loadWorkspaceProtosIntoSidecar } from "./sidecar-protos.js";
 
 type NodeReq = {
   url: string;
@@ -272,6 +273,9 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
         const syncResult = await syncBackendSetCookie(cookieObj, fullUrl);
         if (syncResult) {
           const authenticated = syncResult === "signed-in";
+          if (authenticated) {
+            void loadWorkspaceProtosIntoSidecar();
+          }
           windows.forEach(win => {
             if (!win.isDestroyed()) {
               win.webContents.send('dh:session-changed', { authenticated });

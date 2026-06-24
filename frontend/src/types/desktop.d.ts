@@ -6,6 +6,8 @@ declare global {
       platform: "desktop";
       os?: "darwin" | "win32" | "linux";
       apiBase?: string;
+      /** datahopper (packaged) or datahopper-dev (make desktop) — must match Auth0 redirect */
+      oauthCallbackScheme?: string;
       // Core request bridge
       request: (opts: {
         url: string;
@@ -42,8 +44,14 @@ declare global {
         timeoutMs?: number;
         metadata?: Record<string, string>;
         useTls?: boolean;
+        collectionId?: string;
+        demoMockViaSidecar?: boolean;
       }) => Promise<{ streamId: string }>;
-      grpcStreamSend: (opts: { streamId: string; requestBase64: string }) => Promise<{
+      grpcStreamSend: (opts: {
+        streamId: string;
+        requestBase64: string;
+        demoFields?: Array<{ path: string; value: unknown }>;
+      }) => Promise<{
         ok: boolean;
         sentAt: number;
         error?: string;
@@ -65,6 +73,13 @@ declare global {
         timeoutMs?: number;
         metadata?: Record<string, string>;
         useTls?: boolean;
+        demoRun?: {
+          url: string;
+          protoMessage?: string;
+          body?: Array<{ path: string; value: unknown }>;
+          collectionId?: string;
+          demoMockViaSidecar?: boolean;
+        };
       }) => Promise<{ streamId: string }>;
       grpcServerStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;
       onServerStreamChunk: (callback: (data: { streamId: string; chunkBase64: string; index: number }) => void) => () => void;
@@ -77,8 +92,14 @@ declare global {
         timeoutMs?: number;
         metadata?: Record<string, string>;
         useTls?: boolean;
+        collectionId?: string;
+        demoMockViaSidecar?: boolean;
       }) => Promise<{ streamId: string }>;
-      grpcBidiStreamSend: (opts: { streamId: string; requestBase64: string }) => Promise<{ ok: boolean; sentAt: number; error?: string }>;
+      grpcBidiStreamSend: (opts: {
+        streamId: string;
+        requestBase64: string;
+        demoFields?: Array<{ path: string; value: unknown }>;
+      }) => Promise<{ ok: boolean; sentAt: number; error?: string }>;
       grpcBidiStreamEnd: (opts: { streamId: string }) => Promise<{ ok: boolean }>;
       grpcBidiStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;
       onBidiStreamChunk: (callback: (data: { streamId: string; chunkBase64: string; index: number }) => void) => () => void;

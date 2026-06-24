@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -23,9 +24,10 @@ type ProtoIssue struct {
 
 // ReferencedGlobal is a global proto file referenced by collection imports.
 type ReferencedGlobal struct {
-	Name       string  `json:"name"`
-	ImportPath *string `json:"importPath,omitempty"`
-	Version    *string `json:"version,omitempty"`
+	Name       string     `json:"name"`
+	ImportPath *string    `json:"importPath,omitempty"`
+	Version    *string    `json:"version,omitempty"`
+	UpdatedAt  *time.Time `json:"updatedAt,omitempty"`
 }
 
 // ProtoCompileResult is the outcome of compiling a collection's protos with globals.
@@ -42,6 +44,7 @@ type globalProtoMeta struct {
 	Name, Content string
 	ImportPath    *string
 	Version       *string
+	UpdatedAt     *time.Time
 }
 
 var (
@@ -188,7 +191,7 @@ func computeReferencedGlobals(collectionContents map[string][]byte, globals []gl
 
 	referenced := make([]ReferencedGlobal, 0, len(referencedSet))
 	for _, g := range referencedSet {
-		ref := ReferencedGlobal{Name: g.Name, Version: g.Version}
+		ref := ReferencedGlobal{Name: g.Name, Version: g.Version, UpdatedAt: g.UpdatedAt}
 		if g.ImportPath != nil {
 			s := filepath.ToSlash(strings.TrimSpace(*g.ImportPath))
 			ref.ImportPath = &s
@@ -222,13 +225,15 @@ func (api *API) loadCollectionProtoBundle(c *gin.Context, collectionID string) (
 
 	user, ok := api.authUserFromContext(c)
 	if ok && user.UserID != uuid.Nil && api.pool != nil {
-		if rows, gerr := api.pool.Query(c.Request.Context(), `SELECT name, content, import_path, version FROM protobufs WHERE deleted_at IS NULL AND owner_id=$1`, user.UserID); gerr == nil {
+		if rows, gerr := api.pool.Query(c.Request.Context(), `SELECT name, content, import_path, version, updated_at FROM protobufs WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1`, user.UserID); gerr == nil {
 			defer rows.Close()
 			for rows.Next() {
 				var name, content string
 				var importPath, version *string
-				if scanErr := rows.Scan(&name, &content, &importPath, &version); scanErr == nil {
-					globals = append(globals, globalProtoMeta{Name: name, Content: content, ImportPath: importPath, Version: version})
+				var updatedAt time.Time
+				if scanErr := rows.Scan(&name, &content, &importPath, &version, &updatedAt); scanErr == nil {
+					ts := updatedAt
+					globals = append(globals, globalProtoMeta{Name: name, Content: content, ImportPath: importPath, Version: version, UpdatedAt: &ts})
 				}
 			}
 		}
@@ -292,6 +297,9 @@ func protoCompileResultToDependencyCheck(result ProtoCompileResult) gin.H {
 			}
 			if g.Version != nil {
 				ref["version"] = *g.Version
+			}
+			if g.UpdatedAt != nil {
+				ref["updatedAt"] = g.UpdatedAt.Format(time.RFC3339)
 			}
 			refs = append(refs, ref)
 		}

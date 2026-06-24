@@ -1,21 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Navigate } from 'react-router-dom';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { RequestEditor } from './components/RequestEditor';
 import { VariablesPreview } from './components/VariablesPreview';
 import { PanelChrome } from './components/PanelChrome';
-import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods } from './lib/useData';
+import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods, refreshCollections, useMigrateEnvironmentSecrets } from './lib/useData';
+import { mergeEnvironmentVariables, resolveEnvironmentMeta } from './lib/secretVariables';
+import { getLocalEnvironmentSecrets } from './lib/environmentSecrets';
 import { preferencesApi } from './lib/api';
-import { getApiBase } from './lib/config';
-import { Collection } from './lib/types';
+import { getApiBase, setGuestLocalMode, refreshSidecarBase, isGuestLocalMode } from './lib/config';
+import { reloadGuestSidecarProtos, loadGuestSidecarProtosForCollection, getDeviceUserKey } from './lib/guestSidecar';
+import { Collection, Environment } from './lib/types';
 import { Archive } from 'lucide-react';
 import { UpdateNotification } from './components/UpdateNotification';
 import { ReleaseNotesModal } from './components/ReleaseNotesModal';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
-import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties, trackProtobufManagement } from './analytics';
+import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties, trackProtobufManagement, trackAppOpened, trackProtoLoaded, trackRpcMethodSelected } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { RegisterProtoWorkspace } from './components/RegisterProtoWorkspace';
@@ -24,8 +26,18 @@ import { ConfirmDialogProvider } from './components/ConfirmDialogProvider';
 import { X } from 'lucide-react';
 import { useQueryClient } from 'react-query';
 
+const EMPTY_COLLECTIONS: Collection[] = [];
+const EMPTY_ENVIRONMENTS: Environment[] = [];
+
+function requestSelectionIdForRequest(req: { id: string; grpcFullMethod?: string }): string {
+  return req.grpcFullMethod ? `rpc::${req.grpcFullMethod}` : req.id;
+}
+
+const EMPTY_SECRETS: Record<string, string> = {};
+
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
+  const [showCloudSwitchBanner, setShowCloudSwitchBanner] = useState(false);
 
   // Handle desktop logout redirect (after Auth0 redirects to web URL with ?desktop_logout=1)
   useEffect(() => {
@@ -34,7 +46,7 @@ function App() {
     if ((window as any).dh?.platform !== 'desktop') return;
 
     const returnTo = params.get('returnTo');
-    const pathSuffix = returnTo && returnTo.startsWith('/') ? returnTo : '/';
+    const pathSuffix = returnTo && returnTo.startsWith('/') ? returnTo : '/app';
 
     if ((window as any).dh?.completeLogout) {
       void (window as any).dh.completeLogout(pathSuffix);
@@ -52,10 +64,16 @@ function App() {
     }
   }, []);
 
-  const refreshSession = useCallback(async () => {
+  const refreshSession = useCallback(async (opts?: { forceCloudProbe?: boolean }) => {
     try {
       const { getApiBase } = await import('./lib/config');
       const base = getApiBase();
+
+      // Guest desktop sessions don't need cloud auth probes unless OAuth just completed.
+      if ((window as any).dh?.platform === 'desktop' && isGuestLocalMode() && !opts?.forceCloudProbe) {
+        setSession({ authenticated: false });
+        return;
+      }
 
       const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
       if (resp.status === 429) return;
@@ -75,8 +93,13 @@ function App() {
       return;
     }
     const handleSessionChanged = (_event: unknown, payload?: { authenticated?: boolean }) => {
-      void payload;
-      refreshSession();
+      if (payload?.authenticated && isGuestLocalMode()) {
+        setShowCloudSwitchBanner(true);
+      }
+      if (payload?.authenticated && (window as any).dh?.platform === 'desktop') {
+        void reloadGuestSidecarProtos().catch(() => {});
+      }
+      refreshSession({ forceCloudProbe: !!payload?.authenticated });
     };
     // @ts-ignore - electron IPC exposed via preload
     const ipc = window.electron?.ipcRenderer;
@@ -129,6 +152,9 @@ function App() {
       (prevAuthRef.current === false || hadLoginPending);
 
     if (isRealSignIn) {
+      if (isGuestLocalMode()) {
+        setShowCloudSwitchBanner(true);
+      }
       const user = session.user;
       const authMethod = user?.sub?.split('|')[0] || 'unknown'; // e.g. 'google-oauth2', 'auth0'
       let isFirstSignIn = true;
@@ -159,10 +185,8 @@ function App() {
   }
   if (!session.authenticated) {
     const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
-    // Desktop UX: always show the DesktopHome login screen ("/home") when signed out.
-    // This prevents a brief flash of the /app "Log in with Auth0" screen before the app redirects.
     if (isDesktop) {
-      return <Navigate to="/home" replace />;
+      return <DesktopGuestApp />;
     }
     return (
       <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
@@ -182,10 +206,145 @@ function App() {
   }
 
   const userKey = (session.user && typeof session.user.sub === 'string' ? session.user.sub : 'anon');
-  return <MainArea userKey={userKey} />;
+  return (
+    <DesktopSignedInApp
+      userKey={userKey}
+      showCloudSwitchBanner={showCloudSwitchBanner}
+      onDismissCloudSwitchBanner={() => setShowCloudSwitchBanner(false)}
+    />
+  );
 }
 
-function MainArea({ userKey }: { userKey: string }) {
+function DesktopSignedInApp({
+  userKey: cloudUserKey,
+  showCloudSwitchBanner,
+  onDismissCloudSwitchBanner,
+}: {
+  userKey: string;
+  showCloudSwitchBanner: boolean;
+  onDismissCloudSwitchBanner: () => void;
+}) {
+  const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
+  const [deviceUserKey, setDeviceUserKey] = useState<string | null>(isDesktop ? null : cloudUserKey);
+
+  useEffect(() => {
+    if (!isDesktop) {
+      setDeviceUserKey(cloudUserKey);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        // Signed-in desktop skips guest bootstrap; demo gRPC mocks still need sidecar protos.
+        await refreshSidecarBase();
+        await reloadGuestSidecarProtos();
+        const key = await getDeviceUserKey();
+        if (!cancelled) setDeviceUserKey(key);
+      } catch {
+        if (!cancelled) setDeviceUserKey(cloudUserKey);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isDesktop, cloudUserKey]);
+
+  if (isDesktop && !deviceUserKey) {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
+          <p className="mt-4 text-muted">Loading…</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <MainArea
+      userKey={deviceUserKey || cloudUserKey}
+      ownerSub={cloudUserKey}
+      guestMode={false}
+      showCloudSwitchBanner={showCloudSwitchBanner}
+      onDismissCloudSwitchBanner={onDismissCloudSwitchBanner}
+    />
+  );
+}
+
+function DesktopGuestApp() {
+  const [installId, setInstallId] = useState<string | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setGuestLocalMode(true);
+    return () => setGuestLocalMode(false);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const dh = (window as any).dh;
+        if (!dh?.ensureGuestWorkspace) {
+          throw new Error('Guest workspace is unavailable in this build');
+        }
+        await refreshSidecarBase();
+        const boot = await dh.ensureGuestWorkspace();
+        if (cancelled) return;
+        if (boot?.protos) {
+          await reloadGuestSidecarProtos(boot.protos);
+          trackProtoLoaded(boot.installId, Object.keys(boot.protos || {}).length);
+        }
+        setInstallId(boot.installId);
+        trackAppOpened(boot.installId);
+        setAnalyticsUserProperties({ install_id: boot.installId, guest_mode: 'true' } as any);
+      } catch (err) {
+        if (!cancelled) {
+          setBootError(err instanceof Error ? err.message : 'Failed to start guest workspace');
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  if (bootError) {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+        <div className="text-center space-y-3 max-w-md px-6">
+          <h1 className="text-xl font-semibold">Could not start local workspace</h1>
+          <p className="text-muted text-sm">{bootError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!installId) {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
+          <p className="mt-4 text-muted">Preparing local workspace…</p>
+        </div>
+      </div>
+    );
+  }
+
+  return <MainArea userKey={installId} guestMode />;
+}
+
+function MainArea({
+  userKey,
+  ownerSub = '',
+  guestMode: _guestMode = false,
+  showCloudSwitchBanner = false,
+  onDismissCloudSwitchBanner,
+}: {
+  userKey: string;
+  ownerSub?: string;
+  guestMode?: boolean;
+  showCloudSwitchBanner?: boolean;
+  onDismissCloudSwitchBanner?: () => void;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -196,28 +355,53 @@ function MainArea({ userKey }: { userKey: string }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(320); // px
   const [isResizing, setIsResizing] = useState<boolean>(false);
-  const [variablesPanelCollapsed, setVariablesPanelCollapsed] = useState<boolean>(() => {
-    try {
-      const stored = localStorage.getItem(`variablesPanelCollapsed:${userKey}`);
-      return stored === 'true';
-    } catch {
-      return false;
-    }
-  });
+  const [variablesPanelCollapsed, setVariablesPanelCollapsed] = useState<boolean>(false);
+  const variablesPanelMigratedRef = useRef(false);
   const [variablesPanelWidth, setVariablesPanelWidth] = useState<number>(320);
   const [isResizingVariables, setIsResizingVariables] = useState<boolean>(false);
   const [currentRequestData, setCurrentRequestData] = useState<{ url: string; headers: any[]; body: any[] }>({ url: '', headers: [], body: [] });
   const hasRestoredFromStorageRef = useRef(false);
+  const collectionRestoreAttemptedRef = useRef(false);
   const [hasAttemptedRestore, setHasAttemptedRestore] = useState(false);
 
   // Data fetching (always enabled here; we are past auth gate)
-  const { data: collections = [], isLoading: collectionsLoading } = useCollections(true);
-  const { data: environments = [], isLoading: environmentsLoading } = useEnvironments(true);
+  const collectionsQuery = useCollections(true);
+  const collections = collectionsQuery.data ?? EMPTY_COLLECTIONS;
+  const collectionsLoading = collectionsQuery.isLoading;
+  const environmentsQuery = useEnvironments(true);
+  const environments = environmentsQuery.data ?? EMPTY_ENVIRONMENTS;
+  const environmentsLoading = environmentsQuery.isLoading;
+  useMigrateEnvironmentSecrets(ownerSub, environments);
   const { data: messageTypes = [], isLoading: messageTypesLoading } = useMessageTypes(true);
   const { data: collectionProtoLists } = useCollectionProtobufs(selectedCollection ? selectedCollection.id : null);
   const { data: globalProtoCount = 0 } = useGlobalProtobufsCount();
 
-  const currentEnvironment = environments.find(env => env.name === activeEnvironment);
+  const [activeEnvSecrets, setActiveEnvSecrets] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!ownerSub?.trim() || !activeEnvironment) {
+      setActiveEnvSecrets((prev) => (Object.keys(prev).length === 0 ? prev : EMPTY_SECRETS));
+      return;
+    }
+    let cancelled = false;
+    getLocalEnvironmentSecrets(ownerSub, activeEnvironment).then((secrets) => {
+      if (!cancelled) setActiveEnvSecrets(secrets);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ownerSub, activeEnvironment]);
+
+  const currentEnvironment = useMemo(() => {
+    const env = environments.find((e) => e.name === activeEnvironment);
+    if (!env) return undefined;
+    const mergedVars = mergeEnvironmentVariables({
+      cloudEnv: env,
+      localSecrets: activeEnvSecrets,
+      variableMeta: resolveEnvironmentMeta(env),
+    });
+    return { ...env, variables: mergedVars };
+  }, [environments, activeEnvironment, activeEnvSecrets]);
 
   // Calculate count of user-created (non-sample) collections for onboarding
   const userCollectionsCount = useMemo(() => 
@@ -242,8 +426,10 @@ function MainArea({ userKey }: { userKey: string }) {
       return false;
     }
   });
-
-  // Set GA4 user properties once data is loaded (fires once per session)
+  const showLocalDevNotice = showLocalDevDataNotice && !localDevNoticeDismissed;
+  const showCloudNotice = isDesktopApp && showCloudSwitchBanner;
+  const topNoticeCount = (showLocalDevNotice ? 1 : 0) + (showCloudNotice ? 1 : 0);
+  const mainRowTopMargin = topNoticeCount === 2 ? 'mt-20' : topNoticeCount === 1 ? 'mt-10' : '';
   const userPropsSetRef = useRef(false);
   useEffect(() => {
     if (collectionsLoading || environmentsLoading || userPropsSetRef.current) return;
@@ -290,6 +476,7 @@ function MainArea({ userKey }: { userKey: string }) {
     setProtoRegistryOpen(false);
     setProtoRegistryCollectionId(null);
     void refreshCollectionRPCMethods(queryClient);
+    void refreshCollections(queryClient);
     try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
   }, [protoRegistryCollectionId, queryClient]);
 
@@ -306,60 +493,80 @@ function MainArea({ userKey }: { userKey: string }) {
   useEffect(() => {
     const onProtosUpdated = () => {
       void refreshCollectionRPCMethods(queryClient);
+      void refreshCollections(queryClient);
     };
     window.addEventListener('dh:firstRun:protos:updated', onProtosUpdated);
     return () => window.removeEventListener('dh:firstRun:protos:updated', onProtosUpdated);
   }, [queryClient]);
 
-  // Restore previously selected environment on first load (backend pref first, then local)
+  // Guest mode: load merged protos for the active collection before encode/run/RPC discovery.
   useEffect(() => {
-    if (environmentsLoading) return; // wait until envs are loaded to avoid defaulting early
+    if (!isGuestLocalMode() || !selectedCollection?.id) return;
+    void loadGuestSidecarProtosForCollection(selectedCollection.id).catch(() => {});
+  }, [selectedCollection?.id]);
+
+  // Restore previously selected environment: local first, one-time seed from cloud pref.
+  useEffect(() => {
+    if (environmentsLoading) return;
     (async () => {
       let candidate = '';
       try {
-        const pref = await preferencesApi.get();
-        const fromBackend = pref?.activeEnvironment as string | undefined;
-        candidate = fromBackend || localStorage.getItem(`activeEnvironment:${userKey}`) || '';
-      } catch {
         candidate = localStorage.getItem(`activeEnvironment:${userKey}`) || '';
+      } catch {}
+      if (!candidate) {
+        try {
+          const pref = await preferencesApi.get();
+          const fromBackend = pref?.activeEnvironment as string | undefined;
+          if (fromBackend) {
+            candidate = fromBackend;
+            localStorage.setItem(`activeEnvironment:${userKey}`, fromBackend);
+          }
+        } catch {}
       }
       if (candidate && environments.length > 0 && environments.find(env => env.name === candidate)) {
         setActiveEnvironment(candidate);
-        // Track environment restoration
         trackEnvironmentSelection(candidate, 'restore');
       }
-      // Mark restore complete only after we have considered preferences/local and envs are available
       setHasRestoredEnv(true);
     })();
   }, [environmentsLoading, environments, userKey]);
 
-  // Persist active environment selection (only after initial restore completes)
+  // Persist active environment selection locally only (device context).
   useEffect(() => {
     if (!hasRestoredEnv) return;
     if (activeEnvironment) {
       localStorage.setItem(`activeEnvironment:${userKey}`, activeEnvironment);
-      // Best-effort sync to backend
-      try { preferencesApi.update({ activeEnvironment }); } catch {}
     } else {
       localStorage.removeItem(`activeEnvironment:${userKey}`);
-      try { preferencesApi.update({ activeEnvironment: '' }); } catch {}
     }
   }, [activeEnvironment, hasRestoredEnv, userKey]);
 
   // If the stored/active environment no longer exists, clear it.
-  // After restore finishes, if nothing is set, default to first environment.
+  // After restore finishes, if nothing is set locally or in cloud pref, default to first environment.
   useEffect(() => {
     if (environmentsLoading) return;
     if (activeEnvironment && !environments.find(env => env.name === activeEnvironment)) {
       setActiveEnvironment('');
     }
-    // If nothing restored and nothing in localStorage, default to first env
-    if (hasRestoredEnv && !activeEnvironment && environments.length > 0 && !localStorage.getItem(`activeEnvironment:${userKey}`)) {
-      const first = environments[0].name;
-      setActiveEnvironment(first);
-      try { preferencesApi.update({ activeEnvironment: first }); } catch {}
-      // Track auto-selection of first environment
-      trackEnvironmentSelection(first, 'auto_select');
+    if (hasRestoredEnv && !activeEnvironment && environments.length > 0) {
+      let hasStored = false;
+      try {
+        hasStored = !!localStorage.getItem(`activeEnvironment:${userKey}`);
+      } catch {}
+      if (!hasStored) {
+        (async () => {
+          let cloudPref = '';
+          try {
+            const pref = await preferencesApi.get();
+            cloudPref = pref?.activeEnvironment || '';
+          } catch {}
+          if (!cloudPref) {
+            const first = environments[0].name;
+            setActiveEnvironment(first);
+            trackEnvironmentSelection(first, 'auto_select');
+          }
+        })();
+      }
     }
   }, [environmentsLoading, environments, activeEnvironment, hasRestoredEnv, userKey]);
 
@@ -367,6 +574,13 @@ function MainArea({ userKey }: { userKey: string }) {
   const collectionRequests = selectedCollection?.requests || [];
   const collectionRequestsSignature = collectionRequests.map((r: { id: string }) => r.id).join(',');
   const { data: selectedCollectionRpcMethods } = useCollectionRPCMethods(selectedCollection?.id);
+  const selectedRpcMethodsLoaded = selectedCollection?.id
+    ? selectedCollectionRpcMethods !== undefined
+    : true;
+  const selectedRpcMethodsSignature =
+    selectedCollectionRpcMethods === undefined
+      ? ''
+      : selectedCollectionRpcMethods.map((m) => m.fullMethod).join(',');
   useEffect(() => {
     if (!selectedCollection) return;
     const requests = collectionRequests;
@@ -374,46 +588,65 @@ function MainArea({ userKey }: { userKey: string }) {
     const rpcInThisCollection = isRpcId && selectedCollectionRpcMethods?.some((m: { fullMethod: string }) => 'rpc::' + m.fullMethod === selectedRequest);
     const requestInCollection = selectedRequest && (rpcInThisCollection || requests.some((r: { id: string }) => r.id === selectedRequest));
     // Don't overwrite an RPC id until RPC methods have loaded; otherwise we'd replace it with first HTTP request.
-    const rpcMethodsNotLoadedYet = isRpcId && selectedCollectionRpcMethods === undefined;
+    const rpcMethodsNotLoadedYet = isRpcId && !selectedRpcMethodsLoaded;
     if (selectedRequest && !requestInCollection && !rpcMethodsNotLoadedYet) {
       if (requests.length > 0) {
-        setSelectedRequest(requests[0].id);
+        const firstReq = requests[0] as { id: string; grpcFullMethod?: string };
+        const resolvedSelection = requestSelectionIdForRequest(firstReq);
+        setSelectedRequest(resolvedSelection);
       } else if (selectedCollectionRpcMethods?.length) {
         setSelectedRequest(`rpc::${selectedCollectionRpcMethods[0].fullMethod}`);
-      } else if (selectedCollectionRpcMethods !== undefined) {
+      } else if (selectedRpcMethodsLoaded) {
         setSelectedRequest(null);
       }
     }
-  }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedCollectionRpcMethods]);
+  }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedRpcMethodsLoaded, selectedRpcMethodsSignature]);
+
+  useEffect(() => {
+    if (!selectedRequest?.startsWith('rpc::')) return;
+    if (_guestMode || isGuestLocalMode()) {
+      trackRpcMethodSelected(userKey, selectedRequest.replace(/^rpc::/, ''), selectedCollection?.id);
+    }
+  }, [selectedRequest, userKey, selectedCollection?.id, _guestMode]);
 
   // Keep selected collection reference in sync with refreshed query data
+  const selectedCollectionId = selectedCollection?.id;
   useEffect(() => {
-    if (selectedCollection) {
-      const updated = collections.find(c => c.id === selectedCollection.id);
-      if (updated && updated !== selectedCollection) {
-        setSelectedCollection(updated);
-        // Check if selected request still exists in updated collection (RPC ids are always valid per collection)
-        // Only clear when we have a non-empty request list and the selection is not in it; when requests are empty (e.g. not loaded yet), leave selectedRequest so restore can keep it
-        if (selectedRequest && updated.requests && updated.requests.length > 0) {
-          const isRpcSelection = String(selectedRequest).startsWith('rpc::');
-          const requestExists = isRpcSelection || updated.requests.some(r => r.id === selectedRequest);
-          if (!requestExists) {
-            setSelectedRequest(null);
-            try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
-          }
-        }
-      }
-      // If the previously selected collection no longer exists (deleted), clear and allow restore logic to run
-      if (!updated) {
-        setSelectedCollection(null);
+    if (!selectedCollectionId) return;
+    const updated = collections.find((c) => c.id === selectedCollectionId);
+    if (!updated) {
+      setSelectedCollection(null);
+      setSelectedRequest(null);
+      try {
+        localStorage.removeItem(`lastCollectionId:${userKey}`);
+        localStorage.removeItem(`lastRequestId:${userKey}`);
+      } catch {}
+      return;
+    }
+    setSelectedCollection((prev) => {
+      if (!prev || prev.id !== selectedCollectionId) return prev;
+      const stats = updated.stats;
+      const prevStats = prev.stats;
+      const needsSync =
+        updated.updatedAt !== prev.updatedAt ||
+        updated.name !== prev.name ||
+        (updated.requests?.length ?? 0) !== (prev.requests?.length ?? 0) ||
+        stats?.itemCount !== prevStats?.itemCount ||
+        stats?.rpcMethodCount !== prevStats?.rpcMethodCount ||
+        stats?.protosReady !== prevStats?.protosReady;
+      return needsSync ? updated : prev;
+    });
+    // Check if selected request still exists in updated collection (RPC ids are always valid per collection)
+    // Only clear when we have a non-empty request list and the selection is not in it; when requests are empty (e.g. not loaded yet), leave selectedRequest so restore can keep it
+    if (selectedRequest && updated.requests && updated.requests.length > 0) {
+      const isRpcSelection = String(selectedRequest).startsWith('rpc::');
+      const requestExists = isRpcSelection || updated.requests.some((r) => r.id === selectedRequest);
+      if (!requestExists) {
         setSelectedRequest(null);
-        try { 
-          localStorage.removeItem(`lastCollectionId:${userKey}`);
-          localStorage.removeItem(`lastRequestId:${userKey}`);
-        } catch {}
+        try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
       }
     }
-  }, [collections, selectedCollection, selectedRequest, userKey]);
+  }, [collections, selectedCollectionId, selectedRequest, userKey]);
 
   // Persist last-opened collection id
   useEffect(() => {
@@ -430,32 +663,47 @@ function MainArea({ userKey }: { userKey: string }) {
       // Clear only when we have a collection but no request (user cleared selection). Do not clear when both are null (initial load before restore).
       try { localStorage.removeItem(`lastRequestId:${userKey}`); } catch {}
     }
-  }, [selectedCollection, selectedRequest, userKey]);
+  }, [selectedCollection?.id, selectedRequest, userKey]);
 
-  // Persist variables panel collapsed state (localStorage + desktop main process so it survives quit).
-  // Skip the very first run (mount with default/stale value) to avoid overwriting the main-process
-  // truth before restoration. After that, always persist -- even if restoration hasn't finished yet --
-  // so user actions taken during the async window are never lost.
+  // Persist variables panel collapsed state (desktop: settings.json; web: localStorage).
   const variablesPanelMountedRef = useRef(false);
   useEffect(() => {
     if (!variablesPanelMountedRef.current) {
       variablesPanelMountedRef.current = true;
       return;
     }
+    if ((window as any).dh?.saveVariablesPanelCollapsed) {
+      (window as any).dh.saveVariablesPanelCollapsed(variablesPanelCollapsed, userKey).catch(() => {});
+      return;
+    }
     try {
       localStorage.setItem(`variablesPanelCollapsed:${userKey}`, String(variablesPanelCollapsed));
     } catch {}
-    if ((window as any).dh?.saveVariablesPanelCollapsed) {
-      (window as any).dh.saveVariablesPanelCollapsed(variablesPanelCollapsed, userKey).catch(() => {});
-    }
   }, [variablesPanelCollapsed, userKey]);
 
-  // Desktop: restore variables panel state from main process on load (survives full quit)
+  // Restore variables panel: desktop settings first; one-time legacy localStorage migration.
   useEffect(() => {
-    if (!(window as any).dh?.getVariablesPanelCollapsed) return;
-    (window as any).dh.getVariablesPanelCollapsed(userKey).then((mainCollapsed: boolean) => {
-      setVariablesPanelCollapsed((prev) => (prev !== mainCollapsed ? mainCollapsed : prev));
-    }).catch(() => {});
+    if ((window as any).dh?.getVariablesPanelCollapsed) {
+      (async () => {
+        try {
+          let collapsed = await (window as any).dh.getVariablesPanelCollapsed(userKey);
+          if (!variablesPanelMigratedRef.current) {
+            variablesPanelMigratedRef.current = true;
+            const legacy = localStorage.getItem(`variablesPanelCollapsed:${userKey}`);
+            if (legacy === 'true' && !collapsed) {
+              collapsed = true;
+              await (window as any).dh.saveVariablesPanelCollapsed(true, userKey);
+            }
+          }
+          setVariablesPanelCollapsed((prev) => (prev !== collapsed ? collapsed : prev));
+        } catch {}
+      })();
+      return;
+    }
+    try {
+      const stored = localStorage.getItem(`variablesPanelCollapsed:${userKey}`);
+      if (stored === 'true') setVariablesPanelCollapsed(true);
+    } catch {}
   }, [userKey]);
 
   // Persist sidebar collapsed/width to main process (desktop) so it survives quit.
@@ -512,15 +760,18 @@ function MainArea({ userKey }: { userKey: string }) {
     }).catch(() => {});
   }, []);
 
-  // Restore last-opened collection and request, or auto-select when only one exists
+  // Restore last-opened collection and request once when collections first become available
   useEffect(() => {
-    if (collectionsLoading) return;
+    if (collectionsLoading || collectionRestoreAttemptedRef.current) return;
+    if (collections.length === 0) return;
+
+    collectionRestoreAttemptedRef.current = true;
+
     let lastCollectionId = '';
     try { lastCollectionId = localStorage.getItem(`lastCollectionId:${userKey}`) || ''; } catch {}
-    const fromLast = lastCollectionId ? collections.find(c => c.id === lastCollectionId) : null;
+    const fromLast = lastCollectionId ? collections.find((c) => c.id === lastCollectionId) : null;
 
-    const applyRestore = () => {
-      if (!fromLast) return;
+    if (fromLast) {
       hasRestoredFromStorageRef.current = true;
       let lastRequestId = '';
       try { lastRequestId = localStorage.getItem(`lastRequestId:${userKey}`) || ''; } catch {}
@@ -536,53 +787,41 @@ function MainArea({ userKey }: { userKey: string }) {
         if (isRpcId) {
           setSelectedRequest(lastRequestId);
         } else if (fromLast.requests && fromLast.requests.length > 0) {
-          const restoredRequest = fromLast.requests.find(r => r.id === lastRequestId);
+          const restoredRequest = fromLast.requests.find((r) => r.id === lastRequestId);
           if (restoredRequest) {
-            const grpcFm = (restoredRequest as { grpcFullMethod?: string }).grpcFullMethod;
-            setSelectedRequest(grpcFm ? `rpc::${grpcFm}` : lastRequestId);
+            setSelectedRequest(requestSelectionIdForRequest(restoredRequest as { id: string; grpcFullMethod?: string }));
           } else {
-            setSelectedRequest(fromLast.requests[0].id);
+            const firstReq = fromLast.requests[0] as { id: string; grpcFullMethod?: string };
+            setSelectedRequest(requestSelectionIdForRequest(firstReq));
           }
         }
       } else if (fromLast.requests && fromLast.requests.length > 0) {
-        setSelectedRequest(fromLast.requests[0].id);
-      }
-    };
-
-    // Case 1: No selection yet — try restore from localStorage, or pick first
-    if (!selectedCollection) {
-      if (fromLast) {
-        applyRestore();
-        setHasAttemptedRestore(true);
-        return;
-      }
-      if (collections.length === 1) {
-        setSelectedCollection(collections[0]);
-        trackCollectionSelection(
-          collections[0].id,
-          collections[0].name,
-          collections[0].requests?.length || 0,
-          'auto_select'
-        );
-        if (collections[0].requests && collections[0].requests.length > 0) {
-          setSelectedRequest(collections[0].requests[0].id);
-        }
-      } else if (collections.length > 0) {
-        setSelectedCollection(collections[0]);
-        if (collections[0].requests && collections[0].requests.length > 0) {
-          setSelectedRequest(collections[0].requests[0].id);
-        }
+        const firstReq = fromLast.requests[0] as { id: string; grpcFullMethod?: string };
+        setSelectedRequest(requestSelectionIdForRequest(firstReq));
       }
       setHasAttemptedRestore(true);
       return;
     }
 
-    // Case 2: We already have a selection but never restored from storage (e.g. collections were empty on first run)
-    if (!hasRestoredFromStorageRef.current && fromLast) {
-      applyRestore();
+    if (collections.length === 1) {
+      setSelectedCollection(collections[0]);
+      trackCollectionSelection(
+        collections[0].id,
+        collections[0].name,
+        collections[0].requests?.length || 0,
+        'auto_select'
+      );
+      if (collections[0].requests && collections[0].requests.length > 0) {
+        setSelectedRequest(requestSelectionIdForRequest(collections[0].requests[0] as { id: string; grpcFullMethod?: string }));
+      }
+    } else if (collections.length > 0) {
+      setSelectedCollection(collections[0]);
+      if (collections[0].requests && collections[0].requests.length > 0) {
+        setSelectedRequest(requestSelectionIdForRequest(collections[0].requests[0] as { id: string; grpcFullMethod?: string }));
+      }
     }
     setHasAttemptedRestore(true);
-  }, [collectionsLoading, collections, selectedCollection, userKey]);
+  }, [collectionsLoading, collections, userKey]);
 
   const handleRequestSelect = (collectionId: string, requestId: string) => {
     const collection = collections.find(c => c.id === collectionId);
@@ -627,18 +866,18 @@ function MainArea({ userKey }: { userKey: string }) {
       >
       <div className="h-screen bg-bg text-fg flex flex-col overflow-hidden">
         <TopBar 
+          ownerSub={ownerSub}
           environments={environments}
           activeEnvironment={activeEnvironment}
           onEnvironmentChange={(name) => {
             setActiveEnvironment(name);
             if (name) localStorage.setItem(`activeEnvironment:${userKey}`, name);
-            try { preferencesApi.update({ activeEnvironment: name }); } catch {}
           }}
           showEnvironmentSelector={hasRestoredEnv}
           hasProtos={protosDone}
           onOpenProtoRegistry={() => handleOpenProtoRegistry()}
         />
-        {showLocalDevDataNotice && !localDevNoticeDismissed && (
+        {showLocalDevNotice && (
           <div className="fixed top-[var(--header-h)] left-0 right-0 z-40 flex items-center justify-center gap-3 px-4 py-2 bg-accent/15 border-b border-accent/30 text-sm text-fg">
             <span>
               Local dev mode: this app uses your <strong>local database</strong> (localhost). Collections from owlpostapp.com are not shown here.
@@ -658,9 +897,28 @@ function MainArea({ userKey }: { userKey: string }) {
             </button>
           </div>
         )}
+        {showCloudNotice && (
+          <div
+            className={`fixed left-0 right-0 z-40 flex items-center justify-center gap-3 px-4 py-2 bg-accent/15 border-b border-accent/30 text-sm text-fg ${
+              showLocalDevNotice ? 'top-[calc(var(--header-h)+2.5rem)]' : 'top-[var(--header-h)]'
+            }`}
+          >
+            <span>
+              You&apos;re now in your cloud workspace. Your local work is still saved on this device at ~/OwlPost/ — syncing is coming in a future update.
+            </span>
+            <button
+              type="button"
+              className="shrink-0 p-1 rounded hover:bg-accent/20"
+              aria-label="Dismiss"
+              onClick={() => onDismissCloudSwitchBanner?.()}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
       
       {/* Main row; reserve space for fixed footer to prevent overlap */}
-      <div className={`flex flex-1 min-h-0 pt-[var(--header-h)] pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''} ${showLocalDevDataNotice && !localDevNoticeDismissed ? 'mt-10' : ''}`}>
+      <div className={`flex flex-1 min-h-0 pt-[var(--header-h)] pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''} ${mainRowTopMargin}`}>
         <div
           className={`relative transition-[width] duration-150 h-full bg-card border-r border-border`}
           id="sidebar-width-wrapper"
@@ -680,6 +938,7 @@ function MainArea({ userKey }: { userKey: string }) {
           ) : (
             <Sidebar 
               userKey={userKey}
+              ownerSub={ownerSub}
               collections={collections}
               selectedCollection={selectedCollection}
               selectedRequest={selectedRequest}
@@ -689,7 +948,6 @@ function MainArea({ userKey }: { userKey: string }) {
               onEnvironmentCreated={(name) => {
                 setActiveEnvironment(name);
                 localStorage.setItem(`activeEnvironment:${userKey}`, name);
-                try { preferencesApi.update({ activeEnvironment: name }); } catch {}
               }}
               onCollapse={() => setSidebarCollapsed(true)}
               onOpenProtoRegistry={handleOpenProtoRegistry}
@@ -724,6 +982,7 @@ function MainArea({ userKey }: { userKey: string }) {
           <div className="flex-1 min-h-0 flex flex-col">
             <RequestEditor 
               userKey={userKey}
+              ownerSub={ownerSub}
               collections={collections}
               collection={selectedCollection}
               requestId={selectedRequest}
@@ -735,7 +994,12 @@ function MainArea({ userKey }: { userKey: string }) {
               onSaved={(colId, reqId) => {
                 const col = collections.find(c => c.id === colId) || null;
                 if (col) setSelectedCollection(col);
-                setSelectedRequest(reqId);
+                const savedReq = col?.requests?.find((r) => r.id === reqId);
+                setSelectedRequest(
+                  savedReq
+                    ? requestSelectionIdForRequest(savedReq as { id: string; grpcFullMethod?: string })
+                    : reqId
+                );
               }}
             />
           </div>

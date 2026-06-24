@@ -31,9 +31,39 @@ import {
   extractDeepLinkFromArgv,
   getProtocolRegistrationArgs,
   isDesktopLogoutUrl,
+  getOAuthScheme,
+  oauthCallbackPrefix,
+  isAnyOAuthDeepLink,
   DATAHOPPER_SCHEME,
+  DATAHOPPER_DEV_SCHEME,
 } from "./deep-link-utils.js";
 import { getAppIcon, resolveAppIconPath } from "./appIcon.js";
+import { startSidecar, stopSidecar, getSidecarBaseUrl } from "./sidecar-spawn.js";
+import { loadWorkspaceProtosIntoSidecar } from "./sidecar-protos.js";
+import {
+  getEnvironmentSecrets,
+  saveEnvironmentSecrets,
+  mergeEnvironmentSecrets,
+  listEnvironmentSecretKeys,
+} from "./secrets-store.js";
+import {
+  getLastResponse,
+  saveLastResponse,
+  deleteLastResponse,
+} from "./last-response-store.js";
+import {
+  ensureGuestWorkspace,
+  saveLocalCollection,
+  copyProtoIntoCollectionWorkspace,
+  writeGuestProtosScoped,
+  listGuestProtosScoped,
+  deleteGuestProtoScoped,
+  loadSidecarProtosForCollection,
+  recomputeGuestCollectionStats,
+  recomputeAllGuestCollectionStats,
+  listLocalCollections,
+  type LocalCollectionFile,
+} from "./local-workspace.js";
 
 // Dev `electron .` uses the same product name as packaged builds, so userData and
 // single-instance locks collide with /Applications/Owlpost.app. Use an isolated profile.
@@ -53,7 +83,9 @@ type AutoUpdaterWithEvents = typeof autoUpdater & {
 const autoUpdaterEvents = autoUpdater as AutoUpdaterWithEvents;
 
 let win: BrowserWindow | null = null;
-let initialAppPath: string = '/';
+/** Guest-local and signed-in desktop sessions both load the workspace route. */
+const DESKTOP_WORKSPACE_PATH = '/app';
+let initialAppPath: string = DESKTOP_WORKSPACE_PATH;
 let ipcHandlersRegistered = false;
 let coreDesktopIpcHandlersRegistered = false;
 let updaterIpcHandlersRegistered = false;
@@ -309,20 +341,19 @@ let backendBaseCache: string | null = null;
 async function resolveInitialPath(): Promise<string> {
   try {
     const hasSessionCookie = await hasBackendSessionCookie();
-    const nextPath = hasSessionCookie ? '/app' : '/';
-    log.info('[STARTUP] initialAppPath selected:', nextPath);
+    log.info('[STARTUP] initialAppPath selected:', DESKTOP_WORKSPACE_PATH);
     if (!hasSessionCookie) {
-      emitRendererLog('warn', '[STARTUP] No session cookie present; user must log in');
+      emitRendererLog('info', '[STARTUP] No session cookie; opening guest-local workspace');
     } else {
       emitRendererLog('info', '[STARTUP] Session detected, opening workspace');
     }
-    return nextPath;
+    return DESKTOP_WORKSPACE_PATH;
   } catch (err: any) {
     log.error('[STARTUP] Failed to resolve initial path:', err?.message);
-    emitRendererLog('error', '[STARTUP] Failed to resolve initial path; defaulting to home', {
+    emitRendererLog('error', '[STARTUP] Failed to resolve initial path; defaulting to guest workspace', {
       error: err?.message
     });
-    return '/';
+    return DESKTOP_WORKSPACE_PATH;
   }
 }
 
@@ -656,7 +687,6 @@ function registerCoreDesktopIpcHandlers(): void {
     }
   });
 
-  // Open external links in the system browser (avoid Electron blank popup windows)
   ipcMain.handle("dh:open-external", async (_evt, url: string) => {
     try {
       const raw = String(url || "").trim();
@@ -755,6 +785,45 @@ function registerCoreDesktopIpcHandlers(): void {
     return writeDesktopSettings(settings);
   });
 
+  ipcMain.handle("dh:secrets:get-environment", (_evt, ownerSub: unknown, envName: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string") return {};
+    return getEnvironmentSecrets(app.getPath("userData"), ownerSub, envName);
+  });
+  ipcMain.handle("dh:secrets:save-environment", (_evt, ownerSub: unknown, envName: unknown, variables: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string" || !variables || typeof variables !== "object") {
+      throw new Error("invalid secrets save payload");
+    }
+    saveEnvironmentSecrets(app.getPath("userData"), ownerSub, envName, variables as Record<string, string>);
+    return true;
+  });
+  ipcMain.handle("dh:secrets:merge-environment", (_evt, ownerSub: unknown, envName: unknown, incoming: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string" || !incoming || typeof incoming !== "object") {
+      throw new Error("invalid secrets merge payload");
+    }
+    return mergeEnvironmentSecrets(app.getPath("userData"), ownerSub, envName, incoming as Record<string, string>);
+  });
+  ipcMain.handle("dh:secrets:list-keys", (_evt, ownerSub: unknown, envName: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string") return [];
+    return listEnvironmentSecretKeys(app.getPath("userData"), ownerSub, envName);
+  });
+
+  ipcMain.handle("dh:last-response:get", (_evt, ownerSub: unknown, requestId: unknown) => {
+    if (typeof ownerSub !== "string" || typeof requestId !== "string") return null;
+    return getLastResponse(app.getPath("userData"), ownerSub, requestId);
+  });
+  ipcMain.handle("dh:last-response:save", (_evt, ownerSub: unknown, requestId: unknown, response: unknown) => {
+    if (typeof ownerSub !== "string" || typeof requestId !== "string" || !response || typeof response !== "object") {
+      throw new Error("invalid last-response save payload");
+    }
+    saveLastResponse(app.getPath("userData"), ownerSub, requestId, response as Record<string, unknown>);
+    return true;
+  });
+  ipcMain.handle("dh:last-response:delete", (_evt, ownerSub: unknown, requestId: unknown) => {
+    if (typeof ownerSub !== "string" || typeof requestId !== "string") return false;
+    deleteLastResponse(app.getPath("userData"), ownerSub, requestId);
+    return true;
+  });
+
   // Check for pending release notes (shown after auto-update restart)
   ipcMain.handle("get-pending-release-notes", () => {
     try {
@@ -833,6 +902,111 @@ function registerCoreDesktopIpcHandlers(): void {
       log.error('[AUTO-UPDATE] Failed to clear pending update info:', err?.message);
     }
     return false;
+  });
+
+  ipcMain.handle("dh:get-sidecar-base", () => getSidecarBaseUrl());
+  ipcMain.handle("dh:reload-sidecar-protos", (_evt, collectionId?: unknown) => {
+    const id = typeof collectionId === "string" && collectionId.trim() ? collectionId.trim() : "sample";
+    return loadWorkspaceProtosIntoSidecar(id);
+  });
+  ipcMain.handle("dh:guest-workspace-bootstrap", async () => {
+    const boot = ensureGuestWorkspace();
+    await recomputeAllGuestCollectionStats().catch((err) => {
+      log.warn("[workspace] stats recompute on bootstrap failed", err);
+    });
+    return {
+      ...boot,
+      collections: listLocalCollections(),
+    };
+  });
+  ipcMain.handle("dh:guest-collection-save", (_evt, collection: LocalCollectionFile) => saveLocalCollection(collection));
+  ipcMain.handle("dh:guest-collections-list", () => listLocalCollections());
+  ipcMain.handle("dh:guest-proto-copy", async (_evt, sourcePath: string, collectionId?: unknown) => {
+    const colId = typeof collectionId === "string" && collectionId.trim() ? collectionId.trim() : "sample";
+    const name = copyProtoIntoCollectionWorkspace(sourcePath, colId);
+    await loadSidecarProtosForCollection(colId);
+    await recomputeGuestCollectionStats(colId);
+    return { name, collectionId: colId };
+  });
+  ipcMain.handle(
+    "dh:guest-proto-write",
+    async (
+      _evt,
+      payload: { scope?: string; collectionId?: string; files?: Record<string, string> },
+    ) => {
+      const scope = payload?.scope === "global" ? "global" : "collection";
+      const files = payload?.files || {};
+      const protos = writeGuestProtosScoped({
+        scope,
+        collectionId: payload?.collectionId,
+        files,
+      });
+      const collectionId =
+        scope === "collection" && payload?.collectionId?.trim()
+          ? payload.collectionId.trim()
+          : "sample";
+      if (scope === "collection") {
+        await loadSidecarProtosForCollection(collectionId);
+        await recomputeGuestCollectionStats(collectionId);
+      } else {
+        for (const col of listLocalCollections()) {
+          await recomputeGuestCollectionStats(col.id);
+        }
+      }
+      return { protos, scope, collectionId: payload?.collectionId };
+    },
+  );
+  ipcMain.handle(
+    "dh:guest-proto-list",
+    (_evt, payload: { scope?: string; collectionId?: string }) => {
+      const scope = payload?.scope === "global" ? "global" : "collection";
+      return listGuestProtosScoped({ scope, collectionId: payload?.collectionId });
+    },
+  );
+  ipcMain.handle(
+    "dh:guest-proto-delete",
+    async (_evt, payload: { scope?: string; collectionId?: string; name?: string }) => {
+      const scope = payload?.scope === "global" ? "global" : "collection";
+      if (!payload?.name?.trim()) {
+        throw new Error("proto name is required");
+      }
+      deleteGuestProtoScoped({
+        scope,
+        collectionId: payload?.collectionId,
+        name: payload.name,
+      });
+      try {
+        if (scope === "collection" && payload.collectionId?.trim()) {
+          await loadSidecarProtosForCollection(payload.collectionId);
+          await recomputeGuestCollectionStats(payload.collectionId);
+        } else if (scope === "global") {
+          for (const col of listLocalCollections()) {
+            await recomputeGuestCollectionStats(col.id);
+          }
+        }
+      } catch (err) {
+        log.warn("[workspace] sidecar reload after proto delete failed", {
+          scope,
+          collectionId: payload?.collectionId,
+          name: payload?.name,
+          err,
+        });
+      }
+      return { ok: true };
+    },
+  );
+  ipcMain.handle("dh:load-sidecar-protos-for-collection", async (_evt, collectionId: unknown) => {
+    if (typeof collectionId !== "string" || !collectionId.trim()) {
+      throw new Error("collectionId is required");
+    }
+    const merged = await loadSidecarProtosForCollection(collectionId.trim());
+    return { ok: true, fileCount: Object.keys(merged).length };
+  });
+  ipcMain.handle("dh:recompute-guest-collection-stats", async (_evt, collectionId: unknown) => {
+    if (typeof collectionId !== "string" || !collectionId.trim()) {
+      throw new Error("collectionId is required");
+    }
+    return recomputeGuestCollectionStats(collectionId.trim());
   });
 
   coreDesktopIpcHandlersRegistered = true;
@@ -1482,6 +1656,24 @@ type OpenAuthWindowResult =
   | { ok: false; blocked: true }
   | { ok: false; blocked: false };
 
+function normalizeDesktopOAuthLoginUrl(loginUrl: string): string {
+  const registeredScheme = getOAuthScheme(!!process.defaultApp);
+  try {
+    const u = new URL(loginUrl);
+    if (u.searchParams.get("source") !== "desktop") {
+      return loginUrl;
+    }
+    const normalizedReturnTo = `${registeredScheme}://callback`;
+    if (u.searchParams.get("returnTo") !== normalizedReturnTo) {
+      u.searchParams.set("returnTo", normalizedReturnTo);
+      return u.toString();
+    }
+  } catch {
+    /* keep original loginUrl */
+  }
+  return loginUrl;
+}
+
 async function openAuthWindow(loginUrl: string): Promise<OpenAuthWindowResult> {
   try {
     // Ensure URL is valid; fallback to backend /login if not
@@ -1490,6 +1682,8 @@ async function openAuthWindow(loginUrl: string): Promise<OpenAuthWindowResult> {
     const base = getBackendBase();
     loginUrl = `${base}/login?source=desktop`;
   }
+
+  loginUrl = normalizeDesktopOAuthLoginUrl(loginUrl);
 
   const backendBase = getBackendBase();
   let healthStatus: number | null = null;
@@ -1505,9 +1699,13 @@ async function openAuthWindow(loginUrl: string): Promise<OpenAuthWindowResult> {
     const detail = healthError || `HTTP ${healthStatus ?? 'unreachable'}`;
     log.error('[AUTH] Backend not reachable; refusing to open browser', { backendBase, detail });
     emitRendererLog('error', '[AUTH] Backend not reachable', { backendBase, detail });
+    const isLocalDevApi = /localhost|127\.0\.0\.1/.test(backendBase);
+    const helpText = isLocalDevApi
+      ? 'This build is pointed at a local API. To sign in from source, run "make desktop" from the repo (starts the API on :8080). Downloaded builds should use the cloud API — reinstall from owlpostapp.com/download or rebuild with DESKTOP_API_URL set.\n\nTo use Owlpost without signing in, choose "Continue without account" on the welcome screen.'
+      : 'Check your internet connection and try again. If the problem persists, visit owlpostapp.com/support.';
     dialog.showErrorBox(
       'Backend not reachable',
-      `Owlpost could not reach the API at ${backendBase}.\n\nStart the stack with "make desktop" from the repo root and ensure backend/etc/config/config.dev.env exists with your Auth0 credentials.\n\n(${detail})`
+      `Owlpost could not reach the API at ${backendBase}.\n\n${helpText}\n\n(${detail})`
     );
     return { ok: false, blocked: true };
   }
@@ -1655,9 +1853,9 @@ async function createWindow(pathSuffix: string = '/') {
   // This prevents the WebView from trying to load datahopper:// URLs
   // and instead triggers the protocol handler
   win.webContents.on('will-navigate', (event, navigationUrl) => {
-    if (navigationUrl.startsWith('datahopper://')) {
+    if (isAnyOAuthDeepLink(navigationUrl)) {
       event.preventDefault();
-      log.info('[NAVIGATION] Intercepted datahopper:// navigation in WebView:', navigationUrl);
+      log.info('[NAVIGATION] Intercepted OAuth deep-link navigation in WebView:', navigationUrl);
       log.info('[NAVIGATION] Re-routing intercepted URL through app protocol handler');
       emitRendererLog('info', '[NAVIGATION] Intercepted deep-link inside WebView', { navigationUrl });
       enqueueDeepLink(navigationUrl);
@@ -1667,7 +1865,7 @@ async function createWindow(pathSuffix: string = '/') {
     if (isDesktopLogoutUrl(navigationUrl)) {
       event.preventDefault();
       log.info('[NAVIGATION] Intercepted desktop logout redirect:', navigationUrl);
-      let returnTo = '/';
+      let returnTo = '/app';
       try {
         const u = new URL(navigationUrl);
         const rt = u.searchParams.get('returnTo');
@@ -1910,22 +2108,31 @@ async function ensureMainWindow(pathSuffix: string = '/app'): Promise<BrowserWin
 
 function registerDatahopperProtocol() {
   const defaultApp = !!process.defaultApp;
+  const scheme = getOAuthScheme(defaultApp);
   const reg = getProtocolRegistrationArgs(process.argv, process.execPath, defaultApp);
+
+  // Packaged builds always reclaim datahopper:// so dev Electron cannot steal OAuth callbacks.
+  if (!defaultApp) {
+    app.setAsDefaultProtocolClient(scheme);
+    log.info("[PROTOCOL] Registered packaged OAuth scheme", { scheme });
+    return;
+  }
+
   const isRegistered =
     reg.execPath && reg.args
-      ? app.isDefaultProtocolClient(DATAHOPPER_SCHEME, reg.execPath, reg.args)
-      : app.isDefaultProtocolClient(DATAHOPPER_SCHEME);
+      ? app.isDefaultProtocolClient(scheme, reg.execPath, reg.args)
+      : app.isDefaultProtocolClient(scheme);
   if (isRegistered) {
-    log.info("[PROTOCOL] datahopper:// already registered", { defaultApp });
+    log.info("[PROTOCOL] OAuth scheme already registered", { scheme, defaultApp });
     return;
   }
 
   if (reg.execPath && reg.args) {
-    app.setAsDefaultProtocolClient(DATAHOPPER_SCHEME, reg.execPath, reg.args);
+    app.setAsDefaultProtocolClient(scheme, reg.execPath, reg.args);
   } else {
-    app.setAsDefaultProtocolClient(DATAHOPPER_SCHEME);
+    app.setAsDefaultProtocolClient(scheme);
   }
-  log.info("[PROTOCOL] Registered datahopper:// protocol handler", { defaultApp });
+  log.info("[PROTOCOL] Registered OAuth scheme", { scheme, defaultApp });
 }
 
 function enqueueDeepLink(url: string) {
@@ -1963,22 +2170,27 @@ async function navigateMainWindow(pathSuffix: string): Promise<void> {
   focusMainWindow();
 }
 
-async function handleDesktopLogout(returnTo: string = "/"): Promise<void> {
+async function handleDesktopLogout(returnTo: string = "/app"): Promise<void> {
   await clearBackendSessionCookie("desktop-logout");
   emitRendererSessionChanged(false);
-  const pathSuffix = returnTo.startsWith("/") ? returnTo : "/";
+  const pathSuffix = returnTo.startsWith("/") ? returnTo : "/app";
   await navigateMainWindow(pathSuffix);
 }
 
 async function handleDeepLink(url: string): Promise<void> {
   log.info("[PROTOCOL] Received deep-link:", url);
   emitRendererLog("info", "[PROTOCOL] Received deep-link", { url });
+  const callbackPrefix = oauthCallbackPrefix(!!process.defaultApp);
+  const isAuthCallback =
+    url.startsWith(`${callbackPrefix}`) ||
+    url.startsWith(`${DATAHOPPER_SCHEME}://callback`) ||
+    url.startsWith(`${DATAHOPPER_DEV_SCHEME}://callback`);
   win?.webContents.send("dh:track-event", "desktop_deep_link_received", {
-    link_type: url.startsWith("datahopper://callback") ? "auth_callback" : "other",
+    link_type: isAuthCallback ? "auth_callback" : "other",
     event_category: "Desktop",
   });
 
-  if (url.startsWith("datahopper://callback")) {
+  if (isAuthCallback) {
     try {
       const urlObj = new URL(url);
       const hasCodeParam = urlObj.searchParams.has("code");
@@ -2015,7 +2227,7 @@ async function handleDeepLink(url: string): Promise<void> {
         emitRendererLog("info", "[PROTOCOL] Deep-link without code param; assuming authenticated");
         await navigateMainWindow("/app");
       } else {
-        const callbackUrl = url.replace("datahopper://callback", getBackendBase() + "/callback");
+        const callbackUrl = url.replace(/^datahopper-dev:\/\/callback|^datahopper:\/\/callback/, getBackendBase() + "/callback");
         try {
           const { nextLocation } = await completeAuthCallback(callbackUrl);
           log.info("[PROTOCOL] Auth callback completed", { originalNextLocation: nextLocation });
@@ -2035,7 +2247,7 @@ async function handleDeepLink(url: string): Promise<void> {
     return;
   }
 
-  if (url.startsWith("datahopper://")) {
+  if (isAnyOAuthDeepLink(url)) {
     log.info("[PROTOCOL] Other deep-link route:", url);
     await ensureMainWindow("/");
     focusMainWindow();
@@ -2113,6 +2325,13 @@ app.whenReady().then(async () => {
   registerCoreDesktopIpcHandlers();
   registerUpdaterIpcHandlers();
 
+  const sidecarBase = await startSidecar();
+  if (!sidecarBase) {
+    log.warn("[STARTUP] Sidecar unavailable; guest-local API features degraded");
+  } else {
+    await loadWorkspaceProtosIntoSidecar();
+  }
+
   initialAppPath = await resolveInitialPath();
   
   if (!ipcHandlersRegistered) {
@@ -2132,7 +2351,7 @@ app.whenReady().then(async () => {
       return openAuthWindow(loginUrl);
     });
     ipcMain.handle("dh:complete-logout", async (_event, returnTo?: string) => {
-      const pathSuffix = typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : "/";
+      const pathSuffix = typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : "/app";
       await handleDesktopLogout(pathSuffix);
       return { ok: true };
     });
@@ -2166,6 +2385,7 @@ app.on("window-all-closed", () => {
 app.on("will-quit", () => {
   clearPeriodicUpdateInterval();
   flushDesktopSettingsNow();
+  stopSidecar();
 });
 
 app.on("activate", async () => {

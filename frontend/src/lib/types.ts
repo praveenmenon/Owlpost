@@ -66,7 +66,14 @@ export interface ProtoDependencyCheck {
   error?: string;
   missing?: string[];
   issues?: ProtoDependencyIssue[];
-  referencedGlobals?: Array<{ name: string; importPath?: string; version?: string }>;
+    referencedGlobals?: Array<{ name: string; importPath?: string; version?: string; updatedAt?: string; updated_at?: string }>;
+}
+
+export interface CollectionStats {
+  httpRequestCount: number;
+  rpcMethodCount: number;
+  itemCount: number;
+  protosReady: boolean;
 }
 
 export interface Collection {
@@ -78,6 +85,7 @@ export interface Collection {
   variables?: Record<string, string>;
   requests: Request[];
   rpcMethods?: RPCMethod[];
+  stats?: CollectionStats;
   createdAt: string;
   updatedAt: string;
 }
@@ -85,6 +93,8 @@ export interface Collection {
 export interface Environment {
   name: string;
   variables: Record<string, string>;
+  secretKeys?: string[];
+  variableMeta?: Record<string, { isSecret?: boolean }>;
 }
 
 // API request/response types
@@ -137,6 +147,7 @@ export interface RunRequest {
   variables: Record<string, string>;
   collectionId?: string;
   requestId?: string;
+  ownerSub?: string;
   /** gRPC method type – used to select unary vs streaming call path */
   methodType?: 'UNARY' | 'SERVER_STREAMING' | 'CLIENT_STREAMING' | 'BIDI_STREAMING';
   /** For client streaming: array of request bodies (one per message). When set, used instead of body. */

@@ -8,13 +8,17 @@ import {
   useCreateCollection,
   useDeleteCollection,
   useDeleteRequest,
+  useDeleteEnvironment,
   useCreateEnvironment,
   useUpdateEnvironment,
-  useDeleteEnvironment,
   useUpdateCollection,
   useCollectionsRPCMethods
 } from '../lib/useData';
+import { loadEnvironmentForEditor } from '../lib/persistEnvironment';
+import { saveEnvironmentFromModal } from '../lib/saveEnvironmentFromModal';
+import { useQueryClient } from 'react-query';
 import { hasProtoCompileIssue } from '../lib/protoIssueUtils';
+import { getCollectionItemCount } from '../lib/collectionStats';
 import { ProtoDependencyWarning } from './ProtoDependencyWarning';
 import { PanelChrome } from './PanelChrome';
 import { EnvironmentModal } from './EnvironmentModal';
@@ -85,6 +89,7 @@ const EXPANDED_COLLECTIONS_KEY = (userKey: string) => `expandedCollectionIds:${u
 
 interface SidebarProps {
   userKey: string;
+  ownerSub?: string;
   collections: Collection[];
   selectedCollection: Collection | null;
   selectedRequest: string | null;
@@ -98,6 +103,7 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({
   userKey,
+  ownerSub = '',
   collections,
   selectedCollection,
   selectedRequest,
@@ -139,11 +145,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const deleteCollection = useDeleteCollection();
   const deleteRequest = useDeleteRequest();
   const updateCollection = useUpdateCollection();
+  const deleteEnvironment = useDeleteEnvironment();
   const createEnvironment = useCreateEnvironment();
   const updateEnvironment = useUpdateEnvironment();
-  const deleteEnvironment = useDeleteEnvironment();
+  const queryClient = useQueryClient();
   const [showEnvModal, setShowEnvModal] = useState(false);
   const [editingEnv, setEditingEnv] = useState<Environment | null>(null);
+  const [hydratedEditingEnv, setHydratedEditingEnv] = useState<Environment | null>(null);
+
+  useEffect(() => {
+    if (!editingEnv) {
+      setHydratedEditingEnv(null);
+      return;
+    }
+    if (!ownerSub?.trim()) {
+      setHydratedEditingEnv(editingEnv);
+      return;
+    }
+    loadEnvironmentForEditor(ownerSub, editingEnv).then(setHydratedEditingEnv).catch(() => {
+      setHydratedEditingEnv(editingEnv);
+    });
+  }, [editingEnv, ownerSub]);
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
 
   // Fetch RPC methods for selected + expanded collections only (avoid fan-out across all collections).
@@ -474,9 +496,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           </span>
                         )}
                         {(() => {
-                          const plainReqCount = (collection.requests || []).filter((r) => !(r as { grpcFullMethod?: string }).grpcFullMethod).length;
-                          const rpcCount = (methodsByCollectionId[collection.id] ?? []).length;
-                          const total = plainReqCount + rpcCount;
+                          const total = getCollectionItemCount(collection);
                           return total > 0 ? (
                             <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full flex-shrink-0">
                               {total}
@@ -832,31 +852,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <EnvironmentModal
         isOpen={showEnvModal}
         mode={editingEnv ? 'edit' : 'create'}
-        initial={editingEnv || undefined as any}
+        initial={hydratedEditingEnv ?? editingEnv ?? undefined}
         onClose={() => {
           setShowEnvModal(false);
           setEditingEnv(null);
         }}
         onSave={async (env) => {
-          if (editingEnv) {
-            if (env.name !== editingEnv.name) {
-              await deleteEnvironment.mutateAsync(editingEnv.name);
-              await createEnvironment.mutateAsync(env as any);
-            } else {
-              // Pass only fields that are meant to be updated to avoid server-side conflicts
-              await updateEnvironment.mutateAsync({ name: editingEnv.name, data: { variables: env.variables } });
-            }
-          } else {
-            await createEnvironment.mutateAsync(env as any);
-            // Track environment creation from first-run flow
+          await saveEnvironmentFromModal(ownerSub, env, editingEnv?.name ?? null, {
+            create: createEnvironment,
+            update: updateEnvironment,
+            delete: deleteEnvironment,
+          });
+          if (!editingEnv) {
             trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'first_run');
-            // Track activation milestone for first environment
             trackActivationMilestone('first_environment');
             onEnvironmentCreated?.(env.name);
           }
+          await queryClient.invalidateQueries('environments');
           setShowEnvModal(false);
           setEditingEnv(null);
-          // Emit event for checklist/progress
           try { window.dispatchEvent(new CustomEvent('dh:firstRun:environment:saved')); } catch {}
         }}
       />

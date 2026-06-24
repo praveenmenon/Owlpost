@@ -1,22 +1,12 @@
 import React from 'react';
+import { ConfirmDialog } from './ConfirmDialog';
 import {
-  ConfirmDialog,
-  type ConfirmDialogFocusTarget,
-  type ConfirmDialogVariant,
-} from './ConfirmDialog';
+  ConfirmDialogContext,
+  type ConfirmFn,
+  type ConfirmOptions,
+} from './confirmDialogContext';
 
-export interface ConfirmOptions {
-  title: string;
-  description?: string;
-  confirmLabel?: string;
-  cancelLabel?: string;
-  variant?: ConfirmDialogVariant;
-  focusTarget?: ConfirmDialogFocusTarget;
-}
-
-type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
-
-const ConfirmDialogContext = React.createContext<ConfirmFn | null>(null);
+export type { ConfirmOptions } from './confirmDialogContext';
 
 export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const resolverRef = React.useRef<((confirmed: boolean) => void) | null>(null);
@@ -65,12 +55,3 @@ export const ConfirmDialogProvider: React.FC<{ children: React.ReactNode }> = ({
     </ConfirmDialogContext.Provider>
   );
 };
-
-export function useConfirm(): ConfirmFn {
-  const ctx = React.useContext(ConfirmDialogContext);
-  if (!ctx) {
-    throw new Error('useConfirm must be used within ConfirmDialogProvider');
-  }
-  return ctx;
-}
-

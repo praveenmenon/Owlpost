@@ -118,7 +118,7 @@ export const DesktopDownload: React.FC = () => {
                     border: '1px solid rgba(251, 191, 36, 0.3)',
                   }}
                 >
-                  Coming Q2 2026
+                  Coming Q3 2026
                 </div>
               )}
               <div className="mb-5 flex justify-center">

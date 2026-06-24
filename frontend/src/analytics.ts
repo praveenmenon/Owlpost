@@ -987,3 +987,28 @@ export const setAnalyticsUserProperties = (props: {
   });
   gaDebug('GA4: User properties set', props);
 };
+
+// Phase 0 guest-local funnel events (desktop)
+export const trackAppOpened = (installId: string): void => {
+  trackEvent('app_opened', {
+    install_id: installId,
+    platform: getAnalyticsPlatform(),
+  });
+};
+
+export const trackProtoLoaded = (installId: string, protoCount: number): void => {
+  trackEvent('proto_loaded', {
+    install_id: installId,
+    proto_count: protoCount,
+    platform: getAnalyticsPlatform(),
+  });
+};
+
+export const trackRpcMethodSelected = (installId: string, methodName: string, collectionId?: string): void => {
+  trackEvent('rpc_method_selected', {
+    install_id: installId,
+    method_name: methodName,
+    collection_id: collectionId,
+    platform: getAnalyticsPlatform(),
+  });
+};

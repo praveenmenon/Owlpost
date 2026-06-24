@@ -56,6 +56,14 @@ type RPCMethod struct {
 	HttpUri        string `json:"httpUri,omitempty"`    // From custom options, if present
 }
 
+// CollectionStats summarizes request counts for sidebar badges without loading full RPC metadata.
+type CollectionStats struct {
+	HttpRequestCount int  `json:"httpRequestCount"`
+	RpcMethodCount   int  `json:"rpcMethodCount"`
+	ItemCount        int  `json:"itemCount"`
+	ProtosReady      bool `json:"protosReady"`
+}
+
 // Collection represents a group of related requests
 type Collection struct {
 	ID          string            `json:"id"`
@@ -66,14 +74,22 @@ type Collection struct {
 	Variables   map[string]string `json:"variables"`  // Collection-scoped variables
 	Requests    []*Request        `json:"requests"`
 	RPCMethods  []*RPCMethod      `json:"rpcMethods,omitempty"` // RPC methods from proto files
+	Stats       *CollectionStats  `json:"stats,omitempty"`
 	CreatedAt   time.Time         `json:"createdAt"`
 	UpdatedAt   time.Time         `json:"updatedAt"`
 }
 
 // Environment represents a set of variables for different contexts
 type Environment struct {
-	Name      string            `json:"name"`
-	Variables map[string]string `json:"variables"`
+	Name         string                       `json:"name"`
+	Variables    map[string]string            `json:"variables"`
+	SecretKeys   []string                     `json:"secretKeys,omitempty"`
+	VariableMeta map[string]VariableMetaEntry `json:"variableMeta,omitempty"`
+}
+
+// VariableMetaEntry marks per-variable secret classification from the client.
+type VariableMetaEntry struct {
+	IsSecret bool `json:"isSecret"`
 }
 
 // CreateCollectionRequest represents the request to create a collection

@@ -38,15 +38,13 @@ export function DesktopHome() {
     (async () => {
       try {
         const base = getApiBase();
-        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
-        const data = await resp.json() as { authenticated: boolean };
+        await crossFetch(`${base}/me`, { credentials: 'include' });
         if (cancelled) return;
 
-        if (data?.authenticated) {
-          navigate('/app', { replace: true });
-        }
+        navigate('/app', { replace: true });
       } catch (_err) {
         if (cancelled) return;
+        navigate('/app', { replace: true });
       }
     })();
     return () => { cancelled = true; };
@@ -102,7 +100,7 @@ export function DesktopHome() {
         </div>
 
         {/* Right Panel - Login Form */}
-        <div className="flex items-center justify-center bg-bg px-10 py-12 md:px-14 md:py-16">
+        <div className="flex items-center justify-center bg-bg px-10 py-12 md:px-14 md:py-16 overflow-y-auto">
           <div className="w-full max-w-[340px] text-center">
             {/* Logo Icon */}
             <img
@@ -115,9 +113,23 @@ export function DesktopHome() {
 
             {/* Title & Subtitle */}
             <h1 className="text-2xl font-bold mb-2">Welcome Back</h1>
-            <p className="text-[0.95rem] text-muted mb-9">
-              Sign in to continue to Owlpost
+            <p className="text-[0.95rem] text-muted mb-6">
+              Sign in to sync collections in the cloud, or start locally without an account.
             </p>
+
+            <button
+              type="button"
+              onClick={() => navigate('/app', { replace: true })}
+              className="w-full px-8 py-4 rounded-lg text-base font-semibold border-2 border-accent text-accent hover:bg-accent/10 transition-colors mb-6"
+            >
+              Continue without account
+            </button>
+
+            <div className="flex items-center gap-4 my-2">
+              <div className="flex-1 h-px bg-border" />
+              <span className="text-xs text-muted">or sign in</span>
+              <div className="flex-1 h-px bg-border" />
+            </div>
 
             {/* Login Button */}
             <button
@@ -139,15 +151,8 @@ export function DesktopHome() {
               </button>
             </p>
 
-            {/* Divider */}
-            <div className="flex items-center gap-4 my-7">
-              <div className="flex-1 h-px bg-border" />
-              <span className="text-xs text-muted">or</span>
-              <div className="flex-1 h-px bg-border" />
-            </div>
-
             {/* Auth Note */}
-            <div className="flex items-center justify-center gap-2 text-xs text-muted">
+            <div className="flex items-center justify-center gap-2 text-xs text-muted mt-7">
               <Lock className="w-3.5 h-3.5" />
               Secure authentication via Auth0
             </div>

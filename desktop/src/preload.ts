@@ -29,6 +29,8 @@ const defaultApiBase = process.env.DESKTOP_API_URL && process.env.DESKTOP_API_UR
 
 contextBridge.exposeInMainWorld("dh", {
   platform: "desktop" as const,
+  /** datahopper:// (packaged) vs datahopper-dev:// (electron .) — avoids OAuth handler collisions on macOS. */
+  oauthCallbackScheme: process.defaultApp ? "datahopper-dev" : "datahopper",
   os: process.platform as "darwin" | "win32" | "linux",
   apiBase: defaultApiBase as unknown as string,
   request: (opts: {
@@ -55,9 +57,14 @@ contextBridge.exposeInMainWorld("dh", {
     timeoutMs?: number;
     metadata?: Record<string, string>;
     useTls?: boolean;
+    collectionId?: string;
+    demoMockViaSidecar?: boolean;
   }) => ipcRenderer.invoke("dh:grpc-stream-open", opts),
-  grpcStreamSend: (opts: { streamId: string; requestBase64: string }) =>
-    ipcRenderer.invoke("dh:grpc-stream-send", opts),
+  grpcStreamSend: (opts: {
+    streamId: string;
+    requestBase64: string;
+    demoFields?: Array<{ path: string; value: unknown }>;
+  }) => ipcRenderer.invoke("dh:grpc-stream-send", opts),
   grpcStreamEnd: (opts: { streamId: string }) =>
     ipcRenderer.invoke("dh:grpc-stream-end", opts),
   grpcStreamCancel: (opts: { streamId: string }) =>
@@ -74,6 +81,13 @@ contextBridge.exposeInMainWorld("dh", {
     timeoutMs?: number;
     metadata?: Record<string, string>;
     useTls?: boolean;
+    demoRun?: {
+      url: string;
+      protoMessage?: string;
+      body?: Array<{ path: string; value: unknown }>;
+      collectionId?: string;
+      demoMockViaSidecar?: boolean;
+    };
   }) => ipcRenderer.invoke("dh:grpc-server-stream-start", opts),
   grpcServerStreamCancel: (opts: { streamId: string }) =>
     ipcRenderer.invoke("dh:grpc-server-stream-cancel", opts),
@@ -98,9 +112,14 @@ contextBridge.exposeInMainWorld("dh", {
     timeoutMs?: number;
     metadata?: Record<string, string>;
     useTls?: boolean;
+    collectionId?: string;
+    demoMockViaSidecar?: boolean;
   }) => ipcRenderer.invoke("dh:grpc-bidi-stream-open", opts),
-  grpcBidiStreamSend: (opts: { streamId: string; requestBase64: string }) =>
-    ipcRenderer.invoke("dh:grpc-bidi-stream-send", opts),
+  grpcBidiStreamSend: (opts: {
+    streamId: string;
+    requestBase64: string;
+    demoFields?: Array<{ path: string; value: unknown }>;
+  }) => ipcRenderer.invoke("dh:grpc-bidi-stream-send", opts),
   grpcBidiStreamEnd: (opts: { streamId: string }) =>
     ipcRenderer.invoke("dh:grpc-bidi-stream-end", opts),
   grpcBidiStreamCancel: (opts: { streamId: string }) =>
@@ -207,7 +226,48 @@ contextBridge.exposeInMainWorld("dh", {
     ipcRenderer.on("dh:track-event", (_, eventName, params) => callback(eventName, params)),
   removeTrackEventListener: () => {
     ipcRenderer.removeAllListeners("dh:track-event");
-  }
+  },
+
+  sidecarBase: "" as string,
+  guestLocalMode: false as boolean,
+  getSidecarBase: () => ipcRenderer.invoke("dh:get-sidecar-base") as Promise<string | null>,
+  reloadSidecarProtos: (collectionId?: string) =>
+    ipcRenderer.invoke("dh:reload-sidecar-protos", collectionId) as Promise<boolean>,
+  ensureGuestWorkspace: () => ipcRenderer.invoke("dh:guest-workspace-bootstrap"),
+  listGuestCollections: () => ipcRenderer.invoke("dh:guest-collections-list") as Promise<Record<string, unknown>[]>,
+  saveGuestCollection: (collection: Record<string, unknown>) =>
+    ipcRenderer.invoke("dh:guest-collection-save", collection),
+  copyGuestProto: (sourcePath: string, collectionId?: string) =>
+    ipcRenderer.invoke("dh:guest-proto-copy", sourcePath, collectionId),
+  writeGuestProtos: (payload: {
+    scope: "global" | "collection";
+    collectionId?: string;
+    files: Record<string, string>;
+  }) => ipcRenderer.invoke("dh:guest-proto-write", payload),
+  listGuestProtos: (payload: { scope: "global" | "collection"; collectionId?: string }) =>
+    ipcRenderer.invoke("dh:guest-proto-list", payload),
+  deleteGuestProto: (payload: { scope: "global" | "collection"; collectionId?: string; name: string }) =>
+    ipcRenderer.invoke("dh:guest-proto-delete", payload),
+  loadSidecarProtosForCollection: (collectionId: string) =>
+    ipcRenderer.invoke("dh:load-sidecar-protos-for-collection", collectionId) as Promise<{ ok: boolean }>,
+  recomputeGuestCollectionStats: (collectionId: string) =>
+    ipcRenderer.invoke("dh:recompute-guest-collection-stats", collectionId),
+
+  secretsGetEnvironment: (ownerSub: string, envName: string) =>
+    ipcRenderer.invoke("dh:secrets:get-environment", ownerSub, envName) as Promise<Record<string, string>>,
+  secretsSaveEnvironment: (ownerSub: string, envName: string, variables: Record<string, string>) =>
+    ipcRenderer.invoke("dh:secrets:save-environment", ownerSub, envName, variables) as Promise<boolean>,
+  secretsMergeEnvironment: (ownerSub: string, envName: string, incoming: Record<string, string>) =>
+    ipcRenderer.invoke("dh:secrets:merge-environment", ownerSub, envName, incoming) as Promise<Record<string, string>>,
+  secretsListKeys: (ownerSub: string, envName: string) =>
+    ipcRenderer.invoke("dh:secrets:list-keys", ownerSub, envName) as Promise<string[]>,
+
+  lastResponseGet: (ownerSub: string, requestId: string) =>
+    ipcRenderer.invoke("dh:last-response:get", ownerSub, requestId) as Promise<Record<string, unknown> | null>,
+  lastResponseSave: (ownerSub: string, requestId: string, response: Record<string, unknown>) =>
+    ipcRenderer.invoke("dh:last-response:save", ownerSub, requestId, response) as Promise<boolean>,
+  lastResponseDelete: (ownerSub: string, requestId: string) =>
+    ipcRenderer.invoke("dh:last-response:delete", ownerSub, requestId) as Promise<boolean>,
 });
 
 // Exposed window.dh with apiBase
@@ -216,6 +276,7 @@ declare global {
   interface Window {
     dh?: {
       platform: "desktop";
+      oauthCallbackScheme?: "datahopper" | "datahopper-dev";
       os?: "darwin" | "win32" | "linux";
       apiBase?: string;
       request: (opts: {
@@ -248,8 +309,14 @@ declare global {
         timeoutMs?: number;
         metadata?: Record<string, string>;
         useTls?: boolean;
+        collectionId?: string;
+        demoMockViaSidecar?: boolean;
       }) => Promise<{ streamId: string }>;
-      grpcStreamSend: (opts: { streamId: string; requestBase64: string }) => Promise<{
+      grpcStreamSend: (opts: {
+        streamId: string;
+        requestBase64: string;
+        demoFields?: Array<{ path: string; value: unknown }>;
+      }) => Promise<{
         ok: boolean;
         sentAt: number;
         error?: string;
@@ -269,6 +336,13 @@ declare global {
         timeoutMs?: number;
         metadata?: Record<string, string>;
         useTls?: boolean;
+        demoRun?: {
+          url: string;
+          protoMessage?: string;
+          body?: Array<{ path: string; value: unknown }>;
+          collectionId?: string;
+          demoMockViaSidecar?: boolean;
+        };
       }) => Promise<{ streamId: string }>;
       grpcServerStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;
       onServerStreamChunk: (callback: (data: { streamId: string; chunkBase64: string; index: number }) => void) => () => void;
@@ -330,7 +404,27 @@ declare global {
       // Analytics event forwarding (main process -> renderer -> GA4)
       onTrackEvent: (callback: (eventName: string, params: Record<string, any>) => void) => void;
       removeTrackEventListener: () => void;
+
+      sidecarBase?: string;
+      guestLocalMode?: boolean;
+      getSidecarBase?: () => Promise<string | null>;
+      reloadSidecarProtos?: () => Promise<boolean>;
+      ensureGuestWorkspace?: () => Promise<{
+        installId: string;
+        owlPostDir: string;
+        protos: Record<string, string>;
+        collections: Array<Record<string, unknown>>;
+      }>;
+      saveGuestCollection?: (collection: Record<string, unknown>) => Promise<Record<string, unknown>>;
+      copyGuestProto?: (sourcePath: string) => Promise<{ name: string; protos: Record<string, string> }>;
+      writeGuestProtos?: (files: Record<string, string>) => Promise<{ protos: Record<string, string> }>;
     };
   }
 }
+
+void ipcRenderer.invoke("dh:get-sidecar-base").then((base: string | null) => {
+  if (base && window.dh) {
+    window.dh.sidecarBase = String(base).replace(/\/+$/, "");
+  }
+});
 
