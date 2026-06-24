@@ -224,9 +224,9 @@ func (api *API) updateEnvironment(c *gin.Context) {
 			err = api.pool.QueryRow(ctx,
 				`UPDATE environments SET
 				   variables=$3,
-				   secret_keys=CASE WHEN $6 THEN $4::jsonb ELSE secret_keys END,
+				   secret_keys=CASE WHEN $5 THEN $4::jsonb ELSE secret_keys END,
 				   updated_at=NOW()
-				 WHERE name=$1 AND (owner_id = $2 OR (owner_sub = $7 AND owner_sub <> ''))
+				 WHERE name=$1 AND (owner_id = $2 OR (owner_sub = $6 AND owner_sub <> ''))
 				 RETURNING secret_keys`,
 				name, user.UserID, varsBuf, write.secretKeysJSON, write.updateSecretKeys, user.Sub).
 				Scan(&secretKeysJSON)
