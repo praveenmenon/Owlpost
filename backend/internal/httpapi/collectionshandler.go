@@ -33,34 +33,17 @@ func (api *API) listCollections(c *gin.Context) {
 		var colExists bool
 		_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='is_sample')`).Scan(&colExists)
 
+		uid := user.UserID
+		ownerSub := user.Sub
+		if err := api.ensureSampleSeeded(ctx, uid, ownerSub); err != nil {
+			api.logger.Warn().Err(err).Msg("Failed to seed sample collection")
+		}
+
 		collections, err := api.scanCollectionsForUser(ctx, user, colExists)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to query collections")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list collections"})
 			return
-		}
-
-		uid := user.UserID
-		ownerSub := user.Sub
-		if err := api.ensureSampleSeeded(ctx, uid, ownerSub); err != nil {
-			api.logger.Warn().Err(err).Msg("Failed to seed sample collection")
-		} else {
-			hasSampleInList := false
-			for _, col := range collections {
-				if col.IsSample || col.Name == sampleCollectionName {
-					hasSampleInList = true
-					break
-				}
-			}
-			if !hasSampleInList {
-				api.logger.Info().Msg("Re-querying collections after seeding sample")
-				collections, err = api.scanCollectionsForUser(ctx, user, colExists)
-				if err != nil {
-					api.logger.Error().Err(err).Msg("Failed to re-query collections after sample seed")
-					c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list collections"})
-					return
-				}
-			}
 		}
 
 		c.JSON(http.StatusOK, collections)

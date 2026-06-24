@@ -80,7 +80,11 @@ export function saveLocalCollection(collection: LocalCollectionFile): LocalColle
     ...collection,
     version: 1,
     updatedAt: new Date().toISOString(),
-    stats: collection.stats ?? buildLocalCollectionStats(collection),
+    stats: buildLocalCollectionStats(
+      collection,
+      collection.stats?.rpcMethodCount ?? 0,
+      collection.stats?.protosReady ?? true,
+    ),
   };
   fs.writeFileSync(path.join(OWLPOST_COLLECTIONS_DIR, fileName), JSON.stringify(updated, null, 2), "utf8");
   return updated;

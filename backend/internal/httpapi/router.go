@@ -25,6 +25,9 @@ type API struct {
 
 	requestsJSONColsOnce sync.Once
 	requestsHasJSONCols  bool
+
+	envSchemaOnce sync.Once
+	envSchemaCaps environmentSchemaCaps
 }
 
 // RegisterRoutes sets up all the API routes.

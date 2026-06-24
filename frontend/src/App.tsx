@@ -64,13 +64,13 @@ function App() {
     }
   }, []);
 
-  const refreshSession = useCallback(async () => {
+  const refreshSession = useCallback(async (opts?: { forceCloudProbe?: boolean }) => {
     try {
       const { getApiBase } = await import('./lib/config');
       const base = getApiBase();
 
-      // Guest desktop sessions don't need cloud auth probes; IPC notifies on sign-in.
-      if ((window as any).dh?.platform === 'desktop' && isGuestLocalMode()) {
+      // Guest desktop sessions don't need cloud auth probes unless OAuth just completed.
+      if ((window as any).dh?.platform === 'desktop' && isGuestLocalMode() && !opts?.forceCloudProbe) {
         setSession({ authenticated: false });
         return;
       }
@@ -99,7 +99,7 @@ function App() {
       if (payload?.authenticated && (window as any).dh?.platform === 'desktop') {
         void reloadGuestSidecarProtos().catch(() => {});
       }
-      refreshSession();
+      refreshSession({ forceCloudProbe: !!payload?.authenticated });
     };
     // @ts-ignore - electron IPC exposed via preload
     const ipc = window.electron?.ipcRenderer;

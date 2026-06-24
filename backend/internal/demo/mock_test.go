@@ -124,6 +124,46 @@ func TestGenerateMockResponse_GetUser_URLWinsOverStaleBody(t *testing.T) {
 	}
 }
 
+func TestGenerateMockResponse_ListUsers_NextPageTokenRespectsFilter(t *testing.T) {
+	svc := testDemoRunner(t)
+
+	t.Run("no token when filtered page returns all matches", func(t *testing.T) {
+		res, err := GenerateMockResponse(svc, &runner.RunReq{
+			Method:       "GET",
+			URL:          "/api/demo/users/list",
+			ResponseType: "demo.v1.ListUsersResponse",
+			Body: []types.BodyField{
+				{Path: "page_size", Value: 2},
+				{Path: "status_filter", Value: "USER_STATUS_INACTIVE"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("GenerateMockResponse: %v", err)
+		}
+		if strings.Contains(res.Decoded, "token-page2") {
+			t.Fatalf("expected empty next_page_token when all filtered users fit on one page, got: %s", res.Decoded)
+		}
+	})
+
+	t.Run("token when more filtered matches remain", func(t *testing.T) {
+		res, err := GenerateMockResponse(svc, &runner.RunReq{
+			Method:       "GET",
+			URL:          "/api/demo/users/list",
+			ResponseType: "demo.v1.ListUsersResponse",
+			Body: []types.BodyField{
+				{Path: "page_size", Value: 2},
+				{Path: "status_filter", Value: "USER_STATUS_ACTIVE"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("GenerateMockResponse: %v", err)
+		}
+		if !strings.Contains(res.Decoded, "token-page2-size2") {
+			t.Fatalf("expected next_page_token when filtered results exceed page_size, got: %s", res.Decoded)
+		}
+	})
+}
+
 func TestGenerateMockResponse_GrpcGetUser(t *testing.T) {
 	svc := testDemoRunner(t)
 	res, err := GenerateMockResponse(svc, &runner.RunReq{

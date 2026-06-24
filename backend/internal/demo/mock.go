@@ -474,7 +474,8 @@ func generateMockFieldsForType(responseType string, req *runner.RunReq, requestP
 		if len(filtered) == 0 {
 			filtered = allUsers
 		}
-		if pageSize < len(filtered) {
+		totalMatching := len(filtered)
+		if pageSize < totalMatching {
 			filtered = filtered[:pageSize]
 		}
 
@@ -493,7 +494,7 @@ func generateMockFieldsForType(responseType string, req *runner.RunReq, requestP
 		}
 
 		nextToken := ""
-		if pageSize < len(allUsers) {
+		if pageSize < totalMatching {
 			nextToken = fmt.Sprintf("token-page2-size%d", pageSize)
 		}
 

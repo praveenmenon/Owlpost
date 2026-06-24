@@ -336,6 +336,89 @@ func TestCreateEnvironment_StripsSecretKeys(t *testing.T) {
 	}
 }
 
+func TestUpdateEnvironment_PreservesSecretKeysOnPartialUpdate(t *testing.T) {
+	pool := requireIntegrationDB(t)
+	ctx := context.Background()
+	truncateAuthTestData(ctx, pool)
+	userA := seedUser(ctx, pool, "google-oauth2", "partial-update-env-a")
+	r := newIntegrationTestRouter(pool)
+	cookieA := sessionCookieForUser(r, userA.ID, userA.Sub, false)
+
+	createBody := []byte(`{"name":"prod","variables":{"BASE_URL":"https://api.example.com","API_KEY":"top-secret"},"secretKeys":["API_KEY"],"variableMeta":{"API_KEY":{"isSecret":true}}}`)
+	wCreate := doAPIRequest(r, http.MethodPost, "/api/environments", createBody, cookieA)
+	if wCreate.Code != http.StatusCreated && wCreate.Code != http.StatusOK {
+		t.Fatalf("create env: expected success, got %d body=%s", wCreate.Code, wCreate.Body.String())
+	}
+
+	partialBody := []byte(`{"variables":{"BASE_URL":"https://new.example.com"}}`)
+	wUpdate := doAPIRequest(r, http.MethodPut, "/api/environments/prod", partialBody, cookieA)
+	if wUpdate.Code != http.StatusOK {
+		t.Fatalf("partial update env: expected 200, got %d body=%s", wUpdate.Code, wUpdate.Body.String())
+	}
+
+	var varsJSON, secretKeysJSON, metaJSON []byte
+	err := pool.QueryRow(ctx,
+		`SELECT variables, secret_keys, variable_meta FROM environments WHERE owner_id=$1 AND name=$2`,
+		userA.ID, "prod").Scan(&varsJSON, &secretKeysJSON, &metaJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vars map[string]string
+	_ = json.Unmarshal(varsJSON, &vars)
+	if vars["BASE_URL"] != "https://new.example.com" {
+		t.Fatalf("expected updated BASE_URL, got %v", vars)
+	}
+	keys := parseSecretKeysJSON(secretKeysJSON)
+	if len(keys) != 1 || keys[0] != "API_KEY" {
+		t.Fatalf("expected secret_keys preserved as [API_KEY], got %v", keys)
+	}
+	meta := parseVariableMetaJSON(metaJSON)
+	if meta == nil || !meta["API_KEY"].IsSecret {
+		t.Fatalf("expected variable_meta preserved, got %v", meta)
+	}
+
+	var resp types.Environment
+	if err := json.Unmarshal(wUpdate.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.SecretKeys) != 1 || resp.SecretKeys[0] != "API_KEY" {
+		t.Fatalf("expected response secretKeys [API_KEY], got %v", resp.SecretKeys)
+	}
+}
+
+func TestUpdateEnvironment_UpdatesSecretKeysWhenProvided(t *testing.T) {
+	pool := requireIntegrationDB(t)
+	ctx := context.Background()
+	truncateAuthTestData(ctx, pool)
+	userA := seedUser(ctx, pool, "google-oauth2", "explicit-update-env-a")
+	r := newIntegrationTestRouter(pool)
+	cookieA := sessionCookieForUser(r, userA.ID, userA.Sub, false)
+
+	createBody := []byte(`{"name":"staging","variables":{"BASE_URL":"https://api.example.com","API_KEY":"secret"},"secretKeys":["API_KEY"],"variableMeta":{"API_KEY":{"isSecret":true}}}`)
+	wCreate := doAPIRequest(r, http.MethodPost, "/api/environments", createBody, cookieA)
+	if wCreate.Code != http.StatusCreated && wCreate.Code != http.StatusOK {
+		t.Fatalf("create env: expected success, got %d body=%s", wCreate.Code, wCreate.Body.String())
+	}
+
+	updateBody := []byte(`{"variables":{"BASE_URL":"https://api.example.com"},"secretKeys":[],"variableMeta":{}}`)
+	wUpdate := doAPIRequest(r, http.MethodPut, "/api/environments/staging", updateBody, cookieA)
+	if wUpdate.Code != http.StatusOK {
+		t.Fatalf("explicit clear secrets: expected 200, got %d body=%s", wUpdate.Code, wUpdate.Body.String())
+	}
+
+	var secretKeysJSON []byte
+	err := pool.QueryRow(ctx,
+		`SELECT secret_keys FROM environments WHERE owner_id=$1 AND name=$2`,
+		userA.ID, "staging").Scan(&secretKeysJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := parseSecretKeysJSON(secretKeysJSON)
+	if len(keys) != 0 {
+		t.Fatalf("expected secret_keys cleared, got %v", keys)
+	}
+}
+
 func TestCreateEnvironment_PersistsVariableMeta(t *testing.T) {
 	pool := requireIntegrationDB(t)
 	ctx := context.Background()
@@ -681,6 +764,33 @@ message ErrorResponse { string code = 1; }`)
 	w := doAPIRequest(r, http.MethodGet, "/api/collections", nil, cookieA)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	var cols []map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &cols); err != nil {
+		t.Fatal(err)
+	}
+	var sampleCol map[string]interface{}
+	for _, c := range cols {
+		if id, _ := c["id"].(string); id == colID.String() {
+			sampleCol = c
+			break
+		}
+	}
+	if sampleCol == nil {
+		t.Fatalf("expected sample collection in list response: %s", w.Body.String())
+	}
+	requests, _ := sampleCol["requests"].([]interface{})
+	if len(requests) != len(sampleRequests()) {
+		t.Fatalf("expected %d requests in list response after in-place upgrade, got %d", len(sampleRequests()), len(requests))
+	}
+	stats, ok := sampleCol["stats"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected stats on sample collection in list response: %v", sampleCol)
+	}
+	rpcCount, _ := stats["rpcMethodCount"].(float64)
+	if rpcCount < 5 {
+		t.Fatalf("expected upgraded rpcMethodCount in list response, got %v", stats)
 	}
 
 	var seedVersion sql.NullString

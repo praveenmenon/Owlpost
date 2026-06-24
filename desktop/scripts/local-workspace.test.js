@@ -11,6 +11,7 @@ const path = require("node:path");
 const {
   buildSampleCollection,
   CURRENT_SAMPLE_SEED_VERSION,
+  buildLocalCollectionStats,
   demoProtoIsKnownStaleStock,
   ensureDemoProto,
   ensureGuestWorkspaceAt,
@@ -273,6 +274,25 @@ test("migrateLegacyFlatProtosIfNeeded moves flat protos to scoped dirs", () => {
   assert.ok(fs.existsSync(path.join(root, "collections", SAMPLE_COLLECTION_ID, "protos", "demo.proto")));
   assert.ok(fs.existsSync(path.join(globalProtosDir(root), "shared.proto")));
   assert.equal(readGlobalProtosAt(root)["shared.proto"]?.includes("package shared"), true);
+});
+
+test("buildLocalCollectionStats refreshes http count while preserving rpc metadata", () => {
+  const collection = {
+    requests: [
+      { id: "1", method: "GET", url: "/a" },
+      { id: "2", method: "GET", url: "/b" },
+    ],
+    stats: { httpRequestCount: 1, rpcMethodCount: 5, itemCount: 6, protosReady: true },
+  };
+  const stats = buildLocalCollectionStats(
+    collection,
+    collection.stats.rpcMethodCount,
+    collection.stats.protosReady,
+  );
+  assert.equal(stats.httpRequestCount, 2);
+  assert.equal(stats.rpcMethodCount, 5);
+  assert.equal(stats.itemCount, 7);
+  assert.equal(stats.protosReady, true);
 });
 
 test("sanitizeCollectionIdForPath rejects unsafe ids", () => {
