@@ -9,6 +9,7 @@ const {
   getProtocolRegistrationArgs,
   buildProtocolClientCheckArgs,
   isDesktopLogoutUrl,
+  parseDesktopLogoutReturnTo,
   DATAHOPPER_SCHEME,
   DATAHOPPER_DEV_SCHEME,
   getOAuthScheme,
@@ -82,8 +83,35 @@ test("isDesktopLogoutUrl detects desktop_logout query param", () => {
     isDesktopLogoutUrl("https://dev.owlpostapp.com?desktop_logout=1"),
     true
   );
+  assert.equal(
+    isDesktopLogoutUrl("https://www.owlpostapp.com/desktop-logout?desktop_logout=1"),
+    true
+  );
   assert.equal(isDesktopLogoutUrl("https://dev.owlpostapp.com"), false);
   assert.equal(isDesktopLogoutUrl("not-a-url"), false);
+});
+
+test("parseDesktopLogoutReturnTo defaults to /app", () => {
+  assert.equal(
+    parseDesktopLogoutReturnTo("https://www.owlpostapp.com/desktop-logout?desktop_logout=1"),
+    "/app"
+  );
+});
+
+test("parseDesktopLogoutReturnTo reads returnTo query param", () => {
+  assert.equal(
+    parseDesktopLogoutReturnTo(
+      "https://www.owlpostapp.com/desktop-logout?desktop_logout=1&returnTo=%2Fsettings"
+    ),
+    "/settings"
+  );
+});
+
+test("isDesktopLogoutUrl true for legacy root desktop_logout", () => {
+  assert.equal(
+    isDesktopLogoutUrl("https://www.owlpostapp.com/?desktop_logout=1&returnTo=%2Fapp"),
+    true
+  );
 });
 
 console.log("All deep-link-utils tests passed.");

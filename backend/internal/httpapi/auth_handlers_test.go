@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -333,6 +334,84 @@ func TestCreateEnvironment_StripsSecretKeys(t *testing.T) {
 	_ = json.Unmarshal(varsJSON, &vars)
 	if vars["API_KEY"] != "legacy-secret" {
 		t.Fatalf("expected legacy API_KEY preserved in cloud, got %v", vars)
+	}
+}
+
+func TestEnvironmentEndpoints_LegacySchemaWithoutSecretColumns(t *testing.T) {
+	pool := requireIntegrationDB(t)
+	ctx := context.Background()
+	truncateAuthTestData(ctx, pool)
+
+	_, _ = pool.Exec(ctx, `ALTER TABLE environments DROP COLUMN IF EXISTS variable_meta`)
+	_, _ = pool.Exec(ctx, `ALTER TABLE environments DROP COLUMN IF EXISTS secret_keys`)
+	t.Cleanup(func() {
+		cleanupCtx := context.Background()
+		_, _ = pool.Exec(cleanupCtx, `ALTER TABLE environments ADD COLUMN IF NOT EXISTS secret_keys JSONB NOT NULL DEFAULT '[]'::jsonb`)
+		_, _ = pool.Exec(cleanupCtx, `ALTER TABLE environments ADD COLUMN IF NOT EXISTS variable_meta JSONB NOT NULL DEFAULT '{}'::jsonb`)
+	})
+
+	userA := seedUser(ctx, pool, "google-oauth2", "legacy-env-schema")
+	r := newIntegrationTestRouter(pool)
+	cookieA := sessionCookieForUser(r, userA.ID, userA.Sub, false)
+
+	wList := doAPIRequest(r, http.MethodGet, "/api/environments", nil, cookieA)
+	if wList.Code != http.StatusOK {
+		t.Fatalf("legacy list: expected 200, got %d body=%s", wList.Code, wList.Body.String())
+	}
+
+	createBody := []byte(`{"name":"prod","variables":{"API_KEY":"secret-value","BASE_URL":"https://api.example.com"},"secretKeys":["API_KEY"],"variableMeta":{"API_KEY":{"isSecret":true}}}`)
+	wCreate := doAPIRequest(r, http.MethodPost, "/api/environments", createBody, cookieA)
+	if wCreate.Code != http.StatusCreated {
+		t.Fatalf("legacy create: expected 201, got %d body=%s", wCreate.Code, wCreate.Body.String())
+	}
+
+	var varsJSON []byte
+	err := pool.QueryRow(ctx, `SELECT variables FROM environments WHERE owner_id=$1 AND name=$2`, userA.ID, "prod").Scan(&varsJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vars map[string]string
+	_ = json.Unmarshal(varsJSON, &vars)
+	if vars["API_KEY"] != "secret-value" {
+		t.Fatalf("expected API_KEY preserved in cloud variables on legacy schema, got %v", vars)
+	}
+	if vars["BASE_URL"] != "https://api.example.com" {
+		t.Fatalf("expected BASE_URL preserved, got %v", vars)
+	}
+
+	updateBody := []byte(`{"variables":{"API_KEY":"rotated-secret","BASE_URL":"https://new.example.com"}}`)
+	wUpdate := doAPIRequest(r, http.MethodPut, "/api/environments/prod", updateBody, cookieA)
+	if wUpdate.Code != http.StatusOK {
+		t.Fatalf("legacy update: expected 200, got %d body=%s", wUpdate.Code, wUpdate.Body.String())
+	}
+	err = pool.QueryRow(ctx, `SELECT variables FROM environments WHERE owner_id=$1 AND name=$2`, userA.ID, "prod").Scan(&varsJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(varsJSON, &vars)
+	if vars["API_KEY"] != "rotated-secret" {
+		t.Fatalf("expected rotated API_KEY in cloud variables, got %v", vars)
+	}
+	if vars["BASE_URL"] != "https://new.example.com" {
+		t.Fatalf("expected updated BASE_URL, got %v", vars)
+	}
+
+	wListAfter := doAPIRequest(r, http.MethodGet, "/api/environments", nil, cookieA)
+	if wListAfter.Code != http.StatusOK {
+		t.Fatalf("legacy list after writes: expected 200, got %d body=%s", wListAfter.Code, wListAfter.Body.String())
+	}
+	var listed []types.Environment
+	if err := json.Unmarshal(wListAfter.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 {
+		t.Fatalf("expected 1 environment, got %d", len(listed))
+	}
+	if listed[0].SecretKeys != nil {
+		t.Fatalf("expected nil secretKeys on legacy schema list, got %v", listed[0].SecretKeys)
+	}
+	if listed[0].VariableMeta != nil {
+		t.Fatalf("expected nil variableMeta on legacy schema list, got %v", listed[0].VariableMeta)
 	}
 }
 
@@ -756,7 +835,14 @@ func TestSampleCollection_RefreshesStaleProto(t *testing.T) {
 		ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, userA.ID, sampleSeedPreferenceKey)
 	seedCollectionProto(ctx, pool, colID, demoProtoFilename, `syntax = "proto3";
 package demo.v1;
-message ErrorResponse { string code = 1; }`)
+
+service UserService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+}
+
+message CreateUserRequest {
+  string name = 1;
+}`)
 
 	r := newIntegrationTestRouter(pool)
 	cookieA := sessionCookieForUser(r, userA.ID, userA.Sub, false)
@@ -784,6 +870,15 @@ message ErrorResponse { string code = 1; }`)
 	if len(requests) != len(sampleRequests()) {
 		t.Fatalf("expected %d requests in list response after in-place upgrade, got %d", len(sampleRequests()), len(requests))
 	}
+
+	var protoContent string
+	if err := pool.QueryRow(ctx, `SELECT content FROM collection_protobufs WHERE collection_id=$1 AND name=$2`, colID, demoProtoFilename).Scan(&protoContent); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(protoContent, "rpc StreamUsers") {
+		t.Fatal("expected known stale stock proto to be refreshed during v1 upgrade")
+	}
+
 	stats, ok := sampleCol["stats"].(map[string]interface{})
 	if !ok {
 		t.Fatalf("expected stats on sample collection in list response: %v", sampleCol)
@@ -860,6 +955,63 @@ message ErrorResponse {
 	}
 	if protoContent != trimmedProto {
 		t.Fatal("expected user-edited proto to be preserved at seed version 2")
+	}
+}
+
+func TestSampleCollection_V1UpgradePreservesUserEditedProto(t *testing.T) {
+	pool := requireIntegrationDB(t)
+	ctx := context.Background()
+	truncateAuthTestData(ctx, pool)
+	userA := seedUser(ctx, pool, "google-oauth2", "sample-v1-preserve")
+	colID := seedCollection(ctx, pool, userA, sampleCollectionName)
+	_, _ = pool.Exec(ctx, `UPDATE collections SET is_sample=true WHERE id=$1`, colID)
+	_, _ = pool.Exec(ctx, `INSERT INTO preferences(owner_id,key,bool_value) VALUES($1,$2,true)
+		ON CONFLICT (owner_id, key) DO UPDATE SET bool_value=EXCLUDED.bool_value, updated_at=NOW()`, userA.ID, sampleSeedPreferenceKey)
+
+	trimmedProto := `syntax = "proto3";
+package demo.v1;
+
+service UserService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+}
+
+message CreateUserRequest {
+  string name = 1;
+}
+
+message GetUserRequest {
+  string id = 1;
+}
+
+message ErrorResponse {
+  string code = 1;
+  string message = 2;
+}
+`
+	seedCollectionProto(ctx, pool, colID, demoProtoFilename, trimmedProto)
+
+	r := newIntegrationTestRouter(pool)
+	cookieA := sessionCookieForUser(r, userA.ID, userA.Sub, false)
+	w := doAPIRequest(r, http.MethodGet, "/api/collections", nil, cookieA)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+	}
+
+	var protoContent string
+	if err := pool.QueryRow(ctx, `SELECT content FROM collection_protobufs WHERE collection_id=$1 AND name=$2`, colID, demoProtoFilename).Scan(&protoContent); err != nil {
+		t.Fatal(err)
+	}
+	if protoContent != trimmedProto {
+		t.Fatal("expected user-edited proto to be preserved during v1 seed upgrade")
+	}
+
+	var seedVersion sql.NullString
+	if err := pool.QueryRow(ctx, `SELECT text_value FROM preferences WHERE owner_id=$1 AND key=$2`, userA.ID, sampleSeedVersionPreferenceKey).Scan(&seedVersion); err != nil {
+		t.Fatal(err)
+	}
+	if !seedVersion.Valid || seedVersion.String != "2" {
+		t.Fatalf("expected sample seed version 2 after upgrade, got %v", seedVersion)
 	}
 }
 

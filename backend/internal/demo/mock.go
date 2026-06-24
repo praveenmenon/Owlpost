@@ -475,12 +475,14 @@ func generateMockFieldsForType(responseType string, req *runner.RunReq, requestP
 			filtered = allUsers
 		}
 		totalMatching := len(filtered)
+		pageUsers := filtered
 		if pageSize < totalMatching {
-			filtered = filtered[:pageSize]
+			pageUsers = filtered[:pageSize]
 		}
+		hasMorePages := len(pageUsers) < totalMatching
 
 		var fields []types.BodyField
-		for i, u := range filtered {
+		for i, u := range pageUsers {
 			prefix := fmt.Sprintf("users[%d].", i)
 			fields = append(fields,
 				types.BodyField{Path: prefix + "id", Value: u.id},
@@ -494,13 +496,13 @@ func generateMockFieldsForType(responseType string, req *runner.RunReq, requestP
 		}
 
 		nextToken := ""
-		if pageSize < totalMatching {
+		if hasMorePages {
 			nextToken = fmt.Sprintf("token-page2-size%d", pageSize)
 		}
 
 		fields = append(fields,
 			types.BodyField{Path: "next_page_token", Value: nextToken},
-			types.BodyField{Path: "total_count", Value: len(allUsers)},
+			types.BodyField{Path: "total_count", Value: totalMatching},
 			types.BodyField{Path: "retrieved_at.seconds", Value: nowSec},
 			types.BodyField{Path: "retrieved_at.nanos", Value: 0},
 			types.BodyField{Path: "metadata.demo", Value: "true"},

@@ -91,27 +91,27 @@ func TestDemoProtoIsReplaceableStock(t *testing.T) {
 		}
 	})
 
-	t.Run("HTTP-only demo.v1 stock is replaceable", func(t *testing.T) {
+	t.Run("known stale stock is replaceable", func(t *testing.T) {
 		t.Parallel()
-		httpOnly := `syntax = "proto3";
+		preError := `syntax = "proto3";
 package demo.v1;
+
+service UserService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+}
 
 message CreateUserRequest {
   string name = 1;
 }
-
-message ErrorResponse {
-  string code = 1;
-}
 `
-		if !demoProtoIsReplaceableStock(httpOnly) {
-			t.Fatal("expected HTTP-only demo.v1 stock to be replaceable")
+		if !demoProtoIsReplaceableStock(preError) {
+			t.Fatal("expected known stale stock demo.v1 proto to be replaceable")
 		}
 	})
 
-	t.Run("unary-only demo.v1 with ErrorResponse is replaceable on v1 bump", func(t *testing.T) {
+	t.Run("user edit removing streaming RPC is not replaceable", func(t *testing.T) {
 		t.Parallel()
-		unaryOnly := `syntax = "proto3";
+		userEdited := `syntax = "proto3";
 package demo.v1;
 
 service UserService {
@@ -132,8 +132,26 @@ message ErrorResponse {
   string message = 2;
 }
 `
-		if !demoProtoIsReplaceableStock(unaryOnly) {
-			t.Fatal("expected unary-only stock demo.v1 proto to be replaceable")
+		if demoProtoIsReplaceableStock(userEdited) {
+			t.Fatal("expected user-edited proto without streaming RPC to be preserved on version bump")
+		}
+	})
+
+	t.Run("HTTP-only demo.v1 customization is not replaceable", func(t *testing.T) {
+		t.Parallel()
+		httpOnly := `syntax = "proto3";
+package demo.v1;
+
+message CreateUserRequest {
+  string name = 1;
+}
+
+message ErrorResponse {
+  string code = 1;
+}
+`
+		if demoProtoIsReplaceableStock(httpOnly) {
+			t.Fatal("expected customized HTTP-only demo.v1 proto to be preserved on version bump")
 		}
 	})
 

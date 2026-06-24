@@ -52,21 +52,10 @@ func demoProtoIsKnownStaleStock(content string) bool {
 }
 
 // demoProtoIsReplaceableStock reports whether demo.proto in a sample collection should
-// be replaced during a version bump. Custom non-demo.v1 protos are never replaced.
+// be replaced during a version bump. Only known defective/outdated stock templates are
+// replaced; trimmed or otherwise customized demo.v1 protos are preserved.
 func demoProtoIsReplaceableStock(content string) bool {
-	if strings.TrimSpace(content) == strings.TrimSpace(demoProtoContent) {
-		return false
-	}
-	if !strings.Contains(content, "package demo.v1") {
-		return false
-	}
-	if demoProtoIsKnownStaleStock(content) {
-		return true
-	}
-	if strings.Contains(content, "rpc StreamUsers") {
-		return false
-	}
-	return true
+	return demoProtoIsKnownStaleStock(content)
 }
 
 // demoProtoContent is intentionally comprehensive: it includes scalar types, enums, oneofs, repeated, maps,

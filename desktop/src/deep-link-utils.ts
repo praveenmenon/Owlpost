@@ -77,3 +77,16 @@ export function isDesktopLogoutUrl(navigationUrl: string): boolean {
     return false;
   }
 }
+
+/** Path suffix after desktop logout (default guest workspace). */
+export function parseDesktopLogoutReturnTo(navigationUrl: string): string {
+  try {
+    const rt = new URL(navigationUrl).searchParams.get("returnTo");
+    if (rt && rt.startsWith("/")) {
+      return rt;
+    }
+  } catch {
+    // use default
+  }
+  return "/app";
+}
