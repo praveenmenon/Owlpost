@@ -725,8 +725,19 @@ export const trackDownloadClick = (
 
 // Track settings modal interactions
 export const trackSettingsInteraction = (
-  action: 'open' | 'close' | 'tab_change' | 'analytics_opted_in',
-  tab?: 'theme' | 'update' | 'about'
+  action:
+    | 'open'
+    | 'close'
+    | 'tab_change'
+    | 'analytics_opted_in'
+    | 'mcp_copy_claude'
+    | 'mcp_copy_cursor'
+    | 'mcp_copy_vscode'
+    | 'mcp_copy_claude_code'
+    | 'mcp_copy_codex'
+    | 'mcp_copy_kiro'
+    | 'mcp_copy_copilot_cli',
+  tab?: 'theme' | 'update' | 'about' | 'mcp'
 ): void => {
   trackEvent('settings_interaction', {
     action,

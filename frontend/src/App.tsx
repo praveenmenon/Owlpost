@@ -8,6 +8,7 @@ import { PanelChrome } from './components/PanelChrome';
 import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods, refreshCollections, useMigrateEnvironmentSecrets } from './lib/useData';
 import { mergeEnvironmentVariables, resolveEnvironmentMeta } from './lib/secretVariables';
 import { getLocalEnvironmentSecrets } from './lib/environmentSecrets';
+import { useSyncMcpEnvBridge } from './lib/useSyncMcpEnvBridge';
 import { preferencesApi } from './lib/api';
 import { getApiBase, setGuestLocalMode, refreshSidecarBase, isGuestLocalMode } from './lib/config';
 import { reloadGuestSidecarProtos, loadGuestSidecarProtosForCollection, getDeviceUserKey } from './lib/guestSidecar';
@@ -66,13 +67,24 @@ function App() {
 
   const refreshSession = useCallback(async (opts?: { forceCloudProbe?: boolean }) => {
     try {
-      const { getApiBase } = await import('./lib/config');
+      const { getApiBase, setGuestLocalMode } = await import('./lib/config');
       const base = getApiBase();
+      const isDesktop = (window as any).dh?.platform === 'desktop';
 
       // Guest desktop sessions don't need cloud auth probes unless OAuth just completed.
-      if ((window as any).dh?.platform === 'desktop' && isGuestLocalMode() && !opts?.forceCloudProbe) {
+      if (isDesktop && isGuestLocalMode() && !opts?.forceCloudProbe) {
         setSession({ authenticated: false });
         return;
+      }
+
+      // Cold-start guest desktop: skip /me when no backend session cookie exists.
+      if (isDesktop && !opts?.forceCloudProbe) {
+        const hasBackendSession = await (window as any).dh?.hasBackendSession?.();
+        if (hasBackendSession === false) {
+          setGuestLocalMode(true);
+          setSession({ authenticated: false });
+          return;
+        }
       }
 
       const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
@@ -329,7 +341,7 @@ function DesktopGuestApp() {
     );
   }
 
-  return <MainArea userKey={installId} guestMode />;
+  return <MainArea userKey={installId} ownerSub={`guest:${installId}`} guestMode />;
 }
 
 function MainArea({
@@ -402,6 +414,8 @@ function MainArea({
     });
     return { ...env, variables: mergedVars };
   }, [environments, activeEnvironment, activeEnvSecrets]);
+
+  useSyncMcpEnvBridge(ownerSub, activeEnvironment, currentEnvironment);
 
   // Calculate count of user-created (non-sample) collections for onboarding
   const userCollectionsCount = useMemo(() => 

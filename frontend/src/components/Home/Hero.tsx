@@ -17,7 +17,7 @@ export const Hero: React.FC = () => {
           style={{ color: '#22A7F2' }}
         >
           <span className="w-2 h-2 bg-[#22c55e] rounded-full animate-pulse" />
-          v0.1.54 — Runs locally. No account, nothing leaves your machine.
+          v0.1.54 — Runs locally. Your workspace data stays on your device.
         </div>
 
         <h1

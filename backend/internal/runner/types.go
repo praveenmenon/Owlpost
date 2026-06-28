@@ -34,6 +34,8 @@ type RunRes struct {
 	DecodeDurationMs    int64             `json:"decodeDurationMs,omitempty"`    // Protobuf response decoding time
 	RequestHeaderBytes  int64             `json:"requestHeaderBytes,omitempty"`  // Actual sent request headers size
 	RequestBodyBytes    int64             `json:"requestBodyBytes,omitempty"`   // Actual sent request body size
+	GrpcStatus          int               `json:"grpcStatus,omitempty"`          // gRPC status code (0–16); set for gRPC runs
+	GrpcMessage         string            `json:"grpcMessage,omitempty"`         // gRPC status message; set for gRPC runs
 }
 
 // RequestContext contains the context for executing a request

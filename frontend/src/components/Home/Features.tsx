@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { FileEdit, FolderTree, FileCode, Braces, AppWindow } from 'lucide-react';
+import { FileEdit, FolderTree, FileCode, Braces, AppWindow, Bot } from 'lucide-react';
 
 const features = [
   {
@@ -46,6 +46,17 @@ const features = [
       'Collection-scoped variables',
     ],
   },
+  {
+    icon: 'bot',
+    title: 'AI Agents (MCP)',
+    description: 'Connect Cursor, Claude Desktop, VS Code, Claude Code, Codex, Kiro, or Copilot CLI to your local collections. Copy config from Settings — no API key required.',
+    bullets: [
+      'Seven supported MCP clients',
+      'Env bridge syncs active environment',
+      'List and run saved requests by name',
+      'Desktop-only stdio sidecar',
+    ],
+  },
 ];
 
 const largeFeature = {
@@ -81,6 +92,8 @@ const renderIcon = (iconType: string) => {
       return <FileCode className={iconClass} style={{ stroke: iconColor }} strokeWidth={1.75} />;
     case 'braces':
       return <Braces className={iconClass} style={{ stroke: iconColor }} strokeWidth={1.75} />;
+    case 'bot':
+      return <Bot className={iconClass} style={{ stroke: iconColor }} strokeWidth={1.75} />;
     case 'app-window':
       return <AppWindow className={iconClass} style={{ stroke: iconColor }} strokeWidth={1.75} />;
     default:

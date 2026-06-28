@@ -63,8 +63,11 @@ import {
   recomputeGuestCollectionStats,
   recomputeAllGuestCollectionStats,
   listLocalCollections,
+  OWLPOST_DIR,
   type LocalCollectionFile,
 } from "./local-workspace.js";
+import { syncActiveEnvironmentForMCP } from "./mcp-env-bridge.js";
+import { getMcpSetup } from "./mcp-config.js";
 
 // Dev `electron .` uses the same product name as packaged builds, so userData and
 // single-instance locks collide with /Applications/Owlpost.app. Use an isolated profile.
@@ -808,6 +811,33 @@ function registerCoreDesktopIpcHandlers(): void {
     return listEnvironmentSecretKeys(app.getPath("userData"), ownerSub, envName);
   });
 
+  ipcMain.handle("dh:sync-mcp-env-bridge", (_evt, payload: unknown) => {
+    if (!payload || typeof payload !== "object") {
+      throw new Error("invalid MCP env bridge payload");
+    }
+    const p = payload as {
+      ownerSub?: unknown;
+      activeEnvironment?: unknown;
+      variables?: unknown;
+    };
+    if (typeof p.ownerSub !== "string" || typeof p.activeEnvironment !== "string") {
+      throw new Error("ownerSub and activeEnvironment are required");
+    }
+    if (!p.variables || typeof p.variables !== "object") {
+      throw new Error("variables object is required");
+    }
+    syncActiveEnvironmentForMCP({
+      owlPostDir: OWLPOST_DIR,
+      userDataDir: app.getPath("userData"),
+      ownerSub: p.ownerSub,
+      activeEnvironment: p.activeEnvironment,
+      variables: p.variables as Record<string, string>,
+    });
+    return true;
+  });
+
+  ipcMain.handle("dh:get-mcp-setup", () => getMcpSetup());
+
   ipcMain.handle("dh:last-response:get", (_evt, ownerSub: unknown, requestId: unknown) => {
     if (typeof ownerSub !== "string" || typeof requestId !== "string") return null;
     return getLastResponse(app.getPath("userData"), ownerSub, requestId);
@@ -906,6 +936,7 @@ function registerCoreDesktopIpcHandlers(): void {
   });
 
   ipcMain.handle("dh:get-sidecar-base", () => getSidecarBaseUrl());
+  ipcMain.handle("dh:has-backend-session", () => hasBackendSessionCookie());
   ipcMain.handle("dh:reload-sidecar-protos", (_evt, collectionId?: unknown) => {
     const id = typeof collectionId === "string" && collectionId.trim() ? collectionId.trim() : "sample";
     return loadWorkspaceProtosIntoSidecar(id);

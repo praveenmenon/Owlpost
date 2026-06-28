@@ -333,5 +333,7 @@ func (s *State) NewRouter() *gin.Engine {
 		c.JSON(http.StatusOK, gin.H{"chunkBase64": chunk})
 	})
 
+	s.RegisterMCPDebugRoutes(v1)
+
 	return r
 }

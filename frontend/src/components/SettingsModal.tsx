@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink, ChevronDown } from 'lucide-react';
+import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink, ChevronDown, Bot, Copy } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
@@ -8,7 +8,44 @@ import { useScrollLock } from '../lib/useScrollLock';
 import { trackSettingsInteraction, trackThemeChange, trackUpdateCheck, isAnalyticsOptedOut, setAnalyticsOptOut, initializeGA4 } from '../analytics';
 
 import { type ThemeMode, getStoredTheme, setTheme as persistTheme } from '../lib/theme';
-type SettingsTab = 'theme' | 'update' | 'about';
+type SettingsTab = 'theme' | 'update' | 'mcp' | 'about';
+
+type McpClientId =
+  | 'cursor'
+  | 'claude_desktop'
+  | 'vscode'
+  | 'claude_code'
+  | 'codex'
+  | 'kiro'
+  | 'copilot_cli';
+
+interface McpClientSetup {
+  id: McpClientId;
+  label: string;
+  configPath: string;
+  copyKind: 'json' | 'shell';
+  copyText: string;
+  mergeObjectKey: 'mcpServers' | 'servers' | null;
+  reloadHint: string;
+}
+
+const MCP_COPY_ANALYTICS: Record<McpClientId, Parameters<typeof trackSettingsInteraction>[0]> = {
+  cursor: 'mcp_copy_cursor',
+  claude_desktop: 'mcp_copy_claude',
+  vscode: 'mcp_copy_vscode',
+  claude_code: 'mcp_copy_claude_code',
+  codex: 'mcp_copy_codex',
+  kiro: 'mcp_copy_kiro',
+  copilot_cli: 'mcp_copy_copilot_cli',
+};
+
+interface McpSetupResult {
+  sidecarPath: string | null;
+  sidecarAvailable: boolean;
+  owlPostHome: string;
+  clients: McpClientSetup[];
+  errorMessage?: string;
+}
 
 interface UpdateInfo {
   version: string;
@@ -84,6 +121,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [analyticsOptOut, setAnalyticsOptOutState] = useState<boolean>(() => isAnalyticsOptedOut());
 
+  const [mcpSetup, setMcpSetup] = useState<McpSetupResult | null>(null);
+  const [mcpLoading, setMcpLoading] = useState(false);
+  const [mcpPreviewTarget, setMcpPreviewTarget] = useState<McpClientId>('claude_desktop');
+  const [copiedMcpPreview, setCopiedMcpPreview] = useState(false);
+
   const handleAnalyticsOptOutChange = (optOut: boolean) => {
     setAnalyticsOptOutState(optOut);
     setAnalyticsOptOut(optOut);
@@ -104,6 +146,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       trackSettingsInteraction('close');
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'mcp' || !window.dh?.getMcpSetup) {
+      return;
+    }
+    let cancelled = false;
+    setMcpLoading(true);
+    void window.dh.getMcpSetup()
+      .then((setup) => {
+        if (!cancelled) setMcpSetup(setup);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setMcpSetup({
+            sidecarPath: null,
+            sidecarAvailable: false,
+            owlPostHome: '',
+            clients: [],
+            errorMessage: 'Could not load MCP setup. Try restarting OwlPost.',
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setMcpLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeTab]);
 
   // Reset previous-releases state when modal closes; mark in-flight fetches as cancelled
   useEffect(() => {
@@ -315,6 +386,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     window.open(url, '_blank', 'noreferrer');
   };
 
+  const selectedMcpClient = mcpSetup?.clients.find((c) => c.id === mcpPreviewTarget)
+    ?? mcpSetup?.clients.find((c) => c.id === 'claude_desktop')
+    ?? mcpSetup?.clients[0];
+
+  const copyMcpConfig = async () => {
+    if (!selectedMcpClient?.copyText) return;
+    try {
+      await navigator.clipboard.writeText(selectedMcpClient.copyText);
+      setCopiedMcpPreview(true);
+      setTimeout(() => setCopiedMcpPreview(false), 2000);
+      trackSettingsInteraction(MCP_COPY_ANALYTICS[selectedMcpClient.id]);
+    } catch (err) {
+      console.error('Failed to copy MCP config:', err);
+    }
+  };
+
+  const openMcpDocs = () => {
+    const isDesktopApp = Boolean(window.dh?.platform === 'desktop');
+    if (isDesktopApp) {
+      onClose();
+      navigate('/docs#ai-agents-mcp');
+      return;
+    }
+    void openExternal(`${appUrlBase || 'https://owlpostapp.com'}/docs#ai-agents-mcp`);
+  };
+
   // Load more previous releases
   const handleLoadMoreReleases = async () => {
     if (!currentVersion || releasesLoading || !releasesHasMore) return;
@@ -448,6 +545,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {pendingUpdate && (
                     <span className="ml-auto flex h-2 w-2 rounded-full bg-accent" />
                   )}
+                </button>
+              )}
+              {isDesktop && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('mcp');
+                    trackSettingsInteraction('tab_change', 'mcp');
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
+                    activeTab === 'mcp'
+                      ? 'bg-accent/10 text-accent border-l-2 border-accent'
+                      : 'text-fg hover:bg-accent/5'
+                  }`}
+                >
+                  <Bot className="h-4 w-4" />
+                  <span>AI agent</span>
                 </button>
               )}
               <button
@@ -914,6 +1028,137 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
 
               </div>
+              </div>
+            )}
+
+            {activeTab === 'mcp' && isDesktop && (
+              <div className="flex-1 min-h-0 overflow-y-auto">
+                <div className="p-6 space-y-6">
+                  <div>
+                    <h3 className="text-base font-medium text-fg mb-1">Connect an AI agent (MCP)</h3>
+                    <p className="text-sm text-muted">
+                      Copy a ready-to-paste config or command for your AI agent. No API key needed — keep OwlPost
+                      open so the env bridge can supply environment values.
+                    </p>
+                  </div>
+
+                  {mcpLoading && (
+                    <div className="text-sm text-muted">Loading MCP setup…</div>
+                  )}
+
+                  {!mcpLoading && mcpSetup && !mcpSetup.sidecarAvailable && (
+                    <div className="flex gap-3 p-4 rounded-lg border border-warning/30 bg-warning/10 text-sm text-fg">
+                      <AlertCircle className="h-5 w-5 text-warning-fg flex-shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-medium">Sidecar unavailable</p>
+                        <p className="text-muted mt-1">{mcpSetup.errorMessage}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {!mcpLoading && mcpSetup?.sidecarAvailable && selectedMcpClient && (
+                    <>
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                        <label htmlFor="mcp-client-select" className="text-sm font-medium text-fg">
+                          Agent
+                        </label>
+                        <select
+                          id="mcp-client-select"
+                          value={mcpPreviewTarget}
+                          onChange={(e) => {
+                            setMcpPreviewTarget(e.target.value as McpClientId);
+                            setCopiedMcpPreview(false);
+                          }}
+                          className="flex-1 max-w-md text-sm rounded-md border border-border bg-card text-fg px-3 py-2"
+                        >
+                          {mcpSetup.clients.map((client) => (
+                            <option key={client.id} value={client.id}>
+                              {client.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <ol className="list-decimal list-inside space-y-2 text-sm text-muted">
+                        <li>
+                          {selectedMcpClient.copyKind === 'shell'
+                            ? 'Copy the command below.'
+                            : 'Copy the config below.'}
+                        </li>
+                        <li>
+                          {selectedMcpClient.copyKind === 'shell' ? (
+                            <>
+                              Run it in your terminal (writes to{' '}
+                              <span className="font-mono text-xs text-fg">{selectedMcpClient.configPath}</span>
+                              ).
+                            </>
+                          ) : (
+                            <>
+                              Paste into{' '}
+                              <span className="font-mono text-xs text-fg">{selectedMcpClient.configPath}</span>
+                              {' '}({selectedMcpClient.label}).
+                            </>
+                          )}
+                        </li>
+                        <li>{selectedMcpClient.reloadHint}.</li>
+                      </ol>
+
+                      <div>
+                        {selectedMcpClient.mergeObjectKey && (
+                          <div className="flex gap-3 p-3 rounded-lg border border-warning/30 bg-warning/10 text-sm text-fg mb-2">
+                            <AlertCircle className="h-4 w-4 text-warning-fg flex-shrink-0 mt-0.5" />
+                            <p>
+                              Already have other MCP servers? Merge the{' '}
+                              <span className="font-mono text-xs">owlpost</span> entry into your existing{' '}
+                              <span className="font-mono text-xs">{selectedMcpClient.mergeObjectKey}</span> object — don&apos;t replace the whole
+                              file.
+                            </p>
+                          </div>
+                        )}
+                        <div className="relative rounded-lg border border-border bg-card">
+                          <button
+                            type="button"
+                            onClick={() => void copyMcpConfig()}
+                            className="absolute top-2 right-2 z-10 p-1.5 rounded-md border border-border bg-bg/90 text-muted hover:text-fg hover:bg-accent/10 transition-colors"
+                            aria-label={selectedMcpClient.copyKind === 'shell' ? 'Copy MCP command' : 'Copy MCP config'}
+                            title={copiedMcpPreview ? 'Copied!' : selectedMcpClient.copyKind === 'shell' ? 'Copy command' : 'Copy config'}
+                          >
+                            {copiedMcpPreview ? (
+                              <Check className="h-3.5 w-3.5 text-success-fg" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                          <pre className="p-4 pr-10 text-xs text-fg overflow-x-auto max-h-64 overflow-y-auto whitespace-pre-wrap break-all">
+                            {selectedMcpClient.copyText}
+                          </pre>
+                        </div>
+                      </div>
+
+                      <div className="text-xs text-muted space-y-1">
+                        <p>
+                          Workspace: <span className="font-mono text-fg">{mcpSetup.owlPostHome}</span>
+                        </p>
+                        {mcpSetup.sidecarPath && (
+                          <p>
+                            Sidecar: <span className="font-mono text-fg break-all">{mcpSetup.sidecarPath}</span>
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={openMcpDocs}
+                      className="inline-flex items-center gap-2 text-sm text-accent hover:underline"
+                    >
+                      MCP documentation
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 

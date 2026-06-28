@@ -45,6 +45,11 @@ function resolveSidecarBinaryPath(kind: SidecarKind): string | null {
   return null;
 }
 
+/** Absolute path to the bundled owlpost-sidecar binary, or null if not found. */
+export function getSidecarBinaryPath(): string | null {
+  return resolveSidecarBinaryPath("owlpost-sidecar");
+}
+
 function sidecarPortFilePath(): string {
   return path.join(app.getPath("userData"), "sidecar-port.json");
 }
