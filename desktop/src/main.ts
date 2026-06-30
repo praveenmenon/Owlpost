@@ -5,6 +5,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { handleNodeRequest } from "./node-request.js";
 import { handleGrpcInvoke } from "./grpc-request.js";
+import { cancelInFlightRequest } from "./in-flight-request.js";
 import {
   handleGrpcStreamOpen,
   handleGrpcStreamSend,
@@ -2387,6 +2388,7 @@ app.whenReady().then(async () => {
   if (!ipcHandlersRegistered) {
     ipcMain.handle("dh:request", handleNodeRequest);
     ipcMain.handle("dh:grpc-invoke", handleGrpcInvoke);
+    ipcMain.handle("dh:cancel-in-flight-request", () => cancelInFlightRequest());
     ipcMain.handle("dh:grpc-stream-open", handleGrpcStreamOpen);
     ipcMain.handle("dh:grpc-stream-send", handleGrpcStreamSend);
     ipcMain.handle("dh:grpc-stream-end", handleGrpcStreamEnd);

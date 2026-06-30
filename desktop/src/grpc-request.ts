@@ -1,6 +1,6 @@
 import * as grpc from "@grpc/grpc-js";
 import log from "electron-log";
-import { DEFAULT_REQUEST_TIMEOUT_MS } from "./constants";
+import { DEFAULT_REQUEST_TIMEOUT_MS, GRPC_CONNECT_TIMEOUT_MS } from "./constants";
 
 export interface GrpcInvokeRequest {
   /** Target server, e.g. "localhost:50051" */
@@ -36,6 +36,41 @@ export interface GrpcInvokeResponse {
   networkDurationMs: number;
 }
 
+let activeInvokeClient: grpc.Client | null = null;
+
+/** Cancel the in-flight unary/batch gRPC invoke by closing its client channel. */
+export function cancelActiveGrpcInvoke(): boolean {
+  const client = activeInvokeClient;
+  if (!client) return false;
+  activeInvokeClient = null;
+  try {
+    client.close();
+  } catch {
+    // ignore
+  }
+  log.info("[grpc-request] Cancelled active gRPC invoke");
+  return true;
+}
+
+function waitForClientReady(client: grpc.Client, timeoutMs: number): Promise<void> {
+  const connectMs = Math.min(GRPC_CONNECT_TIMEOUT_MS, timeoutMs);
+  return new Promise((resolve, reject) => {
+    client.waitForReady(new Date(Date.now() + connectMs), (err?: Error) => {
+      if (err) reject(err);
+      else resolve();
+    });
+  });
+}
+
+function unavailableResponse(message: string, networkDurationMs: number): GrpcInvokeResponse {
+  return {
+    grpcStatus: grpc.status.UNAVAILABLE,
+    grpcMessage: message,
+    responseBase64: "",
+    networkDurationMs,
+  };
+}
+
 /**
  * Perform a gRPC call from the Electron main process.
  * Supports unary and server-streaming methods.
@@ -49,18 +84,22 @@ export async function handleGrpcInvoke(
   const fullMethod = req.fullMethod;
   const timeoutMs = req.timeoutMs && req.timeoutMs > 0 ? req.timeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
   const methodType = (req.methodType || "UNARY").toUpperCase();
+  const invokeStart = performance.now();
+  const connectMs = Math.min(GRPC_CONNECT_TIMEOUT_MS, timeoutMs);
 
   log.info(`[grpc-request] Invoking ${fullMethod} on ${target} (${methodType})`);
 
-  // Choose credentials
   const creds = req.useTls
     ? grpc.credentials.createSsl()
     : grpc.credentials.createInsecure();
 
-  // Create client (unmanaged — we'll close after the call)
   const client = new grpc.Client(target, creds);
+  activeInvokeClient = client;
 
-  // Build metadata
+  const clearActive = () => {
+    if (activeInvokeClient === client) activeInvokeClient = null;
+  };
+
   const metadata = new grpc.Metadata();
   if (req.metadata) {
     for (const [k, v] of Object.entries(req.metadata)) {
@@ -70,25 +109,41 @@ export async function handleGrpcInvoke(
 
   const deadline = new Date(Date.now() + timeoutMs);
 
-  // Client streaming: multiple request messages, single response
-  const clientStreamB64s = req.requestBase64s && req.requestBase64s.length > 0 ? req.requestBase64s : null;
-  if (methodType === "CLIENT_STREAMING" && clientStreamB64s) {
-    const requestBuffers = clientStreamB64s.map((b64) => Buffer.from(b64 || "", "base64"));
-    return handleClientStreaming(client, fullMethod, requestBuffers, metadata, deadline);
+  try {
+    await waitForClientReady(client, timeoutMs);
+  } catch (err) {
+    const networkDurationMs = Math.round(performance.now() - invokeStart);
+    try {
+      client.close();
+    } catch {
+      // ignore
+    }
+    clearActive();
+    const msg = err instanceof Error ? err.message : String(err);
+    return unavailableResponse(`Connection failed: ${msg}`, networkDurationMs);
   }
 
-  // Server streaming: single request, multiple responses
-  if (methodType === "SERVER_STREAMING") {
+  try {
+    const clientStreamB64s = req.requestBase64s && req.requestBase64s.length > 0 ? req.requestBase64s : null;
+    if (methodType === "CLIENT_STREAMING" && clientStreamB64s) {
+      const requestBuffers = clientStreamB64s.map((b64) => Buffer.from(b64 || "", "base64"));
+      return await handleClientStreaming(client, fullMethod, requestBuffers, metadata, deadline);
+    }
+
+    if (methodType === "SERVER_STREAMING") {
+      const requestBytes = Buffer.from(req.requestBase64 || "", "base64");
+      return await handleServerStreaming(client, fullMethod, requestBytes, metadata, deadline);
+    }
+
+    if (methodType === "BIDI_STREAMING") {
+      log.warn("[grpc-request] BIDI_STREAMING not implemented, using unary");
+    }
+
     const requestBytes = Buffer.from(req.requestBase64 || "", "base64");
-    return handleServerStreaming(client, fullMethod, requestBytes, metadata, deadline);
+    return await handleUnary(client, fullMethod, requestBytes, metadata, deadline);
+  } finally {
+    clearActive();
   }
-
-  if (methodType === "BIDI_STREAMING") {
-    log.warn("[grpc-request] BIDI_STREAMING not implemented, using unary");
-  }
-  // Unary: single request, single response
-  const requestBytes = Buffer.from(req.requestBase64 || "", "base64");
-  return handleUnary(client, fullMethod, requestBytes, metadata, deadline);
 }
 
 /** Client-streaming gRPC call: multiple request messages, single response */
@@ -224,7 +279,6 @@ function handleServerStreaming(
       const networkDurationMs = Math.round(performance.now() - networkStart);
       client.close();
 
-      // If we got some messages before the error, include them
       if (streamMessages.length > 0) {
         log.warn(
           `[grpc-request] Server stream error after ${streamMessages.length} messages: code=${err.code} message=${err.message}`
@@ -260,7 +314,6 @@ function handleServerStreaming(
       resolve({
         grpcStatus: grpc.status.OK,
         grpcMessage: "",
-        // For backwards compat, put the last message (or empty) in responseBase64
         responseBase64:
           streamMessages.length > 0
             ? streamMessages[streamMessages.length - 1]

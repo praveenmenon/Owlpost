@@ -28,6 +28,7 @@ import {
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from './constants';
 import { demoGrpcRunUrl, resolveDemoGrpcRunUrl } from './sampleDemoGrpc';
 import { formatRequestError } from './requestErrorMessage';
+import { grpcStatusToHttp } from './grpc-status';
 import { crossFetch } from '../platform/transport';
 import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, trackProtobufError } from '../analytics';
 
@@ -1279,28 +1280,6 @@ export async function decodeProtobufChunk(opts: {
     bodyBase64: opts.bodyBase64,
     collectionId: opts.collectionId,
   });
-}
-
-/** Map gRPC status codes to HTTP-like status for the UI (all 17 codes). */
-function grpcStatusToHttp(code: number): number {
-  switch (code) {
-    case 0: return 200;   // OK
-    case 1: return 499;   // CANCELLED
-    case 2: return 500;   // UNKNOWN
-    case 3: case 9: return 400; // INVALID_ARGUMENT, FAILED_PRECONDITION
-    case 4: return 504;   // DEADLINE_EXCEEDED
-    case 5: return 404;   // NOT_FOUND
-    case 6: case 10: return 409; // ALREADY_EXISTS, ABORTED
-    case 7: return 403;   // PERMISSION_DENIED
-    case 8: return 429;   // RESOURCE_EXHAUSTED
-    case 11: return 400;  // OUT_OF_RANGE
-    case 12: return 501;  // UNIMPLEMENTED
-    case 13: return 500;  // INTERNAL
-    case 14: return 503;  // UNAVAILABLE
-    case 15: return 500;  // DATA_LOSS
-    case 16: return 401;  // UNAUTHENTICATED
-    default: return 500;
-  }
 }
 
 export const runnerApi = {

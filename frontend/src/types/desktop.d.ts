@@ -37,6 +37,8 @@ declare global {
         networkDurationMs: number;
       }>;
 
+      cancelInFlightRequest: () => Promise<{ grpc: boolean; http: boolean }>;
+
       // Client streaming session (open stream, send messages one-by-one, end or cancel)
       grpcStreamOpen: (opts: {
         target: string;

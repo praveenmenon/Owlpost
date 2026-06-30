@@ -26,7 +26,7 @@ import { HttpBodyModeSelector } from './requestBody/HttpBodyModeSelector';
 import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage, trackRequestSave, trackActivationMilestone } from '../analytics';
 import { TransportPlatform } from '../platform/transport';
 import { Tooltip, RichTooltip } from './Tooltip';
-import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass, requestToolbarDropdownButtonClass, requestToolbarInputClass } from './requestActionButton';
+import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass, requestCancelInFlightButtonClass, requestToolbarDropdownButtonClass, requestToolbarInputClass } from './requestActionButton';
 import { buildRealisticSampleBody, clearBodyValues, generateMinimalBody } from '../lib/bodySampleFill';
 import { resolveHttpBodyMode, validateJsonString, type JsonValidationResult } from '../lib/jsonBody';
 import { extractGrpcServerBaseFromSavedUrl, parseGrpcEndpoint } from '../lib/grpcEndpoint';
@@ -35,6 +35,10 @@ import { isBodyWithoutUserValues, sampleDemoGrpcBody } from '../lib/sampleDemoBo
 import { loadHttpBodyMode, loadRawJsonBody, saveHttpBodyMode, saveRawJsonBody } from '../lib/jsonBodyModeStorage';
 import { isJsonBodyModeEnabled } from '../lib/features';
 import { formatRequestError } from '../lib/requestErrorMessage';
+import {
+  buildSyntheticCancelledResponse,
+  buildSyntheticClientFailureResponse,
+} from '../lib/syntheticRunResponse';
 import { cloneBody, cloneHeaders, hasNewRequestDraft, hasRequestChanges, snapshotFromEditorState, type RequestEditorSnapshot } from '../lib/requestDirty';
 import { loadPerRequestUiState, patchPerRequestUiState, type RequestEditorLeftTab } from '../lib/requestEditorUiState';
 import { useConfirm } from './confirmDialogContext';
@@ -141,6 +145,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   } | null>(null);
 
   const runRequest = useRunRequest();
+  const sendEpochRef = useRef(0);
+  const sendStartedAtRef = useRef(0);
 
   const applyLastResponse = React.useCallback(async (reqId: string, cloudLast?: Record<string, any> | null) => {
     if (!ownerSub?.trim() || !reqId) {
@@ -1219,11 +1225,13 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setError(jsonValidation.error);
       return;
     }
+    const sendEpoch = ++sendEpochRef.current;
     setResponseCollapsed(false);
     setIsLoading(true);
     setError(null);
     setResponse(null);
     const startedAt = performance.now();
+    sendStartedAtRef.current = startedAt;
 
     try {
       const variables: Record<string, string> = { ...(collection?.variables || {}), ...(environment?.variables || {}) };
@@ -1418,6 +1426,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
 
       const resp = await runRequest.mutateAsync(requestData);
+      if (sendEpochRef.current !== sendEpoch) return;
       setResponse(resp);
       if (!isGrpcUi && userKey && url.trim()) {
         addUrlHistoryEntry(userKey, { method, url: url.trim() });
@@ -1513,13 +1522,21 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       }
       onRequestRun(resp);
     } catch (err) {
+      if (sendEpochRef.current !== sendEpoch) return;
       console.error('Failed to run request:', err);
-      const displayMessage = formatRequestError(
-        err instanceof Error ? err.message : 'Request failed',
-        resolvedUrl || url,
-      );
-      setError(displayMessage);
+      const rawMessage = err instanceof Error ? err.message : 'Request failed';
+      const displayMessage = formatRequestError(rawMessage, resolvedUrl || url);
       const durationMs = Math.round(performance.now() - startedAt);
+      setError(null);
+      setResponse(
+        buildSyntheticClientFailureResponse({
+          isGrpc: isGrpcUi,
+          rawMessage,
+          displayMessage,
+          durationMs,
+          isProtobuf: !!protoMessage,
+        }),
+      );
       const errorMessage = displayMessage;
       let errorCategory = 'Unknown';
       if (errorMessage.includes('timeout')) errorCategory = 'Timeout';
@@ -1532,8 +1549,30 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       trackRequestExecution(method, url, false, durationMs, undefined, undefined, errorCategory);
       trackRequestError(method, url, errorCategory, errorMessage, durationMs);
     } finally {
-      setIsLoading(false);
+      if (sendEpochRef.current === sendEpoch) {
+        setIsLoading(false);
+      }
     }
+  };
+
+  const handleCancelSend = () => {
+    sendEpochRef.current += 1;
+    try {
+      void window.dh?.cancelInFlightRequest?.();
+    } catch {
+      // ignore
+    }
+    runRequest.reset();
+    setIsLoading(false);
+    setError(null);
+    const durationMs = Math.round(performance.now() - sendStartedAtRef.current);
+    setResponse(
+      buildSyntheticCancelledResponse({
+        isGrpc: isGrpcUi,
+        durationMs,
+        isProtobuf: !!protoMessage,
+      }),
+    );
   };
 
   const shortcutMod = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac') ? '⌘' : 'Ctrl';
@@ -1846,6 +1885,15 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         </RichTooltip>
       );
     })()
+  ) : (isLoading || runRequest.isLoading) ? (
+    <button
+      type="button"
+      onClick={handleCancelSend}
+      data-tour="send-btn"
+      className={requestCancelInFlightButtonClass}
+    >
+      Cancel
+    </button>
   ) : (
     <RichTooltip
       compact
@@ -1855,10 +1903,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       <button
         onClick={handleSend}
         data-tour="send-btn"
-        disabled={runRequest.isLoading || !canSend}
+        disabled={!canSend}
         className={requestSendActionButtonClass}
       >
-        {runRequest.isLoading ? 'Sending...' : 'Send'}
+        Send
       </button>
     </RichTooltip>
   );

@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld("dh", {
     useTls?: boolean;
     methodType?: string;
   }) => ipcRenderer.invoke("dh:grpc-invoke", opts),
+  cancelInFlightRequest: () => ipcRenderer.invoke("dh:cancel-in-flight-request"),
   grpcStreamOpen: (opts: {
     target: string;
     fullMethod: string;
@@ -326,6 +327,7 @@ declare global {
         trailerMetadata?: Record<string, string>;
         networkDurationMs: number;
       }>;
+      cancelInFlightRequest: () => Promise<{ grpc: boolean; http: boolean }>;
       grpcStreamOpen: (opts: {
         target: string;
         fullMethod: string;

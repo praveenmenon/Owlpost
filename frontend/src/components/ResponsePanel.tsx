@@ -195,6 +195,17 @@ function mergeWithRequestSchema(
   return out;
 }
 
+/** Show ms under 1s; seconds (with decimals) at 1s and above. */
+function formatDurationMs(ms: number): string {
+  if (!Number.isFinite(ms)) return '—';
+  if (ms >= 1000) {
+    const seconds = ms / 1000;
+    const digits = seconds >= 10 ? 1 : 2;
+    return `${seconds.toFixed(digits).replace(/\.?0+$/, '')} s`;
+  }
+  return `${Math.round(ms)} ms`;
+}
+
 /** Timing breakdown tooltip content with proportional bars */
 const TimingTooltipContent: React.FC<{
   durationMs: number;
@@ -218,7 +229,7 @@ const TimingTooltipContent: React.FC<{
     <div className="min-w-[200px]">
       <div className="flex items-center justify-between mb-1">
         <span className="text-xs font-medium text-fg">Response Time</span>
-        <span className="text-xs font-mono font-semibold text-fg">{durationMs} ms</span>
+        <span className="text-xs font-mono font-semibold text-fg">{formatDurationMs(durationMs)}</span>
       </div>
       {hasBreakdown && (
         <>
@@ -233,7 +244,7 @@ const TimingTooltipContent: React.FC<{
                     style={{ width: `${Math.max(8, (phase.ms / maxMs) * 100)}%` }}
                   />
                 </div>
-                <span className="text-[11px] font-mono text-fg w-[45px] text-right shrink-0">{phase.ms} ms</span>
+                <span className="text-[11px] font-mono text-fg w-[52px] text-right shrink-0">{formatDurationMs(phase.ms)}</span>
               </div>
             ))}
           </div>
@@ -1135,7 +1146,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                             position="bottom"
                             content={<TimingTooltipContent durationMs={durationMs} timings={timings} />}
                           >
-                            <div className="text-sm text-muted cursor-default hover:text-fg transition-colors">{durationMs} ms</div>
+                            <div className="text-sm text-muted cursor-default hover:text-fg transition-colors">{formatDurationMs(durationMs)}</div>
                           </RichTooltip>
                         )}
                         {typeof sizeBytes === 'number' && (
@@ -1210,7 +1221,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                           position="bottom"
                           content={<TimingTooltipContent durationMs={durationMs} timings={timings} />}
                         >
-                          <div className="text-sm text-muted cursor-default hover:text-fg transition-colors">{durationMs} ms</div>
+                          <div className="text-sm text-muted cursor-default hover:text-fg transition-colors">{formatDurationMs(durationMs)}</div>
                         </RichTooltip>
                       )}
                       {typeof sizeBytes === 'number' && (
@@ -2109,7 +2120,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
 });
 ResponsePanel.displayName = 'ResponsePanel';
 
-// Helper function to get status text (HTTP and HTTP-like codes used by grpcStatusToHttp)
+// Helper function to get status text (HTTP and HTTP-like codes used by grpcCodeToHttpLike)
 function getStatusText(status: number): string {
   const statusTexts: Record<number, string> = {
     200: 'OK',

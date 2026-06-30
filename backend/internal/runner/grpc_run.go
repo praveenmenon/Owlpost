@@ -271,6 +271,8 @@ func (s *Service) runServerStreaming(
 				combined, _ := json.MarshalIndent(decodedMessages, "", "  ")
 				return &RunRes{
 					Status:            grpcCodeToHTTP(st.Code()),
+					GrpcStatus:        int(st.Code()),
+					GrpcMessage:       st.Message(),
 					Headers:           map[string]string{"Content-Type": "application/grpc"},
 					Decoded:           string(combined),
 					DecodeError:       fmt.Sprintf("stream ended with error: %s", st.Message()),
@@ -337,7 +339,9 @@ func grpcCodeToHTTP(c codes.Code) int {
 	switch c {
 	case codes.OK:
 		return 200
-	case codes.InvalidArgument, codes.FailedPrecondition:
+	case codes.Canceled:
+		return 499
+	case codes.InvalidArgument, codes.FailedPrecondition, codes.OutOfRange:
 		return 400
 	case codes.Unauthenticated:
 		return 401
