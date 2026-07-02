@@ -62,3 +62,11 @@ export const requestSendActionButtonClass = [
   requestHeaderActionButtonLayoutClass,
   requestAccentActionBaseClass,
 ].join(' ');
+
+/** Cancel an in-flight Send — distinct from accent Send; stop action, not destructive delete. */
+export const requestCancelInFlightButtonClass = [
+  requestHeaderActionButtonLayoutClass,
+  'border border-warning/40 text-warning-fg bg-warning/10',
+  'hover:bg-warning/20 hover:border-warning/60',
+  'focus:outline-none focus:ring-2 focus:ring-warning/40',
+].join(' ');

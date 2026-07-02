@@ -2,19 +2,32 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 
+	"github.com/praveenmenon/Owlpost/backend/internal/mcp"
 	"github.com/praveenmenon/Owlpost/backend/internal/obs"
 	"github.com/praveenmenon/Owlpost/backend/internal/sidecarhttp"
 )
 
 func main() {
+	mcpStdio := flag.Bool("mcp-stdio", false, "run MCP server on stdin/stdout instead of HTTP")
+	flag.Parse()
+
 	logger := obs.NewLogger()
 	state := sidecarhttp.NewState(logger)
+
+	if *mcpStdio || os.Getenv("OWLPOST_MCP_STDIO") == "1" || os.Getenv("OWLPOST_MCP_STDIO") == "true" {
+		if err := mcp.RunStdio(context.Background(), state); err != nil {
+			logger.Fatal().Err(err).Msg("mcp stdio server failed")
+		}
+		return
+	}
 
 	bind := os.Getenv("OWLPOST_BIND")
 	if bind == "" {

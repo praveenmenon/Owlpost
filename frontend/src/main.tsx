@@ -21,7 +21,7 @@ import LoginRedirect from './components/LoginRedirect'
 import { createRoot as createRootBadge } from "react-dom/client";
 import TransportBadge from "./components/TransportBadge";
 import { RouteChangeTracker } from './RouteChangeTracker';
-import { initializeGA4, trackFirstLaunch, trackEvent } from './analytics';
+import { initializeGA4, trackEvent } from './analytics';
 
 // Apply theme on startup (system-aware)
 initThemeEarly()
@@ -65,17 +65,7 @@ const RootRouter: React.FC = () => {
     // measurement ID presence at build time, plus user opt-out check).
     initializeGA4();
 
-    // Track first launch (fires once per device via localStorage flag)
     if (isDesktop) {
-      const appVersion = window.dh?.getAppVersion?.();
-      if (appVersion && typeof appVersion.then === 'function') {
-        appVersion
-          .then((v: string) => trackFirstLaunch(v))
-          .catch((err: unknown) => {
-            console.error('Failed to get app version for first launch tracking', err);
-          });
-      }
-
       // Listen for analytics events pushed from Electron main process via IPC
       if (window.dh?.onTrackEvent) {
         window.dh.onTrackEvent((eventName: string, params: Record<string, any>) => {

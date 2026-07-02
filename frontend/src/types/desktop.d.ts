@@ -37,6 +37,8 @@ declare global {
         networkDurationMs: number;
       }>;
 
+      cancelInFlightRequest: () => Promise<{ grpc: boolean; http: boolean }>;
+
       // Client streaming session (open stream, send messages one-by-one, end or cancel)
       grpcStreamOpen: (opts: {
         target: string;
@@ -115,6 +117,23 @@ declare global {
       completeLogout?: (returnTo?: string) => Promise<{ ok: boolean }>;
       // Open external links in system browser (desktop only)
       openExternal?: (url: string) => Promise<boolean>;
+
+      /** MCP setup JSON for Settings copy-to-clipboard */
+      getMcpSetup?: () => Promise<{
+        sidecarPath: string | null;
+        sidecarAvailable: boolean;
+        owlPostHome: string;
+        clients: Array<{
+          id: 'cursor' | 'claude_desktop' | 'vscode' | 'claude_code' | 'codex' | 'kiro' | 'copilot_cli';
+          label: string;
+          configPath: string;
+          copyKind: 'json' | 'shell';
+          copyText: string;
+          mergeObjectKey: 'mcpServers' | 'servers' | null;
+          reloadHint: string;
+        }>;
+        errorMessage?: string;
+      }>;
 
       // Settings persistence (survives full app quit via main-process settings.json)
       saveThemePreference?: (theme: string) => Promise<boolean>;

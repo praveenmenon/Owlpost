@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { app } from "electron";
 import log from "electron-log";
 import { DEMO_PROTO_CONTENT } from "./demo-proto-content.js";
 import { getSidecarBaseUrl } from "./sidecar-spawn.js";
+import { DEFAULT_OWLPOST_HOME } from "./owl-post-home.js";
 import {
   type LocalCollectionFile,
   type GuestWorkspaceBootstrap,
@@ -38,7 +38,7 @@ export type {
   LocalCollectionStats,
 } from "./local-workspace-core.js";
 
-export const OWLPOST_DIR = path.join(os.homedir(), "OwlPost");
+export const OWLPOST_DIR = DEFAULT_OWLPOST_HOME;
 export const OWLPOST_COLLECTIONS_DIR = owlPostCollectionsDir(OWLPOST_DIR);
 
 function workspaceLayout() {

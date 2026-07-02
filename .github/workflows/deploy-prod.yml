@@ -430,18 +430,16 @@ jobs:
         run: npm version "${{ steps.version.outputs.VERSION }}" --no-git-tag-version
       
       - name: Install and build frontend for desktop
-        working-directory: ./frontend
+        working-directory: ./
         env:
           GA4_PROD_ID: G-DRZ476XS3N
-          BUILD_TARGET: desktop
-          # Prefer explicit version to decouple from package.json read order
           APP_VERSION: ${{ steps.version.outputs.VERSION }}
           VITE_CANNY_BOARD_BUGS: ${{ secrets.VITE_CANNY_BOARD_BUGS }}
           VITE_CANNY_BOARD_FEATURES: ${{ secrets.VITE_CANNY_BOARD_FEATURES }}
           VITE_CANNY_BOARD_CONTACT: ${{ secrets.VITE_CANNY_BOARD_CONTACT }}
         run: |
-          npm ci
-          npm run build:desktop
+          npm ci -C frontend
+          ./build-frontend-desktop.sh prod
       
       - name: Upload frontend artifact
         uses: actions/upload-artifact@v4
@@ -976,15 +974,15 @@ jobs:
         run: npm ci -C frontend
 
       - name: Build frontend for desktop
-        working-directory: ./frontend
+        working-directory: ./
         env:
           GA4_PROD_ID: G-DRZ476XS3N
-          BUILD_TARGET: desktop
+          APP_VERSION: ${{ env.VER }}
           VITE_CHANNEL: ${{ env.DH_CHANNEL }}
           VITE_CANNY_BOARD_BUGS: ${{ secrets.VITE_CANNY_BOARD_BUGS }}
           VITE_CANNY_BOARD_FEATURES: ${{ secrets.VITE_CANNY_BOARD_FEATURES }}
           VITE_CANNY_BOARD_CONTACT: ${{ secrets.VITE_CANNY_BOARD_CONTACT }}
-        run: npm run build:desktop
+        run: ./build-frontend-desktop.sh prod
 
       - name: Assert frontend artifacts exist
         working-directory: ./frontend

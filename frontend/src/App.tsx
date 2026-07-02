@@ -8,6 +8,7 @@ import { PanelChrome } from './components/PanelChrome';
 import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobufs, useGlobalProtobufsCount, useCollectionRPCMethods, refreshCollectionRPCMethods, refreshCollections, useMigrateEnvironmentSecrets } from './lib/useData';
 import { mergeEnvironmentVariables, resolveEnvironmentMeta } from './lib/secretVariables';
 import { getLocalEnvironmentSecrets } from './lib/environmentSecrets';
+import { useSyncMcpEnvBridge } from './lib/useSyncMcpEnvBridge';
 import { preferencesApi } from './lib/api';
 import { getApiBase, setGuestLocalMode, refreshSidecarBase, isGuestLocalMode } from './lib/config';
 import { reloadGuestSidecarProtos, loadGuestSidecarProtosForCollection, getDeviceUserKey } from './lib/guestSidecar';
@@ -17,7 +18,7 @@ import { UpdateNotification } from './components/UpdateNotification';
 import { ReleaseNotesModal } from './components/ReleaseNotesModal';
 import { loginViaBackend } from './lib/auth';
 import { crossFetch } from './platform/transport';
-import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties, trackProtobufManagement, trackAppOpened, trackProtoLoaded, trackRpcMethodSelected } from './analytics';
+import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties, trackProtobufManagement, trackProtoLoaded, trackRpcMethodSelected, bootstrapGuestDesktopAnalytics, bootstrapSignedInDesktopAnalytics, trackWebAppOpened } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { RegisterProtoWorkspace } from './components/RegisterProtoWorkspace';
@@ -66,13 +67,24 @@ function App() {
 
   const refreshSession = useCallback(async (opts?: { forceCloudProbe?: boolean }) => {
     try {
-      const { getApiBase } = await import('./lib/config');
+      const { getApiBase, setGuestLocalMode } = await import('./lib/config');
       const base = getApiBase();
+      const isDesktop = (window as any).dh?.platform === 'desktop';
 
       // Guest desktop sessions don't need cloud auth probes unless OAuth just completed.
-      if ((window as any).dh?.platform === 'desktop' && isGuestLocalMode() && !opts?.forceCloudProbe) {
+      if (isDesktop && isGuestLocalMode() && !opts?.forceCloudProbe) {
         setSession({ authenticated: false });
         return;
+      }
+
+      // Cold-start guest desktop: skip /me when no backend session cookie exists.
+      if (isDesktop && !opts?.forceCloudProbe) {
+        const hasBackendSession = await (window as any).dh?.hasBackendSession?.();
+        if (hasBackendSession === false) {
+          setGuestLocalMode(true);
+          setSession({ authenticated: false });
+          return;
+        }
       }
 
       const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
@@ -239,7 +251,12 @@ function DesktopSignedInApp({
         await refreshSidecarBase();
         await reloadGuestSidecarProtos();
         const key = await getDeviceUserKey();
-        if (!cancelled) setDeviceUserKey(key);
+        if (!cancelled) {
+          setDeviceUserKey(key);
+          if (key && key !== 'anon') {
+            await bootstrapSignedInDesktopAnalytics(key);
+          }
+        }
       } catch {
         if (!cancelled) setDeviceUserKey(cloudUserKey);
       }
@@ -248,6 +265,11 @@ function DesktopSignedInApp({
       cancelled = true;
     };
   }, [isDesktop, cloudUserKey]);
+
+  useEffect(() => {
+    if (isDesktop) return;
+    trackWebAppOpened();
+  }, [isDesktop]);
 
   if (isDesktop && !deviceUserKey) {
     return (
@@ -296,8 +318,15 @@ function DesktopGuestApp() {
           trackProtoLoaded(boot.installId, Object.keys(boot.protos || {}).length);
         }
         setInstallId(boot.installId);
-        trackAppOpened(boot.installId);
-        setAnalyticsUserProperties({ install_id: boot.installId, guest_mode: 'true' } as any);
+        let appVersion: string | undefined;
+        if (dh?.getAppVersion) {
+          try {
+            appVersion = await dh.getAppVersion();
+          } catch {
+            appVersion = undefined;
+          }
+        }
+        await bootstrapGuestDesktopAnalytics(boot.installId, appVersion);
       } catch (err) {
         if (!cancelled) {
           setBootError(err instanceof Error ? err.message : 'Failed to start guest workspace');
@@ -329,7 +358,7 @@ function DesktopGuestApp() {
     );
   }
 
-  return <MainArea userKey={installId} guestMode />;
+  return <MainArea userKey={installId} ownerSub={`guest:${installId}`} guestMode />;
 }
 
 function MainArea({
@@ -402,6 +431,8 @@ function MainArea({
     });
     return { ...env, variables: mergedVars };
   }, [environments, activeEnvironment, activeEnvSecrets]);
+
+  useSyncMcpEnvBridge(ownerSub, activeEnvironment, currentEnvironment);
 
   // Calculate count of user-created (non-sample) collections for onboarding
   const userCollectionsCount = useMemo(() => 
@@ -604,10 +635,8 @@ function MainArea({
 
   useEffect(() => {
     if (!selectedRequest?.startsWith('rpc::')) return;
-    if (_guestMode || isGuestLocalMode()) {
-      trackRpcMethodSelected(userKey, selectedRequest.replace(/^rpc::/, ''), selectedCollection?.id);
-    }
-  }, [selectedRequest, userKey, selectedCollection?.id, _guestMode]);
+    trackRpcMethodSelected(userKey, selectedRequest.replace(/^rpc::/, ''), selectedCollection?.id);
+  }, [selectedRequest, userKey, selectedCollection?.id]);
 
   // Keep selected collection reference in sync with refreshed query data
   const selectedCollectionId = selectedCollection?.id;

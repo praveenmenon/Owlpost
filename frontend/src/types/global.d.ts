@@ -109,7 +109,9 @@ declare global {
       loadSidecarProtosForCollection?: (collectionId: string) => Promise<{ ok: boolean; fileCount?: number }>;
       recomputeGuestCollectionStats?: (collectionId: string) => Promise<unknown>;
       listGuestCollections?: () => Promise<Array<Record<string, unknown>>>;
-      reloadSidecarProtos?: (collectionId?: string) => Promise<boolean>;
+      getSidecarBase?: () => Promise<string | null>;
+      hasBackendSession?: () => Promise<boolean>;
+      reloadSidecarProtos?: () => Promise<boolean>;
 
       // Analytics event forwarding (main process -> renderer -> GA4)
       onTrackEvent?: (callback: (eventName: string, params: Record<string, any>) => void) => void;

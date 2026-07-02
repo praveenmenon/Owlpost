@@ -58,6 +58,12 @@ func TestString(t *testing.T) {
 			variables: map[string]string{"formula": "x^2 + 2x + 1"},
 			expected:  "Function: f(x) = x^2 + 2x + 1",
 		},
+		{
+			name:      "spaced placeholder",
+			template:  "https://{{ host }}/api",
+			variables: map[string]string{"host": "example.com"},
+			expected:  "https://example.com/api",
+		},
 	}
 
 	for _, tt := range tests {

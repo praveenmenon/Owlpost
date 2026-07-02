@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld("dh", {
     useTls?: boolean;
     methodType?: string;
   }) => ipcRenderer.invoke("dh:grpc-invoke", opts),
+  cancelInFlightRequest: () => ipcRenderer.invoke("dh:cancel-in-flight-request"),
   grpcStreamOpen: (opts: {
     target: string;
     fullMethod: string;
@@ -231,6 +232,7 @@ contextBridge.exposeInMainWorld("dh", {
   sidecarBase: "" as string,
   guestLocalMode: false as boolean,
   getSidecarBase: () => ipcRenderer.invoke("dh:get-sidecar-base") as Promise<string | null>,
+  hasBackendSession: () => ipcRenderer.invoke("dh:has-backend-session") as Promise<boolean>,
   reloadSidecarProtos: (collectionId?: string) =>
     ipcRenderer.invoke("dh:reload-sidecar-protos", collectionId) as Promise<boolean>,
   ensureGuestWorkspace: () => ipcRenderer.invoke("dh:guest-workspace-bootstrap"),
@@ -261,6 +263,28 @@ contextBridge.exposeInMainWorld("dh", {
     ipcRenderer.invoke("dh:secrets:merge-environment", ownerSub, envName, incoming) as Promise<Record<string, string>>,
   secretsListKeys: (ownerSub: string, envName: string) =>
     ipcRenderer.invoke("dh:secrets:list-keys", ownerSub, envName) as Promise<string[]>,
+  syncMcpEnvBridge: (payload: {
+    ownerSub: string;
+    activeEnvironment: string;
+    variables: Record<string, string>;
+  }) => ipcRenderer.invoke("dh:sync-mcp-env-bridge", payload) as Promise<boolean>,
+
+  getMcpSetup: () =>
+    ipcRenderer.invoke("dh:get-mcp-setup") as Promise<{
+      sidecarPath: string | null;
+      sidecarAvailable: boolean;
+      owlPostHome: string;
+      clients: Array<{
+        id: "cursor" | "claude_desktop" | "vscode" | "claude_code" | "codex" | "kiro" | "copilot_cli";
+        label: string;
+        configPath: string;
+        copyKind: "json" | "shell";
+        copyText: string;
+        mergeObjectKey: "mcpServers" | "servers" | null;
+        reloadHint: string;
+      }>;
+      errorMessage?: string;
+    }>,
 
   lastResponseGet: (ownerSub: string, requestId: string) =>
     ipcRenderer.invoke("dh:last-response:get", ownerSub, requestId) as Promise<Record<string, unknown> | null>,
@@ -303,6 +327,7 @@ declare global {
         trailerMetadata?: Record<string, string>;
         networkDurationMs: number;
       }>;
+      cancelInFlightRequest: () => Promise<{ grpc: boolean; http: boolean }>;
       grpcStreamOpen: (opts: {
         target: string;
         fullMethod: string;
@@ -408,6 +433,7 @@ declare global {
       sidecarBase?: string;
       guestLocalMode?: boolean;
       getSidecarBase?: () => Promise<string | null>;
+      hasBackendSession?: () => Promise<boolean>;
       reloadSidecarProtos?: () => Promise<boolean>;
       ensureGuestWorkspace?: () => Promise<{
         installId: string;

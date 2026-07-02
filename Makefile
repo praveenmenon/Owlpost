@@ -99,14 +99,23 @@ check-dev-config-soft:
 	fi
 
 ensure-dev-db:
-	@if [ ! -f backend/etc/config/config.dev.env ]; then exit 0; fi
-	@if ! command -v docker >/dev/null 2>&1; then exit 0; fi
-	@if ! docker info >/dev/null 2>&1; then exit 0; fi
-	@if docker compose ps --status running db 2>/dev/null | grep -q db; then exit 0; fi
-	@if ! grep -Eq 'DATABASE_URL=postgres://.*@(localhost|127\.0\.0\.1)|DB_DSN=postgres://.*@(localhost|127\.0\.0\.1)' backend/etc/config/config.dev.env 2>/dev/null; then exit 0; fi
-	@echo "Starting PostgreSQL (docker compose db)..."
-	@docker compose up -d db
-	@i=0; \
+	@if [ ! -f backend/etc/config/config.dev.env ]; then exit 0; fi; \
+	if ! command -v docker >/dev/null 2>&1; then \
+		echo "⚠️  Docker not installed — skipping PostgreSQL (guest-local desktop still works)"; \
+		exit 0; \
+	fi; \
+	if ! docker info >/dev/null 2>&1; then \
+		echo "⚠️  Docker daemon not running — skipping PostgreSQL (start Docker Desktop for sign-in, or use guest-local mode)"; \
+		exit 0; \
+	fi; \
+	if docker compose ps --status running db 2>/dev/null | grep -q db; then exit 0; fi; \
+	if ! grep -Eq 'DATABASE_URL=postgres://.*@(localhost|127\.0\.0\.1)|DB_DSN=postgres://.*@(localhost|127\.0\.0\.1)' backend/etc/config/config.dev.env 2>/dev/null; then exit 0; fi; \
+	echo "Starting PostgreSQL (docker compose db)..."; \
+	if ! docker compose up -d db; then \
+		echo "⚠️  Could not start PostgreSQL — continuing without local DB (guest-local desktop still works)"; \
+		exit 0; \
+	fi; \
+	i=0; \
 	while [ $$i -lt 45 ]; do \
 		if docker compose exec -T db pg_isready -U datahopper -d datahopper >/dev/null 2>&1; then \
 			echo "✓ PostgreSQL is ready"; \

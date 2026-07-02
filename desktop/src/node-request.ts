@@ -119,6 +119,21 @@ function parseSetCookieHeader(cookieStr: string, baseUrl: string): Electron.Cook
   }
 }
 
+const activeNodeRequestAborts = new Set<AbortController>();
+
+export function cancelActiveNodeRequest(): boolean {
+  if (activeNodeRequestAborts.size === 0) return false;
+  for (const ac of activeNodeRequestAborts) {
+    try {
+      ac.abort();
+    } catch {
+      // ignore
+    }
+  }
+  activeNodeRequestAborts.clear();
+  return true;
+}
+
 export async function handleNodeRequest(_event: any, req: NodeReq) {
   const fullUrl = resolveUrl(req.url);
   const init: any = { method: req.method, headers: { ...(req.headers || {}) } };
@@ -126,9 +141,11 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   // Per-request timeout via AbortSignal (default 5 min, matching backend runner)
   const timeoutMs = req.timeoutMs && req.timeoutMs > 0 ? req.timeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
   const abortController = new AbortController();
+  activeNodeRequestAborts.add(abortController);
   const timeoutId = setTimeout(() => abortController.abort(), timeoutMs);
   init.signal = abortController.signal;
   
+  try {
   // Get cookies from sessions - prioritize defaultSession (persists across restarts)
   // Then check window sessions as fallback
   try {
@@ -254,8 +271,8 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   let resp: Response;
   try {
     resp = await net.fetch(fullUrl, init);
-  } finally {
-    clearTimeout(timeoutId);
+  } catch (err) {
+    throw err;
   }
 
   const headers: Record<string, string> = {};
@@ -331,4 +348,8 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   const buf = Buffer.from(new Uint8Array(ab));
   const bodyBase64 = buf.toString('base64');
   return { status: resp.status, headers, bodyBase64 };
+  } finally {
+    clearTimeout(timeoutId);
+    activeNodeRequestAborts.delete(abortController);
+  }
 }
