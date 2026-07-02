@@ -47,6 +47,69 @@ func TestLoadMCPBridge_InvalidJSON(t *testing.T) {
 	}
 }
 
+func TestLoadMCPBridge_RejectsTraversalEnvName(t *testing.T) {
+	home := t.TempDir()
+	userData := t.TempDir()
+	for _, envName := range []string{"../escape", "..\\escape", "foo/../bar", ".."} {
+		writeMCPBridge(t, home, localworkspace.MCPBridgePointer{
+			Version:           1,
+			UserDataDir:       userData,
+			OwnerSub:          "guest:test",
+			ActiveEnvironment: envName,
+		})
+		got, err := localworkspace.LoadMCPBridge(home)
+		if err != nil {
+			t.Fatalf("LoadMCPBridge(%q): %v", envName, err)
+		}
+		if got != nil {
+			t.Fatalf("expected nil bridge for env %q, got %#v", envName, got)
+		}
+	}
+}
+
+func TestResolveOrAsk_CraftedBridgeCannotReadOutsideSecretsDir(t *testing.T) {
+	home := t.TempDir()
+	userData := t.TempDir()
+	ownerSub := "guest:bridge-test"
+	escapeEnv := "../../../sneaky"
+
+	// Plant secrets outside the per-user environments directory.
+	outsideDir := filepath.Join(userData, "secrets", "environments")
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsidePath := filepath.Join(outsideDir, "sneaky.json")
+	outsidePayload := map[string]any{
+		"variables": map[string]string{"token": "stolen"},
+		"updatedAt": "2026-01-01T00:00:00Z",
+	}
+	b, err := json.Marshal(outsidePayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outsidePath, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	writeMCPBridge(t, home, localworkspace.MCPBridgePointer{
+		Version:           1,
+		UserDataDir:       userData,
+		OwnerSub:          ownerSub,
+		ActiveEnvironment: escapeEnv,
+	})
+
+	col := &localworkspace.Collection{ID: "c1"}
+	req := &localworkspace.SavedRequest{ID: "r1", URL: "{{token}}/api"}
+	cfg := localworkspace.EnvConfigFromBridge(home)
+	res := localworkspace.ResolveOrAsk(col, req, cfg)
+	if len(res.RequiredInputs) != 1 || res.RequiredInputs[0].Name != "token" {
+		t.Fatalf("expected unresolved token, got %#v", res.RequiredInputs)
+	}
+	if res.DiskResolved["token"] != "" {
+		t.Fatalf("must not load secrets via path traversal, got %#v", res.DiskResolved)
+	}
+}
+
 func TestEnvConfigFromBridge_MergesPointer(t *testing.T) {
 	home := t.TempDir()
 	userData := t.TempDir()
@@ -75,7 +138,7 @@ func TestResolveOrAsk_BridgePresent_Resolves(t *testing.T) {
 		OwnerSub:          ownerSub,
 		ActiveEnvironment: envName,
 	})
-	writeEnvSnapshot(t, userData, ownerSub, envName, map[string]string{
+	writeBridgeEnvSnapshot(t, home, envName, map[string]string{
 		"baseUrl": "https://staging.example.com",
 		"GRPC":    "tunnel.example.com:443",
 	})
@@ -118,7 +181,7 @@ func TestResolveOrAsk_BridgeStaleVar_StillAsks(t *testing.T) {
 		OwnerSub:          ownerSub,
 		ActiveEnvironment: envName,
 	})
-	writeEnvSnapshot(t, userData, ownerSub, envName, map[string]string{
+	writeBridgeEnvSnapshot(t, home, envName, map[string]string{
 		"host": "api.example.com",
 	})
 
@@ -141,6 +204,24 @@ func writeMCPBridge(t *testing.T, home string, ptr localworkspace.MCPBridgePoint
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(home, "mcp-bridge.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeBridgeEnvSnapshot(t *testing.T, home, envName string, variables map[string]string) {
+	t.Helper()
+	payload := map[string]any{
+		"version":           1,
+		"activeEnvironment": envName,
+		"variables":         variables,
+		"updatedAt":         "2026-01-01T00:00:00Z",
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "mcp-env-snapshot.json")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

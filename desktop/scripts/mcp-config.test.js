@@ -115,6 +115,18 @@ test("shell clients include sidecar path and --mcp-stdio", () => {
   assert.match(codex.copyText, /--mcp-stdio/);
 });
 
+test("buildMcpServerLaunch ignores OWLPOST_HOME env for default desktop workspace", () => {
+  const prev = process.env.OWLPOST_HOME;
+  process.env.OWLPOST_HOME = "/custom/from-env";
+  try {
+    const launch = buildMcpServerLaunch("/tmp/owlpost-sidecar", DEFAULT_HOME);
+    assert.equal(launch.env, undefined);
+  } finally {
+    if (prev === undefined) delete process.env.OWLPOST_HOME;
+    else process.env.OWLPOST_HOME = prev;
+  }
+});
+
 test("buildMcpSetup omits OWLPOST_HOME env for default workspace", () => {
   const launch = buildMcpServerLaunch("/tmp/owlpost-sidecar", DEFAULT_HOME);
   assert.equal(launch.env, undefined);

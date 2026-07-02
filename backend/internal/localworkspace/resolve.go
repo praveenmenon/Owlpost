@@ -185,6 +185,11 @@ func loadDiskVariables(col *Collection, cfg EnvConfig) map[string]string {
 			vars[k] = v
 		}
 	}
+	if cfg.BridgeVars != nil {
+		for k, v := range cfg.BridgeVars {
+			vars[k] = v
+		}
+	}
 	return vars
 }
 
@@ -217,7 +222,10 @@ func enumChoicesFor(name string, disk map[string]string, cfg EnvConfig) []string
 
 func loadUserDataSecrets(userDataDir, ownerSub, envName string) map[string]string {
 	// Mirror desktop/src/secrets-store.ts path layout (read-only).
-	path := environmentSecretsPath(userDataDir, ownerSub, envName)
+	path, err := environmentSecretsPath(userDataDir, ownerSub, envName)
+	if err != nil {
+		return nil
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil

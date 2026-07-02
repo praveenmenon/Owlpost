@@ -23,6 +23,16 @@ import (
 
 const rpcRequestIDPrefix = "rpc::"
 
+func grpcConnectTimeoutSeconds(requestTimeoutSec int) int {
+	if requestTimeoutSec <= 0 {
+		requestTimeoutSec = DefaultRequestTimeoutSec
+	}
+	if requestTimeoutSec < DefaultGrpcConnectTimeoutSec {
+		return requestTimeoutSec
+	}
+	return DefaultGrpcConnectTimeoutSec
+}
+
 // runGrpc executes a gRPC call when RunReq.RequestId starts with "rpc::".
 // Supports unary and server-streaming based on RunReq.MethodType.
 func (s *Service) runGrpc(req *RunReq) (*RunRes, error) {
@@ -107,8 +117,17 @@ func (s *Service) runGrpc(req *RunReq) (*RunRes, error) {
 		transportCreds = insecure.NewCredentials()
 	}
 
+	connectTimeoutSec := grpcConnectTimeoutSeconds(timeout)
+	connectCtx, connectCancel := context.WithTimeout(runCtx, time.Duration(connectTimeoutSec)*time.Second)
+	defer connectCancel()
+
 	networkStart := time.Now()
-	conn, err := grpc.DialContext(runCtx, target, grpc.WithTransportCredentials(transportCreds))
+	conn, err := grpc.DialContext(
+		connectCtx,
+		target,
+		grpc.WithTransportCredentials(transportCreds),
+		grpc.WithBlock(),
+	)
 	if err != nil {
 		networkDurationMs := time.Since(networkStart).Milliseconds()
 		st := status.New(codes.Unavailable, fmt.Sprintf("gRPC dial failed: %v", err))

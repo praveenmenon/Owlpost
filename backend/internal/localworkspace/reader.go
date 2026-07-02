@@ -130,7 +130,11 @@ func MergeProtosForCollection(home, collectionID string) (map[string][]byte, err
 	for k, v := range global {
 		merged[k] = v
 	}
-	colProtos, err := readProtosInDir(collectionProtosDir(home, collectionID))
+	colProtoDir, err := collectionProtosDir(home, collectionID)
+	if err != nil {
+		return nil, err
+	}
+	colProtos, err := readProtosInDir(colProtoDir)
 	if err != nil {
 		return nil, err
 	}

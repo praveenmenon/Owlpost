@@ -31,18 +31,9 @@ func (s *Service) loadRegistryForCollection(col *localworkspace.Collection) (*re
 	if col == nil {
 		return nil, nil, fmt.Errorf("collection is required")
 	}
-	files, err := localworkspace.MergeProtosForCollection(s.home, col.ID)
+	reg, err := s.loadCollectionRegistry(col.ID)
 	if err != nil {
 		return nil, nil, err
-	}
-	if len(files) > 0 {
-		if err := s.state.LoadProtos(files); err != nil {
-			return nil, nil, fmt.Errorf("load protos: %w", err)
-		}
-	}
-	reg, err := s.state.Registry()
-	if err != nil {
-		return nil, nil, fmt.Errorf("no protos loaded for collection %q; add protos to the collection protos folder", col.Name)
 	}
 	run, err := s.state.Runner()
 	if err != nil {
@@ -52,15 +43,29 @@ func (s *Service) loadRegistryForCollection(col *localworkspace.Collection) (*re
 }
 
 func (s *Service) registryOptional(collectionID string) *registry.Service {
-	files, err := localworkspace.MergeProtosForCollection(s.home, collectionID)
-	if err == nil && len(files) > 0 {
-		_ = s.state.LoadProtos(files)
-	}
-	reg, err := s.state.Registry()
+	reg, err := s.loadCollectionRegistry(collectionID)
 	if err != nil {
 		return nil
 	}
 	return reg
+}
+
+// loadCollectionRegistry refreshes protos for the collection on every call so a
+// prior collection's registry is never reused. An empty proto set is valid for
+// HTTP-only collections.
+func (s *Service) loadCollectionRegistry(collectionID string) (*registry.Service, error) {
+	files, err := localworkspace.MergeProtosForCollection(s.home, collectionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.state.LoadProtos(files); err != nil {
+		return nil, fmt.Errorf("load protos: %w", err)
+	}
+	reg, err := s.state.Registry()
+	if err != nil {
+		return nil, err
+	}
+	return reg, nil
 }
 
 func (s *Service) getCollectionByName(name string) (*localworkspace.Collection, error) {

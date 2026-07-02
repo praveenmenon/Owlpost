@@ -1,6 +1,7 @@
 package localworkspace
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/praveenmenon/Owlpost/backend/internal/registry"
@@ -38,8 +39,8 @@ type AgentRequestView struct {
 	HTTPBodyMode      string              `json:"httpBodyMode,omitempty"`
 	Invocable         bool                `json:"invocable"`
 	InvocableReason   string              `json:"invocableReason,omitempty"`
-	RequiredVariables []AgentVariableView `json:"requiredVariables"`
-	ResolvedVariables map[string]string   `json:"resolvedVariables,omitempty"`
+	RequiredVariables     []AgentVariableView `json:"requiredVariables"`
+	ResolvedVariableNames []string            `json:"resolvedVariableNames,omitempty"`
 }
 
 // AgentRunResultView is the agent-facing run result (no raw bytes or byte counts).
@@ -122,25 +123,22 @@ func SummarizeRequestForAgent(col *Collection, req *SavedRequest, cfg EnvConfig,
 		})
 	}
 
-	resolved := res.DiskResolved
-	if len(resolved) == 0 {
-		resolved = nil
-	}
+	resolvedNames := sortedResolvedVariableNames(res.DiskResolved)
 
 	return AgentRequestView{
-		Name:              req.Name,
-		Transport:         transport,
-		HTTPMethod:        httpMethod,
-		MethodType:        methodType,
-		GrpcMethod:        strings.TrimPrefix(grpcMethod, "/"),
-		URL:               req.URL,
-		ProtoMessage:      req.ProtoMessage,
-		ResponseType:      req.ResponseType,
-		HTTPBodyMode:      req.HTTPBodyMode,
-		Invocable:         inv,
-		InvocableReason:   reason,
-		RequiredVariables: required,
-		ResolvedVariables: resolved,
+		Name:                  req.Name,
+		Transport:             transport,
+		HTTPMethod:            httpMethod,
+		MethodType:            methodType,
+		GrpcMethod:            strings.TrimPrefix(grpcMethod, "/"),
+		URL:                   req.URL,
+		ProtoMessage:          req.ProtoMessage,
+		ResponseType:          req.ResponseType,
+		HTTPBodyMode:          req.HTTPBodyMode,
+		Invocable:             inv,
+		InvocableReason:       reason,
+		RequiredVariables:     required,
+		ResolvedVariableNames: resolvedNames,
 	}
 }
 
@@ -165,6 +163,18 @@ func AgentCollectionRunFromResults(results []RunCollectionResult) []AgentCollect
 		out = append(out, entry)
 	}
 	return out
+}
+
+func sortedResolvedVariableNames(resolved map[string]string) []string {
+	if len(resolved) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(resolved))
+	for name := range resolved {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func lookupRPCMethodType(reg *registry.Service, grpcFullMethod string) string {

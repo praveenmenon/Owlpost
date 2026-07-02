@@ -1,6 +1,7 @@
 package localworkspace
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,18 +29,21 @@ func globalProtosDir(home string) string {
 	return filepath.Join(home, "protos", "global")
 }
 
-func collectionProtosDir(home, collectionID string) string {
-	safe := sanitizeCollectionID(collectionID)
-	return filepath.Join(collectionsDir(home), safe, "protos")
+func collectionProtosDir(home, collectionID string) (string, error) {
+	safe, err := sanitizeCollectionID(collectionID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(collectionsDir(home), safe, "protos"), nil
 }
 
-func sanitizeCollectionID(id string) string {
+func sanitizeCollectionID(id string) (string, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		panic("collection id is required")
+		return "", fmt.Errorf("collection id is required")
 	}
 	if strings.Contains(id, "\x00") || strings.Contains(id, "/") || strings.Contains(id, "\\") || id == "." || id == ".." {
-		panic("invalid collection id for path")
+		return "", fmt.Errorf("invalid collection id for path")
 	}
-	return id
+	return id, nil
 }

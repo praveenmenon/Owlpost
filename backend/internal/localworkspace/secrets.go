@@ -3,13 +3,31 @@ package localworkspace
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"path/filepath"
 	"strings"
 )
 
-func environmentSecretsPath(userDataDir, ownerSub, envName string) string {
+var errInvalidEnvironmentName = errors.New("invalid environment name")
+
+// sanitizeEnvironmentName mirrors desktop/src/secrets-store.ts validation.
+func sanitizeEnvironmentName(envName string) (string, error) {
+	trimmed := strings.TrimSpace(envName)
+	if trimmed == "" {
+		return "", errInvalidEnvironmentName
+	}
+	if strings.Contains(trimmed, "/") || strings.Contains(trimmed, "\\") || strings.Contains(trimmed, "..") {
+		return "", errInvalidEnvironmentName
+	}
+	return trimmed, nil
+}
+
+func environmentSecretsPath(userDataDir, ownerSub, envName string) (string, error) {
+	safeName, err := sanitizeEnvironmentName(envName)
+	if err != nil {
+		return "", err
+	}
 	hash := sha256.Sum256([]byte(strings.TrimSpace(ownerSub)))
 	hashHex := hex.EncodeToString(hash[:])[:16]
-	safeName := strings.TrimSpace(envName)
-	return filepath.Join(userDataDir, "secrets", "environments", hashHex, safeName+".json")
+	return filepath.Join(userDataDir, "secrets", "environments", hashHex, safeName+".json"), nil
 }

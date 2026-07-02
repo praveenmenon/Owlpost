@@ -119,17 +119,18 @@ function parseSetCookieHeader(cookieStr: string, baseUrl: string): Electron.Cook
   }
 }
 
-let activeNodeRequestAbort: AbortController | null = null;
+const activeNodeRequestAborts = new Set<AbortController>();
 
 export function cancelActiveNodeRequest(): boolean {
-  const ac = activeNodeRequestAbort;
-  if (!ac) return false;
-  activeNodeRequestAbort = null;
-  try {
-    ac.abort();
-  } catch {
-    // ignore
+  if (activeNodeRequestAborts.size === 0) return false;
+  for (const ac of activeNodeRequestAborts) {
+    try {
+      ac.abort();
+    } catch {
+      // ignore
+    }
   }
+  activeNodeRequestAborts.clear();
   return true;
 }
 
@@ -140,7 +141,7 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   // Per-request timeout via AbortSignal (default 5 min, matching backend runner)
   const timeoutMs = req.timeoutMs && req.timeoutMs > 0 ? req.timeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
   const abortController = new AbortController();
-  activeNodeRequestAbort = abortController;
+  activeNodeRequestAborts.add(abortController);
   const timeoutId = setTimeout(() => abortController.abort(), timeoutMs);
   init.signal = abortController.signal;
   
@@ -349,8 +350,6 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
   return { status: resp.status, headers, bodyBase64 };
   } finally {
     clearTimeout(timeoutId);
-    if (activeNodeRequestAbort === abortController) {
-      activeNodeRequestAbort = null;
-    }
+    activeNodeRequestAborts.delete(abortController);
   }
 }

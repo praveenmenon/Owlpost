@@ -1,6 +1,7 @@
 package localworkspace_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,6 +105,66 @@ func TestSummarizeRequestForAgent_RequiredVariables(t *testing.T) {
 	view := localworkspace.SummarizeRequestForAgent(col, req, localworkspace.EnvConfig{}, nil)
 	if len(view.RequiredVariables) != 1 || view.RequiredVariables[0].Name != "host" {
 		t.Fatalf("requiredVariables: %#v", view.RequiredVariables)
+	}
+}
+
+func TestSummarizeRequestForAgent_DoesNotExposeResolvedValues(t *testing.T) {
+	home := t.TempDir()
+	userData := t.TempDir()
+	ownerSub := "guest:agent-view"
+	envName := "staging"
+	t.Setenv("OWLPOST_HOME", home)
+
+	writeMCPBridgeForAgentView(t, home, userData, ownerSub, envName)
+	writeBridgeEnvSnapshotForAgentView(t, home, envName, map[string]string{
+		"API_TOKEN": "super-secret-token",
+	})
+
+	col := &localworkspace.Collection{ID: "c1", Name: "C1"}
+	req := &localworkspace.SavedRequest{
+		Name: "Auth",
+		URL:  "{{API_TOKEN}}/api",
+	}
+	cfg := localworkspace.EnvConfigFromBridge(home)
+	view := localworkspace.SummarizeRequestForAgent(col, req, cfg, nil)
+	if len(view.RequiredVariables) != 0 {
+		t.Fatalf("expected no required variables, got %#v", view.RequiredVariables)
+	}
+	if len(view.ResolvedVariableNames) != 1 || view.ResolvedVariableNames[0] != "API_TOKEN" {
+		t.Fatalf("resolvedVariableNames: %#v", view.ResolvedVariableNames)
+	}
+}
+
+func writeMCPBridgeForAgentView(t *testing.T, home, userData, ownerSub, envName string) {
+	t.Helper()
+	ptr := map[string]any{
+		"version":           1,
+		"userDataDir":       userData,
+		"ownerSub":          ownerSub,
+		"activeEnvironment": envName,
+	}
+	b, err := json.Marshal(ptr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "mcp-bridge.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeBridgeEnvSnapshotForAgentView(t *testing.T, home, envName string, variables map[string]string) {
+	t.Helper()
+	payload := map[string]any{
+		"version":           1,
+		"activeEnvironment": envName,
+		"variables":         variables,
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "mcp-env-snapshot.json"), b, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 

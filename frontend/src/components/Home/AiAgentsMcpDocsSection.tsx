@@ -63,7 +63,7 @@ const TOOLS_ROWS = [
     description: 'List saved requests in one collection, including transport and variable state.',
     input: 'collectionName (display name)',
     output:
-      'collectionName, requests[] — name, transport, httpMethod, methodType, grpcMethod, url, protoMessage, invocable, invocableReason, requiredVariables[], resolvedVariables',
+      'collectionName, requests[] — name, transport, httpMethod, methodType, grpcMethod, url, protoMessage, invocable, invocableReason, requiredVariables[], resolvedVariableNames',
     notes: 'invocable: false for streaming gRPC — those requests cannot be run via MCP.',
   },
   {
@@ -97,7 +97,7 @@ const TROUBLESHOOTING_ITEMS = [
   },
   {
     problem: 'Missing variable error',
-    fix: 'Keep OwlPost open; call owlpost_list_requests and compare requiredVariables vs resolvedVariables.',
+    fix: 'Keep OwlPost open; call owlpost_list_requests and compare requiredVariables vs resolvedVariableNames.',
   },
   {
     problem: 'gRPC UNAVAILABLE',
@@ -190,7 +190,7 @@ export const AiAgentsMcpDocsSection: React.FC<AiAgentsMcpDocsSectionProps> = ({ 
             </code>
           </li>
           <li>
-            Before running, compare requiredVariables vs resolvedVariables; pass only missing names in variables.
+            Before running, compare requiredVariables vs resolvedVariableNames; pass only missing names in variables.
           </li>
         </ol>
       </DocsProseSection>
@@ -224,10 +224,10 @@ export const AiAgentsMcpDocsSection: React.FC<AiAgentsMcpDocsSectionProps> = ({ 
             </code>
           </li>
           <li>
-            If baseUrl (or other vars) appear under resolvedVariables from list_requests, you can run with
+            If baseUrl (or other vars) appear under resolvedVariableNames from list_requests, you can run with
             &quot;variables&quot;: {'{}'} — the env bridge supplied them.
             <code className="block mt-1.5 text-xs font-mono text-fg bg-card border border-border rounded-md px-3 py-2">
-              resolvedVariables, list_requests, &quot;variables&quot;: {'{}'}
+              resolvedVariableNames, list_requests, &quot;variables&quot;: {'{}'}
             </code>
           </li>
           <li>

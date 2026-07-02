@@ -1,14 +1,21 @@
 import fs from "node:fs";
 import path from "node:path";
-import { saveEnvironmentSecrets } from "./secrets-store.js";
 
 export const MCP_BRIDGE_FILENAME = "mcp-bridge.json";
+export const MCP_ENV_SNAPSHOT_FILENAME = "mcp-env-snapshot.json";
 
 export interface MCPBridgePointer {
   version: 1;
   userDataDir: string;
   ownerSub: string;
   activeEnvironment: string;
+  updatedAt: string;
+}
+
+export interface MCPEnvSnapshot {
+  version: 1;
+  activeEnvironment: string;
+  variables: Record<string, string>;
   updatedAt: string;
 }
 
@@ -43,7 +50,21 @@ export function mcpBridgePointerPath(owlPostDir: string): string {
   return path.join(owlPostDir, MCP_BRIDGE_FILENAME);
 }
 
-/** Write MCP bridge pointer + merged active-environment snapshot for headless sidecar. */
+export function mcpEnvSnapshotPath(owlPostDir: string): string {
+  return path.join(owlPostDir, MCP_ENV_SNAPSHOT_FILENAME);
+}
+
+function writePrivateJson(filePath: string, payload: unknown): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), { encoding: "utf8", mode: 0o600 });
+  try {
+    fs.chmodSync(filePath, 0o600);
+  } catch {
+    // best-effort
+  }
+}
+
+/** Write MCP bridge pointer + active-environment snapshot for headless sidecar. */
 export function syncActiveEnvironmentForMCP(input: SyncActiveEnvironmentForMCPInput): void {
   const owlPostDir = String(input.owlPostDir || "").trim();
   const userDataDir = String(input.userDataDir || "").trim();
@@ -54,21 +75,22 @@ export function syncActiveEnvironmentForMCP(input: SyncActiveEnvironmentForMCPIn
   if (!ownerSub) throw new Error("ownerSub is required");
 
   const variables = normalizeVariables(input.variables);
-  saveEnvironmentSecrets(userDataDir, ownerSub, activeEnvironment, variables);
+  const updatedAt = new Date().toISOString();
+
+  const snapshot: MCPEnvSnapshot = {
+    version: 1,
+    activeEnvironment,
+    variables,
+    updatedAt,
+  };
+  writePrivateJson(mcpEnvSnapshotPath(owlPostDir), snapshot);
 
   const pointer: MCPBridgePointer = {
     version: 1,
     userDataDir,
     ownerSub,
     activeEnvironment,
-    updatedAt: new Date().toISOString(),
+    updatedAt,
   };
-  fs.mkdirSync(owlPostDir, { recursive: true });
-  const pointerPath = mcpBridgePointerPath(owlPostDir);
-  fs.writeFileSync(pointerPath, JSON.stringify(pointer, null, 2), { encoding: "utf8", mode: 0o600 });
-  try {
-    fs.chmodSync(pointerPath, 0o600);
-  } catch {
-    // best-effort
-  }
+  writePrivateJson(mcpBridgePointerPath(owlPostDir), pointer);
 }

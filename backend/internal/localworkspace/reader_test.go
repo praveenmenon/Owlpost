@@ -27,6 +27,29 @@ func TestReadCollections_SampleJSON(t *testing.T) {
 	}
 }
 
+func TestMergeProtos_InvalidCollectionID(t *testing.T) {
+	home := t.TempDir()
+	cases := []struct {
+		name string
+		id   string
+	}{
+		{name: "empty", id: ""},
+		{name: "dot", id: "."},
+		{name: "dotdot", id: ".."},
+		{name: "slash", id: "a/b"},
+		{name: "backslash", id: `a\b`},
+		{name: "traversal", id: "../evil"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := localworkspace.MergeProtosForCollection(home, tc.id)
+			if err == nil {
+				t.Fatal("expected error for invalid collection id")
+			}
+		})
+	}
+}
+
 func TestMergeProtos_GlobalAndCollection(t *testing.T) {
 	home := t.TempDir()
 	globalDir := filepath.Join(home, "protos", "global")

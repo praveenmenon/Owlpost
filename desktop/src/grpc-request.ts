@@ -36,19 +36,21 @@ export interface GrpcInvokeResponse {
   networkDurationMs: number;
 }
 
-let activeInvokeClient: grpc.Client | null = null;
+const activeInvokeClients = new Set<grpc.Client>();
 
-/** Cancel the in-flight unary/batch gRPC invoke by closing its client channel. */
+/** Cancel all in-flight unary/batch gRPC invokes by closing their client channels. */
 export function cancelActiveGrpcInvoke(): boolean {
-  const client = activeInvokeClient;
-  if (!client) return false;
-  activeInvokeClient = null;
-  try {
-    client.close();
-  } catch {
-    // ignore
+  if (activeInvokeClients.size === 0) return false;
+  const count = activeInvokeClients.size;
+  for (const client of activeInvokeClients) {
+    try {
+      client.close();
+    } catch {
+      // ignore
+    }
   }
-  log.info("[grpc-request] Cancelled active gRPC invoke");
+  activeInvokeClients.clear();
+  log.info(`[grpc-request] Cancelled ${count} active gRPC invoke(s)`);
   return true;
 }
 
@@ -94,10 +96,10 @@ export async function handleGrpcInvoke(
     : grpc.credentials.createInsecure();
 
   const client = new grpc.Client(target, creds);
-  activeInvokeClient = client;
+  activeInvokeClients.add(client);
 
   const clearActive = () => {
-    if (activeInvokeClient === client) activeInvokeClient = null;
+    activeInvokeClients.delete(client);
   };
 
   const metadata = new grpc.Metadata();

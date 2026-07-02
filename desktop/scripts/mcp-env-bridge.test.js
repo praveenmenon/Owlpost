@@ -11,7 +11,9 @@ const path = require("node:path");
 const {
   syncActiveEnvironmentForMCP,
   mcpBridgePointerPath,
+  mcpEnvSnapshotPath,
   MCP_BRIDGE_FILENAME,
+  MCP_ENV_SNAPSHOT_FILENAME,
 } = require("../out/mcp-env-bridge.js");
 const { getEnvironmentSecrets } = require("../out/secrets-store.js");
 
@@ -56,7 +58,7 @@ test("syncActiveEnvironmentForMCP writes pointer without variable values", () =>
   assert.equal(pointer.GRPC, undefined);
 });
 
-test("syncActiveEnvironmentForMCP writes merged snapshot to secrets path", () => {
+test("syncActiveEnvironmentForMCP writes snapshot outside secrets store", () => {
   const owlPostDir = tempDir("owlpost-bridge-");
   const userDataDir = tempDir("owlpost-userdata-");
   const ownerSub = "guest:snapshot";
@@ -70,12 +72,23 @@ test("syncActiveEnvironmentForMCP writes merged snapshot to secrets path", () =>
     variables: { baseUrl: "https://staging.example.com" },
   });
 
-  const vars = getEnvironmentSecrets(userDataDir, ownerSub, activeEnvironment);
-  assert.equal(vars.baseUrl, "https://staging.example.com");
+  const snapshotPath = mcpEnvSnapshotPath(owlPostDir);
+  assert.ok(fs.existsSync(snapshotPath));
+  const snapshot = JSON.parse(fs.readFileSync(snapshotPath, "utf8"));
+  assert.equal(snapshot.version, 1);
+  assert.equal(snapshot.activeEnvironment, activeEnvironment);
+  assert.equal(snapshot.variables.baseUrl, "https://staging.example.com");
+
+  const secrets = getEnvironmentSecrets(userDataDir, ownerSub, activeEnvironment);
+  assert.deepEqual(secrets, {});
 });
 
 test("MCP_BRIDGE_FILENAME is mcp-bridge.json", () => {
   assert.equal(MCP_BRIDGE_FILENAME, "mcp-bridge.json");
+});
+
+test("MCP_ENV_SNAPSHOT_FILENAME is mcp-env-snapshot.json", () => {
+  assert.equal(MCP_ENV_SNAPSHOT_FILENAME, "mcp-env-snapshot.json");
 });
 
 console.log("all mcp-env-bridge tests passed");

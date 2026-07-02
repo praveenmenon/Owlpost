@@ -1,6 +1,7 @@
 import { app } from "electron";
 import os from "node:os";
 import path from "node:path";
+import { DEFAULT_OWLPOST_HOME } from "./owl-post-home.js";
 import { getSidecarBinaryPath } from "./sidecar-spawn.js";
 
 export type McpClientId =
@@ -45,8 +46,6 @@ export interface BuildMcpSetupInput {
   owlPostHome: string;
   isPackaged: boolean;
 }
-
-const DEFAULT_OWLPOST_HOME = path.join(os.homedir(), "OwlPost");
 
 const MCP_CLIENT_META: Array<{
   id: McpClientId;
@@ -114,11 +113,6 @@ const MCP_CLIENT_META: Array<{
   },
 ];
 
-function defaultOwlPostHome(): string {
-  const fromEnv = String(process.env.OWLPOST_HOME || "").trim();
-  return fromEnv || DEFAULT_OWLPOST_HOME;
-}
-
 function sidecarUnavailableMessage(isPackaged: boolean): string {
   if (isPackaged) {
     return "Owlpost sidecar not found. Try reinstalling the OwlPost desktop app.";
@@ -168,11 +162,7 @@ export function buildMcpServerLaunch(sidecarPath: string, owlPostHome: string): 
     command: sidecarPath,
     args: ["--mcp-stdio"],
   };
-  const defaultHome = DEFAULT_OWLPOST_HOME;
-  const envHome = String(process.env.OWLPOST_HOME || "").trim();
-  if (envHome && envHome !== defaultHome) {
-    launch.env = { OWLPOST_HOME: owlPostHome };
-  } else if (path.resolve(owlPostHome) !== path.resolve(defaultHome)) {
+  if (path.resolve(owlPostHome) !== path.resolve(DEFAULT_OWLPOST_HOME)) {
     launch.env = { OWLPOST_HOME: owlPostHome };
   }
   return launch;
@@ -321,7 +311,7 @@ export function buildMcpSetup(input: BuildMcpSetupInput): McpSetupResult {
 export function getMcpSetup(): McpSetupResult {
   return buildMcpSetup({
     sidecarPath: getSidecarBinaryPath(),
-    owlPostHome: defaultOwlPostHome(),
+    owlPostHome: DEFAULT_OWLPOST_HOME,
     isPackaged: app.isPackaged,
   });
 }

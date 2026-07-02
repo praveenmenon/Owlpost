@@ -72,7 +72,8 @@ type CollectionSummary struct {
 
 // EnvConfig holds optional headless variable sources (outside ~/OwlPost).
 type EnvConfig struct {
-	InlineVars map[string]string
+	InlineVars  map[string]string
+	BridgeVars  map[string]string
 	UserDataDir string
 	OwnerSub    string
 	ActiveEnv   string

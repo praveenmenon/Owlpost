@@ -30,16 +30,20 @@ func Invocable(req *SavedRequest, reg *registry.Service) (bool, string) {
 		if m.FullMethod != full && "/"+m.FullMethod != grpcMethod {
 			continue
 		}
-		switch m.MethodType {
-		case "UNARY":
-			return true, ""
-		case "SERVER_STREAMING", "CLIENT_STREAMING", "BIDI_STREAMING":
-			return false, fmt.Sprintf("streaming RPC (%s) not yet supported via MCP", m.MethodType)
-		default:
-			return true, ""
-		}
+		return invocableForMethodType(m.MethodType)
 	}
 	return false, "grpc method not found in loaded protos"
+}
+
+func invocableForMethodType(methodType string) (bool, string) {
+	switch methodType {
+	case "UNARY":
+		return true, ""
+	case "SERVER_STREAMING", "CLIENT_STREAMING", "BIDI_STREAMING":
+		return false, fmt.Sprintf("streaming RPC (%s) not yet supported via MCP", methodType)
+	default:
+		return false, fmt.Sprintf("unsupported gRPC RPC type %q", methodType)
+	}
 }
 
 // SummarizeRequest builds list_requests entry including runSchema from ResolveOrAsk.
