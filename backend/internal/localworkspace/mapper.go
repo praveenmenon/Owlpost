@@ -62,9 +62,9 @@ func SavedRequestToRunReq(col *Collection, req *SavedRequest, vars map[string]st
 	grpcMethod := strings.TrimSpace(req.GrpcFullMethod)
 	if grpcMethod != "" {
 		runReq.RequestId = "rpc::" + strings.TrimPrefix(grpcMethod, "/")
-		runReq.MethodType = strings.ToUpper(strings.TrimSpace(req.MethodType))
-		if runReq.MethodType == "" && reg != nil {
-			runReq.MethodType = lookupMethodType(reg, runReq.RequestId)
+		runReq.MethodType = lookupRPCMethodType(reg, grpcMethod)
+		if runReq.MethodType == "" {
+			runReq.MethodType = strings.ToUpper(strings.TrimSpace(req.MethodType))
 		}
 		if runReq.MethodType == "" {
 			runReq.MethodType = "UNARY"
@@ -77,18 +77,4 @@ func SavedRequestToRunReq(col *Collection, req *SavedRequest, vars map[string]st
 		runReq.Method = "GET"
 	}
 	return runReq, nil
-}
-
-func lookupMethodType(reg *registry.Service, requestID string) string {
-	full := strings.TrimPrefix(requestID, "rpc::")
-	methods, err := reg.ListRPCMethods()
-	if err != nil {
-		return ""
-	}
-	for _, m := range methods {
-		if m.FullMethod == full || "/"+m.FullMethod == full {
-			return m.MethodType
-		}
-	}
-	return ""
 }
