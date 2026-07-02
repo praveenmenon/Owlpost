@@ -1,105 +1,88 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
-import { Footer } from './Footer';
+import { CannyPageLayout } from './CannyPageLayout';
 
 export const TermsPage: React.FC = () => {
+  const mainRef = useRef<HTMLElement>(null);
+
   useEffect(() => {
-    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch { window.scrollTo(0, 0); }
+    mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#0a0a0b] text-fg">
-      <header className="border-b border-border bg-[#0a0a0b]">
-        <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
-          <Link to="/home" aria-label="Owlpost" className="flex items-center font-bold text-xl text-fg no-underline">
-            <img
-              src={LOGO_SRC}
-              srcSet={LOGO_SRCSET}
-              sizes="48px"
-              alt=""
-              className="h-12 w-12"
-            />
-          </Link>
+    <CannyPageLayout mainRef={mainRef} headerDataAttr={{ 'data-terms-header': '1' }}>
+      <h1 className="text-3xl md:text-5xl font-bold mb-3">📜 Terms & Conditions (a.k.a. "The Rules of the Road")</h1>
+      <p className="text-base md:text-lg text-muted mb-8">Welcome to Owlpost. By using our app, you agree to these terms. Nothing scary—just the basics to keep things smooth.</p>
+
+      <div className="text-xs text-muted mb-10">Last updated: {new Date().toLocaleDateString()}</div>
+
+      <section className="mb-8">
+        <h2 className="text-2xl font-semibold mb-3">🚀 Use of Service</h2>
+        <div className="space-y-2 text-base">
+          <p>Owlpost is a tool for managing proto files, requests, and collections.</p>
+          <p>Don't misuse it. That means no hacking, no spamming, no pretending you're someone else.</p>
+          <p>Play nice. If you abuse the service, we may have to suspend or terminate your account (but we'd rather not).</p>
         </div>
-      </header>
+      </section>
 
-      <main className="mx-auto max-w-[1200px] px-8 py-12">
-        <h1 className="text-3xl md:text-5xl font-bold mb-3">📜 Terms & Conditions (a.k.a. "The Rules of the Road")</h1>
-        <p className="text-base md:text-lg text-muted mb-8">Welcome to Owlpost. By using our app, you agree to these terms. Nothing scary—just the basics to keep things smooth.</p>
+      <section className="mb-8">
+        <h2 className="text-2xl font-semibold mb-3">👤 Your Account</h2>
+        <div className="space-y-2 text-base">
+          <p>You're responsible for your account credentials. Don't share your password.</p>
+          <p>We use Auth0 for login, so your security is backed by industry standards.</p>
+          <p>Everything you create—collections, protos, environments—is tied to your account.</p>
+        </div>
+      </section>
 
-        <div className="text-xs text-muted mb-10">Last updated: {new Date().toLocaleDateString()}</div>
+      <section className="mb-8">
+        <h2 className="text-2xl font-semibold mb-3">📦 Your Content</h2>
+        <div className="space-y-2 text-base">
+          <p>You own your data. Period.</p>
+          <p>We don't claim rights to your proto files, requests, or collections.</p>
+          <p>By using the app, you give us permission to store/process your data only to make the app function (syncing, collaboration in the future, etc.).</p>
+        </div>
+      </section>
 
-        <section className="mb-8">
-          <h2 className="text-2xl font-semibold mb-3">🚀 Use of Service</h2>
-          <div className="space-y-2 text-base">
-            <p>Owlpost is a tool for managing proto files, requests, and collections.</p>
-            <p>Don't misuse it. That means no hacking, no spamming, no pretending you're someone else.</p>
-            <p>Play nice. If you abuse the service, we may have to suspend or terminate your account (but we'd rather not).</p>
-          </div>
-        </section>
+      <section className="mb-8">
+        <h2 className="text-2xl font-semibold mb-3">🛡️ Data & Privacy</h2>
+        <div className="space-y-2 text-base">
+          <p>We respect your privacy. Check out our <Link className="text-accent hover:underline" to="/privacy">Privacy Policy</Link> (spoiler: we don't sell your data).</p>
+          <p>Some third‑party services (like Auth0) help us run things, but they don't get your data for ads.</p>
+        </div>
+      </section>
 
-        <section className="mb-8">
-          <h2 className="text-2xl font-semibold mb-3">👤 Your Account</h2>
-          <div className="space-y-2 text-base">
-            <p>You're responsible for your account credentials. Don't share your password.</p>
-            <p>We use Auth0 for login, so your security is backed by industry standards.</p>
-            <p>Everything you create—collections, protos, environments—is tied to your account.</p>
-          </div>
-        </section>
+      <section className="mb-8">
+        <h2 className="text-2xl font-semibold mb-3">⚖️ Liability (a.k.a. "Don't blame us if…") </h2>
+        <div className="space-y-2 text-base">
+          <p>Owlpost is provided "as is."</p>
+          <p>We do our best to keep it reliable and secure, but we can't guarantee 100% uptime (servers get cranky sometimes).</p>
+          <p>We're not liable for data loss, downtime, or damages that might come from using the app. Always back up your important stuff.</p>
+        </div>
+      </section>
 
-        <section className="mb-8">
-          <h2 className="text-2xl font-semibold mb-3">📦 Your Content</h2>
-          <div className="space-y-2 text-base">
-            <p>You own your data. Period.</p>
-            <p>We don't claim rights to your proto files, requests, or collections.</p>
-            <p>By using the app, you give us permission to store/process your data only to make the app function (syncing, collaboration in the future, etc.).</p>
-          </div>
-        </section>
+      <section className="mb-8">
+        <h2 className="text-2xl font-semibold mb-3">🛑 Termination</h2>
+        <div className="space-y-2 text-base">
+          <p>You can delete your account data at any time.</p>
+          <p>We can suspend or terminate accounts that violate these terms or abuse the service.</p>
+        </div>
+      </section>
 
-        <section className="mb-8">
-          <h2 className="text-2xl font-semibold mb-3">🛡️ Data & Privacy</h2>
-          <div className="space-y-2 text-base">
-            <p>We respect your privacy. Check out our <Link className="text-accent hover:underline" to="/privacy">Privacy Policy</Link> (spoiler: we don't sell your data).</p>
-            <p>Some third‑party services (like Auth0) help us run things, but they don't get your data for ads.</p>
-          </div>
-        </section>
+      <section className="mb-8">
+        <h2 className="text-2xl font-semibold mb-3">🔄 Changes</h2>
+        <div className="space-y-2 text-base">
+          <p>We may update these Terms occasionally. If we do, we'll post the new version here and update the "Last updated" date.</p>
+          <p>Keep an eye on it—continued use means you accept the updated terms.</p>
+        </div>
+      </section>
 
-        <section className="mb-8">
-          <h2 className="text-2xl font-semibold mb-3">⚖️ Liability (a.k.a. "Don't blame us if…") </h2>
-          <div className="space-y-2 text-base">
-            <p>Owlpost is provided "as is."</p>
-            <p>We do our best to keep it reliable and secure, but we can't guarantee 100% uptime (servers get cranky sometimes).</p>
-            <p>We're not liable for data loss, downtime, or damages that might come from using the app. Always back up your important stuff.</p>
-          </div>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-2xl font-semibold mb-3">🛑 Termination</h2>
-          <div className="space-y-2 text-base">
-            <p>You can delete your account data at any time.</p>
-            <p>We can suspend or terminate accounts that violate these terms or abuse the service.</p>
-          </div>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-2xl font-semibold mb-3">🔄 Changes</h2>
-          <div className="space-y-2 text-base">
-            <p>We may update these Terms occasionally. If we do, we'll post the new version here and update the "Last updated" date.</p>
-            <p>Keep an eye on it—continued use means you accept the updated terms.</p>
-          </div>
-        </section>
-
-        <section className="mb-8">
-          <h2 className="text-2xl font-semibold mb-3">📬 Contact</h2>
-          <p className="text-base">
-            Questions, concerns, or feedback? Visit our{' '}
-            <Link to="/contact" className="text-accent hover:underline">Contact &amp; Feedback</Link> page to report bugs, request new features, or reach out with any general inquiries.
-          </p>
-        </section>
-      </main>
-
-      <Footer />
-    </div>
+      <section className="mb-8">
+        <h2 className="text-2xl font-semibold mb-3">📬 Contact</h2>
+        <p className="text-base">
+          Questions, concerns, or feedback? Visit our{' '}
+          <Link to="/contact" className="text-accent hover:underline">Contact &amp; Feedback</Link> page to report bugs, request new features, or reach out with any general inquiries.
+        </p>
+      </section>
+    </CannyPageLayout>
   );
 };

@@ -1,30 +1,15 @@
-import React, { useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
-import { Footer } from './Footer';
+import React, { useEffect, useRef } from 'react';
+import { CannyPageLayout } from './CannyPageLayout';
 
 export const PrivacyPage: React.FC = () => {
+  const mainRef = useRef<HTMLElement>(null);
+
   useEffect(() => {
-    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch { window.scrollTo(0, 0); }
+    mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#0a0a0b] text-fg">
-      <header className="border-b border-border bg-[#0a0a0b]">
-        <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
-          <Link to="/home" aria-label="Owlpost" className="flex items-center font-bold text-xl text-fg no-underline">
-            <img
-              src={LOGO_SRC}
-              srcSet={LOGO_SRCSET}
-              sizes="48px"
-              alt=""
-              className="h-12 w-12"
-            />
-          </Link>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-[1200px] px-8 py-12 pb-24">
+    <CannyPageLayout mainRef={mainRef} headerDataAttr={{ 'data-privacy-header': '1' }}>
         <div className="text-center mb-12 pb-8 border-b border-border">
           <h1 className="text-3xl md:text-5xl font-bold mb-2">Privacy Policy</h1>
           <p className="text-base md:text-lg text-muted italic">How we protect and handle your personal information</p>
@@ -286,9 +271,6 @@ export const PrivacyPage: React.FC = () => {
           <p>Last Updated: February 2, 2026</p>
           <p className="mt-2">This policy complies with GDPR (EU Regulation 2016/679) and CCPA/CPRA (California Civil Code Sections 1798.100-1798.199).</p>
         </div>
-      </main>
-
-      <Footer />
-    </div>
+    </CannyPageLayout>
   );
 };
