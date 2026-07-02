@@ -26,6 +26,28 @@ func TestMapper_HTTPDemoRequest(t *testing.T) {
 	}
 }
 
+func TestMapper_SpacedPlaceholderInterpolation(t *testing.T) {
+	col := &localworkspace.Collection{ID: "c1"}
+	req := &localworkspace.SavedRequest{
+		ID:     "r1",
+		Method: "GET",
+		URL:    "https://{{ host }}/api",
+		Headers: []localworkspace.HeaderKV{
+			{Key: "X-Target", Value: "{{ host }}"},
+		},
+	}
+	runReq, err := localworkspace.SavedRequestToRunReq(col, req, map[string]string{"host": "example.com"}, nil)
+	if err != nil {
+		t.Fatalf("SavedRequestToRunReq: %v", err)
+	}
+	if runReq.URL != "https://example.com/api" {
+		t.Fatalf("url: %q", runReq.URL)
+	}
+	if runReq.Headers["X-Target"] != "example.com" {
+		t.Fatalf("header: %q", runReq.Headers["X-Target"])
+	}
+}
+
 func TestMapper_GrpcUnary(t *testing.T) {
 	proto := `syntax = "proto3"; package demo.v1;
 service UserService { rpc GetUser(GetUserRequest) returns (GetUserResponse); }

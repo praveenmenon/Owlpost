@@ -9,8 +9,9 @@ import (
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
 )
 
-// LoadProtos replaces the in-memory registry with the given proto files.
-func (s *State) LoadProtos(fileContents map[string][]byte) error {
+// LoadProtos replaces the in-memory registry with the given proto files and
+// returns the registry and runner installed atomically.
+func (s *State) LoadProtos(fileContents map[string][]byte) (*registry.Service, *runner.Service, error) {
 	return s.refreshRegistry(fileContents)
 }
 

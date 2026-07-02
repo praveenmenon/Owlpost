@@ -110,6 +110,14 @@ service StreamService {
       "body": []
     },
     {
+      "id": "req-http-unreachable",
+      "name": "Unreachable HTTP",
+      "method": "GET",
+      "url": "http://127.0.0.1:1",
+      "headers": [],
+      "body": []
+    },
+    {
       "id": "req-create",
       "name": "Create User",
       "method": "POST",

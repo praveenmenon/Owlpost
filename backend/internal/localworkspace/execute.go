@@ -95,7 +95,11 @@ func ExecuteSavedRequest(
 		return out, err
 	}
 	out.Result, err = run.Run(runReq)
-	return out, err
+	if err != nil {
+		out.Result = HTTPRunErrorResult(err)
+		return out, nil
+	}
+	return out, nil
 }
 
 // RunCollectionResult is one entry in a collection smoke run.

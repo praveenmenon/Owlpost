@@ -29,16 +29,17 @@ func NewState(logger zerolog.Logger) *State {
 	return &State{logger: logger}
 }
 
-func (s *State) refreshRegistry(fileContents map[string][]byte) error {
+func (s *State) refreshRegistry(fileContents map[string][]byte) (*registry.Service, *runner.Service, error) {
 	reg, err := registry.NewEphemeralFromVirtualFS(fileContents, s.logger)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
+	run := runner.NewService(reg)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reg = reg
-	s.runner = runner.NewService(reg)
-	return nil
+	s.runner = run
+	return reg, run, nil
 }
 
 func (s *State) registry() (*registry.Service, error) {
@@ -131,7 +132,7 @@ func (s *State) NewRouter() *gin.Engine {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		if err := s.refreshRegistry(contents); err != nil {
+		if _, _, err := s.refreshRegistry(contents); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}

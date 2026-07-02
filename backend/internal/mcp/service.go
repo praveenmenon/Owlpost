@@ -31,19 +31,11 @@ func (s *Service) loadRegistryForCollection(col *localworkspace.Collection) (*re
 	if col == nil {
 		return nil, nil, fmt.Errorf("collection is required")
 	}
-	reg, err := s.loadCollectionRegistry(col.ID)
-	if err != nil {
-		return nil, nil, err
-	}
-	run, err := s.state.Runner()
-	if err != nil {
-		return nil, nil, err
-	}
-	return reg, run, nil
+	return s.loadCollectionRegistry(col.ID)
 }
 
 func (s *Service) registryOptional(collectionID string) *registry.Service {
-	reg, err := s.loadCollectionRegistry(collectionID)
+	reg, _, err := s.loadCollectionRegistry(collectionID)
 	if err != nil {
 		return nil
 	}
@@ -52,20 +44,18 @@ func (s *Service) registryOptional(collectionID string) *registry.Service {
 
 // loadCollectionRegistry refreshes protos for the collection on every call so a
 // prior collection's registry is never reused. An empty proto set is valid for
-// HTTP-only collections.
-func (s *Service) loadCollectionRegistry(collectionID string) (*registry.Service, error) {
+// HTTP-only collections. Registry and runner are returned atomically so
+// concurrent MCP calls cannot mix one collection's registry with another's runner.
+func (s *Service) loadCollectionRegistry(collectionID string) (*registry.Service, *runner.Service, error) {
 	files, err := localworkspace.MergeProtosForCollection(s.home, collectionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := s.state.LoadProtos(files); err != nil {
-		return nil, fmt.Errorf("load protos: %w", err)
-	}
-	reg, err := s.state.Registry()
+	reg, run, err := s.state.LoadProtos(files)
 	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("load protos: %w", err)
 	}
-	return reg, nil
+	return reg, run, nil
 }
 
 func (s *Service) getCollectionByName(name string) (*localworkspace.Collection, error) {

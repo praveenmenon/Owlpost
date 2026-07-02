@@ -11,6 +11,7 @@ import (
 
 	"github.com/praveenmenon/Owlpost/backend/internal/localworkspace"
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 func TestExecute_DemoMock_NoNetwork(t *testing.T) {
@@ -112,6 +113,74 @@ message GetUserRequest { string id = 1; } message GetUserResponse { string id = 
 	}
 	if res.Decoded != "" {
 		t.Fatalf("expected empty decoded on gRPC failure, got %q", res.Decoded)
+	}
+}
+
+func TestExecute_HTTPConnectionFailure_StructuredResult(t *testing.T) {
+	reg := testRegistry(t, map[string]string{"empty.proto": `syntax="proto3"; package e; message M{}`})
+	run := runner.NewService(reg)
+	col := &localworkspace.Collection{ID: "c1"}
+	req := &localworkspace.SavedRequest{
+		ID:     "http-unreachable",
+		Method: "GET",
+		URL:    "http://127.0.0.1:1",
+	}
+
+	savedRun, err := localworkspace.ExecuteSavedRequest(col, req, nil, localworkspace.EnvConfig{}, reg, run)
+	if err != nil {
+		t.Fatalf("expected structured result, got error: %v", err)
+	}
+	if savedRun == nil || savedRun.Result == nil {
+		t.Fatal("expected RunRes")
+	}
+	if savedRun.Result.RunError == "" {
+		t.Fatalf("expected runError, got result=%#v", savedRun.Result)
+	}
+
+	view := localworkspace.BuildAgentRunResult(localworkspace.AgentRunInput{
+		SavedReq: savedRun.SavedReq,
+		RunReq:   savedRun.RunReq,
+		Result:   savedRun.Result,
+	})
+	if view == nil || view.OK {
+		t.Fatalf("expected ok=false view=%#v", view)
+	}
+	if view.FailureKind != "connection" {
+		t.Fatalf("failureKind: %q", view.FailureKind)
+	}
+	if view.Decoded != "" || view.ErrorMessage == "" {
+		t.Fatalf("decoded=%q errorMessage=%q", view.Decoded, view.ErrorMessage)
+	}
+}
+
+func TestExecute_HTTPBuildFailure_StructuredResult(t *testing.T) {
+	proto := `syntax = "proto3"; package demo.v1; message CreateUserRequest { string id = 1; }`
+	reg := testRegistry(t, map[string]string{"demo.proto": proto})
+	run := runner.NewService(reg)
+	col := &localworkspace.Collection{ID: "c1"}
+	req := &localworkspace.SavedRequest{
+		ID:           "http-bad-body",
+		Method:       "POST",
+		URL:          "http://example.com/users",
+		ProtoMessage: "demo.v1.CreateUserRequest",
+		Body:         []types.BodyField{{Path: "id", Value: map[string]any{"not": "a string"}}},
+	}
+
+	savedRun, err := localworkspace.ExecuteSavedRequest(col, req, nil, localworkspace.EnvConfig{}, reg, run)
+	if err != nil {
+		t.Fatalf("expected structured result, got error: %v", err)
+	}
+	if savedRun.Result == nil || savedRun.Result.RunError == "" {
+		t.Fatalf("expected runError result=%#v", savedRun.Result)
+	}
+
+	view := localworkspace.BuildAgentRunResult(localworkspace.AgentRunInput{
+		SavedReq: savedRun.SavedReq,
+		RunReq:   savedRun.RunReq,
+		Result:   savedRun.Result,
+	})
+	if view.OK || view.FailureKind != "request" {
+		t.Fatalf("view: %#v", view)
 	}
 }
 

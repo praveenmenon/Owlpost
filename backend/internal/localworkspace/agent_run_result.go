@@ -42,18 +42,21 @@ func BuildAgentRunResult(in AgentRunInput) *AgentRunResultView {
 	if len(in.VarNames) > 0 {
 		view.VariablesApplied = append([]string(nil), in.VarNames...)
 	}
-	if in.RunReq != nil {
-		view.ResolvedURL = in.RunReq.URL
+	safeURL := agentSafeResolvedURL(in)
+	if safeURL != "" {
+		view.ResolvedURL = safeURL
 	}
 
 	transport := "HTTP"
 	if in.SavedReq != nil && strings.TrimSpace(in.SavedReq.GrpcFullMethod) != "" {
 		transport = "gRPC"
 		view.GrpcMethod = strings.TrimPrefix(strings.TrimSpace(in.SavedReq.GrpcFullMethod), "/")
-		if in.RunReq != nil {
-			view.GrpcTarget = parseGrpcTarget(in.RunReq.URL)
-			if mt := strings.TrimSpace(in.RunReq.MethodType); mt != "" {
-				view.MethodType = strings.ToUpper(mt)
+		if safeURL != "" {
+			view.GrpcTarget = agentSafeGrpcTarget(safeURL)
+			if in.RunReq != nil {
+				if mt := strings.TrimSpace(in.RunReq.MethodType); mt != "" {
+					view.MethodType = strings.ToUpper(mt)
+				}
 			}
 		}
 	}
@@ -69,6 +72,54 @@ func BuildAgentRunResult(in AgentRunInput) *AgentRunResultView {
 		populateHTTPRunView(view, res)
 	}
 	return view
+}
+
+// agentSafeResolvedURL returns the request URL for agent-facing output without
+// interpolated secret values. Prefer the saved template; redact applied values
+// only when no template is available.
+func agentSafeResolvedURL(in AgentRunInput) string {
+	if in.SavedReq != nil {
+		if u := strings.TrimSpace(in.SavedReq.URL); u != "" {
+			return u
+		}
+	}
+	if in.RunReq == nil {
+		return ""
+	}
+	return redactVariableValues(in.RunReq.URL, in.RunReq.Variables)
+}
+
+// agentSafeGrpcTarget returns a dial target for agent output without secret values.
+func agentSafeGrpcTarget(safeURL string) string {
+	if target := parseGrpcTarget(safeURL); target != "" {
+		return target
+	}
+	return strings.TrimSpace(safeURL)
+}
+
+// redactVariableValues replaces applied variable values in s with {{name}} placeholders.
+func redactVariableValues(s string, vars map[string]string) string {
+	if s == "" || len(vars) == 0 {
+		return s
+	}
+	type pair struct {
+		name  string
+		value string
+	}
+	pairs := make([]pair, 0, len(vars))
+	for name, value := range vars {
+		if value == "" {
+			continue
+		}
+		pairs = append(pairs, pair{name: name, value: value})
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		return len(pairs[i].value) > len(pairs[j].value)
+	})
+	for _, p := range pairs {
+		s = strings.ReplaceAll(s, p.value, "{{"+p.name+"}}")
+	}
+	return s
 }
 
 func populateGrpcRunView(view *AgentRunResultView, res *runner.RunRes) {
@@ -97,7 +148,23 @@ func populateGrpcRunView(view *AgentRunResultView, res *runner.RunRes) {
 	view.Decoded = res.Decoded
 }
 
+// HTTPRunErrorResult maps a runner.Run HTTP error into a structured RunRes for agent views.
+func HTTPRunErrorResult(err error) *runner.RunRes {
+	if err == nil {
+		return nil
+	}
+	return &runner.RunRes{RunError: err.Error()}
+}
+
 func populateHTTPRunView(view *AgentRunResultView, res *runner.RunRes) {
+	if res.RunError != "" {
+		view.OK = false
+		view.Decoded = ""
+		view.FailureKind = httpFailureKind(res.RunError)
+		view.ErrorMessage = res.RunError
+		return
+	}
+
 	if res.DecodeError != "" {
 		view.OK = false
 		view.Decoded = ""
@@ -124,6 +191,23 @@ func grpcFailureKind(grpcStatus int) string {
 		return "connection"
 	}
 	return "rpc"
+}
+
+func httpFailureKind(runError string) string {
+	lower := strings.ToLower(runError)
+	switch {
+	case strings.Contains(lower, "failed to execute request"),
+		strings.Contains(lower, "http request failed"),
+		strings.Contains(lower, "failed to read response body"),
+		strings.Contains(lower, "connection refused"),
+		strings.Contains(lower, "no such host"),
+		strings.Contains(lower, "timeout"),
+		strings.Contains(lower, "deadline exceeded"),
+		strings.Contains(lower, "connection reset"):
+		return "connection"
+	default:
+		return "request"
+	}
 }
 
 func grpcErrorMessage(grpcStatus int, grpcMessage string) string {

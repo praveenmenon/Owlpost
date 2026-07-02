@@ -209,8 +209,8 @@ func TestCall_RunCollection_Summary(t *testing.T) {
 	if out.CollectionName != testCollectionName {
 		t.Fatalf("collectionName: %q", out.CollectionName)
 	}
-	if len(out.Results) != 4 {
-		t.Fatalf("expected 4 results, got %d", len(out.Results))
+	if len(out.Results) != 5 {
+		t.Fatalf("expected 5 results, got %d", len(out.Results))
 	}
 	okCount := 0
 	for _, r := range out.Results {
@@ -223,6 +223,41 @@ func TestCall_RunCollection_Summary(t *testing.T) {
 	}
 	if okCount < 2 {
 		t.Fatalf("expected multiple successful demo runs, got ok=%d results=%#v", okCount, out.Results)
+	}
+}
+
+func TestCall_RunSavedRequest_HTTPConnectionFailure(t *testing.T) {
+	setupMCPWorkspace(t)
+	session, cleanup := connectTestServer(t)
+	defer cleanup()
+
+	text, isErr := callToolText(t, session, "owlpost_run_saved_request", map[string]any{
+		"collectionName": testCollectionName,
+		"requestName":    "Unreachable HTTP",
+	})
+	if isErr {
+		t.Fatalf("expected structured JSON, got MCP error: %s", text)
+	}
+	assertNoInternalFields(t, text)
+
+	var out struct {
+		OK          bool   `json:"ok"`
+		Transport   string `json:"transport"`
+		FailureKind string `json:"failureKind"`
+		ErrorMessage string `json:"errorMessage"`
+		Decoded     string `json:"decoded"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, text)
+	}
+	if out.OK {
+		t.Fatalf("expected ok=false, got: %s", text)
+	}
+	if out.Transport != "HTTP" || out.FailureKind != "connection" {
+		t.Fatalf("transport/failureKind: transport=%q failureKind=%q", out.Transport, out.FailureKind)
+	}
+	if out.Decoded != "" || out.ErrorMessage == "" {
+		t.Fatalf("decoded=%q errorMessage=%q", out.Decoded, out.ErrorMessage)
 	}
 }
 

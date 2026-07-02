@@ -36,6 +36,7 @@ type RunRes struct {
 	RequestBodyBytes    int64             `json:"requestBodyBytes,omitempty"`   // Actual sent request body size
 	GrpcStatus          int               `json:"grpcStatus,omitempty"`          // gRPC status code (0–16); set for gRPC runs
 	GrpcMessage         string            `json:"grpcMessage,omitempty"`         // gRPC status message; set for gRPC runs
+	RunError            string            `json:"runError,omitempty"`            // HTTP run failed before a response (connection, build, etc.)
 }
 
 // RequestContext contains the context for executing a request

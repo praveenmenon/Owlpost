@@ -1,12 +1,94 @@
 package localworkspace_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/praveenmenon/Owlpost/backend/internal/localworkspace"
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
 	"google.golang.org/grpc/codes"
 )
+
+func TestBuildAgentRunResult_DoesNotExposeVariableValuesInURL(t *testing.T) {
+	req := &localworkspace.SavedRequest{
+		Name:   "Auth",
+		Method: "GET",
+		URL:    "{{API_TOKEN}}/api/users",
+	}
+	runReq := &runner.RunReq{
+		Method:    "GET",
+		URL:       "super-secret-token/api/users",
+		Variables: map[string]string{"API_TOKEN": "super-secret-token"},
+	}
+	res := &runner.RunRes{Status: 200, Decoded: `{}`, NetworkDurationMs: 1}
+
+	view := localworkspace.BuildAgentRunResult(localworkspace.AgentRunInput{
+		SavedReq: req,
+		RunReq:   runReq,
+		Result:   res,
+		VarNames: []string{"API_TOKEN"},
+	})
+	if view == nil {
+		t.Fatal("nil view")
+	}
+	if view.ResolvedURL != "{{API_TOKEN}}/api/users" {
+		t.Fatalf("ResolvedURL: got %q, want template without secret", view.ResolvedURL)
+	}
+	if strings.Contains(view.ResolvedURL, "super-secret") {
+		t.Fatalf("ResolvedURL leaked secret: %q", view.ResolvedURL)
+	}
+}
+
+func TestBuildAgentRunResult_GrpcTargetDoesNotExposeVariableValues(t *testing.T) {
+	req := &localworkspace.SavedRequest{
+		URL:            "{{GRPC}}",
+		GrpcFullMethod: "demo.v1.UserService/GetUser",
+	}
+	runReq := &runner.RunReq{
+		URL:        "8.tcp.us-cal-1.ngrok.io:18044",
+		MethodType: "UNARY",
+		Variables:  map[string]string{"GRPC": "8.tcp.us-cal-1.ngrok.io:18044"},
+	}
+	res := &runner.RunRes{
+		Status:            503,
+		GrpcStatus:        int(codes.Unavailable),
+		NetworkDurationMs: 1,
+	}
+
+	view := localworkspace.BuildAgentRunResult(localworkspace.AgentRunInput{
+		SavedReq: req,
+		RunReq:   runReq,
+		Result:   res,
+		VarNames: []string{"GRPC"},
+	})
+	if view.GrpcTarget != "{{GRPC}}" {
+		t.Fatalf("GrpcTarget leaked interpolated host: %q", view.GrpcTarget)
+	}
+}
+
+func TestBuildAgentRunResult_RedactsURLWhenTemplateUnavailable(t *testing.T) {
+	runReq := &runner.RunReq{
+		Method:    "GET",
+		URL:       "https://super-secret-token.example.com/api",
+		Variables: map[string]string{"API_TOKEN": "super-secret-token"},
+	}
+	res := &runner.RunRes{Status: 200, Decoded: `{}`, NetworkDurationMs: 1}
+
+	view := localworkspace.BuildAgentRunResult(localworkspace.AgentRunInput{
+		RunReq:   runReq,
+		Result:   res,
+		VarNames: []string{"API_TOKEN"},
+	})
+	if view == nil {
+		t.Fatal("nil view")
+	}
+	if strings.Contains(view.ResolvedURL, "super-secret") {
+		t.Fatalf("ResolvedURL leaked secret: %q", view.ResolvedURL)
+	}
+	if view.ResolvedURL != "https://{{API_TOKEN}}.example.com/api" {
+		t.Fatalf("ResolvedURL: got %q", view.ResolvedURL)
+	}
+}
 
 func TestBuildAgentRunResult_HTTPDemo200(t *testing.T) {
 	req := &localworkspace.SavedRequest{Name: "Get User", Method: "GET", URL: "/api/demo/users/u1"}
@@ -124,6 +206,27 @@ func TestBuildAgentRunResult_GrpcUnavailable(t *testing.T) {
 	}
 	if view.Status != 503 {
 		t.Fatalf("status: %d", view.Status)
+	}
+}
+
+func TestBuildAgentRunResult_HTTPConnectionFailure(t *testing.T) {
+	req := &localworkspace.SavedRequest{Method: "GET", URL: "http://127.0.0.1:1"}
+	runReq := &runner.RunReq{Method: "GET", URL: "http://127.0.0.1:1"}
+	res := &runner.RunRes{
+		RunError:          "failed to execute request: HTTP request failed: dial tcp 127.0.0.1:1: connect: connection refused",
+		NetworkDurationMs: 3,
+	}
+
+	view := localworkspace.BuildAgentRunResult(localworkspace.AgentRunInput{
+		SavedReq: req,
+		RunReq:   runReq,
+		Result:   res,
+	})
+	if view.OK || view.FailureKind != "connection" {
+		t.Fatalf("view: %#v", view)
+	}
+	if view.Decoded != "" || view.ErrorMessage == "" {
+		t.Fatalf("decoded=%q errorMessage=%q", view.Decoded, view.ErrorMessage)
 	}
 }
 
