@@ -34,14 +34,6 @@ func (s *Service) loadRegistryForCollection(col *localworkspace.Collection) (*re
 	return s.loadCollectionRegistry(col.ID)
 }
 
-func (s *Service) registryOptional(collectionID string) *registry.Service {
-	reg, _, err := s.loadCollectionRegistry(collectionID)
-	if err != nil {
-		return nil
-	}
-	return reg
-}
-
 // loadCollectionRegistry refreshes protos for the collection on every call so a
 // prior collection's registry is never reused. An empty proto set is valid for
 // HTTP-only collections. Registry and runner are returned atomically so

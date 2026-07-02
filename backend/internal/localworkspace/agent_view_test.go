@@ -55,7 +55,7 @@ func TestSummarizeRequestForAgent_HTTPDemo(t *testing.T) {
 		URL:          "/api/demo/users/user-123",
 		ResponseType: "demo.v1.GetUserResponse",
 	}
-	view := localworkspace.SummarizeRequestForAgent(col, req, localworkspace.EnvConfig{}, nil)
+	view := localworkspace.SummarizeRequestForAgent(col, req, localworkspace.EnvConfig{}, nil, nil)
 	if view.Transport != "HTTP" {
 		t.Fatalf("transport: %q", view.Transport)
 	}
@@ -84,7 +84,7 @@ message GetUserRequest { string id = 1; } message GetUserResponse { string id = 
 		ProtoMessage:   "demo.v1.GetUserRequest",
 		ResponseType:   "demo.v1.GetUserResponse",
 	}
-	view := localworkspace.SummarizeRequestForAgent(col, req, localworkspace.EnvConfig{}, reg)
+	view := localworkspace.SummarizeRequestForAgent(col, req, localworkspace.EnvConfig{}, reg, nil)
 	if view.Transport != "gRPC" {
 		t.Fatalf("transport: %q", view.Transport)
 	}
@@ -102,7 +102,7 @@ func TestSummarizeRequestForAgent_RequiredVariables(t *testing.T) {
 		Name: "With Var",
 		URL:  "{{host}}/path",
 	}
-	view := localworkspace.SummarizeRequestForAgent(col, req, localworkspace.EnvConfig{}, nil)
+	view := localworkspace.SummarizeRequestForAgent(col, req, localworkspace.EnvConfig{}, nil, nil)
 	if len(view.RequiredVariables) != 1 || view.RequiredVariables[0].Name != "host" {
 		t.Fatalf("requiredVariables: %#v", view.RequiredVariables)
 	}
@@ -126,7 +126,7 @@ func TestSummarizeRequestForAgent_DoesNotExposeResolvedValues(t *testing.T) {
 		URL:  "{{API_TOKEN}}/api",
 	}
 	cfg := localworkspace.EnvConfigFromBridge(home)
-	view := localworkspace.SummarizeRequestForAgent(col, req, cfg, nil)
+	view := localworkspace.SummarizeRequestForAgent(col, req, cfg, nil, nil)
 	if len(view.RequiredVariables) != 0 {
 		t.Fatalf("expected no required variables, got %#v", view.RequiredVariables)
 	}

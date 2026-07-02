@@ -2,6 +2,8 @@ package mcp_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -64,6 +66,62 @@ func TestCall_ListCollections(t *testing.T) {
 	}
 	if len(out.Collections) != 1 || out.Collections[0].Name != testCollectionName {
 		t.Fatalf("collections: %#v", out.Collections)
+	}
+}
+
+func TestCall_ListRequests_ProtoLoadFailure(t *testing.T) {
+	home := t.TempDir()
+	colDir := filepath.Join(home, "collections")
+	if err := os.MkdirAll(colDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	collection := `{
+  "version": 1,
+  "id": "bad-proto",
+  "name": "Bad Proto Collection",
+  "requests": [{"id": "r1", "name": "Unary RPC", "url": "localhost:50051", "grpcFullMethod": "demo.v1.UserService/GetUser"}]
+}`
+	if err := os.WriteFile(filepath.Join(colDir, "bad-proto.json"), []byte(collection), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	protoDir := filepath.Join(colDir, "bad-proto", "protos")
+	if err := os.MkdirAll(protoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(protoDir, "bad.proto"), []byte("this is not valid proto syntax"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OWLPOST_HOME", home)
+
+	session, cleanup := connectTestServer(t)
+	defer cleanup()
+
+	text, isErr := callToolText(t, session, "owlpost_list_requests", map[string]any{
+		"collectionName": "Bad Proto Collection",
+	})
+	if isErr {
+		t.Fatalf("unexpected error: %s", text)
+	}
+
+	var out struct {
+		Requests []struct {
+			Name            string `json:"name"`
+			Invocable       bool   `json:"invocable"`
+			InvocableReason string `json:"invocableReason"`
+		} `json:"requests"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, text)
+	}
+	if len(out.Requests) != 1 {
+		t.Fatalf("requests: %#v", out.Requests)
+	}
+	req := out.Requests[0]
+	if req.Invocable {
+		t.Fatal("expected not invocable")
+	}
+	if req.InvocableReason == "" || req.InvocableReason == "proto registry not loaded" {
+		t.Fatalf("expected actual load error in invocableReason, got %q", req.InvocableReason)
 	}
 }
 

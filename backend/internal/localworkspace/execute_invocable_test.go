@@ -1,9 +1,28 @@
 package localworkspace
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
+
+func TestInvocable_RegistryLoadError(t *testing.T) {
+	req := &SavedRequest{
+		GrpcFullMethod: "demo.v1.UserService/GetUser",
+	}
+	loadErr := errors.New("load protos: bad.proto:1:1: syntax error")
+
+	inv, reason := Invocable(req, nil, loadErr)
+	if inv {
+		t.Fatal("expected not invocable")
+	}
+	if reason != loadErr.Error() {
+		t.Fatalf("reason = %q, want %q", reason, loadErr.Error())
+	}
+	if strings.Contains(reason, "proto registry not loaded") {
+		t.Fatalf("expected actual load error, got generic message: %q", reason)
+	}
+}
 
 func TestInvocableForMethodType(t *testing.T) {
 	tests := []struct {

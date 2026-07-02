@@ -1,6 +1,7 @@
 package localworkspace_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -36,6 +37,67 @@ func TestBuildAgentRunResult_DoesNotExposeVariableValuesInURL(t *testing.T) {
 	}
 	if strings.Contains(view.ResolvedURL, "super-secret") {
 		t.Fatalf("ResolvedURL leaked secret: %q", view.ResolvedURL)
+	}
+}
+
+func TestBuildAgentRunResult_DoesNotExposeVariableValuesInErrorMessages(t *testing.T) {
+	req := &localworkspace.SavedRequest{
+		Method: "GET",
+		URL:    "{{API_TOKEN}}/api/users",
+	}
+	runReq := &runner.RunReq{
+		Method:    "GET",
+		URL:       "super-secret-token/api/users",
+		Variables: map[string]string{"API_TOKEN": "super-secret-token"},
+	}
+	runErr := `failed to execute request: HTTP request failed: Get "https://super-secret-token.example.com/api/users": dial tcp: lookup super-secret-token.example.com: no such host`
+	res := &runner.RunRes{RunError: runErr, NetworkDurationMs: 5}
+
+	view := localworkspace.BuildAgentRunResult(localworkspace.AgentRunInput{
+		SavedReq: req,
+		RunReq:   runReq,
+		Result:   res,
+		VarNames: []string{"API_TOKEN"},
+	})
+	if strings.Contains(view.ErrorMessage, "super-secret") {
+		t.Fatalf("ErrorMessage leaked secret: %q", view.ErrorMessage)
+	}
+	if view.ErrorMessage == runErr {
+		t.Fatalf("ErrorMessage was not redacted: %q", view.ErrorMessage)
+	}
+}
+
+func TestBuildAgentRunResult_GrpcMessagesDoNotExposeVariableValues(t *testing.T) {
+	req := &localworkspace.SavedRequest{
+		URL:            "{{GRPC}}",
+		GrpcFullMethod: "demo.v1.UserService/GetUser",
+	}
+	runReq := &runner.RunReq{
+		URL:       "8.tcp.us-cal-1.ngrok.io:18044",
+		Variables: map[string]string{"GRPC": "8.tcp.us-cal-1.ngrok.io:18044"},
+	}
+	grpcMsg := "gRPC dial failed: dial tcp 8.tcp.us-cal-1.ngrok.io:18044: connect: connection refused"
+	res := &runner.RunRes{
+		Status:            503,
+		GrpcStatus:        int(codes.Unavailable),
+		GrpcMessage:       grpcMsg,
+		NetworkDurationMs: 3,
+	}
+
+	view := localworkspace.BuildAgentRunResult(localworkspace.AgentRunInput{
+		SavedReq: req,
+		RunReq:   runReq,
+		Result:   res,
+		VarNames: []string{"GRPC"},
+	})
+	if strings.Contains(view.GrpcMessage, "8.tcp.us-cal-1.ngrok.io") {
+		t.Fatalf("GrpcMessage leaked host: %q", view.GrpcMessage)
+	}
+	if strings.Contains(view.ErrorMessage, "8.tcp.us-cal-1.ngrok.io") {
+		t.Fatalf("ErrorMessage leaked host: %q", view.ErrorMessage)
+	}
+	if view.GrpcMessage == grpcMsg {
+		t.Fatalf("GrpcMessage was not redacted: %q", view.GrpcMessage)
 	}
 }
 
@@ -132,6 +194,9 @@ func TestBuildAgentRunResult_HTTP404(t *testing.T) {
 	if view.FailureKind != "http" || view.Decoded != "" {
 		t.Fatalf("failureKind=%q decoded=%q", view.FailureKind, view.Decoded)
 	}
+	if view.Status != 404 {
+		t.Fatalf("status: %d", view.Status)
+	}
 	if view.ErrorMessage == "" {
 		t.Fatal("expected errorMessage")
 	}
@@ -227,6 +292,16 @@ func TestBuildAgentRunResult_HTTPConnectionFailure(t *testing.T) {
 	}
 	if view.Decoded != "" || view.ErrorMessage == "" {
 		t.Fatalf("decoded=%q errorMessage=%q", view.Decoded, view.ErrorMessage)
+	}
+	if view.Status != 0 {
+		t.Fatalf("pre-response failure must not set HTTP status, got %d", view.Status)
+	}
+	raw, err := json.Marshal(view)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(raw), `"status"`) {
+		t.Fatalf("pre-response failure must omit status in JSON, got %s", raw)
 	}
 }
 

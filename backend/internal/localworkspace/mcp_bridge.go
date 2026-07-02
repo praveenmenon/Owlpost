@@ -119,6 +119,7 @@ func EnvConfigFromBridge(home string) EnvConfig {
 	if snap, err := LoadMCPEnvSnapshot(home); err == nil && snap != nil {
 		if cfg.ActiveEnv == "" || snap.ActiveEnvironment == cfg.ActiveEnv {
 			cfg.BridgeVars = snap.Variables
+			cfg.BridgeVarsUpdatedAt = snap.UpdatedAt
 			if cfg.ActiveEnv == "" {
 				cfg.ActiveEnv = snap.ActiveEnvironment
 			}

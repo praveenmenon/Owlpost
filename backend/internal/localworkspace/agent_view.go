@@ -58,7 +58,7 @@ type AgentRunResultView struct {
 	GrpcMessage      string   `json:"grpcMessage,omitempty"`
 	IsDemo           bool     `json:"isDemo,omitempty"`
 	ErrorMessage     string   `json:"errorMessage,omitempty"`
-	Status           int      `json:"status"`
+	Status           int      `json:"status,omitempty"`
 	Decoded          string   `json:"decoded,omitempty"`
 	DecodeError      string   `json:"decodeError,omitempty"`
 	DurationMs       int64    `json:"durationMs,omitempty"`
@@ -93,8 +93,9 @@ func SummarizeCollectionsForAgent(cols []Collection) []AgentCollectionView {
 }
 
 // SummarizeRequestForAgent builds an agent-facing request summary.
-func SummarizeRequestForAgent(col *Collection, req *SavedRequest, cfg EnvConfig, reg *registry.Service) AgentRequestView {
-	inv, reason := Invocable(req, reg)
+// regErr is the error from loading protos when reg is nil (e.g. parse/merge failure).
+func SummarizeRequestForAgent(col *Collection, req *SavedRequest, cfg EnvConfig, reg *registry.Service, regErr error) AgentRequestView {
+	inv, reason := Invocable(req, reg, regErr)
 	res := ResolveOrAsk(col, req, cfg)
 
 	transport := "HTTP"

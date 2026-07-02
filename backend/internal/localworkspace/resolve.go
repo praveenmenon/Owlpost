@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/praveenmenon/Owlpost/backend/internal/interpolate"
 )
@@ -179,18 +180,52 @@ func loadDiskVariables(col *Collection, cfg EnvConfig) map[string]string {
 			vars[k] = v
 		}
 	}
+	var secretsUpdatedAt string
+	var secretsLoaded bool
 	if cfg.UserDataDir != "" && cfg.OwnerSub != "" && cfg.ActiveEnv != "" {
-		secrets := loadUserDataSecrets(cfg.UserDataDir, cfg.OwnerSub, cfg.ActiveEnv)
+		secrets, updatedAt, loaded := loadUserDataSecrets(cfg.UserDataDir, cfg.OwnerSub, cfg.ActiveEnv)
+		secretsLoaded = loaded
+		secretsUpdatedAt = updatedAt
 		for k, v := range secrets {
 			vars[k] = v
 		}
 	}
-	if cfg.BridgeVars != nil {
+	if cfg.BridgeVars != nil && bridgeVarsShouldApply(cfg.BridgeVarsUpdatedAt, secretsUpdatedAt, secretsLoaded) {
 		for k, v := range cfg.BridgeVars {
 			vars[k] = v
 		}
 	}
 	return vars
+}
+
+// bridgeVarsShouldApply returns whether MCP snapshot vars may override on-disk secrets.
+// When secrets exist with a newer updatedAt than the snapshot, secrets win.
+func bridgeVarsShouldApply(bridgeUpdatedAt, secretsUpdatedAt string, secretsLoaded bool) bool {
+	if !secretsLoaded {
+		return true
+	}
+	bridgeTime := parseUpdatedAt(bridgeUpdatedAt)
+	secretsTime := parseUpdatedAt(secretsUpdatedAt)
+	if secretsTime.IsZero() {
+		return true
+	}
+	if bridgeTime.IsZero() {
+		return false
+	}
+	return !bridgeTime.Before(secretsTime)
+}
+
+func parseUpdatedAt(value string) time.Time {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, value); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
 }
 
 func enumChoicesFor(name string, disk map[string]string, cfg EnvConfig) []string {
@@ -220,21 +255,22 @@ func enumChoicesFor(name string, disk map[string]string, cfg EnvConfig) []string
 	return choices
 }
 
-func loadUserDataSecrets(userDataDir, ownerSub, envName string) map[string]string {
+func loadUserDataSecrets(userDataDir, ownerSub, envName string) (map[string]string, string, bool) {
 	// Mirror desktop/src/secrets-store.ts path layout (read-only).
 	path, err := environmentSecretsPath(userDataDir, ownerSub, envName)
 	if err != nil {
-		return nil
+		return nil, "", false
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, "", false
 	}
 	var payload struct {
 		Variables map[string]string `json:"variables"`
+		UpdatedAt string            `json:"updatedAt,omitempty"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
-		return nil
+		return nil, "", false
 	}
-	return payload.Variables
+	return payload.Variables, payload.UpdatedAt, true
 }

@@ -13,6 +13,54 @@ import (
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
+func TestLoadCollectionRegistry_ProtoParseFailure(t *testing.T) {
+	home := t.TempDir()
+	colDir := filepath.Join(home, "collections")
+	if err := os.MkdirAll(colDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	collection := `{
+  "version": 1,
+  "id": "bad-proto",
+  "name": "Bad Proto",
+  "requests": [{"id": "r1", "name": "Unary", "url": "localhost:50051", "grpcFullMethod": "demo.v1.UserService/GetUser"}]
+}`
+	if err := os.WriteFile(filepath.Join(colDir, "bad-proto.json"), []byte(collection), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	protoDir := filepath.Join(colDir, "bad-proto", "protos")
+	if err := os.MkdirAll(protoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(protoDir, "bad.proto"), []byte("this is not valid proto syntax"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OWLPOST_HOME", home)
+
+	state := sidecarhttp.NewState(obs.NewLogger())
+	svc := NewService(state)
+
+	reg, _, loadErr := svc.loadCollectionRegistry("bad-proto")
+	if loadErr == nil {
+		t.Fatal("expected proto load error")
+	}
+	if reg != nil {
+		t.Fatal("expected nil registry on load failure")
+	}
+
+	col, err := localworkspace.GetCollectionByName(home, "Bad Proto")
+	if err != nil {
+		t.Fatalf("GetCollectionByName: %v", err)
+	}
+	view := localworkspace.SummarizeRequestForAgent(col, &col.Requests[0], localworkspace.EnvConfig{}, reg, loadErr)
+	if view.Invocable {
+		t.Fatal("expected not invocable")
+	}
+	if view.InvocableReason == "" || view.InvocableReason == "proto registry not loaded" {
+		t.Fatalf("expected actual load error in invocableReason, got %q", view.InvocableReason)
+	}
+}
+
 func TestLoadCollectionRegistry_HTTPOnlyCollection(t *testing.T) {
 	home := t.TempDir()
 	collection := `{
@@ -85,16 +133,17 @@ message GetUserRequest { string id = 1; } message GetUserResponse { string id = 
 	svc := NewService(state)
 
 	grpcCol := &localworkspace.Collection{ID: "grpc-col"}
-	if _, _, err := svc.loadRegistryForCollection(grpcCol); err != nil {
+	reg, _, err := svc.loadRegistryForCollection(grpcCol)
+	if err != nil {
 		t.Fatalf("load grpc collection: %v", err)
 	}
-	methods, err := svc.registryOptional("grpc-col").ListRPCMethods()
+	methods, err := reg.ListRPCMethods()
 	if err != nil || len(methods) == 0 {
 		t.Fatalf("expected grpc methods loaded, err=%v methods=%d", err, len(methods))
 	}
 
 	httpCol := &localworkspace.Collection{ID: "http-only"}
-	reg, _, err := svc.loadRegistryForCollection(httpCol)
+	reg, _, err = svc.loadRegistryForCollection(httpCol)
 	if err != nil {
 		t.Fatalf("load http-only collection: %v", err)
 	}

@@ -47,10 +47,10 @@ func registerTools(server *sdkmcp.Server, svc *Service) {
 		if err != nil {
 			return toolError(err)
 		}
-		reg := svc.registryOptional(col.ID)
+		reg, _, regErr := svc.loadCollectionRegistry(col.ID)
 		summaries := make([]localworkspace.AgentRequestView, 0, len(col.Requests))
 		for i := range col.Requests {
-			summaries = append(summaries, localworkspace.SummarizeRequestForAgent(col, &col.Requests[i], svc.envConfig(), reg))
+			summaries = append(summaries, localworkspace.SummarizeRequestForAgent(col, &col.Requests[i], svc.envConfig(), reg, regErr))
 		}
 		return toolJSON(map[string]any{
 			"collectionName": col.Name,

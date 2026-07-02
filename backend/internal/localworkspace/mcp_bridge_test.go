@@ -197,6 +197,73 @@ func TestResolveOrAsk_BridgeStaleVar_StillAsks(t *testing.T) {
 	}
 }
 
+func TestResolveOrAsk_StaleBridgeSnapshot_DoesNotOverrideNewerSecrets(t *testing.T) {
+	home := t.TempDir()
+	userData := t.TempDir()
+	ownerSub := "guest:bridge-test"
+	envName := "staging"
+
+	writeMCPBridge(t, home, localworkspace.MCPBridgePointer{
+		Version:           1,
+		UserDataDir:       userData,
+		OwnerSub:          ownerSub,
+		ActiveEnvironment: envName,
+	})
+	writeBridgeEnvSnapshotWithUpdatedAt(t, home, envName, map[string]string{
+		"apiKey": "stale-from-snapshot",
+	}, "2026-01-01T00:00:00.000Z")
+	writeEnvSnapshotWithUpdatedAt(t, userData, ownerSub, envName, map[string]string{
+		"apiKey": "fresh-from-secrets",
+	}, "2026-06-01T00:00:00.000Z")
+
+	col := &localworkspace.Collection{ID: "c1"}
+	req := &localworkspace.SavedRequest{
+		ID:      "r1",
+		Headers: []localworkspace.HeaderKV{{Key: "Authorization", Value: "Bearer {{apiKey}}"}},
+		URL:     "https://api.example.com",
+	}
+	cfg := localworkspace.EnvConfigFromBridge(home)
+	res := localworkspace.ResolveOrAsk(col, req, cfg)
+	if len(res.RequiredInputs) != 0 {
+		t.Fatalf("expected no required inputs, got %#v", res.RequiredInputs)
+	}
+	if res.DiskResolved["apiKey"] != "fresh-from-secrets" {
+		t.Fatalf("expected newer on-disk secrets to win, got %#v", res.DiskResolved)
+	}
+}
+
+func TestResolveOrAsk_FresherBridgeSnapshot_OverridesOlderSecrets(t *testing.T) {
+	home := t.TempDir()
+	userData := t.TempDir()
+	ownerSub := "guest:bridge-test"
+	envName := "staging"
+
+	writeMCPBridge(t, home, localworkspace.MCPBridgePointer{
+		Version:           1,
+		UserDataDir:       userData,
+		OwnerSub:          ownerSub,
+		ActiveEnvironment: envName,
+	})
+	writeBridgeEnvSnapshotWithUpdatedAt(t, home, envName, map[string]string{
+		"apiKey": "fresh-from-snapshot",
+	}, "2026-06-01T00:00:00.000Z")
+	writeEnvSnapshotWithUpdatedAt(t, userData, ownerSub, envName, map[string]string{
+		"apiKey": "stale-from-secrets",
+	}, "2026-01-01T00:00:00.000Z")
+
+	col := &localworkspace.Collection{ID: "c1"}
+	req := &localworkspace.SavedRequest{
+		ID:      "r1",
+		Headers: []localworkspace.HeaderKV{{Key: "Authorization", Value: "Bearer {{apiKey}}"}},
+		URL:     "https://api.example.com",
+	}
+	cfg := localworkspace.EnvConfigFromBridge(home)
+	res := localworkspace.ResolveOrAsk(col, req, cfg)
+	if res.DiskResolved["apiKey"] != "fresh-from-snapshot" {
+		t.Fatalf("expected fresher snapshot to win, got %#v", res.DiskResolved)
+	}
+}
+
 func writeMCPBridge(t *testing.T, home string, ptr localworkspace.MCPBridgePointer) {
 	t.Helper()
 	b, err := json.Marshal(ptr)
@@ -209,12 +276,16 @@ func writeMCPBridge(t *testing.T, home string, ptr localworkspace.MCPBridgePoint
 }
 
 func writeBridgeEnvSnapshot(t *testing.T, home, envName string, variables map[string]string) {
+	writeBridgeEnvSnapshotWithUpdatedAt(t, home, envName, variables, "2026-01-01T00:00:00Z")
+}
+
+func writeBridgeEnvSnapshotWithUpdatedAt(t *testing.T, home, envName string, variables map[string]string, updatedAt string) {
 	t.Helper()
 	payload := map[string]any{
 		"version":           1,
 		"activeEnvironment": envName,
 		"variables":         variables,
-		"updatedAt":         "2026-01-01T00:00:00Z",
+		"updatedAt":         updatedAt,
 	}
 	b, err := json.Marshal(payload)
 	if err != nil {
@@ -227,6 +298,10 @@ func writeBridgeEnvSnapshot(t *testing.T, home, envName string, variables map[st
 }
 
 func writeEnvSnapshot(t *testing.T, userDataDir, ownerSub, envName string, variables map[string]string) {
+	writeEnvSnapshotWithUpdatedAt(t, userDataDir, ownerSub, envName, variables, "2026-01-01T00:00:00Z")
+}
+
+func writeEnvSnapshotWithUpdatedAt(t *testing.T, userDataDir, ownerSub, envName string, variables map[string]string, updatedAt string) {
 	t.Helper()
 	hash := hashOwnerSubForTest(ownerSub)
 	dir := filepath.Join(userDataDir, "secrets", "environments", hash)
@@ -235,7 +310,7 @@ func writeEnvSnapshot(t *testing.T, userDataDir, ownerSub, envName string, varia
 	}
 	payload := map[string]any{
 		"variables": variables,
-		"updatedAt": "2026-01-01T00:00:00Z",
+		"updatedAt": updatedAt,
 	}
 	b, err := json.Marshal(payload)
 	if err != nil {

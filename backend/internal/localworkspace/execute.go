@@ -10,7 +10,8 @@ import (
 )
 
 // Invocable reports whether MCP v1 may run this saved request (unary HTTP or unary gRPC).
-func Invocable(req *SavedRequest, reg *registry.Service) (bool, string) {
+// regErr is the error from loading protos when reg is nil (e.g. parse/merge failure).
+func Invocable(req *SavedRequest, reg *registry.Service, regErr error) (bool, string) {
 	if req == nil {
 		return false, "request is nil"
 	}
@@ -19,6 +20,9 @@ func Invocable(req *SavedRequest, reg *registry.Service) (bool, string) {
 		return true, ""
 	}
 	if reg == nil {
+		if regErr != nil {
+			return false, regErr.Error()
+		}
 		return false, "proto registry not loaded"
 	}
 	full := strings.TrimPrefix(grpcMethod, "/")
@@ -48,7 +52,7 @@ func invocableForMethodType(methodType string) (bool, string) {
 
 // SummarizeRequest builds list_requests entry including runSchema from ResolveOrAsk.
 func SummarizeRequest(col *Collection, req *SavedRequest, cfg EnvConfig, reg *registry.Service) RequestSummary {
-	inv, reason := Invocable(req, reg)
+	inv, reason := Invocable(req, reg, nil)
 	res := ResolveOrAsk(col, req, cfg)
 	return RequestSummary{
 		ID:              req.ID,
@@ -71,7 +75,7 @@ func ExecuteSavedRequest(
 	reg *registry.Service,
 	run *runner.Service,
 ) (*SavedRequestRun, error) {
-	if inv, reason := Invocable(req, reg); !inv {
+	if inv, reason := Invocable(req, reg, nil); !inv {
 		return nil, fmt.Errorf("request not invocable: %s", reason)
 	}
 	res := ResolveOrAsk(col, req, cfg)

@@ -36,7 +36,6 @@ func BuildAgentRunResult(in AgentRunInput) *AgentRunResultView {
 	res := in.Result
 
 	view := &AgentRunResultView{
-		Status:     res.Status,
 		DurationMs: res.NetworkDurationMs,
 	}
 	if len(in.VarNames) > 0 {
@@ -67,9 +66,9 @@ func BuildAgentRunResult(in AgentRunInput) *AgentRunResultView {
 	}
 
 	if transport == "gRPC" {
-		populateGrpcRunView(view, res)
+		populateGrpcRunView(view, in, res)
 	} else {
-		populateHTTPRunView(view, res)
+		populateHTTPRunView(view, in, res)
 	}
 	return view
 }
@@ -122,17 +121,39 @@ func redactVariableValues(s string, vars map[string]string) string {
 	return s
 }
 
-func populateGrpcRunView(view *AgentRunResultView, res *runner.RunRes) {
+// agentSafeErrorText redacts secret variable values from runner error strings.
+func agentSafeErrorText(s string, in AgentRunInput) string {
+	if s == "" {
+		return s
+	}
+	var vars map[string]string
+	runURL := ""
+	if in.RunReq != nil {
+		vars = in.RunReq.Variables
+		runURL = strings.TrimSpace(in.RunReq.URL)
+	}
+	out := redactVariableValues(s, vars)
+	safeURL := agentSafeResolvedURL(in)
+	if runURL != "" && safeURL != "" && runURL != safeURL {
+		out = strings.ReplaceAll(out, runURL, safeURL)
+	}
+	return out
+}
+
+func populateGrpcRunView(view *AgentRunResultView, in AgentRunInput, res *runner.RunRes) {
 	view.GrpcStatus = res.GrpcStatus
-	view.GrpcMessage = res.GrpcMessage
+	view.GrpcMessage = agentSafeErrorText(res.GrpcMessage, in)
 	view.GrpcStatusName = codes.Code(res.GrpcStatus).String()
+	if res.Status != 0 {
+		view.Status = res.Status
+	}
 
 	if res.DecodeError != "" {
 		view.OK = false
 		view.Decoded = ""
-		view.DecodeError = res.DecodeError
+		view.DecodeError = agentSafeErrorText(res.DecodeError, in)
 		view.FailureKind = "decode"
-		view.ErrorMessage = res.DecodeError
+		view.ErrorMessage = view.DecodeError
 		return
 	}
 
@@ -140,7 +161,7 @@ func populateGrpcRunView(view *AgentRunResultView, res *runner.RunRes) {
 		view.OK = false
 		view.Decoded = ""
 		view.FailureKind = grpcFailureKind(res.GrpcStatus)
-		view.ErrorMessage = grpcErrorMessage(res.GrpcStatus, res.GrpcMessage)
+		view.ErrorMessage = grpcErrorMessage(res.GrpcStatus, view.GrpcMessage)
 		return
 	}
 
@@ -156,21 +177,23 @@ func HTTPRunErrorResult(err error) *runner.RunRes {
 	return &runner.RunRes{RunError: err.Error()}
 }
 
-func populateHTTPRunView(view *AgentRunResultView, res *runner.RunRes) {
+func populateHTTPRunView(view *AgentRunResultView, in AgentRunInput, res *runner.RunRes) {
 	if res.RunError != "" {
 		view.OK = false
 		view.Decoded = ""
 		view.FailureKind = httpFailureKind(res.RunError)
-		view.ErrorMessage = res.RunError
+		view.ErrorMessage = agentSafeErrorText(res.RunError, in)
 		return
 	}
+
+	view.Status = res.Status
 
 	if res.DecodeError != "" {
 		view.OK = false
 		view.Decoded = ""
-		view.DecodeError = res.DecodeError
+		view.DecodeError = agentSafeErrorText(res.DecodeError, in)
 		view.FailureKind = "decode"
-		view.ErrorMessage = res.DecodeError
+		view.ErrorMessage = view.DecodeError
 		return
 	}
 
