@@ -34,7 +34,8 @@ import {
   trackCollectionProtobufManagement,
   trackCollectionUsage,
   trackEnvironmentCreation,
-  trackActivationMilestone
+  trackActivationMilestone,
+  trackRequestCreation,
 } from '../analytics';
 
 // Inline SVG icons for RPC method types — same height as row content (match delete button ~20px) for consistent row spacing
@@ -284,6 +285,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setExpandedCollections(prev => new Set([...Array.from(prev), collectionId]));
     onRequestSelect(collectionId, '');
     
+    trackRequestCreation(collectionId, 'unspecified', false, false, false, 'sidebar_plus');
+    trackActivationMilestone('first_request_created');
+
     // Track collection usage for creating request
     if (col) {
       trackCollectionUsage(

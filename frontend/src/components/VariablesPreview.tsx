@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Eye, AlertCircle, Copy, Info, Tags, Variable } from 'lucide-react';
+import { Eye, AlertCircle, Copy, Tags, Variable } from 'lucide-react';
 import { Collection, Environment, HeaderKV, BodyField } from '../lib/types';
 import { trackEnvironmentVariableResolution } from '../analytics';
 import { cn } from '../lib/cn';
@@ -102,9 +101,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
   variablesOverride,
   onCreateEnvironment,
 }) => {
-  const navigate = useNavigate();
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
-  const [showPrecedence, setShowPrecedence] = useState(false);
 
   const collectionVars = useMemo(() => (collection?.variables ? collection.variables : {}), [collection]);
   const environmentVars = useMemo(() => (environment?.variables ? environment.variables : {}), [environment]);
@@ -253,21 +250,13 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
           <section className="w-full min-w-0">
             <div className="text-sm text-fg">No active environment.</div>
             <div className="text-xs text-muted mt-1">Using collection and local variables only.</div>
-            <div className="flex flex-wrap items-center gap-3 mt-2" role="group" aria-label="Empty environment actions">
+            <div className="mt-2" role="group" aria-label="Empty environment actions">
               <button
                 type="button"
                 onClick={() => onCreateEnvironment?.()}
                 className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
               >
                 Create environment
-              </button>
-              <button
-                type="button"
-                onClick={() => { navigate('/docs'); }}
-                className="text-xs text-muted hover:text-fg underline"
-                aria-label="Learn variable precedence"
-              >
-                Learn variable precedence
               </button>
             </div>
           </section>
@@ -391,26 +380,6 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
             </div>
           </PreviewSection>
         )}
-
-        <div className="pt-1 border-t border-border mt-auto">
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg py-1"
-            onClick={() => setShowPrecedence(v => !v)}
-            aria-expanded={showPrecedence}
-            aria-controls="dh-variable-precedence"
-          >
-            <Info className="h-3.5 w-3.5 shrink-0" />
-            Variable precedence
-          </button>
-          {showPrecedence && (
-            <div id="dh-variable-precedence" className="mt-2 rounded-md border border-border bg-bg p-3 text-xs text-muted space-y-0.5">
-              <div>1. Environment variables (highest priority)</div>
-              <div>2. Collection variables (base values)</div>
-              <div>3. No variables (fallback)</div>
-            </div>
-          )}
-        </div>
       </div>
     </div>
   );

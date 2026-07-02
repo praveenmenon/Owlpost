@@ -44,6 +44,38 @@ export const getAnalyticsPlatform = (): 'desktop' | 'web' => {
   return (window as any).dh?.platform === 'desktop' ? 'desktop' : 'web';
 };
 
+export type AnalyticsAuthState = 'guest' | 'signed_in' | 'web_anonymous';
+
+let analyticsInstallId: string | null = null;
+let analyticsAuthState: AnalyticsAuthState | null = null;
+
+/** Set stable desktop install ID for event context and user properties. */
+export const setAnalyticsInstallId = (installId: string): void => {
+  analyticsInstallId = installId;
+};
+
+/** Set auth segment for all subsequent events until changed. */
+export const setAnalyticsAuthState = (state: AnalyticsAuthState): void => {
+  analyticsAuthState = state;
+};
+
+/** @internal Test helper */
+export const resetAnalyticsContextForTests = (): void => {
+  analyticsInstallId = null;
+  analyticsAuthState = null;
+};
+
+const getAnalyticsEventContext = (): Record<string, string> => {
+  const ctx: Record<string, string> = {};
+  if (analyticsAuthState) {
+    ctx.auth_state = analyticsAuthState;
+  }
+  if (analyticsInstallId && getAnalyticsPlatform() === 'desktop') {
+    ctx.install_id = analyticsInstallId;
+  }
+  return ctx;
+};
+
 // Initialize GA4
 export const initializeGA4 = (): void => {
   if (!isGA4Enabled()) {
@@ -104,6 +136,7 @@ export const trackEvent = (eventName: string, parameters?: Record<string, any>):
       : 'Owlpost';
 
   window.gtag('event', eventName, {
+    ...getAnalyticsEventContext(),
     ...parameters,
     event_category: eventCategory,
     platform: getAnalyticsPlatform(),
@@ -591,7 +624,8 @@ export const trackRequestCreation = (
   method: string,
   hasProtoMessage: boolean,
   hasResponseType: boolean,
-  hasErrorResponseType: boolean
+  hasErrorResponseType: boolean,
+  source?: 'sidebar_plus' | 'modal'
 ): void => {
   trackEvent('request_creation', {
     collection_id: collectionId,
@@ -599,6 +633,7 @@ export const trackRequestCreation = (
     has_proto_message: hasProtoMessage,
     has_response_type: hasResponseType,
     has_error_response_type: hasErrorResponseType,
+    ...(source ? { source } : {}),
     event_category: 'Requests',
   });
 };
@@ -900,10 +935,17 @@ export const trackSignInCompleted = (
   authMethod: string,
   isFirstSignIn: boolean
 ): void => {
+  setAnalyticsAuthState('signed_in');
   trackEvent('sign_in_completed', {
     auth_method: authMethod,
     is_first_sign_in: isFirstSignIn,
     event_category: 'Authentication',
+  });
+  setAnalyticsUserProperties({
+    auth_method: authMethod,
+    guest_mode: 'false',
+    auth_state: 'signed_in',
+    ...(analyticsInstallId ? { install_id: analyticsInstallId } : {}),
   });
 };
 
@@ -954,18 +996,21 @@ const getMinutesSinceFirstLaunch = (): number | undefined => {
   return Math.round((Date.now() - ts) / 60000);
 };
 
-// Track app first launch (fires once per device)
-export const trackFirstLaunch = (appVersion: string): void => {
+// Track app first launch (fires once per device; call after installId is known)
+export const trackFirstLaunch = (installId: string, appVersion: string): void => {
   if (isMilestoneTracked('first_launch')) return;
   markMilestoneTracked('first_launch');
+  setAnalyticsInstallId(installId);
   try {
     localStorage.setItem(`${MILESTONE_PREFIX}first_launch_ts`, String(Date.now()));
   } catch {}
   trackEvent('app_first_launch', {
+    install_id: installId,
     app_version: appVersion,
     os: (window as any).dh?.os || navigator.platform,
     event_category: 'Activation',
   });
+  setAnalyticsUserProperties({ install_id: installId });
 };
 
 // Track activation milestones (first_collection, first_proto, first_request, first_response)
@@ -986,7 +1031,10 @@ export const trackActivationMilestone = (
 // Set GA4 user properties for segmentation
 export const setAnalyticsUserProperties = (props: {
   auth_method?: string;
+  auth_state?: AnalyticsAuthState;
   app_version?: string;
+  install_id?: string;
+  guest_mode?: string;
   total_collections?: number;
   total_environments?: number;
   total_protos?: number;
@@ -1000,10 +1048,68 @@ export const setAnalyticsUserProperties = (props: {
 };
 
 // Phase 0 guest-local funnel events (desktop)
-export const trackAppOpened = (installId: string): void => {
+export const trackAppOpened = (installId?: string): void => {
   trackEvent('app_opened', {
-    install_id: installId,
+    ...(installId ? { install_id: installId } : {}),
     platform: getAnalyticsPlatform(),
+    event_category: 'Activation',
+  });
+};
+
+/** Signed-in web app load — parallel retention signal to desktop app_opened. */
+export const trackWebAppOpened = (): void => {
+  setAnalyticsAuthState('signed_in');
+  trackAppOpened();
+};
+
+/** Guest desktop boot: first launch + session after installId is resolved. */
+export const bootstrapGuestDesktopAnalytics = async (
+  installId: string,
+  appVersion?: string
+): Promise<void> => {
+  setAnalyticsInstallId(installId);
+  setAnalyticsAuthState('guest');
+  let version = appVersion;
+  if (!version && window.dh?.getAppVersion) {
+    try {
+      version = await window.dh.getAppVersion();
+    } catch {
+      version = undefined;
+    }
+  }
+  if (version) {
+    trackFirstLaunch(installId, version);
+  }
+  trackAppOpened(installId);
+  setAnalyticsUserProperties({
+    install_id: installId,
+    guest_mode: 'true',
+    auth_state: 'guest',
+    ...(version ? { app_version: version } : {}),
+  });
+};
+
+/** Signed-in desktop boot: first launch + session (guest path uses bootstrapGuestDesktopAnalytics). */
+export const bootstrapSignedInDesktopAnalytics = async (installId: string): Promise<void> => {
+  setAnalyticsInstallId(installId);
+  setAnalyticsAuthState('signed_in');
+  let appVersion: string | undefined;
+  if (window.dh?.getAppVersion) {
+    try {
+      appVersion = await window.dh.getAppVersion();
+    } catch {
+      appVersion = undefined;
+    }
+  }
+  if (appVersion) {
+    trackFirstLaunch(installId, appVersion);
+  }
+  trackAppOpened(installId);
+  setAnalyticsUserProperties({
+    install_id: installId,
+    guest_mode: 'false',
+    auth_state: 'signed_in',
+    ...(appVersion ? { app_version: appVersion } : {}),
   });
 };
 
