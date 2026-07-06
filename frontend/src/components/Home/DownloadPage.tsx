@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { useParams, Link, Navigate } from 'react-router-dom';
 import { Download, Monitor, Cpu, HardDrive } from 'lucide-react';
 import { trackDownloadClick } from '../../analytics';
+import { SEO } from '../SEO';
 import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
 import { Footer } from './Footer';
 
@@ -150,6 +151,11 @@ export const DownloadPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#0a0a0b] text-fg">
+      <SEO
+        title={`Download Owlpost for ${platformTitle} - Free Protobuf/gRPC API Client`}
+        description={`Download Owlpost, the free desktop app for testing Protobuf and gRPC APIs, on ${platform ? platformTitle : 'macOS, Windows, and Linux'}.`}
+        path={platform ? `/download/${platform}` : '/download'}
+      />
       <header className="border-b border-border bg-[#0a0a0b]">
         <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
           <Link

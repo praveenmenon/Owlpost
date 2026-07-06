@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { SEO } from '../SEO';
 import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
 import { Footer } from './Footer';
 
@@ -9,6 +10,11 @@ export const RoadmapPage: React.FC = () => {
   }, []);
   return (
     <div className="min-h-screen bg-[#0a0a0b] text-fg">
+      <SEO
+        title="Product Roadmap - Owlpost"
+        description="See what's shipped and what's coming next for Owlpost, the desktop Protobuf/gRPC API client."
+        path="/roadmap"
+      />
       <header className="border-b border-border bg-[#0a0a0b]">
         <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
           <Link to="/home" aria-label="Owlpost" className="flex items-center font-bold text-xl text-fg no-underline">

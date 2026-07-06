@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { SEO } from '../SEO';
 import { CannyPageLayout } from './CannyPageLayout';
 
 export const TermsPage: React.FC = () => {
@@ -11,6 +12,11 @@ export const TermsPage: React.FC = () => {
 
   return (
     <CannyPageLayout mainRef={mainRef} headerDataAttr={{ 'data-terms-header': '1' }}>
+      <SEO
+        title="Terms & Conditions - Owlpost"
+        description="Terms and conditions for using Owlpost, the desktop Protobuf/gRPC API client."
+        path="/terms"
+      />
       <h1 className="text-3xl md:text-5xl font-bold mb-3">📜 Terms & Conditions (a.k.a. "The Rules of the Road")</h1>
       <p className="text-base md:text-lg text-muted mb-8">Welcome to Owlpost. By using our app, you agree to these terms. Nothing scary—just the basics to keep things smooth.</p>
 

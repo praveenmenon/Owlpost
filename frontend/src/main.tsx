@@ -1,6 +1,7 @@
  import React, { useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from 'react-query'
+import { HelmetProvider } from 'react-helmet-async'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import App from './App.tsx'
 import './index.css'
@@ -18,6 +19,7 @@ import { SupportPage } from './components/Home/SupportPage'
 import { PageErrorBoundary } from './components/PageErrorBoundary'
 import { ContactPage } from './components/Home/ContactPage'
 import LoginRedirect from './components/LoginRedirect'
+import { SEO } from './components/SEO'
 import { createRoot as createRootBadge } from "react-dom/client";
 import TransportBadge from "./components/TransportBadge";
 import { RouteChangeTracker } from './RouteChangeTracker';
@@ -96,9 +98,9 @@ const RootRouter: React.FC = () => {
         <Route path="/roadmap" element={<RoadmapPage />} />
         <Route path="/download" element={<DownloadPage />} />
         <Route path="/download/:platform" element={<DownloadPage />} />
-        <Route path="/app" element={<App />} />
-        <Route path="/profile" element={<App />} />
-        <Route path="/login" element={<LoginRedirect />} />
+        <Route path="/app" element={<><SEO title="Owlpost App" description="Owlpost application." path="/app" noindex /><App /></>} />
+        <Route path="/profile" element={<><SEO title="Owlpost App" description="Owlpost application." path="/profile" noindex /><App /></>} />
+        <Route path="/login" element={<><SEO title="Owlpost App" description="Owlpost application." path="/login" noindex /><LoginRedirect /></>} />
         {/* Fallback to home for any unmatched routes */}
         <Route path="*" element={<Navigate to={isDesktop ? '/app' : '/home'} replace />} />
       </Routes>
@@ -108,9 +110,11 @@ const RootRouter: React.FC = () => {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RootRouter />
-    </QueryClientProvider>
+    <HelmetProvider>
+      <QueryClientProvider client={queryClient}>
+        <RootRouter />
+      </QueryClientProvider>
+    </HelmetProvider>
   </React.StrictMode>,
 )
 

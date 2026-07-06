@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { SEO } from '../SEO';
 import { CannyPageLayout } from './CannyPageLayout';
 
 export const PrivacyPage: React.FC = () => {
@@ -10,6 +11,11 @@ export const PrivacyPage: React.FC = () => {
 
   return (
     <CannyPageLayout mainRef={mainRef} headerDataAttr={{ 'data-privacy-header': '1' }}>
+        <SEO
+          title="Privacy Policy - Owlpost"
+          description="Owlpost's privacy policy: how we collect, use, and protect your personal information under GDPR and CCPA/CPRA."
+          path="/privacy"
+        />
         <div className="text-center mb-12 pb-8 border-b border-border">
           <h1 className="text-3xl md:text-5xl font-bold mb-2">Privacy Policy</h1>
           <p className="text-base md:text-lg text-muted italic">How we protect and handle your personal information</p>

@@ -57,6 +57,12 @@ export const setAnalyticsInstallId = (installId: string): void => {
 /** Set auth segment for all subsequent events until changed. */
 export const setAnalyticsAuthState = (state: AnalyticsAuthState): void => {
   analyticsAuthState = state;
+  // Also propagate as a sticky default so GA4's auto-collected events
+  // (session_start, first_visit, scroll, user_engagement) pick it up too,
+  // not just events sent through trackEvent().
+  if (isGA4Enabled() && window.gtag) {
+    window.gtag('set', { auth_state: state });
+  }
 };
 
 /** @internal Test helper */
@@ -100,10 +106,6 @@ export const initializeGA4 = (): void => {
     page_title: document.title,
     page_location: window.location.href,
     send_page_view: false, // We'll handle page views manually for SPA
-    custom_map: {
-      dimension1: 'platform',
-    },
-    platform,
   });
 
   gaDebug(`GA4: Initialized with measurement ID ${GA4_MEASUREMENT_ID} (platform: ${platform})`);
@@ -111,17 +113,11 @@ export const initializeGA4 = (): void => {
 
 // Track page view
 export const trackPageView = (pagePath: string, pageTitle?: string): void => {
-  if (!isGA4Enabled() || !window.gtag) {
-    return;
-  }
-
-  window.gtag('event', 'page_view', {
+  trackEvent('page_view', {
     page_path: pagePath,
     page_title: pageTitle || document.title,
     page_location: window.location.origin + pagePath,
   });
-
-  gaDebug(`GA4: Page view tracked - ${pagePath}`);
 };
 
 // Track custom events
@@ -746,11 +742,13 @@ export const trackHomeCTAClick = (
 
 // Track download button clicks
 export const trackDownloadClick = (
-  platform: 'mac' | 'windows' | 'linux' | 'unknown',
+  targetOs: 'mac' | 'windows' | 'linux' | 'unknown',
   source: 'home' | 'download_page' | 'header'
 ): void => {
   trackEvent('download_click', {
-    platform,
+    // Named target_os (not platform) so it isn't clobbered by trackEvent's
+    // own `platform` field (web/desktop app platform, a different concept).
+    target_os: targetOs,
     source,
     event_category: 'Marketing',
   });

@@ -1,4 +1,5 @@
 import React, { useEffect, useCallback, useState, useRef } from 'react';
+import { SEO } from '../SEO';
 import { CannyPageLayout } from './CannyPageLayout';
 import { AiAgentsMcpDocsSection, MCP_NAV_ITEMS } from './AiAgentsMcpDocsSection';
 
@@ -126,7 +127,13 @@ export const DocsPage: React.FC = () => {
   }, []);
 
   return (
-    <CannyPageLayout mainRef={mainRef} headerDataAttr={{ 'data-docs-header': '1' }}>
+    <>
+      <SEO
+        title="Documentation - Owlpost"
+        description="Guides and reference docs for testing Protobuf and gRPC APIs with Owlpost, including MCP and AI agent setup."
+        path="/docs"
+      />
+      <CannyPageLayout mainRef={mainRef} headerDataAttr={{ 'data-docs-header': '1' }}>
       <div className="flex gap-8 lg:gap-12">
         <nav
           aria-label="Docs sections"
@@ -232,5 +239,6 @@ export const DocsPage: React.FC = () => {
         </div>
       </div>
     </CannyPageLayout>
+    </>
   );
 };
