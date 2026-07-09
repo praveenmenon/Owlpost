@@ -334,7 +334,6 @@ jobs:
           VITE_WEB3FORMS_ACCESS_KEY: ${{ secrets.VITE_WEB3FORMS_ACCESS_KEY }}
         run: |
           if [ -z "$VITE_API_BASE" ]; then echo "VITE_API_BASE is empty"; exit 1; fi
-          npm ci -C frontend
           ./build-frontend.sh prod
 
       - name: Deploy Frontend (Firebase Hosting)

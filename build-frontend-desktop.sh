@@ -26,6 +26,10 @@ case $ENV in
     ;;
 esac
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/verify-web3forms-build-env.sh
+source "$SCRIPT_DIR/scripts/verify-web3forms-build-env.sh"
+
 cd frontend
 
 VITE_DEPLOY_ENV="$ENV" \
@@ -33,6 +37,7 @@ VITE_GA4_MEASUREMENT_ID="$GA4_ID" \
 VITE_CANNY_BOARD_BUGS="${VITE_CANNY_BOARD_BUGS:-}" \
 VITE_CANNY_BOARD_FEATURES="${VITE_CANNY_BOARD_FEATURES:-}" \
 VITE_CANNY_BOARD_CONTACT="${VITE_CANNY_BOARD_CONTACT:-}" \
+VITE_WEB3FORMS_ACCESS_KEY="${VITE_WEB3FORMS_ACCESS_KEY:-}" \
 BUILD_TARGET=desktop \
 APP_VERSION="${APP_VERSION:-}" \
 npm run build:desktop

@@ -25,7 +25,11 @@ case $ENV in
     ;;
 esac
 
-# Build the frontend (pass Canny board tokens from env so CI/local can set them)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/verify-web3forms-build-env.sh
+source "$SCRIPT_DIR/scripts/verify-web3forms-build-env.sh"
+
+# Build the frontend (pass public VITE_* tokens from env so CI/local can set them)
 cd frontend
 npm ci
 VITE_DEPLOY_ENV="$ENV" \
@@ -33,6 +37,7 @@ VITE_GA4_MEASUREMENT_ID="$GA4_ID" \
 VITE_CANNY_BOARD_BUGS="${VITE_CANNY_BOARD_BUGS:-}" \
 VITE_CANNY_BOARD_FEATURES="${VITE_CANNY_BOARD_FEATURES:-}" \
 VITE_CANNY_BOARD_CONTACT="${VITE_CANNY_BOARD_CONTACT:-}" \
+VITE_WEB3FORMS_ACCESS_KEY="${VITE_WEB3FORMS_ACCESS_KEY:-}" \
 npm run build
 
 # Replace placeholder in built HTML

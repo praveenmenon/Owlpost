@@ -134,6 +134,7 @@ temp/
 # Local agent skills and internal docs (not shipped with the product)
 .agents/
 docs/
+skills-lock.json
 
 # OS generated files
 .DS_Store

@@ -302,7 +302,6 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf frontend/dist
-          npm ci -C frontend
           ./build-frontend.sh test
 
       - name: Deploy Frontend (Firebase Hosting)
@@ -387,6 +386,7 @@ jobs:
           VITE_CANNY_BOARD_CONTACT: ${{ secrets.VITE_CANNY_BOARD_CONTACT }}
           VITE_WEB3FORMS_ACCESS_KEY: ${{ secrets.VITE_WEB3FORMS_ACCESS_KEY }}
         run: |
+          source ../scripts/verify-web3forms-build-env.sh
           npm ci
           npm run build:desktop
       

@@ -304,7 +304,6 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf frontend/dist
-          npm ci -C frontend
           ./build-frontend.sh dev
 
       - name: Deploy Frontend (Firebase Hosting)
@@ -413,6 +412,7 @@ jobs:
           VITE_CANNY_BOARD_CONTACT: ${{ secrets.VITE_CANNY_BOARD_CONTACT }}
           VITE_WEB3FORMS_ACCESS_KEY: ${{ secrets.VITE_WEB3FORMS_ACCESS_KEY }}
         run: |
+          source ../scripts/verify-web3forms-build-env.sh
           npm ci
           npm run build:desktop
       
@@ -864,7 +864,9 @@ jobs:
           VITE_CANNY_BOARD_FEATURES: ${{ secrets.VITE_CANNY_BOARD_FEATURES }}
           VITE_CANNY_BOARD_CONTACT: ${{ secrets.VITE_CANNY_BOARD_CONTACT }}
           VITE_WEB3FORMS_ACCESS_KEY: ${{ secrets.VITE_WEB3FORMS_ACCESS_KEY }}
-        run: npm run build:desktop
+        run: |
+          source ../scripts/verify-web3forms-build-env.sh
+          npm run build:desktop
 
       - name: Assert frontend artifacts exist
         working-directory: ./frontend
