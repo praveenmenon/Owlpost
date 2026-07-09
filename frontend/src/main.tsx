@@ -6,6 +6,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import App from './App.tsx'
 import './index.css'
 import { initThemeEarly, migrateThemeToDesktopSettings, applyTheme, getStoredTheme, setTheme, type ThemeMode } from './lib/theme'
+import { isMarketingPath, initMarketingTheme } from './lib/marketingTheme'
 import { syncLocalExecFromDesktop } from './lib/config'
 import { Home } from './components/Home/Home'
 import { DesktopHome } from './components/DesktopHome'
@@ -14,10 +15,12 @@ import { DocsPage } from './components/Home/DocsPage'
 import { PrivacyPage } from './components/Home/PrivacyPage'
 import { TermsPage } from './components/Home/TermsPage'
 import { RoadmapPage } from './components/Home/RoadmapPage'
+import { FeaturesPage } from './components/Home/FeaturesPage'
 import { DownloadPage } from './components/Home/DownloadPage'
 import { SupportPage } from './components/Home/SupportPage'
 import { PageErrorBoundary } from './components/PageErrorBoundary'
 import { ContactPage } from './components/Home/ContactPage'
+import { MarketingThemeSync } from './components/Home/MarketingThemeSync'
 import LoginRedirect from './components/LoginRedirect'
 import { SEO } from './components/SEO'
 import { createRoot as createRootBadge } from "react-dom/client";
@@ -45,11 +48,16 @@ const RootRouter: React.FC = () => {
   const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
 
   useEffect(() => {
-    // Marketing pages (web) are always dark-themed, but we should NOT overwrite
-    // the user's stored desktop theme preference on app relaunch.
+    const onMarketing = isMarketingPath(window.location.pathname);
+
     if (!isDesktop) {
-      // Apply only (do not persist)
-      applyTheme('dark');
+      if (onMarketing) {
+        initMarketingTheme();
+      } else {
+        applyTheme(getStoredTheme() ?? 'dark');
+      }
+    } else if (onMarketing) {
+      initMarketingTheme();
     } else if (window.dh?.getThemePreference) {
       void migrateThemeToDesktopSettings();
       window.dh.getThemePreference().then((mainTheme: string) => {
@@ -86,9 +94,11 @@ const RootRouter: React.FC = () => {
   return (
     <BrowserRouter>
       <RouteChangeTracker />
+      <MarketingThemeSync />
       <Routes>
         <Route path="/" element={<Navigate to={isDesktop ? '/app' : '/home'} replace />} />
         <Route path="/home" element={isDesktop ? <DesktopHome /> : <Home />} />
+        <Route path="/features" element={<FeaturesPage />} />
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/docs" element={<DocsPage />} />
         <Route path="/support" element={<PageErrorBoundary backLabel="Back to app" backPath="/app"><SupportPage /></PageErrorBoundary>} />

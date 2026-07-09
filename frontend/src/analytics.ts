@@ -1,6 +1,8 @@
 // Google Analytics 4 (GA4) integration for Owlpost
 // This module provides GA4 tracking functionality for the React SPA
 
+import { isMarketingPath } from './lib/marketingTheme';
+
 declare global {
   interface Window {
     gtag: (...args: any[]) => void;
@@ -113,12 +115,46 @@ export const initializeGA4 = (): void => {
 
 // Track page view
 export const trackPageView = (pagePath: string, pageTitle?: string): void => {
+  const pathname = pagePath.split('?')[0] || '/';
+  const meta = getMarketingPageMeta(pathname);
   trackEvent('page_view', {
     page_path: pagePath,
     page_title: pageTitle || document.title,
     page_location: window.location.origin + pagePath,
+    ...meta,
   });
 };
+
+/** GA4 content grouping for marketing vs app routes. */
+export function getMarketingPageMeta(pathname: string): {
+  page_type: 'marketing' | 'app';
+  content_group?: string;
+} {
+  const p = pathname.replace(/\/$/, '') || '/';
+  if (!isMarketingPath(p)) {
+    return { page_type: 'app' };
+  }
+  const byPath: Record<string, string> = {
+    '/': 'home',
+    '/home': 'home',
+    '/features': 'features',
+    '/demo': 'demo',
+    '/docs': 'docs',
+    '/support': 'support',
+    '/contact': 'contact',
+    '/privacy': 'privacy',
+    '/terms': 'terms',
+    '/roadmap': 'roadmap',
+    '/download': 'download',
+  };
+  if (byPath[p]) {
+    return { page_type: 'marketing', content_group: byPath[p] };
+  }
+  if (p.startsWith('/download/')) {
+    return { page_type: 'marketing', content_group: 'download' };
+  }
+  return { page_type: 'marketing', content_group: 'other' };
+}
 
 // Track custom events
 export const trackEvent = (eventName: string, parameters?: Record<string, any>): void => {
@@ -728,14 +764,56 @@ export const trackOnboardingCompletion = (
 
 // ===== HOME PAGE & MARKETING TRACKING =====
 
-// Track home page CTA clicks
-export const trackHomeCTAClick = (
-  ctaType: 'download' | 'get_started' | 'scroll_to_download' | 'demo' | 'docs',
-  location?: string
+export type MarketingCTAType =
+  | 'scroll_to_download'
+  | 'how_it_works'
+  | 'features'
+  | 'compare'
+  | 'docs'
+  | 'contact'
+  | 'enterprise_inquiry'
+  | 'more_details'
+  | 'demo';
+
+export type DownloadClickSource =
+  | 'home'
+  | 'home_download_section'
+  | 'download_page'
+  | 'header';
+
+/** Nav and in-page marketing CTA clicks (header, hero, footer, sections). */
+export const trackMarketingCTAClick = (
+  ctaType: MarketingCTAType,
+  location?: string,
+  linkTarget?: string,
 ): void => {
-  trackEvent('home_cta_click', {
+  trackEvent('marketing_cta_click', {
     cta_type: ctaType,
     location: location?.substring(0, 100),
+    link_target: linkTarget?.substring(0, 200),
+    event_category: 'Marketing',
+  });
+};
+
+/** @deprecated Prefer trackMarketingCTAClick */
+export const trackHomeCTAClick = (
+  ctaType: MarketingCTAType | 'get_started' | 'download' | 'demo' | 'docs',
+  location?: string,
+): void => {
+  const normalized: MarketingCTAType =
+    ctaType === 'get_started'
+      ? 'how_it_works'
+      : ctaType === 'download'
+        ? 'scroll_to_download'
+        : (ctaType as MarketingCTAType);
+  trackMarketingCTAClick(normalized, location);
+};
+
+export const trackMarketingFooterClick = (
+  link: 'home' | 'docs' | 'privacy' | 'terms' | 'contact',
+): void => {
+  trackEvent('marketing_footer_click', {
+    link,
     event_category: 'Marketing',
   });
 };
@@ -743,13 +821,35 @@ export const trackHomeCTAClick = (
 // Track download button clicks
 export const trackDownloadClick = (
   targetOs: 'mac' | 'windows' | 'linux' | 'unknown',
-  source: 'home' | 'download_page' | 'header'
+  source: DownloadClickSource,
 ): void => {
   trackEvent('download_click', {
     // Named target_os (not platform) so it isn't clobbered by trackEvent's
     // own `platform` field (web/desktop app platform, a different concept).
     target_os: targetOs,
     source,
+    event_category: 'Marketing',
+  });
+};
+
+export const trackContactFormSubmit = (
+  outcome: 'success' | 'error',
+  inquiryType?: string,
+): void => {
+  trackEvent('contact_form_submit', {
+    outcome,
+    inquiry_type: inquiryType?.substring(0, 50),
+    event_category: 'Marketing',
+  });
+};
+
+export const trackMarketingThemeChange = (
+  themeMode: 'auto' | 'sand' | 'dark',
+  location = 'header',
+): void => {
+  trackEvent('marketing_theme_change', {
+    theme_mode: themeMode,
+    location,
     event_category: 'Marketing',
   });
 };

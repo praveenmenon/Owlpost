@@ -161,3 +161,12 @@ export function getCannyBoardToken(type: 'bugs' | 'features' | 'contact'): strin
   }
   return token;
 }
+
+/** Web3Forms access key for the contact form (public in frontend bundle). */
+export function getWeb3FormsAccessKey(): string {
+  const key = String(import.meta.env.VITE_WEB3FORMS_ACCESS_KEY || '').trim();
+  if (!key) {
+    console.warn('Web3Forms access key is not configured. Set VITE_WEB3FORMS_ACCESS_KEY environment variable.');
+  }
+  return key;
+}

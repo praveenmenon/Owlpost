@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { scrollToPageTop } from '../../lib/scrollRestoration';
 import { SEO } from '../SEO';
 import { CannyPageLayout } from './CannyPageLayout';
 
@@ -7,7 +8,7 @@ export const TermsPage: React.FC = () => {
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToPageTop();
   }, []);
 
   return (
@@ -17,7 +18,7 @@ export const TermsPage: React.FC = () => {
         description="Terms and conditions for using Owlpost, the desktop Protobuf/gRPC API client."
         path="/terms"
       />
-      <h1 className="text-3xl md:text-5xl font-bold mb-3">📜 Terms & Conditions (a.k.a. "The Rules of the Road")</h1>
+      <h1 className="mkt-page-title mb-3">📜 Terms & Conditions (a.k.a. "The Rules of the Road")</h1>
       <p className="text-base md:text-lg text-muted mb-8">Welcome to Owlpost. By using our app, you agree to these terms. Nothing scary—just the basics to keep things smooth.</p>
 
       <div className="text-xs text-muted mb-10">Last updated: {new Date().toLocaleDateString()}</div>
@@ -57,6 +58,32 @@ export const TermsPage: React.FC = () => {
         </div>
       </section>
 
+      <section className="mb-8" id="contact-form">
+        <h2 className="text-2xl font-semibold mb-3">📨 Contact Form & Communications</h2>
+        <div className="space-y-2 text-base">
+          <p>
+            If you submit our{' '}
+            <Link to="/contact" className="text-accent hover:underline">Contact</Link> form, you agree that we may use
+            the information you provide (such as your name, email, company, country, and message) to respond to your
+            inquiry and follow up with you about your request.
+          </p>
+          <p>
+            Submitting the form also means you agree to our{' '}
+            <Link to="/privacy#contact-form" className="text-accent hover:underline">Privacy Policy</Link>, including how
+            we process and retain contact form data and share it with service providers that help us deliver messages
+            (such as Web3Forms).
+          </p>
+          <p>
+            Please do not submit sensitive personal information through the contact form unless necessary. Do not include
+            passwords, payment card numbers, or confidential API secrets in your message.
+          </p>
+          <p>
+            You can exercise privacy rights related to contact form data as described in our Privacy Policy, including
+            requesting access or deletion where applicable.
+          </p>
+        </div>
+      </section>
+
       <section className="mb-8">
         <h2 className="text-2xl font-semibold mb-3">⚖️ Liability (a.k.a. "Don't blame us if…") </h2>
         <div className="space-y-2 text-base">
@@ -85,8 +112,10 @@ export const TermsPage: React.FC = () => {
       <section className="mb-8">
         <h2 className="text-2xl font-semibold mb-3">📬 Contact</h2>
         <p className="text-base">
-          Questions, concerns, or feedback? Visit our{' '}
-          <Link to="/contact" className="text-accent hover:underline">Contact &amp; Feedback</Link> page to report bugs, request new features, or reach out with any general inquiries.
+          Questions or general inquiries? Visit our{' '}
+          <Link to="/contact" className="text-accent hover:underline">Contact</Link> page.
+          To report bugs or request features, use{' '}
+          <Link to="/support" className="text-accent hover:underline">Support</Link>.
         </p>
       </section>
     </CannyPageLayout>

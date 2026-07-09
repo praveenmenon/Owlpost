@@ -131,6 +131,10 @@ temp/
 # Cursor
 .cursor/
 
+# Local agent skills and internal docs (not shipped with the product)
+.agents/
+docs/
+
 # OS generated files
 .DS_Store
 .DS_Store?

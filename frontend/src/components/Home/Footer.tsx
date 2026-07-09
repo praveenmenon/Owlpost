@@ -1,9 +1,11 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { trackMarketingFooterClick } from '../../analytics';
+import './homeMarketingTheme.css';
 
-const linkClass = 'text-[#71717a] no-underline text-[0.9rem] transition-colors hover:text-fg';
+const linkClass = 'mkt-footer-link text-[0.9rem] no-underline transition-colors';
 
-export const Footer: React.FC = () => {
+export const Footer: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const { pathname } = useLocation();
   const isDocs = pathname.startsWith('/docs');
   const isPrivacy = pathname === '/privacy';
@@ -11,16 +13,14 @@ export const Footer: React.FC = () => {
   const isContact = pathname === '/contact';
 
   return (
-    <footer
-      className="py-12 px-8 border-t"
-      style={{
-        background: '#111113',
-        borderColor: '#27272a',
-      }}
-    >
+    <footer className={`mkt-footer px-8 ${compact ? 'py-5' : 'py-12'}`}>
       <div className="mx-auto max-w-[1200px] flex flex-col md:flex-row justify-between items-center gap-6">
         <div className="flex flex-col md:flex-row items-center gap-12">
-          <Link to="/home" className="flex items-center gap-2.5 font-bold text-xl text-fg no-underline">
+          <Link
+            to="/home"
+            onClick={() => trackMarketingFooterClick('home')}
+            className="mkt-footer-brand flex items-center gap-2.5 font-bold text-xl no-underline"
+          >
             <img
               src="/assets/owlpost_logo/owlpost_logo_32x32.png"
               alt="Owlpost"
@@ -30,28 +30,44 @@ export const Footer: React.FC = () => {
           </Link>
           <div className="flex gap-8">
             {!isDocs && (
-              <Link to="/docs" className={linkClass}>
+              <Link
+                to="/docs"
+                onClick={() => trackMarketingFooterClick('docs')}
+                className={linkClass}
+              >
                 Documentation
               </Link>
             )}
             {!isPrivacy && (
-              <Link to="/privacy" className={linkClass}>
+              <Link
+                to="/privacy"
+                onClick={() => trackMarketingFooterClick('privacy')}
+                className={linkClass}
+              >
                 Privacy
               </Link>
             )}
             {!isTerms && (
-              <Link to="/terms" className={linkClass}>
+              <Link
+                to="/terms"
+                onClick={() => trackMarketingFooterClick('terms')}
+                className={linkClass}
+              >
                 Terms
               </Link>
             )}
             {!isContact && (
-              <Link to="/contact" className={linkClass}>
+              <Link
+                to="/contact"
+                onClick={() => trackMarketingFooterClick('contact')}
+                className={linkClass}
+              >
                 Contact
               </Link>
             )}
           </div>
         </div>
-        <div className="text-[#71717a] text-[0.85rem]">
+        <div className="text-[0.85rem]" style={{ color: 'var(--mkt-footer-muted)' }}>
           Built for developers, by developers.
         </div>
       </div>

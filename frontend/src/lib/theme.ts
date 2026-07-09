@@ -1,3 +1,5 @@
+import { initMarketingTheme, isMarketingPath } from './marketingTheme';
+
 export type ThemeMode = 'light' | 'dark' | 'system' | 'sky-sand' | 'sky-ember';
 
 const STORAGE_KEY = 'themeMode';
@@ -65,6 +67,10 @@ export async function migrateThemeToDesktopSettings(): Promise<void> {
 }
 
 export function initThemeEarly() {
+  if (typeof window !== 'undefined' && isMarketingPath(window.location.pathname)) {
+    initMarketingTheme();
+    return;
+  }
   let stored = getStoredTheme();
   if (!stored) {
     try {

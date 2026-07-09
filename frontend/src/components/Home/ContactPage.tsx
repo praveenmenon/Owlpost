@@ -1,28 +1,49 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { SEO } from '../SEO';
-import { CannyPageLayout } from './CannyPageLayout';
-import { CannyFeedbackSection } from './CannyFeedbackSection';
-import { useCannyPage } from './useCannyPage';
+import { Header } from './Header';
+import { Footer } from './Footer';
+import { ContactForm } from './ContactForm';
+import { homeMarketing } from './homeMarketing';
+import './homeMarketingTheme.css';
 
 export const ContactPage: React.FC = () => {
-  const canny = useCannyPage('/contact');
+  useEffect(() => {
+    try {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+  }, []);
 
   return (
-    <CannyPageLayout>
+    <div className="home-page flex min-h-dvh flex-col">
       <SEO
-        title="Contact & Feedback - Owlpost"
-        description="Share feedback, report bugs, or request features for Owlpost, the desktop Protobuf/gRPC API client."
+        title="Contact Us - Owlpost"
+        description="Get in touch with the Owlpost team for enterprise inquiries, partnerships, support, or general questions."
         path="/contact"
       />
-      <div className="mb-8">
-        <h1 className="text-3xl md:text-5xl font-bold mb-3">Contact & Feedback</h1>
-        <p className="text-base md:text-lg text-muted mb-6">
-          Share your feedback, report bugs, or request new features. Your input
-          helps us make Owlpost better.
-        </p>
-      </div>
+      <Header />
+      <main className="flex flex-1 flex-col pt-[80px] pb-3">
+        <div className="mx-auto w-full max-w-[1200px] px-8 py-2">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(200px,260px)_minmax(0,1fr)] md:items-start md:gap-5">
+            <div className="max-w-md md:max-w-none">
+              <h1 className="mkt-page-title mkt-contact-page-title mb-0">Get in touch</h1>
+              <p className="mt-2 text-[0.9375rem] leading-snug" style={{ color: homeMarketing.muted }}>
+                Questions about enterprise adoption, partnerships, or anything else? Send us a message and we&apos;ll
+                respond as soon as we can. For bugs or feature requests, visit{' '}
+                <Link to="/support" className="text-accent hover:underline">
+                  Support
+                </Link>
+                .
+              </p>
+            </div>
 
-      <CannyFeedbackSection {...canny} widgetWrapperClassName="bg-canny-embed-bg" />
-    </CannyPageLayout>
+            <ContactForm />
+          </div>
+        </div>
+      </main>
+      <Footer compact />
+    </div>
   );
 };

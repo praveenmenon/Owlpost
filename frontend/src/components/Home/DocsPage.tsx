@@ -2,6 +2,7 @@ import React, { useEffect, useCallback, useState, useRef } from 'react';
 import { SEO } from '../SEO';
 import { CannyPageLayout } from './CannyPageLayout';
 import { AiAgentsMcpDocsSection, MCP_NAV_ITEMS } from './AiAgentsMcpDocsSection';
+import { scrollToPageTop } from '../../lib/scrollRestoration';
 
 function scrollToHash(hash: string) {
   if (!hash || hash === '#') return;
@@ -27,6 +28,24 @@ const DOCS_NAV: NavItem[] = [
 
 const SCROLL_SPY_IDS = DOCS_NAV.map((item) => item.id);
 
+/** Fixed header (~88px) + a little breathing room */
+const DOCS_SPY_OFFSET_PX = 120;
+
+function docsScrollContainer(mainEl: HTMLElement | null): HTMLElement | Window {
+  if (mainEl && mainEl.scrollHeight > mainEl.clientHeight + 2) return mainEl;
+  return window;
+}
+
+function pickActiveDocsSection(): string {
+  let active = SCROLL_SPY_IDS[0];
+  for (const id of SCROLL_SPY_IDS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (el.getBoundingClientRect().top <= DOCS_SPY_OFFSET_PX) active = id;
+  }
+  return active;
+}
+
 const MOBILE_NAV = [
   { id: 'features', label: 'Features' },
   { id: 'ai-agents-mcp', label: 'MCP' },
@@ -39,7 +58,7 @@ function NavLink({
   onNavigate,
 }: {
   item: NavItem;
-  activeId: string | null;
+  activeId: string;
   onNavigate: (id: string) => void;
 }) {
   const isActive = activeId === item.id;
@@ -65,8 +84,9 @@ function NavLink({
 
 export const DocsPage: React.FC = () => {
   const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const observerRef = useRef<IntersectionObserver | null>(null);
+  const [activeId, setActiveId] = useState<string>(() =>
+    window.location.hash.replace(/^#/, '') || 'features',
+  );
   const mainRef = useRef<HTMLElement>(null);
 
   const handleNavigate = useCallback((id: string) => {
@@ -82,48 +102,32 @@ export const DocsPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const syncActive = () => setActiveId(pickActiveDocsSection());
+
     if (window.location.hash) {
       handleHashScroll();
     } else {
-      mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollToPageTop();
+      setActiveId('features');
     }
+    requestAnimationFrame(syncActive);
+
     window.addEventListener('hashchange', handleHashScroll);
     return () => window.removeEventListener('hashchange', handleHashScroll);
   }, [handleHashScroll]);
 
   useEffect(() => {
-    const root = mainRef.current;
-    if (!root) return;
+    const mainEl = mainRef.current;
+    const scrollEl = docsScrollContainer(mainEl);
+    const syncActive = () => setActiveId(pickActiveDocsSection());
 
-    const visible = new Map<string, number>();
-
-    observerRef.current = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          visible.set(entry.target.id, entry.intersectionRatio);
-        }
-        let bestId: string | null = null;
-        let bestRatio = 0;
-        for (const id of SCROLL_SPY_IDS) {
-          const ratio = visible.get(id) ?? 0;
-          if (ratio > bestRatio) {
-            bestRatio = ratio;
-            bestId = id;
-          }
-        }
-        if (bestId && bestRatio > 0) {
-          setActiveId(bestId);
-        }
-      },
-      { root, rootMargin: '-20% 0px -60% 0px', threshold: [0, 0.1, 0.25, 0.5] },
-    );
-
-    for (const id of SCROLL_SPY_IDS) {
-      const el = document.getElementById(id);
-      if (el) observerRef.current.observe(el);
-    }
-
-    return () => observerRef.current?.disconnect();
+    syncActive();
+    scrollEl.addEventListener('scroll', syncActive, { passive: true });
+    window.addEventListener('resize', syncActive);
+    return () => {
+      scrollEl.removeEventListener('scroll', syncActive);
+      window.removeEventListener('resize', syncActive);
+    };
   }, []);
 
   return (
@@ -137,7 +141,7 @@ export const DocsPage: React.FC = () => {
       <div className="flex gap-8 lg:gap-12">
         <nav
           aria-label="Docs sections"
-          className="hidden md:block w-48 lg:w-52 shrink-0 sticky top-8 self-start max-h-[calc(100vh-12rem)] overflow-y-auto custom-scrollbar"
+          className="hidden md:block w-48 lg:w-52 shrink-0 sticky top-6 self-start max-h-[calc(100vh-10rem)] overflow-y-auto custom-scrollbar"
         >
           <p className="text-xs font-semibold uppercase tracking-wide text-muted mb-3 pl-3">On this page</p>
           <div className="space-y-0.5">
@@ -148,7 +152,7 @@ export const DocsPage: React.FC = () => {
         </nav>
 
         <div className="flex-1 min-w-0">
-          <h1 className="text-3xl md:text-5xl font-bold mb-3">Docs</h1>
+          <h1 className="mkt-page-title mb-3">Docs</h1>
           <p className="text-base md:text-lg text-muted mb-4">
             Feature reference and release notes for Owlpost.
           </p>

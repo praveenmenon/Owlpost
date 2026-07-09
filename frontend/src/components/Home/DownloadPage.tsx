@@ -3,8 +3,10 @@ import { useParams, Link, Navigate } from 'react-router-dom';
 import { Download, Monitor, Cpu, HardDrive } from 'lucide-react';
 import { trackDownloadClick } from '../../analytics';
 import { SEO } from '../SEO';
-import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
 import { Footer } from './Footer';
+import { Header } from './Header';
+import { useMarketingTheme } from './useMarketingTheme';
+import './homeMarketingTheme.css';
 
 type LatestReleaseAsset = {
   id: number;
@@ -72,7 +74,8 @@ const AVAILABLE_PLATFORMS = ['mac', 'windows'] as const;
 
 export const DownloadPage: React.FC = () => {
   const { platform } = useParams<{ platform: string }>();
-  const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
+  const { isDark } = useMarketingTheme();
+  const heroShot = isDark ? '/assets/app-hero-dark.png' : '/assets/app-hero-light.png';
 
   useEffect(() => {
     try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch { window.scrollTo(0, 0); }
@@ -150,31 +153,15 @@ export const DownloadPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#0a0a0b] text-fg">
+    <div className="home-page min-h-screen">
       <SEO
         title={`Download Owlpost for ${platformTitle} - Free Protobuf/gRPC API Client`}
         description={`Download Owlpost, the free desktop app for testing Protobuf and gRPC APIs, on ${platform ? platformTitle : 'macOS, Windows, and Linux'}.`}
         path={platform ? `/download/${platform}` : '/download'}
       />
-      <header className="border-b border-border bg-[#0a0a0b]">
-        <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
-          <Link
-            to={isDesktop ? '/app' : '/home'}
-            aria-label="Owlpost"
-            className="flex items-center font-bold text-xl text-fg no-underline"
-          >
-            <img
-              src={LOGO_SRC}
-              srcSet={LOGO_SRCSET}
-              sizes="48px"
-              alt=""
-              className="h-12 w-12"
-            />
-          </Link>
-        </div>
-      </header>
+      <Header />
 
-      <main className="mx-auto max-w-[1200px] px-8 py-12">
+      <main className="mx-auto max-w-[1200px] px-8 py-12 pt-[112px]">
         <div className="text-center mb-12">
           <h1 className="text-3xl md:text-4xl font-bold mb-4">
             Download Owlpost for {platformTitle}
@@ -189,11 +176,13 @@ export const DownloadPage: React.FC = () => {
         <div className="mb-12">
           <div className="relative max-w-2xl mx-auto">
             <img
-              src="/assets/app-hero-dark.png"
+              src={heroShot}
               alt="Owlpost Desktop App"
               className="w-full rounded-2xl shadow-2xl border border-border"
             />
-            <div className="absolute inset-0 rounded-2xl bg-gradient-to-t from-black/20 to-transparent" />
+            {isDark ? (
+              <div className="absolute inset-0 rounded-2xl bg-gradient-to-t from-black/20 to-transparent" />
+            ) : null}
           </div>
         </div>
 

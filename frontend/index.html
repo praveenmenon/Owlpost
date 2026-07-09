@@ -3,6 +3,35 @@
   <head>
     <meta charset="UTF-8" />
 
+    <script>
+      (function(){
+        function isMarketingPath(pathname){
+          var p=pathname.replace(/\/$/,'')||'/';
+          if(['/','/home','/features','/contact','/demo'].indexOf(p)!==-1) return true;
+          var prefixes=['/docs','/privacy','/terms','/support','/roadmap','/download'];
+          for(var i=0;i<prefixes.length;i++){
+            var prefix=prefixes[i];
+            if(p===prefix||p.indexOf(prefix+'/')===0) return true;
+          }
+          return false;
+        }
+        if(!isMarketingPath(location.pathname)) return;
+        var KEY='owlpost-theme',m=localStorage.getItem(KEY),h=new Date().getHours();
+        var t=(m==='sand'||m==='dark')?m:((h>=7&&h<19)?'sand':'dark');
+        document.documentElement.setAttribute('data-marketing-theme',t);
+        document.documentElement.setAttribute('data-marketing-theme-mode',m||'auto');
+        document.documentElement.setAttribute('data-theme',t==='sand'?'sky-sand':'dark');
+        document.documentElement.classList.toggle('dark',t!=='sand');
+      })();
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
     <!-- Favicons (Owlpost logo; 32x32 as primary for tab icon) -->
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/owlpost_logo/owlpost_logo_32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/assets/owlpost_logo/owlpost_logo_16x16.png" />
