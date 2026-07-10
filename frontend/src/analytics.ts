@@ -110,6 +110,9 @@ export const initializeGA4 = (): void => {
     send_page_view: false, // We'll handle page views manually for SPA
   });
 
+  // Sticky default so GA4 auto-collected events carry platform after re-init.
+  window.gtag('set', { platform });
+
   gaDebug(`GA4: Initialized with measurement ID ${GA4_MEASUREMENT_ID} (platform: ${platform})`);
 };
 

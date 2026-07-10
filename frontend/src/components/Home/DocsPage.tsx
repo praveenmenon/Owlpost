@@ -88,40 +88,87 @@ export const DocsPage: React.FC = () => {
     window.location.hash.replace(/^#/, '') || 'features',
   );
   const mainRef = useRef<HTMLElement>(null);
+  const hashNavLockRef = useRef(false);
+  const releaseHashNavLockRef = useRef<(() => void) | null>(null);
+
+  const releaseHashNavLock = useCallback(() => {
+    releaseHashNavLockRef.current?.();
+    releaseHashNavLockRef.current = null;
+    hashNavLockRef.current = false;
+  }, []);
+
+  const beginHashNavigation = useCallback((id: string) => {
+    releaseHashNavLock();
+    hashNavLockRef.current = true;
+    setActiveId(id);
+
+    const scrollEl = docsScrollContainer(mainRef.current);
+    let debounceTimer: ReturnType<typeof setTimeout>;
+    let maxTimer: ReturnType<typeof setTimeout>;
+
+    const finish = () => {
+      if (!hashNavLockRef.current) return;
+      scrollEl.removeEventListener('scroll', onScroll);
+      scrollEl.removeEventListener('scrollend', finish);
+      clearTimeout(debounceTimer);
+      clearTimeout(maxTimer);
+      hashNavLockRef.current = false;
+      releaseHashNavLockRef.current = null;
+      setActiveId(pickActiveDocsSection());
+    };
+
+    const onScroll = () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(finish, 100);
+    };
+
+    scrollEl.addEventListener('scroll', onScroll, { passive: true });
+    scrollEl.addEventListener('scrollend', finish, { once: true });
+    maxTimer = setTimeout(finish, 1000);
+
+    releaseHashNavLockRef.current = finish;
+  }, [releaseHashNavLock]);
+
+  const scrollToSection = useCallback((id: string) => {
+    beginHashNavigation(id);
+    scrollToHash(`#${id}`);
+  }, [beginHashNavigation]);
 
   const handleNavigate = useCallback((id: string) => {
-    scrollToHash(`#${id}`);
+    scrollToSection(id);
     window.history.replaceState(null, '', `#${id}`);
-    setActiveId(id);
-  }, []);
+  }, [scrollToSection]);
 
   const handleHashScroll = useCallback(() => {
-    scrollToHash(window.location.hash);
     const id = window.location.hash.replace(/^#/, '');
-    if (id) setActiveId(id);
-  }, []);
+    if (!id) return;
+    scrollToSection(id);
+  }, [scrollToSection]);
 
   useEffect(() => {
-    const syncActive = () => setActiveId(pickActiveDocsSection());
-
     if (window.location.hash) {
       handleHashScroll();
     } else {
       scrollToPageTop();
       setActiveId('features');
     }
-    requestAnimationFrame(syncActive);
 
     window.addEventListener('hashchange', handleHashScroll);
-    return () => window.removeEventListener('hashchange', handleHashScroll);
-  }, [handleHashScroll]);
+    return () => {
+      window.removeEventListener('hashchange', handleHashScroll);
+      releaseHashNavLock();
+    };
+  }, [handleHashScroll, releaseHashNavLock]);
 
   useEffect(() => {
     const mainEl = mainRef.current;
     const scrollEl = docsScrollContainer(mainEl);
-    const syncActive = () => setActiveId(pickActiveDocsSection());
+    const syncActive = () => {
+      if (hashNavLockRef.current) return;
+      setActiveId(pickActiveDocsSection());
+    };
 
-    syncActive();
+    if (!window.location.hash) syncActive();
     scrollEl.addEventListener('scroll', syncActive, { passive: true });
     window.addEventListener('resize', syncActive);
     return () => {

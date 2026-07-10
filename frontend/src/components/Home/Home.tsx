@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { SEO } from '../SEO';
 import { SOFTWARE_APPLICATION_JSONLD } from '../seoData';
 import { Header } from './Header';
@@ -10,22 +11,24 @@ import { Comparison } from './Comparison';
 import { ForTeams } from './ForTeams';
 import { DesktopDownload } from './DesktopDownload';
 import { Footer } from './Footer';
+import { GrpcModeIconSprite } from './GrpcModeIconSprite';
+import { scrollToMarketingSection } from './marketingNav';
 import './homeMarketingTheme.css';
 
 export const Home: React.FC = () => {
+  const { hash } = useLocation();
+
   useEffect(() => {
-    const hash = window.location.hash.replace(/^#/, '');
-    if (!hash) return;
-    const el = document.getElementById(hash);
-    if (el) {
-      requestAnimationFrame(() => {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    }
-  }, []);
+    const id = hash.replace(/^#/, '');
+    if (!id) return;
+    requestAnimationFrame(() => {
+      scrollToMarketingSection(id);
+    });
+  }, [hash]);
 
   return (
     <div className="home-page min-h-screen">
+      <GrpcModeIconSprite />
       <div className="home-page__content">
       <SEO
         title="Owlpost - Protobuf & gRPC API Client"

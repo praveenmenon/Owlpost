@@ -6,6 +6,10 @@ import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { useScrollLock } from '../lib/useScrollLock';
 import { trackSettingsInteraction, trackThemeChange, trackUpdateCheck, isAnalyticsOptedOut, setAnalyticsOptOut, initializeGA4 } from '../analytics';
+import {
+  pendingUpdateMarkdownComponents,
+  releaseNotesMarkdownComponents,
+} from '../lib/releaseNotesMarkdownComponents';
 
 import { type ThemeMode, getStoredTheme, setTheme as persistTheme } from '../lib/theme';
 type SettingsTab = 'theme' | 'update' | 'mcp' | 'about';
@@ -37,64 +41,6 @@ const MCP_COPY_ANALYTICS: Record<McpClientId, Parameters<typeof trackSettingsInt
   codex: 'mcp_copy_codex',
   kiro: 'mcp_copy_kiro',
   copilot_cli: 'mcp_copy_copilot_cli',
-};
-
-const pendingUpdateMarkdownComponents = {
-  h1: ({ children }: { children?: React.ReactNode }) => (
-    <h1 className="text-base font-semibold text-fg mt-3 first:mt-0">{children}</h1>
-  ),
-  h2: ({ children }: { children?: React.ReactNode }) => (
-    <h2 className="text-sm font-semibold text-fg mt-3 first:mt-0">{children}</h2>
-  ),
-  h3: ({ children }: { children?: React.ReactNode }) => (
-    <h3 className="text-sm font-medium text-fg mt-2 first:mt-0">{children}</h3>
-  ),
-  p: ({ children }: { children?: React.ReactNode }) => (
-    <p className="text-sm text-muted leading-relaxed mt-1 first:mt-0">{children}</p>
-  ),
-  ul: ({ children }: { children?: React.ReactNode }) => (
-    <ul className="mt-1 pl-4 list-disc text-muted space-y-0.5">{children}</ul>
-  ),
-  li: ({ children }: { children?: React.ReactNode }) => (
-    <li className="text-sm leading-relaxed">{children}</li>
-  ),
-  a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
-    <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2 hover:text-accent/80">
-      {children}
-    </a>
-  ),
-  code: ({ children }: { children?: React.ReactNode }) => (
-    <code className="px-1 py-0.5 rounded bg-accent/10 text-xs font-mono text-fg">{children}</code>
-  ),
-};
-
-const releaseNotesMarkdownComponents = {
-  h1: ({ children }: { children?: React.ReactNode }) => (
-    <h1 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h1>
-  ),
-  h2: ({ children }: { children?: React.ReactNode }) => (
-    <h2 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h2>
-  ),
-  h3: ({ children }: { children?: React.ReactNode }) => (
-    <h3 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h3>
-  ),
-  p: ({ children }: { children?: React.ReactNode }) => (
-    <p className="text-sm text-muted leading-relaxed mt-1 first:mt-0">{children}</p>
-  ),
-  ul: ({ children }: { children?: React.ReactNode }) => (
-    <ul className="mt-1 pl-4 list-disc text-muted space-y-0.5">{children}</ul>
-  ),
-  li: ({ children }: { children?: React.ReactNode }) => (
-    <li className="text-sm leading-relaxed">{children}</li>
-  ),
-  a: ({ href, children }: { href?: string; children?: React.ReactNode }) => (
-    <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2 hover:text-accent/80">
-      {children}
-    </a>
-  ),
-  code: ({ children }: { children?: React.ReactNode }) => (
-    <code className="px-1 py-0.5 rounded bg-accent/10 text-[11px] font-mono text-fg">{children}</code>
-  ),
 };
 
 interface McpSetupResult {

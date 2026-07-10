@@ -343,6 +343,8 @@ export function initHomeAnimations(): () => void {
   }
 
   /* ---- Animation 3: gRPC mode tabs + feed reveal ---- */
+  var grpcTabCleanups: Array<() => void> = [];
+
   function initGrpcDemo(){
     var tabs = document.querySelectorAll('.grpc-tab');
     var flows = document.querySelectorAll('.grpc-flow');
@@ -463,12 +465,18 @@ export function initHomeAnimations(): () => void {
     }
 
     tabs.forEach(function(tab){
-      tab.addEventListener('click', function(){
+      function onTabClick(){
         switchMode(tab.getAttribute('data-mode'));
+      }
+      tab.addEventListener('click', onTabClick);
+      grpcTabCleanups.push(function(){
+        tab.removeEventListener('click', onTabClick);
       });
     });
 
     switchMode('unary');
+
+    grpcTabCleanups.push(clearSeq);
   }
 
   /* ---- Animation 4: MCP discover → run ---- */
@@ -616,5 +624,7 @@ export function initHomeAnimations(): () => void {
     _cancelled = true;
     _timers.forEach(function(id){ clearTimeout(id); });
     if (grpcInterval) clearInterval(grpcInterval);
+    grpcTabCleanups.forEach(function(fn){ fn(); });
+    grpcTabCleanups = [];
   };
 }
