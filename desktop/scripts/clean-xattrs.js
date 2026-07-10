@@ -56,6 +56,11 @@ exports.default = async function cleanXattrs(context) {
     await require("./stage-win-icon.js").default(context);
   }
 
+  // Unsigned/local pack checks skip xattr sanitization (only needed before codesign).
+  if (process.env.SKIP_SIGNING_ASSETS === "1") {
+    return;
+  }
+
   if (process.platform !== "darwin") return;
 
   const { appOutDir, packager } = context || {};
