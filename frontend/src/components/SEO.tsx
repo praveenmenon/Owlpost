@@ -1,3 +1,4 @@
+import type { FC } from 'react';
 import { Helmet } from 'react-helmet-async';
 
 const SITE_URL = 'https://owlpostapp.com';
@@ -13,7 +14,7 @@ interface SEOProps {
 }
 
 /** Per-route document title, meta description, canonical URL, and social tags. */
-export const SEO: React.FC<SEOProps> = ({ title, description, path, noindex, image, structuredData }) => {
+export const SEO: FC<SEOProps> = ({ title, description, path, noindex, image, structuredData }) => {
   const url = `${SITE_URL}${path}`;
   return (
     <Helmet>

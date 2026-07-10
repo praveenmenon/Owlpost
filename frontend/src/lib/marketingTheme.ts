@@ -125,7 +125,8 @@ export function marketingThemeInitScript(): string {
     if(!isMarketingPath(location.pathname)) return;
     var host=location.hostname;
     var isLocal=host==='localhost'||host==='127.0.0.1'||host==='[::1]';
-    var KEY='owlpost-theme',stored=isLocal?localStorage.getItem(KEY):null;
+    var KEY='owlpost-theme',stored=null;
+    try { if(isLocal) stored=localStorage.getItem(KEY); } catch(e) {}
     var mode='auto';
     if(isLocal&&(stored==='sand'||stored==='dark')) mode=stored;
     var prefersDark=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;

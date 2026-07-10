@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type FC } from 'react';
 import { useLocation } from 'react-router-dom';
 import { trackPageView } from './analytics';
 import { scrollToPageTop } from './lib/scrollRestoration';
@@ -7,7 +7,7 @@ import { scrollToPageTop } from './lib/scrollRestoration';
  * RouteChangeTracker component for tracking SPA route changes in GA4
  * and restoring scroll position when navigating to a new page.
  */
-export const RouteChangeTracker: React.FC = () => {
+export const RouteChangeTracker: FC = () => {
   const location = useLocation();
   const prevPathname = useRef(location.pathname);
 
