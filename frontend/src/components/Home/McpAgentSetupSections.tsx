@@ -102,7 +102,7 @@ const AGENT_GUIDES: AgentGuide[] = [
 
 function AgentBlock({ guide }: { guide: AgentGuide }) {
   return (
-    <div id={guide.id} className="scroll-mt-24 pt-6 first:pt-0 border-t border-border/50 first:border-0">
+    <div id={guide.id} className="scroll-mt-8 pt-6 first:pt-0 border-t border-border/50 first:border-0">
       <h4 className="text-base font-semibold text-fg mb-2">{guide.name}</h4>
       <ol className="list-decimal pl-5 space-y-1.5 text-sm text-muted">
         {guide.steps.map((step) => (

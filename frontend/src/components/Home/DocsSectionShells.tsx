@@ -10,7 +10,7 @@ export function DocsProseSection({
   children: React.ReactNode;
 }) {
   return (
-    <section id={id} className="scroll-mt-24 border-b border-border/50 pb-8 mb-8 last:border-0">
+    <section id={id} className="scroll-mt-8 border-b border-border/50 pb-8 mb-8 last:border-0">
       <h3 className="text-lg font-semibold text-fg mb-3">{title}</h3>
       {children}
     </section>
@@ -27,7 +27,7 @@ export function DocsStepsSection({
   children: React.ReactNode;
 }) {
   return (
-    <section id={id} className="scroll-mt-24 border-b border-border/50 pb-8 mb-8">
+    <section id={id} className="scroll-mt-8 border-b border-border/50 pb-8 mb-8">
       <h3 className="text-lg font-semibold text-fg mb-3">{title}</h3>
       {children}
     </section>
@@ -44,7 +44,7 @@ export function DocsTroubleSection({
   children: React.ReactNode;
 }) {
   return (
-    <section id={id} className="scroll-mt-24 pb-4">
+    <section id={id} className="scroll-mt-8 pb-4">
       <h3 className="text-lg font-semibold text-fg mb-4">{title}</h3>
       <div className="space-y-5">{children}</div>
     </section>

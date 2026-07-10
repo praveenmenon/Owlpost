@@ -298,10 +298,10 @@ jobs:
           VITE_CANNY_BOARD_BUGS: ${{ secrets.VITE_CANNY_BOARD_BUGS }}
           VITE_CANNY_BOARD_FEATURES: ${{ secrets.VITE_CANNY_BOARD_FEATURES }}
           VITE_CANNY_BOARD_CONTACT: ${{ secrets.VITE_CANNY_BOARD_CONTACT }}
+          VITE_WEB3FORMS_ACCESS_KEY: ${{ secrets.VITE_WEB3FORMS_ACCESS_KEY }}
         run: |
           set -euo pipefail
           rm -rf frontend/dist
-          npm ci -C frontend
           ./build-frontend.sh test
 
       - name: Deploy Frontend (Firebase Hosting)
@@ -384,6 +384,7 @@ jobs:
           VITE_CANNY_BOARD_BUGS: ${{ secrets.VITE_CANNY_BOARD_BUGS }}
           VITE_CANNY_BOARD_FEATURES: ${{ secrets.VITE_CANNY_BOARD_FEATURES }}
           VITE_CANNY_BOARD_CONTACT: ${{ secrets.VITE_CANNY_BOARD_CONTACT }}
+          VITE_WEB3FORMS_ACCESS_KEY: ${{ secrets.VITE_WEB3FORMS_ACCESS_KEY }}
         run: |
           npm ci
           npm run build:desktop
@@ -514,7 +515,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v4
         with:
-          go-version: '1.25.11'
+          go-version: '1.25.12'
 
       - name: Build Owlpost sidecar binaries
         run: make build-sidecar

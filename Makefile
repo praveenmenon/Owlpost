@@ -26,12 +26,12 @@ help:
 	@echo "  test-desktop  - Run desktop unit tests (workspace core)"
 	@echo ""
 	@echo "Quality:"
-	@echo "  check        - Run all pre-commit checks (typecheck, lint, build) - RECOMMENDED before push"
+	@echo "  check        - Run pre-push checks (backend, frontend, desktop typecheck) - fast"
 	@echo "  ci           - Full local gate: check + test + audit"
 	@echo "  ci-strict    - Deep validation: backend race tests + mod tidy, frontend lint/test/build, desktop pack, audits"
 	@echo "  check-frontend - TypeScript and ESLint checks for frontend"
 	@echo "  check-desktop - TypeScript check for desktop"
-	@echo "  check-desktop-pack - Verify desktop electron-builder pack (schema/deps); builds frontend+desktop if needed"
+	@echo "  check-desktop-pack - Full electron-builder pack (slow; run before desktop releases)"
 	@echo "  check-backend - Go vet and build check for backend"
 	@echo ""
 	@echo "Security:"
@@ -251,7 +251,7 @@ install-deps:
 
 install-frontend-deps:
 	@echo "Installing frontend dependencies..."
-	@cd frontend && npm install
+	@cd frontend && npm ci
 
 install-desktop-deps:
 	@if [ ! -d desktop/node_modules/@grpc/grpc-js ]; then \
@@ -308,8 +308,8 @@ dev-backend:
 # Pre-commit / CI Checks - Run these before pushing to catch errors early
 # ============================================================================
 
-# Run all checks (mimics CI pipeline)
-check: check-backend check-frontend check-desktop check-desktop-pack
+# Run all checks (mimics CI pipeline; desktop pack is in ci-strict / check-desktop-pack)
+check: check-backend check-frontend check-desktop
 	@echo ""
 	@echo "✅ All checks passed! Safe to push."
 
@@ -454,9 +454,9 @@ audit-backend:
 	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 	@echo "🔒 Auditing backend (Go)..."
 	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-	@cd backend && GOTOOLCHAIN=go1.25.11 go vet ./...
+	@cd backend && GOTOOLCHAIN=go1.25.12 go vet ./...
 	@echo "✓ Go vet passed"
-	@cd backend && GOTOOLCHAIN=go1.25.11 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	@cd backend && GOTOOLCHAIN=go1.25.12 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 	@echo "✓ Backend audit passed"
 	@echo ""
 

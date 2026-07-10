@@ -107,7 +107,7 @@ const TROUBLESHOOTING_ITEMS = [
 
 export const AiAgentsMcpDocsSection: React.FC<AiAgentsMcpDocsSectionProps> = ({ isDesktop }) => {
   return (
-    <section id="ai-agents-mcp" className="scroll-mt-24 mb-14">
+    <section id="ai-agents-mcp" className="scroll-mt-8 mb-14">
       <h2 className="text-2xl font-semibold mb-6">AI agents (MCP)</h2>
 
       <DocsProseSection id={MCP_SECTION_IDS.overview} title="Overview">

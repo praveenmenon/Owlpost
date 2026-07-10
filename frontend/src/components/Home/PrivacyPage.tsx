@@ -1,32 +1,24 @@
-import React, { useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
-import { Footer } from './Footer';
+import React, { useEffect, useRef } from 'react';
+import { scrollToPageTop } from '../../lib/scrollRestoration';
+import { SEO } from '../SEO';
+import { CannyPageLayout } from './CannyPageLayout';
 
 export const PrivacyPage: React.FC = () => {
+  const mainRef = useRef<HTMLElement>(null);
+
   useEffect(() => {
-    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch { window.scrollTo(0, 0); }
+    scrollToPageTop();
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#0a0a0b] text-fg">
-      <header className="border-b border-border bg-[#0a0a0b]">
-        <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
-          <Link to="/home" aria-label="Owlpost" className="flex items-center font-bold text-xl text-fg no-underline">
-            <img
-              src={LOGO_SRC}
-              srcSet={LOGO_SRCSET}
-              sizes="48px"
-              alt=""
-              className="h-12 w-12"
-            />
-          </Link>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-[1200px] px-8 py-12 pb-24">
+    <CannyPageLayout mainRef={mainRef} headerDataAttr={{ 'data-privacy-header': '1' }}>
+        <SEO
+          title="Privacy Policy - Owlpost"
+          description="Owlpost's privacy policy: how we collect, use, and protect your personal information under GDPR and CCPA/CPRA."
+          path="/privacy"
+        />
         <div className="text-center mb-12 pb-8 border-b border-border">
-          <h1 className="text-3xl md:text-5xl font-bold mb-2">Privacy Policy</h1>
+          <h1 className="mkt-page-title mb-2">Privacy Policy</h1>
           <p className="text-base md:text-lg text-muted italic">How we protect and handle your personal information</p>
           <div className="mt-6 inline-block px-5 py-3 text-sm font-mono text-accent bg-accent/10 border border-accent/20 rounded">
             Effective Date: February 2, 2026
@@ -42,7 +34,7 @@ export const PrivacyPage: React.FC = () => {
           <li>Application Name: Owlpost</li>
           <li>Available Platforms: Web Application, macOS Desktop Application, Windows Desktop Application</li>
           <li>Website: <a href="https://www.owlpostapp.com/" className="text-accent hover:underline">https://www.owlpostapp.com/</a></li>
-          <li>Contact Email: <a href="mailto:privacy@owlpost.dev" className="text-accent hover:underline">privacy@owlpost.dev</a></li>
+          <li>Contact Email: <a href="mailto:owlpostapp@gmail.com" className="text-accent hover:underline">owlpostapp@gmail.com</a></li>
         </ul>
 
         <h2 className="text-2xl font-semibold mt-12 mb-4 pt-4">2. Scope of This Policy</h2>
@@ -60,7 +52,7 @@ export const PrivacyPage: React.FC = () => {
         <ul className="list-disc pl-6 space-y-2 mb-6">
           <li><strong>Account Information:</strong> Name, email address, username, and password (via Auth0)</li>
           <li><strong>Profile Information:</strong> Optional profile details you choose to provide</li>
-          <li><strong>Communication Data:</strong> Information you provide when contacting support or providing feedback</li>
+          <li><strong>Communication Data:</strong> Information you provide when contacting support, submitting our contact form, or providing feedback (such as your name, email address, company, country, inquiry type, and message content)</li>
         </ul>
 
         <h3 className="text-xl font-semibold mt-8 mb-3">3.2 Automatically Collected Information</h3>
@@ -82,6 +74,23 @@ export const PrivacyPage: React.FC = () => {
           <li><strong>Analytics Cookies:</strong> Help us understand how users interact with Owlpost</li>
           <li><strong>Preference Cookies:</strong> Remember your settings and preferences</li>
         </ul>
+
+        <h3 className="text-xl font-semibold mt-8 mb-3" id="contact-form">3.5 Contact Form Data</h3>
+        <p className="text-base mb-4">
+          When you submit our website contact form, we collect the information you provide (such as your name, email address, company, country, inquiry type, and message). We use this information to:
+        </p>
+        <ul className="list-disc pl-6 space-y-2 mb-4">
+          <li>Read and respond to your inquiry</li>
+          <li>Follow up with you by email or other contact methods you provide</li>
+          <li>Evaluate enterprise, partnership, or support requests</li>
+          <li>Maintain records of our communications where reasonably necessary</li>
+        </ul>
+        <p className="text-base mb-4">
+          By submitting the contact form, you acknowledge that we may use your information for these purposes. Our legal bases for processing contact form data include <strong>legitimate interests</strong> (responding to inquiries and operating our business) and, where applicable, <strong>consent</strong> or <strong>pre-contractual steps</strong> at your request (for example, evaluating a commercial discussion).
+        </p>
+        <p className="text-base mb-6">
+          Contact form submissions are processed through <strong>Web3Forms</strong>, a third-party form delivery service that forwards your message to us by email. Web3Forms processes your submission on our behalf and is contractually required to handle data only for form delivery and related spam prevention. We do not use contact form data for unrelated marketing unless you separately opt in, and we do not sell contact form data.
+        </p>
 
         <h2 className="text-2xl font-semibold mt-12 mb-4 pt-4">4. Legal Basis for Processing (GDPR)</h2>
         <p className="text-base mb-4">For users in the EEA, UK, and Switzerland, we process your personal data under the following legal bases:</p>
@@ -110,6 +119,10 @@ export const PrivacyPage: React.FC = () => {
                 <td className="px-5 py-3">Consent</td>
                 <td className="px-5 py-3">Marketing communications and optional features (you may withdraw consent at any time)</td>
               </tr>
+              <tr className="border-t border-border">
+                <td className="px-5 py-3">Legitimate Interests / Pre-contractual Steps</td>
+                <td className="px-5 py-3">Responding to contact form submissions and following up on inquiries you initiate</td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -119,7 +132,7 @@ export const PrivacyPage: React.FC = () => {
         <ul className="list-disc pl-6 space-y-2 mb-6">
           <li><strong>Service Delivery:</strong> Provide, maintain, and improve Owlpost functionality</li>
           <li><strong>Account Management:</strong> Create and manage your account, authenticate access</li>
-          <li><strong>Communication:</strong> Send service updates, respond to inquiries, provide support</li>
+          <li><strong>Communication:</strong> Send service updates, respond to inquiries (including contact form submissions), provide support, and follow up on requests you initiate</li>
           <li><strong>Analytics:</strong> Analyze usage patterns to improve features and user experience</li>
           <li><strong>Security:</strong> Detect and prevent fraud, abuse, and security incidents</li>
           <li><strong>Legal Compliance:</strong> Comply with applicable laws and regulations</li>
@@ -136,6 +149,7 @@ export const PrivacyPage: React.FC = () => {
           <li>Cloud hosting and infrastructure</li>
           <li>Analytics and performance monitoring</li>
           <li>Customer support tools</li>
+          <li>Contact form delivery (Web3Forms)</li>
           <li>Authentication (Auth0)</li>
         </ul>
         <p className="text-base mb-6">These providers are contractually bound to protect your data and use it only for specified purposes.</p>
@@ -181,7 +195,7 @@ export const PrivacyPage: React.FC = () => {
         <h3 className="text-xl font-semibold mt-8 mb-3">7.3 How to Exercise Your Rights</h3>
         <p className="text-base mb-4">To exercise any of your privacy rights, please:</p>
         <ul className="list-disc pl-6 space-y-2 mb-4">
-          <li>Email us at: <a href="mailto:privacy@owlpost.dev" className="text-accent hover:underline">privacy@owlpost.dev</a></li>
+          <li>Email us at: <a href="mailto:owlpostapp@gmail.com" className="text-accent hover:underline">owlpostapp@gmail.com</a></li>
           <li>Submit a request through our website: <a href="https://www.owlpostapp.com/" className="text-accent hover:underline">https://www.owlpostapp.com/</a></li>
         </ul>
         <p className="text-base mb-6">We will respond to your request within 30 days (GDPR) or 45 days (CCPA/CPRA). We may need to verify your identity before processing your request.</p>
@@ -237,7 +251,7 @@ export const PrivacyPage: React.FC = () => {
           <li>Comply with legal obligations</li>
           <li>Resolve disputes and enforce agreements</li>
         </ul>
-        <p className="text-base mb-6">Generally, we retain account information for 2 years after account closure. After this period, we securely delete or anonymize your data. Usage analytics may be retained in anonymized form indefinitely for statistical purposes.</p>
+        <p className="text-base mb-6">Generally, we retain account information for 2 years after account closure. Contact form submissions and related correspondence are typically retained for up to 2 years after our last communication with you, unless a longer period is required for legal, security, or business record-keeping purposes. After these periods, we securely delete or anonymize your data where practicable. Usage analytics may be retained in anonymized form indefinitely for statistical purposes.</p>
 
         <h2 className="text-2xl font-semibold mt-12 mb-4 pt-4">10. International Data Transfers</h2>
         <p className="text-base mb-4">Owlpost may transfer your personal information to servers located outside your country of residence. When we transfer data from the EEA, UK, or Switzerland to other countries, we ensure appropriate safeguards are in place:</p>
@@ -260,7 +274,7 @@ export const PrivacyPage: React.FC = () => {
 
         <h2 className="text-2xl font-semibold mt-12 mb-4 pt-4">12. Children's Privacy</h2>
         <p className="text-base mb-4">Owlpost is not intended for use by children under 16 years of age. We do not knowingly collect personal information from children under 16. If we become aware that we have collected personal information from a child under 16, we will take steps to delete such information promptly.</p>
-        <p className="text-base mb-6">If you believe we have collected information from a child under 16, please contact us at <a href="mailto:privacy@owlpost.dev" className="text-accent hover:underline">privacy@owlpost.dev</a>.</p>
+        <p className="text-base mb-6">If you believe we have collected information from a child under 16, please contact us at <a href="mailto:owlpostapp@gmail.com" className="text-accent hover:underline">owlpostapp@gmail.com</a>.</p>
 
         <h2 className="text-2xl font-semibold mt-12 mb-4 pt-4">13. Changes to This Privacy Policy</h2>
         <p className="text-base mb-4">We may update this Privacy Policy from time to time to reflect changes in our practices or legal requirements. We will notify you of material changes by:</p>
@@ -274,7 +288,7 @@ export const PrivacyPage: React.FC = () => {
         <h2 className="text-2xl font-semibold mt-12 mb-4 pt-4">14. Contact Us</h2>
         <p className="text-base mb-4">If you have questions, concerns, or requests regarding this Privacy Policy or our data practices, please contact us:</p>
         <ul className="list-disc pl-6 space-y-2 mb-6">
-          <li><strong>Email:</strong> <a href="mailto:privacy@owlpost.dev" className="text-accent hover:underline">privacy@owlpost.dev</a></li>
+          <li><strong>Email:</strong> <a href="mailto:owlpostapp@gmail.com" className="text-accent hover:underline">owlpostapp@gmail.com</a></li>
           <li><strong>Website:</strong> <a href="https://www.owlpostapp.com/" className="text-accent hover:underline">https://www.owlpostapp.com/</a></li>
         </ul>
 
@@ -286,9 +300,6 @@ export const PrivacyPage: React.FC = () => {
           <p>Last Updated: February 2, 2026</p>
           <p className="mt-2">This policy complies with GDPR (EU Regulation 2016/679) and CCPA/CPRA (California Civil Code Sections 1798.100-1798.199).</p>
         </div>
-      </main>
-
-      <Footer />
-    </div>
+    </CannyPageLayout>
   );
 };

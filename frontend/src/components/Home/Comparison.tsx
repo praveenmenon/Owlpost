@@ -1,160 +1,104 @@
 import React from 'react';
+import { homeMarketing } from './homeMarketing';
+import { homeSectionClass } from './homeSection';
 
-type ComparisonValue = 'yes' | 'partial' | 'no';
+type Mark = 'yes' | 'partial' | 'no';
 
 interface ComparisonRow {
   feature: string;
-  owlpost: ComparisonValue | string;
-  postman: ComparisonValue | string;
-  insomnia: ComparisonValue | string;
-  highlight?: boolean;
+  owlpost: Mark;
+  postman: Mark;
+  insomnia: Mark;
 }
 
 const rows: ComparisonRow[] = [
-  {
-    feature: 'Native Protobuf Support',
-    owlpost: 'Built-in',
-    postman: 'partial',
-    insomnia: 'partial',
-    highlight: true,
-  },
-  {
-    feature: 'Proto Registry',
-    owlpost: 'Built-in',
-    postman: 'no',
-    insomnia: 'no',
-    highlight: true,
-  },
-  {
-    feature: 'Schema-Aware Editor',
-    owlpost: 'Auto-generated fields',
-    postman: 'no',
-    insomnia: 'no',
-    highlight: true,
-  },
-  {
-    feature: 'Automatic gRPC Discovery',
-    owlpost: 'Built-in',
-    postman: 'no',
-    insomnia: 'no',
-    highlight: true,
-  },
-  {
-    feature: 'Server Streaming',
-    owlpost: 'Built-in',
-    postman: 'partial',
-    insomnia: 'no',
-    highlight: true,
-  },
-  {
-    feature: 'Client + Bidi Streaming',
-    owlpost: 'Built-in',
-    postman: 'no',
-    insomnia: 'no',
-    highlight: true,
-  },
-  {
-    feature: 'Native gRPC Execution (No proxy)',
-    owlpost: 'yes',
-    postman: 'no',
-    insomnia: 'no',
-    highlight: true,
-  },
-  {
-    feature: 'Environment Variables',
-    owlpost: 'yes',
-    postman: 'yes',
-    insomnia: 'yes',
-  },
+  { feature: 'Native protobuf registry & import resolution', owlpost: 'yes', postman: 'partial', insomnia: 'partial' },
+  { feature: 'Schema-aware body editor from your .proto', owlpost: 'yes', postman: 'partial', insomnia: 'no' },
+  { feature: 'All four gRPC streaming modes', owlpost: 'yes', postman: 'partial', insomnia: 'partial' },
+  { feature: 'Local / guest mode, full client without sign-in', owlpost: 'yes', postman: 'partial', insomnia: 'partial' },
+  { feature: 'MCP: AI agents run your saved requests', owlpost: 'yes', postman: 'partial', insomnia: 'no' },
+  { feature: 'Localhost & private APIs from the OS network stack', owlpost: 'yes', postman: 'partial', insomnia: 'yes' },
+  { feature: 'Free for individuals', owlpost: 'yes', postman: 'partial', insomnia: 'partial' },
 ];
 
-const renderValue = (value: ComparisonValue | string) => {
-  if (value === 'yes') {
-    return <span className="text-[#22c55e] font-semibold">✓</span>;
+const renderMark = (mark: Mark) => {
+  switch (mark) {
+    case 'yes':
+      return <span style={{ color: '#4CC38A', fontWeight: 600 }}>✓</span>;
+    case 'partial':
+      return <span style={{ color: '#F59E0B' }} title="Partial or account-gated">◐</span>;
+    case 'no':
+      return <span style={{ color: homeMarketing.faint }}>✗</span>;
   }
-  if (value === 'partial') {
-    return <span className="text-[#f97316]">⚠</span>;
-  }
-  if (value === 'no') {
-    return <span className="text-[#71717a]">✗</span>;
-  }
-  return <span className="text-[#22c55e] font-semibold">✓ {value}</span>;
 };
 
 export const Comparison: React.FC = () => {
+  const owlCellBg = homeMarketing.accentSoft;
   return (
-    <section id="compare" className="py-24 px-8">
-      <div className="mx-auto max-w-[1000px]">
-        <div className="text-center mb-12">
-          <h2
-            className="text-[2.75rem] font-extrabold mb-4 tracking-[-0.02em]"
-            style={{ fontSize: 'clamp(2rem, 5vw, 2.75rem)' }}
-          >
-            Built for Protobuf, Not Retrofitted
-          </h2>
-          <p className="text-[1.15rem] text-[#a1a1aa] max-w-[600px] mx-auto">
-            See how Owlpost compares to general-purpose API clients.
-          </p>
-        </div>
+    <section id="compare" className={`px-8 py-24 ${homeSectionClass('right')}`}>
+      <div className="mx-auto max-w-[1200px]">
+        <h2 className="mb-0">
+          Built for Protobuf, Not Retrofitted
+        </h2>
+        <p className="mt-5 text-[1.0625rem] leading-relaxed" style={{ color: homeMarketing.muted, maxWidth: '52ch' }}>
+          See how Owlpost compares to general-purpose API clients.
+        </p>
 
         <div
-          className="w-full rounded-2xl overflow-hidden border mt-12"
-          style={{
-            background: '#161618',
-            borderColor: '#27272a',
-          }}
+          className="mt-12 w-full overflow-x-auto rounded-2xl border"
+          style={{ background: homeMarketing.appPanel, borderColor: homeMarketing.border }}
         >
           <table className="w-full border-collapse">
-            <thead style={{ background: '#1c1c1f' }}>
+            <thead>
               <tr>
-                <th className="px-7 py-5 text-left font-semibold text-[0.9rem] text-fg border-b border-[#27272a]">
-                  Feature
+                <th
+                  className="px-5 py-5 text-left text-[0.75rem] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: homeMarketing.muted }}
+                >
+                  Capability
                 </th>
                 <th
-                  className="px-7 py-5 text-left font-semibold text-[0.9rem] border-b border-[#27272a]"
-                  style={{ color: '#22A7F2' }}
+                  className="px-5 py-5 text-center text-[0.75rem] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: homeMarketing.accent, background: owlCellBg, borderTop: `3px solid ${homeMarketing.accent}` }}
                 >
                   Owlpost
                 </th>
-                <th className="px-7 py-5 text-left font-semibold text-[0.9rem] text-[#a1a1aa] border-b border-[#27272a]">
+                <th
+                  className="px-5 py-5 text-center text-[0.75rem] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: homeMarketing.muted }}
+                >
                   Postman
                 </th>
-                <th className="px-7 py-5 text-left font-semibold text-[0.9rem] text-[#a1a1aa] border-b border-[#27272a]">
+                <th
+                  className="px-5 py-5 text-center text-[0.75rem] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: homeMarketing.muted }}
+                >
                   Insomnia
                 </th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, index) => (
-                <tr
-                  key={index}
-                  className="transition-all duration-200"
-                  style={
-                    row.highlight
-                      ? {
-                          background: 'rgba(34, 167, 242, 0.06)',
-                        }
-                      : {}
-                  }
-                  onMouseEnter={(e) => {
-                    if (row.highlight) {
-                      e.currentTarget.style.background = 'rgba(34, 167, 242, 0.1)';
-                    } else {
-                      e.currentTarget.style.background = 'rgba(34, 167, 242, 0.03)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    if (row.highlight) {
-                      e.currentTarget.style.background = 'rgba(34, 167, 242, 0.06)';
-                    } else {
-                      e.currentTarget.style.background = 'transparent';
-                    }
-                  }}
-                >
-                  <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{row.feature}</td>
-                  <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{renderValue(row.owlpost)}</td>
-                  <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{renderValue(row.postman)}</td>
-                  <td className="px-7 py-5 text-[0.95rem] border-b border-[#27272a]">{renderValue(row.insomnia)}</td>
+              {rows.map((row) => (
+                <tr key={row.feature}>
+                  <th
+                    scope="row"
+                    className="px-5 py-3.5 text-left text-[0.9375rem] font-medium"
+                    style={{ color: homeMarketing.text, borderTop: `1px solid ${homeMarketing.border}` }}
+                  >
+                    {row.feature}
+                  </th>
+                  <td
+                    className="px-5 py-3.5 text-center text-[0.95rem]"
+                    style={{ background: owlCellBg, borderTop: `1px solid ${homeMarketing.border}` }}
+                  >
+                    {renderMark(row.owlpost)}
+                  </td>
+                  <td className="px-5 py-3.5 text-center text-[0.95rem]" style={{ borderTop: `1px solid ${homeMarketing.border}` }}>
+                    {renderMark(row.postman)}
+                  </td>
+                  <td className="px-5 py-3.5 text-center text-[0.95rem]" style={{ borderTop: `1px solid ${homeMarketing.border}` }}>
+                    {renderMark(row.insomnia)}
+                  </td>
                 </tr>
               ))}
             </tbody>
