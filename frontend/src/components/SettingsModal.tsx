@@ -106,6 +106,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [pendingUpdate, setPendingUpdate] = useState<UpdateInfo | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | 'initializing' | null>(null);
+  const [updateErrorMessage, setUpdateErrorMessage] = useState<string | null>(null);
   const [autoDownloadEnabled, setAutoDownloadEnabled] = useState(true);
   const [appUrlBase, setAppUrlBase] = useState<string>('');
   const [allowBackdropClose, setAllowBackdropClose] = useState(false);
@@ -122,6 +123,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [releaseNotesByTag, setReleaseNotesByTag] = useState<Record<string, string>>({});
   const [releaseNotesLoadingTag, setReleaseNotesLoadingTag] = useState<string | null>(null);
   const checkForUpdatesTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingUpdateRef = useRef<UpdateInfo | null>(pendingUpdate);
+  pendingUpdateRef.current = pendingUpdate;
   const mainRef = useRef<HTMLElement>(null);
 
   const [analyticsOptOut, setAnalyticsOptOutState] = useState<boolean>(() => isAnalyticsOptedOut());
@@ -304,18 +307,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       clearCheckForUpdatesTimeout();
       setIsCheckingUpdate(true);
       setUpdateCheckResult(null);
+      setUpdateErrorMessage(null);
     };
 
     const handleUpdateDownloaded = (info: UpdateInfo) => {
       clearCheckForUpdatesTimeout();
       setPendingUpdate(info);
       setUpdateCheckResult('available');
+      setUpdateErrorMessage(null);
       setIsCheckingUpdate(false);
     };
     
     const handleUpdateNotAvailable = () => {
       clearCheckForUpdatesTimeout();
       setUpdateCheckResult('none');
+      setUpdateErrorMessage(null);
       setIsCheckingUpdate(false);
     };
 
@@ -327,8 +333,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     
     const handleUpdateError = (error: string) => {
       clearCheckForUpdatesTimeout();
+      // Don't flip Settings to error when Install Now is already available
+      if (pendingUpdateRef.current) {
+        setIsCheckingUpdate(false);
+        return;
+      }
       console.error('Update error:', error);
       setUpdateCheckResult('error');
+      setUpdateErrorMessage(
+        error || "Couldn't check for updates. Check your connection and try again."
+      );
       setIsCheckingUpdate(false);
     };
     
@@ -359,6 +373,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     trackUpdateCheck('check');
     setIsCheckingUpdate(true);
     setUpdateCheckResult(null);
+    setUpdateErrorMessage(null);
     
     try {
       await window.dh.checkForUpdates();
@@ -371,6 +386,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch (e) {
       console.error('Failed to check for updates:', e);
       setUpdateCheckResult('error');
+      setUpdateErrorMessage("Couldn't check for updates. Check your connection and try again.");
       setIsCheckingUpdate(false);
     }
   };
@@ -869,7 +885,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {updateCheckResult === 'error' && (
                     <div className="flex items-center gap-2 text-sm text-danger-fg">
                       <AlertCircle className="h-4 w-4" />
-                      <span>Failed to check for updates</span>
+                      <span>
+                        {updateErrorMessage ||
+                          "Couldn't check for updates. Check your connection and try again."}
+                      </span>
                     </div>
                   )}
 

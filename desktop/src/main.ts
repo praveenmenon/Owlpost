@@ -1,8 +1,15 @@
-import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents, Menu, nativeTheme, dialog } from "electron";
+import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents, Menu, nativeTheme, dialog, powerMonitor } from "electron";
 import { autoUpdater, type ProgressInfo, type UpdateDownloadedEvent, type UpdateInfo } from "electron-updater";
 import log from "electron-log";
 import path from "node:path";
 import fs from "node:fs";
+import {
+  cannedMessageForTier,
+  classifyUpdateNetworkError,
+  getMaxRetries,
+  getRetryDelayMs,
+  type UpdateErrorTier,
+} from "./update-network-errors.js";
 import { handleNodeRequest } from "./node-request.js";
 import { handleGrpcInvoke } from "./grpc-request.js";
 import { cancelInFlightRequest } from "./in-flight-request.js";
@@ -105,6 +112,134 @@ const UPDATE_CHECK_DEBOUNCE_MS = 30_000; // 30 seconds
 // Periodic update checks while the app is running (like Cursor/VS Code)
 const UPDATE_PERIODIC_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 let periodicUpdateInterval: ReturnType<typeof setInterval> | null = null;
+
+// Silent retry / toast policy for sleep-wake and network flaps (see UPDATE_RETRY.md)
+let flapRetryCount = 0;
+let dnsRetryCount = 0;
+let updateErrorToastShown = false;
+let updateReadyToInstall = false;
+let pendingDelayedUpdateCheckTimer: ReturnType<typeof setTimeout> | null = null;
+let powerMonitorUpdateChecksWired = false;
+let lastHandledUpdaterErrorKey = "";
+let lastHandledUpdaterErrorAt = 0;
+const UPDATER_ERROR_DEDUPE_MS = 2000;
+const OS_RESUME_UPDATE_DELAY_MS = 3000;
+
+function isManualUpdateCheckSource(source: string): boolean {
+  return source === "renderer-check-for-updates" || source === "menu-check-for-updates";
+}
+
+function clearPendingDelayedUpdateCheck(): void {
+  if (pendingDelayedUpdateCheckTimer) {
+    clearTimeout(pendingDelayedUpdateCheckTimer);
+    pendingDelayedUpdateCheckTimer = null;
+  }
+}
+
+function resetUpdateErrorEpisode(): void {
+  flapRetryCount = 0;
+  dnsRetryCount = 0;
+  updateErrorToastShown = false;
+  clearPendingDelayedUpdateCheck();
+}
+
+function scheduleDelayedUpdateCheck(source: string, delayMs: number, bypassDebounce = false): void {
+  clearPendingDelayedUpdateCheck();
+  pendingDelayedUpdateCheckTimer = setTimeout(() => {
+    pendingDelayedUpdateCheckTimer = null;
+    triggerUpdateCheckDebounced(source, bypassDebounce);
+  }, delayMs);
+  log.info(`[UPDATE] Scheduled delayed update check (${source}) in ${delayMs}ms`);
+}
+
+function emitUpdateErrorToast(tier: UpdateErrorTier, rawMessage: string): void {
+  if (updateReadyToInstall) {
+    log.info("[UPDATE] Suppressing update-error toast — update already ready to install", {
+      tier,
+      error: rawMessage.substring(0, 200),
+    });
+    return;
+  }
+  if (updateErrorToastShown) {
+    log.info("[UPDATE] Suppressing update-error toast — already shown this episode", {
+      tier,
+      error: rawMessage.substring(0, 200),
+    });
+    return;
+  }
+  updateErrorToastShown = true;
+  const canned = cannedMessageForTier(tier);
+  win?.webContents.send("update-error", canned);
+  win?.webContents.send("dh:track-event", "desktop_update_error", {
+    error_message: (rawMessage || "").substring(0, 200),
+    error_tier: tier,
+    app_version: app.getVersion(),
+    event_category: "Desktop",
+  });
+}
+
+function handleAutoUpdaterFailure(rawMessage: unknown, source: string): void {
+  const message = String(rawMessage || "Unknown update error");
+  const now = Date.now();
+  if (
+    message &&
+    message === lastHandledUpdaterErrorKey &&
+    now - lastHandledUpdaterErrorAt < UPDATER_ERROR_DEDUPE_MS
+  ) {
+    log.debug(`[UPDATE] Ignoring duplicate updater error within ${UPDATER_ERROR_DEDUPE_MS}ms`, { source });
+    return;
+  }
+  lastHandledUpdaterErrorKey = message;
+  lastHandledUpdaterErrorAt = now;
+
+  const tier = classifyUpdateNetworkError(message);
+  log.error("[UPDATE] autoUpdater failure", { source, tier, error: message.substring(0, 300) });
+
+  if (updateReadyToInstall) {
+    log.info("[UPDATE] Update already ready to install — skipping retry/toast for failure", { source, tier });
+    return;
+  }
+
+  if (tier === "flap" || tier === "dns") {
+    const max = getMaxRetries(tier);
+    const current = tier === "flap" ? flapRetryCount : dnsRetryCount;
+    if (current < max) {
+      const delay = getRetryDelayMs(tier, current);
+      if (tier === "flap") flapRetryCount += 1;
+      else dnsRetryCount += 1;
+      log.info("[UPDATE] Silent retry for transient updater error", {
+        tier,
+        attempt: current + 1,
+        max,
+        delayMs: delay,
+        source,
+      });
+      scheduleDelayedUpdateCheck("transient-retry", delay, true);
+      return;
+    }
+  }
+
+  emitUpdateErrorToast(tier, message);
+}
+
+function wirePowerMonitorUpdateChecks(): void {
+  if (powerMonitorUpdateChecksWired) return;
+  powerMonitorUpdateChecksWired = true;
+
+  powerMonitor.on("resume", () => {
+    log.info("[UPDATE] System resume — scheduling update check");
+    // Bypass debounce: a failed pre-sleep check may have just stamped lastUpdateCheckTimestamp,
+    // and scheduling resume replaces any pending transient-retry timer.
+    scheduleDelayedUpdateCheck("os-resume", OS_RESUME_UPDATE_DELAY_MS, true);
+  });
+
+  if (process.platform === "darwin" || process.platform === "win32") {
+    powerMonitor.on("unlock-screen", () => {
+      log.info("[UPDATE] Screen unlock — scheduling update check");
+      scheduleDelayedUpdateCheck("os-unlock", OS_RESUME_UPDATE_DELAY_MS, true);
+    });
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Theme Settings Persistence (for smooth window startup without white flash)
@@ -1144,16 +1279,8 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     });
 
     autoUpdaterEvents.on("error", (e) => {
-    log.error("autoUpdater error:", e);
-    // Send to renderer for user notification
-    win?.webContents.send("update-error", e.message);
-    // Track update error via analytics
-    win?.webContents.send("dh:track-event", "desktop_update_error", {
-      error_message: (e.message || '').substring(0, 200),
-      app_version: app.getVersion(),
-      event_category: 'Desktop',
+      handleAutoUpdaterFailure(e?.message || String(e), "autoUpdater-error-event");
     });
-  });
 
     autoUpdaterEvents.on("checking-for-update", () => {
     log.info("Checking for updates...");
@@ -1168,6 +1295,8 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       current: currentVersion,
       available: availableVersion
     });
+
+    resetUpdateErrorEpisode();
     
     // Verify that the available version is actually newer
     const versionComparison = compareVersions(availableVersion, currentVersion);
@@ -1202,6 +1331,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
 
     autoUpdaterEvents.on("update-not-available", () => {
     log.info("Update not available");
+    resetUpdateErrorEpisode();
     win?.webContents.send("update-not-available");
   });
 
@@ -1250,6 +1380,9 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       current: currentVersion,
       downloaded: downloadedVersion
     });
+
+    resetUpdateErrorEpisode();
+    updateReadyToInstall = true;
     
     // Only show notification if it's actually a newer version
     log.info("update-downloaded: prompting user for newer version");
@@ -1293,6 +1426,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
   // Non-blocking automatic check after startup
   // Backend handles GitHub authentication; desktop app needs no token
   if (isAutoUpdateAllowedInCurrentRuntime()) {
+    wirePowerMonitorUpdateChecks();
     setTimeout(() => {
       log.info("Starting auto-update check...");
       triggerUpdateCheckDebounced("startup");
@@ -1333,6 +1467,10 @@ function triggerUpdateCheckDebounced(source: string, bypassDebounce = false, not
     log.info(`[UPDATE] Skipping update check (${source}) — development mode. Set DH_ALLOW_AUTO_UPDATE=1 to enable.`);
     return;
   }
+
+  if (isManualUpdateCheckSource(source)) {
+    resetUpdateErrorEpisode();
+  }
   
   const now = Date.now();
   const elapsed = now - lastUpdateCheckTimestamp;
@@ -1344,7 +1482,21 @@ function triggerUpdateCheckDebounced(source: string, bypassDebounce = false, not
   
   lastUpdateCheckTimestamp = now;
   log.info(`[UPDATE] Triggering update check (${source})`);
-  autoUpdater.checkForUpdates().catch(err => log.error(`[UPDATE] checkForUpdates failed (${source}):`, err));
+  autoUpdater
+    .checkForUpdates()
+    .then((result) => {
+      const downloadPromise = (result as { downloadPromise?: Promise<unknown> } | null)?.downloadPromise;
+      if (downloadPromise) {
+        downloadPromise.catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          handleAutoUpdaterFailure(msg, `downloadPromise:${source}`);
+        });
+      }
+    })
+    .catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      handleAutoUpdaterFailure(msg, `checkForUpdates:${source}`);
+    });
 }
 
 // --------------------------------------------------------
