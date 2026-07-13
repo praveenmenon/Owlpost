@@ -157,3 +157,4 @@ Advertisement/
 
 # Build outputs
 build/
+.worktrees/
