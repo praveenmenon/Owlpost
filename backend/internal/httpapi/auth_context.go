@@ -108,39 +108,19 @@ func (api *API) resolveAuthUser(c *gin.Context) (AuthUser, bool) {
 
 	if api.pool != nil && canonicalUserID != uuid.Nil {
 		staleCandidates := api.collectStaleOwnerCandidates(c, sessionUserID, canonicalUserID)
-		totalMigrated := map[string]int64{}
-		perStaleMigrated := map[uuid.UUID]map[string]int64{}
-		for _, staleID := range staleCandidates {
-			migrated, err := api.reconcileStaleSessionUserID(c.Request.Context(), staleID, canonicalUserID, sub)
-			if err != nil {
+		if api.ownership != nil {
+			// Best-effort: sync failures are logged and swallowed so the request
+			// continues to serve the caller. Leave stale-owner session state
+			// untouched on error so the next request retries reconciliation.
+			if err := api.ownership.SyncWorkspaceOwnership(c.Request.Context(), canonicalUserID, sub, staleCandidates); err != nil {
 				api.logger.Warn().Err(err).
-					Str("staleUserID", staleID.String()).
+					Str("sessionUserID", sessionUserID.String()).
 					Str("canonicalUserID", canonicalUserID.String()).
-					Msg("resolveAuthUser: stale session user_id reconciliation failed")
-				continue
-			}
-			perStaleMigrated[staleID] = migrated
-			for k, v := range migrated {
-				totalMigrated[k] += v
+					Msg("resolveAuthUser: sync workspace ownership failed")
+			} else {
+				api.clearStaleOwnerIDSession(c)
 			}
 		}
-		subMigrated, err := api.reclaimCollectionsByOwnerSub(c.Request.Context(), canonicalUserID, sub)
-		if err != nil {
-			api.logger.Warn().Err(err).Str("sub", sub).Msg("resolveAuthUser: owner_sub reclaim failed")
-		} else {
-			for k, v := range subMigrated {
-				totalMigrated[k] += v
-			}
-		}
-		if len(staleCandidates) > 0 || len(subMigrated) > 0 {
-			api.logger.Debug().
-				Str("sessionUserID", sessionUserID.String()).
-				Str("canonicalUserID", canonicalUserID.String()).
-				Interface("staleCandidates", staleOwnerIDsToStrings(staleCandidates)).
-				Interface("migratedRows", totalMigrated).
-				Msg("reconciled stale session ownership")
-		}
-		api.updateStaleOwnerIDSession(c, canonicalUserID, staleCandidates, perStaleMigrated)
 		if sessionUserID != canonicalUserID {
 			api.persistSessionUserID(c, canonicalUserID)
 		}
@@ -161,89 +141,6 @@ func (api *API) persistSessionUserID(c *gin.Context, userID uuid.UUID) {
 	if err := sess.Save(); err != nil {
 		api.logger.Warn().Err(err).Msg("resolveAuthUser: session save failed after user_id resolution")
 	}
-}
-
-// reconcileStaleSessionUserID moves rows owned by a stale session user_id to the canonical
-// identity user when the stale UUID is not linked to a different Auth0 identity.
-func (api *API) reconcileStaleSessionUserID(ctx context.Context, staleUserID, canonicalUserID uuid.UUID, sub string) (map[string]int64, error) {
-	if api.pool == nil || staleUserID == uuid.Nil || canonicalUserID == uuid.Nil || staleUserID == canonicalUserID {
-		return nil, nil
-	}
-
-	var staleIdentitySub string
-	err := api.pool.QueryRow(ctx, `
-		SELECT provider || '|' || subject
-		  FROM user_identities
-		 WHERE user_id=$1
-		 LIMIT 1`, staleUserID).Scan(&staleIdentitySub)
-	if err == nil && staleIdentitySub != sub {
-		return nil, nil
-	}
-
-	tx, err := api.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	migrated := map[string]int64{}
-	runWithSub := func(label, sql string) error {
-		tag, e := tx.Exec(ctx, sql, staleUserID, canonicalUserID, sub)
-		if e != nil {
-			return e
-		}
-		migrated[label] = tag.RowsAffected()
-		return nil
-	}
-	runOwnerOnly := func(label, sql string) error {
-		tag, e := tx.Exec(ctx, sql, staleUserID, canonicalUserID)
-		if e != nil {
-			return e
-		}
-		migrated[label] = tag.RowsAffected()
-		return nil
-	}
-
-	ownerSubSet := `CASE WHEN owner_sub = '' OR owner_sub IS NULL THEN $3 ELSE owner_sub END`
-	if err := runWithSub("collections", `UPDATE collections SET owner_id=$2, owner_sub=`+ownerSubSet+` WHERE owner_id=$1`); err != nil {
-		return nil, err
-	}
-	if err := runWithSub("environments", `UPDATE environments SET owner_id=$2, owner_sub=`+ownerSubSet+` WHERE owner_id=$1`); err != nil {
-		return nil, err
-	}
-	if err := runOwnerOnly("protobufs", `UPDATE protobufs SET owner_id=$2 WHERE owner_id=$1`); err != nil {
-		return nil, err
-	}
-	if err := runOwnerOnly("preferences", `UPDATE preferences SET owner_id=$2 WHERE owner_id=$1`); err != nil {
-		return nil, err
-	}
-	if err := runOwnerOnly("requests", `UPDATE requests SET owner_id=$2 WHERE owner_id=$1`); err != nil {
-		return nil, err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	return migrated, nil
-}
-
-func (api *API) reclaimCollectionsByOwnerSub(ctx context.Context, canonicalUserID uuid.UUID, sub string) (map[string]int64, error) {
-	if api.pool == nil || canonicalUserID == uuid.Nil || strings.TrimSpace(sub) == "" {
-		return nil, nil
-	}
-	tag, err := api.pool.Exec(ctx, `
-		UPDATE collections
-		   SET owner_id = $1
-		 WHERE owner_sub = $2
-		   AND owner_sub <> ''
-		   AND owner_id IS DISTINCT FROM $1`, canonicalUserID, sub)
-	if err != nil {
-		return nil, err
-	}
-	if tag.RowsAffected() == 0 {
-		return nil, nil
-	}
-	return map[string]int64{"collections_by_sub": tag.RowsAffected()}, nil
 }
 
 func (api *API) collectStaleOwnerCandidates(c *gin.Context, sessionUserID, canonicalUserID uuid.UUID) []uuid.UUID {
@@ -294,48 +191,13 @@ func readStaleOwnerIDsFromSession(c *gin.Context) []uuid.UUID {
 	return out
 }
 
-func (api *API) updateStaleOwnerIDSession(c *gin.Context, canonicalUserID uuid.UUID, candidates []uuid.UUID, perStaleMigrated map[uuid.UUID]map[string]int64) {
-	seen := map[uuid.UUID]struct{}{}
-	remaining := make([]string, 0, len(candidates))
-	addRemaining := func(id uuid.UUID) {
-		if id == uuid.Nil || id == canonicalUserID {
-			return
-		}
-		if _, ok := seen[id]; ok {
-			return
-		}
-		seen[id] = struct{}{}
-		migrated := perStaleMigrated[id]
-		if migrated != nil && migrated["collections"] > 0 {
-			return
-		}
-		remaining = append(remaining, id.String())
-	}
-	for _, id := range readStaleOwnerIDsFromSession(c) {
-		addRemaining(id)
-	}
-	for _, id := range candidates {
-		addRemaining(id)
-	}
+// clearStaleOwnerIDSession removes the pending stale-owner-id list from the
+// session. Called once SyncWorkspaceOwnership succeeds, since all candidates
+// are considered reconciled at that point.
+func (api *API) clearStaleOwnerIDSession(c *gin.Context) {
 	sess := sessions.Default(c)
-	if len(remaining) == 0 {
-		sess.Delete(sessKeyStaleOwnerIDs)
-	} else {
-		b, err := json.Marshal(remaining)
-		if err != nil {
-			return
-		}
-		sess.Set(sessKeyStaleOwnerIDs, string(b))
-	}
+	sess.Delete(sessKeyStaleOwnerIDs)
 	_ = sess.Save()
-}
-
-func staleOwnerIDsToStrings(ids []uuid.UUID) []string {
-	out := make([]string, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, id.String())
-	}
-	return out
 }
 
 func sessionSubFromContext(c *gin.Context) string {

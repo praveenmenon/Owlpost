@@ -6,6 +6,7 @@ import (
 
 	"github.com/praveenmenon/Owlpost/backend/internal/config"
 	"github.com/praveenmenon/Owlpost/backend/internal/identity"
+	"github.com/praveenmenon/Owlpost/backend/internal/ownership"
 	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
 	"github.com/praveenmenon/Owlpost/backend/internal/workspace"
@@ -21,6 +22,7 @@ type API struct {
 	workspace *workspace.Service
 	runner    *runner.Service
 	identity  *identity.Service
+	ownership *ownership.Service
 	logger    zerolog.Logger
 	config    *config.Config
 	pool      *pgxpool.Pool
@@ -48,8 +50,10 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 	}
 
 	var identitySvc *identity.Service
+	var ownershipSvc *ownership.Service
 	if pool != nil {
 		identitySvc = identity.NewService(identity.NewPostgresRepository(pool, logger), logger)
+		ownershipSvc = ownership.NewService(ownership.NewPostgresRepository(pool, logger), logger)
 	}
 
 	// Create API instance
@@ -58,6 +62,7 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		workspace: workspace,
 		runner:    runner,
 		identity:  identitySvc,
+		ownership: ownershipSvc,
 		logger:    logger,
 		config:    cfg,
 		pool:      pool,

@@ -15,7 +15,6 @@ import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/praveenmenon/Owlpost/backend/internal/identity"
 )
 
@@ -569,19 +568,20 @@ func (api *API) authCallback(c *gin.Context) {
 				Msg("ensureUserWithIdentity failed (continuing login)")
 		} else {
 			userID = uid
-			if priorSessionUserID != uuid.Nil && priorSessionUserID != userID && ownerSub != "" {
-				if _, err := api.reconcileStaleSessionUserID(ctx, priorSessionUserID, userID, ownerSub); err != nil {
+			if api.ownership != nil {
+				stale := []uuid.UUID{}
+				if priorSessionUserID != uuid.Nil && priorSessionUserID != userID {
+					stale = append(stale, priorSessionUserID)
+				}
+				if err := api.ownership.SyncWorkspaceOwnership(ctx, userID, ownerSub, stale); err != nil {
 					api.logger.Warn().Err(err).
-						Str("staleUserID", priorSessionUserID.String()).
 						Str("canonicalUserID", userID.String()).
-						Msg("auth callback: stale session user_id reconciliation failed")
+						Str("sub", ownerSub).
+						Msg("auth callback: sync workspace ownership failed")
 				}
 			}
-			if ownerSub != "" {
-				if _, err := api.reclaimCollectionsByOwnerSub(ctx, userID, ownerSub); err != nil {
-					api.logger.Warn().Err(err).Str("sub", ownerSub).Msg("auth callback: owner_sub reclaim failed")
-				}
-			}
+			// Belt/suspenders: mark prior session user_id as stale so resolveAuthUser
+			// retries reconciliation on the next request even if the sync above failed.
 			if priorSessionUserID != uuid.Nil && priorSessionUserID != userID {
 				staleJSON, _ := json.Marshal([]string{priorSessionUserID.String()})
 				sess.Set(sessKeyStaleOwnerIDs, string(staleJSON))
@@ -934,6 +934,10 @@ func (api *API) authDeleteAccount(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database not configured"})
 		return
 	}
+	if api.ownership == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "database not configured"})
+		return
+	}
 
 	var req deleteAccountRequest
 	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Confirm) != "DELETE" {
@@ -969,7 +973,7 @@ func (api *API) authDeleteAccount(c *gin.Context) {
 
 	ctx := c.Request.Context()
 
-	// Resolve user_id (prefer session, fallback to user_identities lookup).
+	// Resolve user_id (prefer session, fallback to identity lookup by provider/subject).
 	var uid uuid.UUID
 	if raw := sess.Get(sessKeyUserID); raw != nil {
 		if s, ok := raw.(string); ok && strings.TrimSpace(s) != "" {
@@ -978,52 +982,17 @@ func (api *API) authDeleteAccount(c *gin.Context) {
 			}
 		}
 	}
-	if uid == uuid.Nil {
+	if uid == uuid.Nil && api.identity != nil {
 		provider, subject := parseProviderSubject(ownerSub)
-		_ = api.pool.QueryRow(ctx, `SELECT user_id FROM user_identities WHERE provider=$1 AND subject=$2`, provider, subject).Scan(&uid)
-	}
-
-	tx, err := api.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		api.logger.Error().Err(err).Msg("delete account: begin tx failed")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_failed"})
-		return
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	// Clean up optional dependency table (no FK).
-	if uid != uuid.Nil {
-		_, _ = tx.Exec(ctx, `DELETE FROM collection_proto_deps WHERE collection_id IN (SELECT id FROM collections WHERE owner_id=$1 OR owner_sub=$2)`, uid, ownerSub)
-	} else {
-		_, _ = tx.Exec(ctx, `DELETE FROM collection_proto_deps WHERE collection_id IN (SELECT id FROM collections WHERE owner_sub=$1)`, ownerSub)
-	}
-
-	// Delete main user-owned data
-	if uid != uuid.Nil {
-		if _, e := tx.Exec(ctx, `DELETE FROM collections WHERE owner_id=$1 OR owner_sub=$2`, uid, ownerSub); e != nil {
-			api.logger.Error().Err(e).Msg("delete account: delete collections failed")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_failed"})
-			return
+		if looked, err := api.identity.LookupUserID(ctx, provider, subject); err != nil {
+			api.logger.Warn().Err(err).Str("sub", ownerSub).Msg("delete account: identity lookup failed")
+		} else {
+			uid = looked
 		}
-		_, _ = tx.Exec(ctx, `DELETE FROM environments WHERE owner_id=$1 OR owner_sub=$2`, uid, ownerSub)
-		_, _ = tx.Exec(ctx, `DELETE FROM preferences WHERE owner_id=$1`, uid)
-		_, _ = tx.Exec(ctx, `DELETE FROM protobufs WHERE owner_id=$1`, uid)
-
-		// Delete user records last.
-		_, _ = tx.Exec(ctx, `DELETE FROM user_identities WHERE user_id=$1`, uid)
-		_, _ = tx.Exec(ctx, `DELETE FROM users WHERE id=$1`, uid)
-	} else {
-		// Best-effort for legacy rows that only have owner_sub.
-		if _, e := tx.Exec(ctx, `DELETE FROM collections WHERE owner_sub=$1`, ownerSub); e != nil {
-			api.logger.Error().Err(e).Msg("delete account: delete collections (owner_sub) failed")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_failed"})
-			return
-		}
-		_, _ = tx.Exec(ctx, `DELETE FROM environments WHERE owner_sub=$1`, ownerSub)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		api.logger.Error().Err(err).Msg("delete account: commit failed")
+	if err := api.ownership.DeleteLocalData(ctx, uid, ownerSub); err != nil {
+		api.logger.Error().Err(err).Str("ownerSub", ownerSub).Str("userID", uid.String()).Msg("delete account: delete local data failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_failed"})
 		return
 	}
