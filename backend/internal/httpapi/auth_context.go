@@ -112,13 +112,17 @@ func (api *API) resolveAuthUser(c *gin.Context) (AuthUser, bool) {
 			// Best-effort: sync failures are logged and swallowed so the request
 			// continues to serve the caller. Leave stale-owner session state
 			// untouched on error so the next request retries reconciliation.
-			if err := api.ownership.SyncWorkspaceOwnership(c.Request.Context(), canonicalUserID, sub, staleCandidates); err != nil {
+			perStaleMigrated, err := api.ownership.SyncWorkspaceOwnership(c.Request.Context(), canonicalUserID, sub, staleCandidates)
+			if err != nil {
 				api.logger.Warn().Err(err).
 					Str("sessionUserID", sessionUserID.String()).
 					Str("canonicalUserID", canonicalUserID.String()).
 					Msg("resolveAuthUser: sync workspace ownership failed")
 			} else {
-				api.clearStaleOwnerIDSession(c)
+				// Sync succeeding overall does not mean every stale ID migrated:
+				// ReconcileAndReclaim swallows per-stale reconcile errors, so only
+				// drop IDs that perStaleMigrated confirms actually moved rows.
+				api.updateStaleOwnerIDSession(c, canonicalUserID, staleCandidates, perStaleMigrated)
 			}
 		}
 		if sessionUserID != canonicalUserID {
@@ -191,12 +195,44 @@ func readStaleOwnerIDsFromSession(c *gin.Context) []uuid.UUID {
 	return out
 }
 
-// clearStaleOwnerIDSession removes the pending stale-owner-id list from the
-// session. Called once SyncWorkspaceOwnership succeeds, since all candidates
-// are considered reconciled at that point.
-func (api *API) clearStaleOwnerIDSession(c *gin.Context) {
+// updateStaleOwnerIDSession recomputes the pending stale-owner-id session
+// list after a sync attempt. A candidate is dropped only if perStaleMigrated
+// confirms its rows actually migrated (collections > 0); candidates that
+// were skipped or failed during ReconcileAndReclaim's per-stale reconcile
+// stay in the list so the next request retries them.
+func (api *API) updateStaleOwnerIDSession(c *gin.Context, canonicalUserID uuid.UUID, candidates []uuid.UUID, perStaleMigrated map[uuid.UUID]map[string]int64) {
+	seen := map[uuid.UUID]struct{}{}
+	remaining := make([]string, 0, len(candidates))
+	addRemaining := func(id uuid.UUID) {
+		if id == uuid.Nil || id == canonicalUserID {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		migrated := perStaleMigrated[id]
+		if migrated != nil && migrated["collections"] > 0 {
+			return
+		}
+		remaining = append(remaining, id.String())
+	}
+	for _, id := range readStaleOwnerIDsFromSession(c) {
+		addRemaining(id)
+	}
+	for _, id := range candidates {
+		addRemaining(id)
+	}
 	sess := sessions.Default(c)
-	sess.Delete(sessKeyStaleOwnerIDs)
+	if len(remaining) == 0 {
+		sess.Delete(sessKeyStaleOwnerIDs)
+	} else {
+		b, err := json.Marshal(remaining)
+		if err != nil {
+			return
+		}
+		sess.Set(sessKeyStaleOwnerIDs, string(b))
+	}
 	_ = sess.Save()
 }
 

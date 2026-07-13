@@ -68,15 +68,21 @@ func (r *PostgresRepository) DeleteLocalData(ctx context.Context, userID uuid.UU
 // canonical (reconcileStaleSessionUserID logic, once per stale ID), then
 // reclaims rows owned by sub via owner_sub onto canonical
 // (reclaimCollectionsByOwnerSub logic, once). Stats are aggregated across all
-// steps. Returns (nil, nil) if canonical is nil or nothing was migrated.
-func (r *PostgresRepository) ReconcileAndReclaim(ctx context.Context, canonical uuid.UUID, sub string, staleOwnerIDs []uuid.UUID) (map[string]int64, error) {
+// steps and also broken out per stale ID so callers can tell which stale IDs
+// actually migrated (a failed per-stale reconcile is omitted from perStale,
+// not merely zero, so it can be distinguished from "nothing to migrate").
+// Returns (nil, nil, nil) if canonical is nil or nothing was migrated.
+func (r *PostgresRepository) ReconcileAndReclaim(ctx context.Context, canonical uuid.UUID, sub string, staleOwnerIDs []uuid.UUID) (map[string]int64, map[uuid.UUID]map[string]int64, error) {
 	if r == nil || r.pool == nil || canonical == uuid.Nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	stats := map[string]int64{}
+	perStale := map[uuid.UUID]map[string]int64{}
 	// Match resolveAuthUser: per-stale reconcile failures are logged and skipped so
-	// remaining candidates and owner_sub reclaim still run.
+	// remaining candidates and owner_sub reclaim still run. Failed IDs are omitted
+	// from perStale so the caller knows to retry them rather than treating them as
+	// fully reconciled.
 	for _, staleID := range staleOwnerIDs {
 		migrated, err := r.reconcileStaleOwnerID(ctx, staleID, canonical, sub)
 		if err != nil {
@@ -86,6 +92,7 @@ func (r *PostgresRepository) ReconcileAndReclaim(ctx context.Context, canonical 
 				Msg("ownership: stale owner reconcile failed")
 			continue
 		}
+		perStale[staleID] = migrated
 		for k, v := range migrated {
 			stats[k] += v
 		}
@@ -93,16 +100,16 @@ func (r *PostgresRepository) ReconcileAndReclaim(ctx context.Context, canonical 
 
 	reclaimed, err := r.reclaimCollectionsByOwnerSub(ctx, canonical, sub)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for k, v := range reclaimed {
 		stats[k] += v
 	}
 
 	if len(stats) == 0 {
-		return nil, nil
+		return nil, perStale, nil
 	}
-	return stats, nil
+	return stats, perStale, nil
 }
 
 // reconcileStaleOwnerID moves rows owned by a stale user_id to the canonical

@@ -25,8 +25,11 @@ type Repository interface {
 
 	// ReconcileAndReclaim migrates rows owned by any of staleOwnerIDs onto
 	// canonical, then reclaims any rows owned by sub (via owner_sub) onto
-	// canonical. It returns per-table counts of migrated rows.
-	ReconcileAndReclaim(ctx context.Context, canonical uuid.UUID, sub string, staleOwnerIDs []uuid.UUID) (map[string]int64, error)
+	// canonical. It returns aggregated per-table counts of migrated rows,
+	// plus a per-stale-ID breakdown so callers can tell which stale IDs
+	// actually migrated (a stale ID whose reconcile failed is omitted from
+	// the per-stale map rather than reported as having migrated nothing).
+	ReconcileAndReclaim(ctx context.Context, canonical uuid.UUID, sub string, staleOwnerIDs []uuid.UUID) (stats map[string]int64, perStale map[uuid.UUID]map[string]int64, err error)
 }
 
 // Service exposes ownership operations to handlers. It has no knowledge of
@@ -55,15 +58,19 @@ func (s *Service) DeleteLocalData(ctx context.Context, userID uuid.UUID, ownerSu
 }
 
 // SyncWorkspaceOwnership reconciles rows left behind under staleOwnerIDs and
-// reclaims rows owned by sub onto the canonical user_id. It returns whatever
-// error the repository produces; callers treat this as best-effort (e.g. log
-// a warning and continue serving the request) rather than hard-failing.
-func (s *Service) SyncWorkspaceOwnership(ctx context.Context, canonical uuid.UUID, sub string, staleOwnerIDs []uuid.UUID) error {
+// reclaims rows owned by sub onto the canonical user_id. On success it
+// returns the per-stale-ID migration breakdown (which may be nil/empty) so
+// callers can tell exactly which stale IDs were reconciled rather than
+// assuming all candidates were cleared. On error it returns (nil, err);
+// callers treat that error as best-effort (e.g. log a warning and continue
+// serving the request) rather than hard-failing.
+func (s *Service) SyncWorkspaceOwnership(ctx context.Context, canonical uuid.UUID, sub string, staleOwnerIDs []uuid.UUID) (map[uuid.UUID]map[string]int64, error) {
 	if s == nil || s.repo == nil {
-		return fmt.Errorf("ownership service not configured")
+		return nil, fmt.Errorf("ownership service not configured")
 	}
-	if _, err := s.repo.ReconcileAndReclaim(ctx, canonical, sub, staleOwnerIDs); err != nil {
-		return fmt.Errorf("sync workspace ownership: %w", err)
+	_, perStale, err := s.repo.ReconcileAndReclaim(ctx, canonical, sub, staleOwnerIDs)
+	if err != nil {
+		return nil, fmt.Errorf("sync workspace ownership: %w", err)
 	}
-	return nil
+	return perStale, nil
 }

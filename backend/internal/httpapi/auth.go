@@ -573,7 +573,7 @@ func (api *API) authCallback(c *gin.Context) {
 				if priorSessionUserID != uuid.Nil && priorSessionUserID != userID {
 					stale = append(stale, priorSessionUserID)
 				}
-				if err := api.ownership.SyncWorkspaceOwnership(ctx, userID, ownerSub, stale); err != nil {
+				if _, err := api.ownership.SyncWorkspaceOwnership(ctx, userID, ownerSub, stale); err != nil {
 					api.logger.Warn().Err(err).
 						Str("canonicalUserID", userID.String()).
 						Str("sub", ownerSub).
