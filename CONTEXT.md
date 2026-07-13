@@ -18,7 +18,7 @@ Living glossary. Update when terms crystallize in design sessions.
 | **Workspace** | Backend module for collections / requests / environments / preferences persistence. Postgres + InMemory adapters at one seam; handlers must not own SQL. Migrated by domain strangler; **collections first**. Sample seed stays out of slice 1. |
 | **SampleSeed** | Sibling to Workspace. Onboarding: versioned sample collection (+ proto/requests), prefs, locks, upgrade-in-place. Public iface ≈ `Ensure(ctx, owner)`. **SeedWriter** = coarse seed-shaped port (`FindSample` / `InsertSampleBundle` / `UpgradeSample` / prefs); Postgres adapter now; Workspace may implement later. **v1 = cloud/backend only**; desktop seed deferred. Trigger: **`GET /collections` only**. Failure: **best-effort** at caller. Not Workspace CRUD; not buried in Gin. |
 | **ProtoPersistence** | Deepen **`registry.Repository`** as the single SQL seam. Call path: **Handler → `registry.Service` → Repository**. **v1 = global `protobufs` CRUD** (owner-aware: `owner_id` + `ctx` on list/insert/activate/soft-delete + owner-scoped loads). Collection protobufs = slice 2. Cloud handlers must not keep parallel `api.pool` SQL for that surface. Not a new ProtoStore; not Workspace. |
-| **VariableSubstitute** | Pure helper on `variables.ts`: **`substituteVariables(text, vars): string` only**. **v1 call sites:** `runnerApi.run` + `RequestEditor` (url/headers). Unknown placeholders left intact; replace errors swallowed. Call sites keep field walks. Not a deep walker; not TransportRouter. |
+| **VariableSubstitute** | Pure helper on `variables.ts`: **`substituteVariables(text, vars): string` only**. **v1 call sites:** `runnerApi.run` + `RequestEditor` (url/headers). Unknown placeholders left intact; replace errors swallowed. Call sites keep field walks. Not a deep walker; not TransportRouter. **Landed** on `feat/variable-substitute-sdd` (Phase A). |
 | **PendingUpdateLifetime** | Two process-local policy modules: disk (`pending-update-disk.ts` in main) and toast (`pendingUpdateToast.ts` in renderer). Version “still newer?” via IPC. Clear ownership stays split. |
 
 ## Decisions (session)
@@ -79,3 +79,5 @@ Living glossary. Update when terms crystallize in design sessions.
 - **2026-07-13** — **#7 VariableSubstitute settled** (placement A, string-only A, call sites B, missing-vars A). Architecture grill complete for this candidate set.
 - **2026-07-13** — Suggested **build order** (pending deepenings): 1 VariableSubstitute → 2 WorkspaceBackend → 3 AuthHandoff → 4 ProtoPersistence → 5 Ownership → 6 Workspace collections → 7 SampleSeed.
 - **2026-07-13** — Program implementation plan: [`docs/superpowers/plans/2026-07-13-architecture-deepenings.md`](docs/superpowers/plans/2026-07-13-architecture-deepenings.md) (phases A–G).
+
+- **2026-07-13** — VariableSubstitute Phase A landed (`substituteVariables` + runner/RequestEditor wiring).
