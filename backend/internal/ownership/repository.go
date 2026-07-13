@@ -34,46 +34,31 @@ func (r *PostgresRepository) DeleteLocalData(ctx context.Context, userID uuid.UU
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Clean up optional dependency table (no FK).
+	// Clean up optional dependency table (no FK). Matches prior handler: ignore errors.
 	if userID != uuid.Nil {
-		if _, err := tx.Exec(ctx, `DELETE FROM collection_proto_deps WHERE collection_id IN (SELECT id FROM collections WHERE owner_id=$1 OR owner_sub=$2)`, userID, ownerSub); err != nil {
-			return err
-		}
+		_, _ = tx.Exec(ctx, `DELETE FROM collection_proto_deps WHERE collection_id IN (SELECT id FROM collections WHERE owner_id=$1 OR owner_sub=$2)`, userID, ownerSub)
 	} else {
-		if _, err := tx.Exec(ctx, `DELETE FROM collection_proto_deps WHERE collection_id IN (SELECT id FROM collections WHERE owner_sub=$1)`, ownerSub); err != nil {
-			return err
-		}
+		_, _ = tx.Exec(ctx, `DELETE FROM collection_proto_deps WHERE collection_id IN (SELECT id FROM collections WHERE owner_sub=$1)`, ownerSub)
 	}
 
 	if userID != uuid.Nil {
+		// Collections delete is hard-fail (same as authDeleteAccount).
 		if _, err := tx.Exec(ctx, `DELETE FROM collections WHERE owner_id=$1 OR owner_sub=$2`, userID, ownerSub); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM environments WHERE owner_id=$1 OR owner_sub=$2`, userID, ownerSub); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM preferences WHERE owner_id=$1`, userID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM protobufs WHERE owner_id=$1`, userID); err != nil {
-			return err
-		}
+		_, _ = tx.Exec(ctx, `DELETE FROM environments WHERE owner_id=$1 OR owner_sub=$2`, userID, ownerSub)
+		_, _ = tx.Exec(ctx, `DELETE FROM preferences WHERE owner_id=$1`, userID)
+		_, _ = tx.Exec(ctx, `DELETE FROM protobufs WHERE owner_id=$1`, userID)
 
 		// Delete user records last.
-		if _, err := tx.Exec(ctx, `DELETE FROM user_identities WHERE user_id=$1`, userID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id=$1`, userID); err != nil {
-			return err
-		}
+		_, _ = tx.Exec(ctx, `DELETE FROM user_identities WHERE user_id=$1`, userID)
+		_, _ = tx.Exec(ctx, `DELETE FROM users WHERE id=$1`, userID)
 	} else {
 		// Best-effort for legacy rows that only have owner_sub.
 		if _, err := tx.Exec(ctx, `DELETE FROM collections WHERE owner_sub=$1`, ownerSub); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM environments WHERE owner_sub=$1`, ownerSub); err != nil {
-			return err
-		}
+		_, _ = tx.Exec(ctx, `DELETE FROM environments WHERE owner_sub=$1`, ownerSub)
 	}
 
 	return tx.Commit(ctx)
@@ -90,10 +75,16 @@ func (r *PostgresRepository) ReconcileAndReclaim(ctx context.Context, canonical 
 	}
 
 	stats := map[string]int64{}
+	// Match resolveAuthUser: per-stale reconcile failures are logged and skipped so
+	// remaining candidates and owner_sub reclaim still run.
 	for _, staleID := range staleOwnerIDs {
 		migrated, err := r.reconcileStaleOwnerID(ctx, staleID, canonical, sub)
 		if err != nil {
-			return nil, err
+			r.logger.Warn().Err(err).
+				Str("staleUserID", staleID.String()).
+				Str("canonicalUserID", canonical.String()).
+				Msg("ownership: stale owner reconcile failed")
+			continue
 		}
 		for k, v := range migrated {
 			stats[k] += v
