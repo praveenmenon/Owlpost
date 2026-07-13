@@ -15,7 +15,7 @@ import {
   ValidationResponse 
 } from './types';
 import { isGuestLocalMode, getSidecarBase } from './config';
-import { readGuestEnvironments, writeGuestEnvironments } from './guestEnvironments';
+import { resolveWorkspaceBackend } from './workspaceBackend';
 import { persistLastResponse } from './lastResponseBridge';
 import { sidecarFetch, SidecarClientError, sidecarDecode, sidecarEncode } from './sidecarClient';
 import {
@@ -94,14 +94,6 @@ function mapLocalCollection(file: Record<string, any>): Collection {
     createdAt: String(file.createdAt || new Date().toISOString()),
     updatedAt: String(file.updatedAt || new Date().toISOString()),
   };
-}
-
-async function guestWorkspaceBootstrap() {
-  const dh = (window as any).dh;
-  if (!dh?.ensureGuestWorkspace) {
-    throw new ApiError(503, 'Guest workspace is unavailable');
-  }
-  return dh.ensureGuestWorkspace();
 }
 
 async function encodeBodyRequest(body: Record<string, unknown>): Promise<{
@@ -314,180 +306,45 @@ export const protoApi = {
 
 // Collections API
 export const collectionsApi = {
-  list: async (): Promise<Collection[]> => {
-    if (isGuestLocalMode()) {
-      const dh = (window as any).dh;
-      if (dh?.listGuestCollections) {
-        const rows = await dh.listGuestCollections();
-        return (rows || []).map((c: Record<string, any>) => mapLocalCollection(c));
-      }
-      const boot = await guestWorkspaceBootstrap();
-      return (boot.collections || []).map((c: Record<string, any>) => mapLocalCollection(c));
-    }
-    return apiRequest('/api/collections');
-  },
+  list: async (): Promise<Collection[]> => resolveWorkspaceBackend().listCollections(),
 
-  get: async (id: string): Promise<Collection> => {
-    if (isGuestLocalMode()) {
-      const dh = (window as any).dh;
-      if (dh?.listGuestCollections) {
-        const rows = await dh.listGuestCollections();
-        const found = (rows || []).find((c: Record<string, any>) => c.id === id);
-        if (!found) throw new ApiError(404, 'collection not found');
-        return mapLocalCollection(found);
-      }
-      const boot = await guestWorkspaceBootstrap();
-      const found = (boot.collections || []).find((c: Record<string, any>) => c.id === id);
-      if (!found) throw new ApiError(404, 'collection not found');
-      return mapLocalCollection(found);
-    }
-    return apiRequest(`/api/collections/${id}`);
-  },
+  get: async (id: string): Promise<Collection> => resolveWorkspaceBackend().getCollection(id),
 
-  create: async (data: CreateCollectionRequest): Promise<Collection> => {
-    if (isGuestLocalMode()) {
-      const now = new Date().toISOString();
-      const collection = mapLocalCollection({
-        version: 1,
-        id: crypto.randomUUID(),
-        name: data.name,
-        description: data.description,
-        protoRoots: data.protoRoots || [],
-        variables: data.variables,
-        requests: [],
-        createdAt: now,
-        updatedAt: now,
-      });
-      const saved = await (window as any).dh.saveGuestCollection(collection);
-      return mapLocalCollection(saved);
-    }
-    return apiRequest('/api/collections', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  },
+  create: async (data: CreateCollectionRequest): Promise<Collection> =>
+    resolveWorkspaceBackend().createCollection(data),
 
-  update: async (id: string, data: Partial<Collection>): Promise<Collection> => {
-    if (isGuestLocalMode()) {
-      const current = await collectionsApi.get(id);
-      const merged = { ...current, ...data, id: current.id };
-      const saved = await (window as any).dh.saveGuestCollection(merged);
-      return mapLocalCollection(saved);
-    }
-    return apiRequest(`/api/collections/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    });
-  },
+  update: async (id: string, data: Partial<Collection>): Promise<Collection> =>
+    resolveWorkspaceBackend().updateCollection(id, data),
 
-  delete: async (id: string): Promise<void> => {
-    if (isGuestLocalMode()) {
-      void id;
-      throw new ApiError(400, 'Delete is not supported in guest-local mode yet');
-    }
-    return apiRequest(`/api/collections/${id}`, {
-      method: 'DELETE',
-    });
-  },
+  delete: async (id: string): Promise<void> => resolveWorkspaceBackend().deleteCollection(id),
 };
 
 // Requests API
 export const requestsApi = {
   create: (collectionId: string, data: CreateRequestRequest): Promise<Request> =>
-    apiRequest(`/api/collections/${collectionId}/requests`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+    resolveWorkspaceBackend().createRequest(collectionId, data),
 
   get: (collectionId: string, requestId: string): Promise<Request> =>
     apiRequest(`/api/collections/${collectionId}/requests/${requestId}`),
 
   update: (collectionId: string, requestId: string, data: UpdateRequestRequest): Promise<Request> =>
-    apiRequest(`/api/collections/${collectionId}/requests/${requestId}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    }),
+    resolveWorkspaceBackend().updateRequest(collectionId, requestId, data),
 
   delete: (collectionId: string, requestId: string): Promise<void> =>
-    apiRequest(`/api/collections/${collectionId}/requests/${requestId}`, {
-      method: 'DELETE',
-    }),
+    resolveWorkspaceBackend().deleteRequest(collectionId, requestId),
 };
 
 // Environments API
 export const environmentsApi = {
-  list: async (): Promise<Environment[]> => {
-    if (isGuestLocalMode()) {
-      const boot = await guestWorkspaceBootstrap();
-      return readGuestEnvironments(boot.installId);
-    }
-    return apiRequest('/api/environments');
-  },
+  list: async (): Promise<Environment[]> => resolveWorkspaceBackend().listEnvironments(),
 
-  create: async (data: Omit<Environment, 'name'> & { name: string }): Promise<Environment> => {
-    if (isGuestLocalMode()) {
-      const boot = await guestWorkspaceBootstrap();
-      const envs = readGuestEnvironments(boot.installId);
-      if (envs.some((e) => e.name === data.name)) {
-        throw new ApiError(409, 'environment already exists');
-      }
-      const created: Environment = {
-        name: data.name,
-        variables: data.variables || {},
-        secretKeys: data.secretKeys,
-        variableMeta: data.variableMeta,
-      };
-      writeGuestEnvironments(boot.installId, [...envs, created]);
-      return created;
-    }
-    return apiRequest('/api/environments', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  },
+  create: async (data: Omit<Environment, 'name'> & { name: string }): Promise<Environment> =>
+    resolveWorkspaceBackend().createEnvironment(data),
 
-  update: async (name: string, data: Partial<Environment>): Promise<Environment> => {
-    if (isGuestLocalMode()) {
-      const boot = await guestWorkspaceBootstrap();
-      const envs = readGuestEnvironments(boot.installId);
-      const idx = envs.findIndex((e) => e.name === name);
-      if (idx < 0) {
-        throw new ApiError(404, 'environment not found');
-      }
-      const nextName = data.name?.trim() || name;
-      if (nextName !== name && envs.some((e) => e.name === nextName)) {
-        throw new ApiError(409, 'environment already exists');
-      }
-      const updated: Environment = {
-        ...envs[idx],
-        ...data,
-        name: nextName,
-        variables: data.variables ?? envs[idx].variables ?? {},
-      };
-      const next = envs.filter((_, i) => i !== idx);
-      next.push(updated);
-      writeGuestEnvironments(boot.installId, next);
-      return updated;
-    }
-    return apiRequest(`/api/environments/${name}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    });
-  },
+  update: async (name: string, data: Partial<Environment>): Promise<Environment> =>
+    resolveWorkspaceBackend().updateEnvironment(name, data),
 
-  delete: async (name: string): Promise<void> => {
-    if (isGuestLocalMode()) {
-      const boot = await guestWorkspaceBootstrap();
-      writeGuestEnvironments(
-        boot.installId,
-        readGuestEnvironments(boot.installId).filter((e) => e.name !== name),
-      );
-      return;
-    }
-    return apiRequest(`/api/environments/${name}`, {
-      method: 'DELETE',
-    });
-  },
+  delete: async (name: string): Promise<void> => resolveWorkspaceBackend().deleteEnvironment(name),
 };
 
 // Request Runner API
@@ -1427,7 +1284,7 @@ export const saveRequest = async (payload: SaveRequestPayload): Promise<SaveRequ
     if (!collectionId) {
       throw new ApiError(400, 'collection.id is required');
     }
-    const current = await collectionsApi.get(collectionId);
+    const current = await resolveWorkspaceBackend().getCollection(collectionId);
     const reqPayload = payload.request;
     const requestId = reqPayload.id || `local-req-${Date.now()}`;
     const existingReq = (current.requests || []).find((r) => r.id === requestId);
