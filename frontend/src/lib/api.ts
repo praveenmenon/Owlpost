@@ -73,7 +73,11 @@ async function listSidecarMessageTypes(): Promise<MessageType[]> {
   return messageTypesFromRegistryPayload(data);
 }
 
-function mapLocalCollection(file: Record<string, any>): Collection {
+function mapLocalCollection(file: Record<string, any>): Collection & {
+  version?: number;
+  sampleSeedVersion?: number;
+  demoEndpointPending?: boolean;
+} {
   const stats = file.stats
     ? {
         httpRequestCount: Number(file.stats.httpRequestCount ?? 0),
@@ -82,7 +86,11 @@ function mapLocalCollection(file: Record<string, any>): Collection {
         protosReady: Boolean(file.stats.protosReady ?? true),
       }
     : undefined;
-  return {
+  const mapped: Collection & {
+    version?: number;
+    sampleSeedVersion?: number;
+    demoEndpointPending?: boolean;
+  } = {
     id: String(file.id),
     name: String(file.name),
     description: file.description,
@@ -94,6 +102,13 @@ function mapLocalCollection(file: Record<string, any>): Collection {
     createdAt: String(file.createdAt || new Date().toISOString()),
     updatedAt: String(file.updatedAt || new Date().toISOString()),
   };
+  // Keep disk-only seed markers so guest map→save does not trigger reseed.
+  if (file.version !== undefined) mapped.version = Number(file.version);
+  if (file.sampleSeedVersion !== undefined) mapped.sampleSeedVersion = Number(file.sampleSeedVersion);
+  if (file.demoEndpointPending !== undefined) {
+    mapped.demoEndpointPending = Boolean(file.demoEndpointPending);
+  }
+  return mapped;
 }
 
 async function encodeBodyRequest(body: Record<string, unknown>): Promise<{

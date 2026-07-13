@@ -20,7 +20,14 @@ function getDh(): GuestDh {
   return (window as Window & { dh?: GuestDh }).dh ?? {};
 }
 
-function mapLocalCollection(file: Record<string, unknown>): Collection {
+/** Disk-only guest fields that must survive map→save so sample seed is not re-written. */
+type GuestDiskCollection = Collection & {
+  version?: number;
+  sampleSeedVersion?: number;
+  demoEndpointPending?: boolean;
+};
+
+function mapLocalCollection(file: Record<string, unknown>): GuestDiskCollection {
   const stats = file.stats
     ? {
         httpRequestCount: Number((file.stats as Record<string, unknown>).httpRequestCount ?? 0),
@@ -29,7 +36,7 @@ function mapLocalCollection(file: Record<string, unknown>): Collection {
         protosReady: Boolean((file.stats as Record<string, unknown>).protosReady ?? true),
       }
     : undefined;
-  return {
+  const mapped: GuestDiskCollection = {
     id: String(file.id),
     name: String(file.name),
     description: file.description as string | undefined,
@@ -41,6 +48,16 @@ function mapLocalCollection(file: Record<string, unknown>): Collection {
     createdAt: String(file.createdAt || new Date().toISOString()),
     updatedAt: String(file.updatedAt || new Date().toISOString()),
   };
+  if (file.version !== undefined) {
+    mapped.version = Number(file.version);
+  }
+  if (file.sampleSeedVersion !== undefined) {
+    mapped.sampleSeedVersion = Number(file.sampleSeedVersion);
+  }
+  if (file.demoEndpointPending !== undefined) {
+    mapped.demoEndpointPending = Boolean(file.demoEndpointPending);
+  }
+  return mapped;
 }
 
 async function guestWorkspaceBootstrap() {
@@ -71,13 +88,17 @@ async function saveGuestCollection(
   return mapLocalCollection(saved);
 }
 
-async function getGuestCollection(id: string): Promise<Collection> {
+async function getGuestCollectionDoc(id: string): Promise<Record<string, unknown>> {
   const rows = await listGuestCollectionRows();
   const found = rows.find((c) => c.id === id);
   if (!found) {
     throw new ApiError(404, 'collection not found');
   }
-  return mapLocalCollection(found);
+  return found;
+}
+
+async function getGuestCollection(id: string): Promise<GuestDiskCollection> {
+  return mapLocalCollection(await getGuestCollectionDoc(id));
 }
 
 function buildRequestFromCreate(data: CreateRequestRequest, requestId: string): Request {
@@ -147,9 +168,10 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
     },
 
     updateCollection: async (id: string, data: Partial<Collection>) => {
-      const current = await getGuestCollection(id);
-      const merged = { ...current, ...data, id: current.id };
-      return saveGuestCollection(merged);
+      const doc = await getGuestCollectionDoc(id);
+      const current = mapLocalCollection(doc);
+      // Spread raw doc first so disk-only seed fields survive Partial<Collection> updates.
+      return saveGuestCollection({ ...doc, ...current, ...data, id: current.id });
     },
 
     deleteCollection: async (id: string) => {
@@ -210,11 +232,12 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
     },
 
     createRequest: async (collectionId: string, data: CreateRequestRequest) => {
-      const current = await getGuestCollection(collectionId);
+      const doc = await getGuestCollectionDoc(collectionId);
+      const current = mapLocalCollection(doc);
       const requestId = crypto.randomUUID();
       const newRequest = buildRequestFromCreate(data, requestId);
       const saved = await saveGuestCollection({
-        ...current,
+        ...doc,
         requests: [...(current.requests || []), newRequest],
       });
       const savedReq = saved.requests.find((r) => r.id === requestId);
@@ -229,14 +252,15 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
       requestId: string,
       data: UpdateRequestRequest,
     ) => {
-      const current = await getGuestCollection(collectionId);
+      const doc = await getGuestCollectionDoc(collectionId);
+      const current = mapLocalCollection(doc);
       const requests = [...(current.requests || [])];
       const idx = requests.findIndex((r) => r.id === requestId);
       if (idx < 0) {
         throw new ApiError(404, 'request not found');
       }
       requests[idx] = mergeRequestUpdate(requests[idx], data);
-      const saved = await saveGuestCollection({ ...current, requests });
+      const saved = await saveGuestCollection({ ...doc, requests });
       const savedReq = saved.requests.find((r) => r.id === requestId);
       if (!savedReq) {
         throw new ApiError(500, 'failed to update request');
@@ -245,12 +269,13 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
     },
 
     deleteRequest: async (collectionId: string, requestId: string) => {
-      const current = await getGuestCollection(collectionId);
+      const doc = await getGuestCollectionDoc(collectionId);
+      const current = mapLocalCollection(doc);
       const requests = (current.requests || []).filter((r) => r.id !== requestId);
       if (requests.length === (current.requests || []).length) {
         throw new ApiError(404, 'request not found');
       }
-      await saveGuestCollection({ ...current, requests });
+      await saveGuestCollection({ ...doc, requests });
     },
   };
 }
