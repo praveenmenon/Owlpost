@@ -84,3 +84,4 @@ Living glossary. Update when terms crystallize in design sessions.
 - **2026-07-13** — WorkspaceBackend Phase B landed (`resolveWorkspaceBackend` + guest/cloud adapters; collections/envs/request mutations strangled).
 - **2026-07-13** — Guest WorkspaceBackend map→save must preserve disk-only `sampleSeedVersion` / `demoEndpointPending` (and `version`) so request mutations do not drop seed markers and trigger reseed.
 - **2026-07-13** — AuthHandoff Phase C landed (desktop login+logout orchestrator; App /me unchanged).
+- **2026-07-13** — ProtoPersistence Phase D landed (global protobufs Handler→registry.Service→Repository; collection_protobufs deferred).
