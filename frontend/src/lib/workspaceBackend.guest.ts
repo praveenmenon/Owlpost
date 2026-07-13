@@ -1,23 +1,253 @@
+import { ApiError } from './apiRequest';
+import { readGuestEnvironments, writeGuestEnvironments } from './guestEnvironments';
+import type {
+  Collection,
+  CreateCollectionRequest,
+  CreateRequestRequest,
+  Environment,
+  Request,
+  UpdateRequestRequest,
+} from './types';
 import type { WorkspaceBackend } from './workspaceBackend';
 
-const notImplemented = async (): Promise<never> => {
-  throw new Error('not implemented');
+type GuestDh = {
+  ensureGuestWorkspace?: () => Promise<{ installId: string; collections?: Record<string, unknown>[] }>;
+  listGuestCollections?: () => Promise<Record<string, unknown>[]>;
+  saveGuestCollection?: (collection: Record<string, unknown>) => Promise<Record<string, unknown>>;
 };
+
+function getDh(): GuestDh {
+  return (window as Window & { dh?: GuestDh }).dh ?? {};
+}
+
+function mapLocalCollection(file: Record<string, unknown>): Collection {
+  const stats = file.stats
+    ? {
+        httpRequestCount: Number((file.stats as Record<string, unknown>).httpRequestCount ?? 0),
+        rpcMethodCount: Number((file.stats as Record<string, unknown>).rpcMethodCount ?? 0),
+        itemCount: Number((file.stats as Record<string, unknown>).itemCount ?? 0),
+        protosReady: Boolean((file.stats as Record<string, unknown>).protosReady ?? true),
+      }
+    : undefined;
+  return {
+    id: String(file.id),
+    name: String(file.name),
+    description: file.description as string | undefined,
+    isSample: Boolean(file.isSample),
+    protoRoots: Array.isArray(file.protoRoots) ? (file.protoRoots as string[]) : [],
+    variables: file.variables as Record<string, string> | undefined,
+    requests: (file.requests || []) as Request[],
+    stats,
+    createdAt: String(file.createdAt || new Date().toISOString()),
+    updatedAt: String(file.updatedAt || new Date().toISOString()),
+  };
+}
+
+async function guestWorkspaceBootstrap() {
+  const dh = getDh();
+  if (!dh.ensureGuestWorkspace) {
+    throw new ApiError(503, 'Guest workspace is unavailable');
+  }
+  return dh.ensureGuestWorkspace();
+}
+
+async function listGuestCollectionRows(): Promise<Record<string, unknown>[]> {
+  const dh = getDh();
+  if (dh.listGuestCollections) {
+    return (await dh.listGuestCollections()) || [];
+  }
+  const boot = await guestWorkspaceBootstrap();
+  return (boot.collections || []) as Record<string, unknown>[];
+}
+
+async function saveGuestCollection(
+  collection: Collection | Record<string, unknown>,
+): Promise<Collection> {
+  const dh = getDh();
+  if (!dh.saveGuestCollection) {
+    throw new ApiError(503, 'Guest workspace is unavailable');
+  }
+  const saved = await dh.saveGuestCollection(collection as Record<string, unknown>);
+  return mapLocalCollection(saved);
+}
+
+async function getGuestCollection(id: string): Promise<Collection> {
+  const rows = await listGuestCollectionRows();
+  const found = rows.find((c) => c.id === id);
+  if (!found) {
+    throw new ApiError(404, 'collection not found');
+  }
+  return mapLocalCollection(found);
+}
+
+function buildRequestFromCreate(data: CreateRequestRequest, requestId: string): Request {
+  const now = new Date().toISOString();
+  return {
+    id: requestId,
+    name: data.name,
+    method: data.method,
+    url: data.url,
+    ...(data.httpBodyMode ? { httpBodyMode: data.httpBodyMode } : {}),
+    ...(data.rawJsonBody !== undefined ? { rawJsonBody: data.rawJsonBody } : {}),
+    ...(data.protoMessage ? { protoMessage: data.protoMessage } : {}),
+    ...(data.responseType ? { responseType: data.responseType } : {}),
+    ...(data.errorResponseType ? { errorResponseType: data.errorResponseType } : {}),
+    headers: data.headers || [],
+    body: data.body || [],
+    ...(data.timeoutSeconds !== undefined ? { timeoutSeconds: data.timeoutSeconds } : {}),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function mergeRequestUpdate(existing: Request, data: UpdateRequestRequest): Request {
+  const now = new Date().toISOString();
+  const updated: Request = {
+    ...existing,
+    ...data,
+    id: existing.id,
+    headers: data.headers ?? existing.headers,
+    body: data.body ?? existing.body,
+    updatedAt: now,
+  };
+  if (data.httpBodyMode === '') {
+    delete updated.httpBodyMode;
+  }
+  return updated;
+}
 
 export function createGuestWorkspaceBackend(): WorkspaceBackend {
   return {
     kind: 'guest',
-    listCollections: notImplemented,
-    getCollection: notImplemented,
-    createCollection: notImplemented,
-    updateCollection: notImplemented,
-    deleteCollection: notImplemented,
-    listEnvironments: notImplemented,
-    createEnvironment: notImplemented,
-    updateEnvironment: notImplemented,
-    deleteEnvironment: notImplemented,
-    createRequest: notImplemented,
-    updateRequest: notImplemented,
-    deleteRequest: notImplemented,
+
+    listCollections: async () => {
+      const rows = await listGuestCollectionRows();
+      return rows.map((c) => mapLocalCollection(c));
+    },
+
+    getCollection: getGuestCollection,
+
+    createCollection: async (data: CreateCollectionRequest) => {
+      const now = new Date().toISOString();
+      const collection = mapLocalCollection({
+        version: 1,
+        id: crypto.randomUUID(),
+        name: data.name,
+        description: data.description,
+        protoRoots: data.protoRoots || [],
+        variables: data.variables,
+        requests: [],
+        createdAt: now,
+        updatedAt: now,
+      });
+      return saveGuestCollection(collection);
+    },
+
+    updateCollection: async (id: string, data: Partial<Collection>) => {
+      const current = await getGuestCollection(id);
+      const merged = { ...current, ...data, id: current.id };
+      return saveGuestCollection(merged);
+    },
+
+    deleteCollection: async (id: string) => {
+      void id;
+      throw new ApiError(400, 'Delete is not supported in guest-local mode yet');
+    },
+
+    listEnvironments: async () => {
+      const boot = await guestWorkspaceBootstrap();
+      return readGuestEnvironments(boot.installId);
+    },
+
+    createEnvironment: async (data: Omit<Environment, 'name'> & { name: string }) => {
+      const boot = await guestWorkspaceBootstrap();
+      const envs = readGuestEnvironments(boot.installId);
+      if (envs.some((e) => e.name === data.name)) {
+        throw new ApiError(409, 'environment already exists');
+      }
+      const created: Environment = {
+        name: data.name,
+        variables: data.variables || {},
+        secretKeys: data.secretKeys,
+        variableMeta: data.variableMeta,
+      };
+      writeGuestEnvironments(boot.installId, [...envs, created]);
+      return created;
+    },
+
+    updateEnvironment: async (name: string, data: Partial<Environment>) => {
+      const boot = await guestWorkspaceBootstrap();
+      const envs = readGuestEnvironments(boot.installId);
+      const idx = envs.findIndex((e) => e.name === name);
+      if (idx < 0) {
+        throw new ApiError(404, 'environment not found');
+      }
+      const nextName = data.name?.trim() || name;
+      if (nextName !== name && envs.some((e) => e.name === nextName)) {
+        throw new ApiError(409, 'environment already exists');
+      }
+      const updated: Environment = {
+        ...envs[idx],
+        ...data,
+        name: nextName,
+        variables: data.variables ?? envs[idx].variables ?? {},
+      };
+      const next = envs.filter((_, i) => i !== idx);
+      next.push(updated);
+      writeGuestEnvironments(boot.installId, next);
+      return updated;
+    },
+
+    deleteEnvironment: async (name: string) => {
+      const boot = await guestWorkspaceBootstrap();
+      writeGuestEnvironments(
+        boot.installId,
+        readGuestEnvironments(boot.installId).filter((e) => e.name !== name),
+      );
+    },
+
+    createRequest: async (collectionId: string, data: CreateRequestRequest) => {
+      const current = await getGuestCollection(collectionId);
+      const requestId = crypto.randomUUID();
+      const newRequest = buildRequestFromCreate(data, requestId);
+      const saved = await saveGuestCollection({
+        ...current,
+        requests: [...(current.requests || []), newRequest],
+      });
+      const savedReq = saved.requests.find((r) => r.id === requestId);
+      if (!savedReq) {
+        throw new ApiError(500, 'failed to create request');
+      }
+      return savedReq;
+    },
+
+    updateRequest: async (
+      collectionId: string,
+      requestId: string,
+      data: UpdateRequestRequest,
+    ) => {
+      const current = await getGuestCollection(collectionId);
+      const requests = [...(current.requests || [])];
+      const idx = requests.findIndex((r) => r.id === requestId);
+      if (idx < 0) {
+        throw new ApiError(404, 'request not found');
+      }
+      requests[idx] = mergeRequestUpdate(requests[idx], data);
+      const saved = await saveGuestCollection({ ...current, requests });
+      const savedReq = saved.requests.find((r) => r.id === requestId);
+      if (!savedReq) {
+        throw new ApiError(500, 'failed to update request');
+      }
+      return savedReq;
+    },
+
+    deleteRequest: async (collectionId: string, requestId: string) => {
+      const current = await getGuestCollection(collectionId);
+      const requests = (current.requests || []).filter((r) => r.id !== requestId);
+      if (requests.length === (current.requests || []).length) {
+        throw new ApiError(404, 'request not found');
+      }
+      await saveGuestCollection({ ...current, requests });
+    },
   };
 }
