@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -17,8 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/rs/zerolog"
+	"github.com/praveenmenon/Owlpost/backend/internal/identity"
 )
 
 // Session keys and defaults used across handlers.
@@ -246,130 +244,6 @@ func fetchUserInfo(ctx context.Context, domain, accessToken string) (map[string]
 		return nil, resp.StatusCode, err
 	}
 	return m, resp.StatusCode, nil
-}
-
-// profile captures optional user fields that we choose to persist/update.
-// Nil values mean "do not overwrite the existing value".
-type profile struct {
-	DisplayName *string
-	Email       *string
-	AvatarURL   *string
-}
-
-// lookupUserIDByIdentity returns the canonical user_id for an Auth0 identity without writes.
-func lookupUserIDByIdentity(ctx context.Context, pool *pgxpool.Pool, provider, subject string) (uuid.UUID, error) {
-	var userID uuid.UUID
-	err := pool.QueryRow(ctx,
-		`SELECT user_id FROM user_identities WHERE provider=$1 AND subject=$2`,
-		provider, subject).Scan(&userID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, nil
-	}
-	if err != nil {
-		return uuid.Nil, err
-	}
-	return userID, nil
-}
-
-// ensureUserWithIdentity resolves (provider, subject) to a user_id.
-// If the identity does not exist, it creates both the users row and the user_identities row.
-// The operation runs in a serializable transaction with SELECT ... FOR UPDATE
-// to prevent duplicate creation under concurrent logins.
-// It also bumps user_identities.updated_at and conditionally updates user fields.
-func ensureUserWithIdentity(
-	ctx context.Context,
-	pool *pgxpool.Pool,
-	logger *zerolog.Logger,
-	provider, subject string,
-	p profile,
-) (uuid.UUID, error) {
-
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return uuid.Nil, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var userID uuid.UUID
-	err = tx.QueryRow(ctx,
-		`SELECT user_id
-		   FROM user_identities
-		  WHERE provider=$1 AND subject=$2
-		  FOR UPDATE`,
-		provider, subject,
-	).Scan(&userID)
-
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		// Identity not found: create the user, then upsert the identity.
-		userID = uuid.New()
-
-		if _, e := tx.Exec(ctx,
-			`INSERT INTO users (id, display_name, primary_email, avatar_url)
-			 VALUES ($1, $2, $3, $4)`,
-			userID, p.DisplayName, p.Email, p.AvatarURL,
-		); e != nil {
-			logger.Error().Err(e).
-				Str("provider", provider).Str("subject", subject).
-				Str("userID", userID.String()).
-				Msg("insert users failed")
-			return uuid.Nil, e
-		}
-
-		// Upsert protects against a rare race if two callbacks try to insert the identity.
-		if _, e := tx.Exec(ctx,
-			`INSERT INTO user_identities (id, user_id, provider, subject, is_primary)
-			 VALUES ($1, $2, $3, $4, true)
-			 ON CONFLICT (provider, subject)
-			 DO UPDATE SET updated_at = NOW()`,
-			uuid.New(), userID, provider, subject,
-		); e != nil {
-			logger.Error().Err(e).
-				Str("provider", provider).Str("subject", subject).
-				Str("userID", userID.String()).
-				Msg("insert user_identities failed")
-			return uuid.Nil, e
-		}
-
-	case err != nil:
-		// Query error (connection, syntax, etc.).
-		return uuid.Nil, err
-
-	default:
-		// Identity exists: update its updated_at best effort.
-		if _, e := tx.Exec(ctx,
-			`UPDATE user_identities
-			    SET updated_at = NOW()
-			  WHERE provider=$1 AND subject=$2`,
-			provider, subject,
-		); e != nil {
-			logger.Warn().Err(e).
-				Str("provider", provider).Str("subject", subject).
-				Str("userID", userID.String()).
-				Msg("update identity timestamp failed")
-		}
-	}
-
-	// Update user profile fields only when provided (nil => keep existing value).
-	if _, e := tx.Exec(ctx,
-		`UPDATE users
-		    SET display_name = COALESCE($2, display_name),
-		        primary_email = COALESCE($3, primary_email),
-		        avatar_url    = COALESCE($4, avatar_url),
-		        updated_at    = NOW()
-		  WHERE id = $1`,
-		userID, p.DisplayName, p.Email, p.AvatarURL,
-	); e != nil {
-		// Not fatal for login continuity; we log and proceed.
-		logger.Warn().Err(e).
-			Str("userID", userID.String()).
-			Msg("update users failed")
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return uuid.Nil, err
-	}
-	return userID, nil
 }
 
 // authLogin starts the OIDC flow by generating a state/nonce, saving them in the session,
@@ -670,7 +544,7 @@ func (api *API) authCallback(c *gin.Context) {
 	// Best-effort local user resolution/creation (do not break login on DB hiccups).
 	var userID uuid.UUID
 	var ownerSub string
-	if api.pool != nil { // only perform DB-backed user resolution when a pool is configured
+	if api.identity != nil {
 		rawSub, _ := user["sub"].(string)
 		ownerSub = strings.TrimSpace(rawSub)
 		prov, subj := parseProviderSubject(rawSub)
@@ -684,7 +558,7 @@ func (api *API) authCallback(c *gin.Context) {
 			}
 		}
 
-		uid, err := ensureUserWithIdentity(ctx, api.pool, &api.logger, prov, subj, profile{
+		uid, err := api.identity.EnsureUser(ctx, prov, subj, identity.Profile{
 			DisplayName: optString(user, "name"),
 			Email:       optString(user, "email"),
 			AvatarURL:   optString(user, "picture"),

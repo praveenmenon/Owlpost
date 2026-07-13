@@ -15,3 +15,7 @@
 - In `desktop/`: `npm run build` (compiles main/preload to `desktop/dist`)
 - Package installers: `npm run package` (artefacts depend on OS)
 
+## See also
+
+- Auto-update sleep/wake retry policy: [`src/UPDATE_RETRY.md`](src/UPDATE_RETRY.md) (keep updated when related bugs land)
+

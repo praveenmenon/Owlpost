@@ -1,15 +1,9 @@
 import { getApiBase } from './config';
 import { crossFetch } from '../platform/transport';
 import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded } from '../analytics';
+import { ApiError } from './apiError';
 
-export class ApiError extends Error {
-  dependencyCheck?: import('./types').ProtoDependencyCheck;
-
-  constructor(public status: number, message: string) {
-    super(message);
-    this.name = 'ApiError';
-  }
-}
+export { ApiError };
 
 // Fallback list for inferring rate-limit kind when the backend response doesn't include `limit_kind`
 // (e.g., 429s from CDNs, proxies, or third-party services). For first-party 429s, we prefer
