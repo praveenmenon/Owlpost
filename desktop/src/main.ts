@@ -62,11 +62,13 @@ import {
   isDesktopLogoutUrl,
   parseDesktopLogoutReturnTo,
   getOAuthScheme,
-  oauthCallbackPrefix,
   isAnyOAuthDeepLink,
-  DATAHOPPER_SCHEME,
-  DATAHOPPER_DEV_SCHEME,
 } from "./deep-link-utils.js";
+import {
+  createAuthHandoff,
+  isAuthCallbackUrl,
+  type OpenAuthWindowResult,
+} from "./auth-handoff.js";
 import { getAppIcon, resolveAppIconPath } from "./appIcon.js";
 import { startSidecar, stopSidecar, getSidecarBaseUrl } from "./sidecar-spawn.js";
 import { loadWorkspaceProtosIntoSidecar } from "./sidecar-protos.js";
@@ -2045,11 +2047,6 @@ async function completeAuthCallback(callbackUrl: string): Promise<{ nextLocation
   return { nextLocation: response.headers.get("location") || undefined };
 }
 
-type OpenAuthWindowResult =
-  | { ok: true }
-  | { ok: false; blocked: true }
-  | { ok: false; blocked: false };
-
 function normalizeDesktopOAuthLoginUrl(loginUrl: string): string {
   const registeredScheme = getOAuthScheme(!!process.defaultApp);
   try {
@@ -2567,6 +2564,24 @@ async function navigateMainWindow(pathSuffix: string): Promise<void> {
   focusMainWindow();
 }
 
+const authHandoff = createAuthHandoff({
+  defaultApp: !!process.defaultApp,
+  openAuthWindow,
+  setSessionCookie: setBackendSessionCookie,
+  completeAuthCallback,
+  getBackendBase,
+  clearBackendSessionCookie,
+  emitSessionChanged: emitRendererSessionChanged,
+  emitRendererLog,
+  navigateMainWindow,
+  loadCallbackFallback: async (callbackUrl: string) => {
+    const mainWin = await ensureMainWindow("/app");
+    await mainWin.loadURL(callbackUrl);
+    focusMainWindow();
+  },
+  log,
+});
+
 async function handleDesktopLogoutNavigation(
   event: { preventDefault: () => void },
   navigationUrl: string,
@@ -2579,83 +2594,19 @@ async function handleDesktopLogoutNavigation(
   const returnTo = parseDesktopLogoutReturnTo(navigationUrl);
   log.info(`[NAVIGATION] Intercepted desktop logout ${source}:`, navigationUrl);
   emitRendererLog("info", `[NAVIGATION] Intercepted desktop logout ${source}`, { navigationUrl, returnTo });
-  void handleDesktopLogout(returnTo);
-}
-
-async function handleDesktopLogout(returnTo: string = "/app"): Promise<void> {
-  await clearBackendSessionCookie("desktop-logout");
-  emitRendererSessionChanged(false);
-  const pathSuffix = returnTo.startsWith("/") ? returnTo : "/app";
-  await navigateMainWindow(pathSuffix);
+  void authHandoff.completeLogout(returnTo);
 }
 
 async function handleDeepLink(url: string): Promise<void> {
   log.info("[PROTOCOL] Received deep-link:", url);
   emitRendererLog("info", "[PROTOCOL] Received deep-link", { url });
-  const callbackPrefix = oauthCallbackPrefix(!!process.defaultApp);
-  const isAuthCallback =
-    url.startsWith(`${callbackPrefix}`) ||
-    url.startsWith(`${DATAHOPPER_SCHEME}://callback`) ||
-    url.startsWith(`${DATAHOPPER_DEV_SCHEME}://callback`);
+  const isAuthCallback = isAuthCallbackUrl(url, !!process.defaultApp);
   win?.webContents.send("dh:track-event", "desktop_deep_link_received", {
     link_type: isAuthCallback ? "auth_callback" : "other",
     event_category: "Desktop",
   });
 
-  if (isAuthCallback) {
-    try {
-      const urlObj = new URL(url);
-      const hasCodeParam = urlObj.searchParams.has("code");
-      const sessionParam = urlObj.searchParams.get("session");
-      log.info("[PROTOCOL] Parsed deep-link params:", {
-        hasCodeParam,
-        hasSessionParam: Boolean(sessionParam),
-        rawQuery: urlObj.search,
-      });
-      emitRendererLog("info", "[PROTOCOL] Parsed deep-link params", {
-        hasCodeParam,
-        hasSessionParam: Boolean(sessionParam),
-        rawQuery: urlObj.search,
-      });
-
-      if (sessionParam) {
-        try {
-          await setBackendSessionCookie(sessionParam);
-          emitRendererLog("info", "[PROTOCOL] ✅ Session cookie stored from deep-link");
-          emitRendererSessionChanged(true);
-        } catch (err: any) {
-          log.error("[PROTOCOL] ❌ Failed to set session cookie:", err?.message, err?.stack);
-          emitRendererLog("error", "[PROTOCOL] ❌ Failed to set session cookie", {
-            error: err?.message,
-          });
-        }
-      } else {
-        log.warn("[PROTOCOL] Deep-link did not include session param; cookie sync will be skipped");
-        emitRendererLog("warn", "[PROTOCOL] Deep-link missing session param; cookie sync skipped");
-      }
-
-      if (!hasCodeParam) {
-        log.info("[PROTOCOL] Deep-link callback without code param - user already authenticated");
-        emitRendererLog("info", "[PROTOCOL] Deep-link without code param; assuming authenticated");
-        await navigateMainWindow("/app");
-      } else {
-        const callbackUrl = url.replace(/^datahopper-dev:\/\/callback|^datahopper:\/\/callback/, getBackendBase() + "/callback");
-        try {
-          const { nextLocation } = await completeAuthCallback(callbackUrl);
-          log.info("[PROTOCOL] Auth callback completed", { originalNextLocation: nextLocation });
-          await navigateMainWindow("/app");
-        } catch (err: any) {
-          log.error("[PROTOCOL] Failed to complete callback via net.fetch, falling back to window load", {
-            error: err?.message,
-          });
-          const mainWin = await ensureMainWindow("/app");
-          await mainWin.loadURL(callbackUrl);
-          focusMainWindow();
-        }
-      }
-    } catch (err: any) {
-      log.error("[PROTOCOL] Failed to handle callback:", err?.message);
-    }
+  if (await authHandoff.onProtocolUrl(url)) {
     return;
   }
 
@@ -2761,11 +2712,10 @@ app.whenReady().then(async () => {
     ipcMain.handle("dh:grpc-bidi-stream-end", handleGrpcBidiStreamEnd);
     ipcMain.handle("dh:grpc-bidi-stream-cancel", handleGrpcBidiStreamCancel);
     ipcMain.handle("dh:open-auth-window", (_event, loginUrl: string) => {
-      return openAuthWindow(loginUrl);
+      return authHandoff.beginLogin(loginUrl);
     });
     ipcMain.handle("dh:complete-logout", async (_event, returnTo?: string) => {
-      const pathSuffix = typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : "/app";
-      await handleDesktopLogout(pathSuffix);
+      await authHandoff.completeLogout(returnTo);
       return { ok: true };
     });
     ipcHandlersRegistered = true;

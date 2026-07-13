@@ -83,3 +83,4 @@ Living glossary. Update when terms crystallize in design sessions.
 - **2026-07-13** — VariableSubstitute Phase A landed (`substituteVariables` + runner/RequestEditor wiring).
 - **2026-07-13** — WorkspaceBackend Phase B landed (`resolveWorkspaceBackend` + guest/cloud adapters; collections/envs/request mutations strangled).
 - **2026-07-13** — Guest WorkspaceBackend map→save must preserve disk-only `sampleSeedVersion` / `demoEndpointPending` (and `version`) so request mutations do not drop seed markers and trigger reseed.
+- **2026-07-13** — AuthHandoff Phase C landed (desktop login+logout orchestrator; App /me unchanged).

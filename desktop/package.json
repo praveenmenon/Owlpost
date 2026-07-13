@@ -18,6 +18,7 @@
     "test:deep-link": "node scripts/deep-link.test.js",
     "test:update-network-errors": "node scripts/update-network-errors.test.js",
     "test:update-ready-state": "node scripts/update-ready-state.test.js",
+    "test:auth-handoff": "npm run build && node scripts/auth-handoff.test.js",
     "test:workspace": "npm run build && node scripts/local-workspace.test.js && node scripts/demo-grpc-local.test.js",
     "package": "node scripts/run-electron-builder.js",
     "package:unsigned": "cross-env SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false node scripts/run-electron-builder.js",
