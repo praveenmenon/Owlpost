@@ -7,7 +7,9 @@ const assert = require("node:assert/strict");
 const {
   resolveStartupUpdateReadyAction,
   getCachedUpdateVersionFromUpdater,
+  pickPreferredCachedUpdateVersion,
   parseReadyToInstallMarker,
+  buildRestoredUpdateDownloadedPayload,
 } = require("../out/update-ready-state.js");
 
 /** Minimal semver compare matching main.ts policy for these cases. */
@@ -97,6 +99,46 @@ test("reads version from updateInfo or updateInfoAndProvider", () => {
   assert.equal(getCachedUpdateVersionFromUpdater({ updateInfo: null }), null);
 });
 
+test("picks newer of updater cache vs disk marker (stale updater must not win)", () => {
+  // Bug: fromUpdater || fromDisk preferred stale 1.0.1 over disk 1.0.2 → clear-stale.
+  assert.equal(
+    pickPreferredCachedUpdateVersion("1.0.1", "1.0.2", compareVersions),
+    "1.0.2",
+  );
+  assert.equal(
+    pickPreferredCachedUpdateVersion("1.0.2", "1.0.1", compareVersions),
+    "1.0.2",
+  );
+  assert.equal(
+    pickPreferredCachedUpdateVersion("1.0.2", "1.0.2", compareVersions),
+    "1.0.2",
+  );
+  assert.equal(
+    pickPreferredCachedUpdateVersion("1.0.2", null, compareVersions),
+    "1.0.2",
+  );
+  assert.equal(
+    pickPreferredCachedUpdateVersion(null, "1.0.2", compareVersions),
+    "1.0.2",
+  );
+  assert.equal(
+    pickPreferredCachedUpdateVersion(null, null, compareVersions),
+    null,
+  );
+  assert.equal(
+    pickPreferredCachedUpdateVersion("  ", " 1.0.2 ", compareVersions),
+    "1.0.2",
+  );
+});
+
+test("stale updater + newer disk restores instead of clear-stale", () => {
+  const cached = pickPreferredCachedUpdateVersion("1.0.1", "1.0.2", compareVersions);
+  assert.equal(
+    resolveStartupUpdateReadyAction("1.0.1", cached, compareVersions),
+    "restore",
+  );
+});
+
 test("parses ready-to-install marker from disk", () => {
   assert.deepEqual(parseReadyToInstallMarker({ version: "1.2.3", savedAt: 10 }), {
     version: "1.2.3",
@@ -114,4 +156,21 @@ test("parses ready-to-install marker from disk", () => {
   assert.equal(parseReadyToInstallMarker(null), null);
   assert.equal(parseReadyToInstallMarker({}), null);
   assert.equal(parseReadyToInstallMarker({ version: "  " }), null);
+});
+
+test("restore notify payload matches update-downloaded IPC shape", () => {
+  // Restoring the flag alone is not enough — renderer Install Now / Settings
+  // only update when main sends update-downloaded with this payload.
+  assert.deepEqual(buildRestoredUpdateDownloadedPayload("1.0.2", "Fixed bugs"), {
+    version: "1.0.2",
+    releaseNotes: "Fixed bugs",
+  });
+  assert.deepEqual(buildRestoredUpdateDownloadedPayload(" 1.0.2 ", undefined), {
+    version: "1.0.2",
+    releaseNotes: "",
+  });
+  assert.deepEqual(buildRestoredUpdateDownloadedPayload("1.0.2", null), {
+    version: "1.0.2",
+    releaseNotes: "",
+  });
 });

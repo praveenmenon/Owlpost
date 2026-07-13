@@ -13,8 +13,10 @@ import {
   type UpdateErrorTier,
 } from "./update-network-errors.js";
 import {
+  buildRestoredUpdateDownloadedPayload,
   getCachedUpdateVersionFromUpdater,
   parseReadyToInstallMarker,
+  pickPreferredCachedUpdateVersion,
   resolveStartupUpdateReadyAction,
   type ReadyToInstallMarker,
 } from "./update-ready-state.js";
@@ -699,7 +701,11 @@ function clearReadyToInstallMarker(): void {
 function restoreUpdateReadyStateOnStartup(currentVersion: string): void {
   const fromUpdater = getCachedUpdateVersionFromUpdater(autoUpdater as any);
   const fromDisk = readReadyToInstallMarker();
-  const cachedVersion = fromUpdater || fromDisk?.version || null;
+  const cachedVersion = pickPreferredCachedUpdateVersion(
+    fromUpdater,
+    fromDisk?.version,
+    compareVersions,
+  );
   const action = resolveStartupUpdateReadyAction(currentVersion, cachedVersion, compareVersions);
 
   if (action === "restore" && cachedVersion) {
@@ -711,11 +717,33 @@ function restoreUpdateReadyStateOnStartup(currentVersion: string): void {
         releaseNotes: fromDisk?.releaseNotes,
       });
     }
+    const source =
+      fromDisk?.version === cachedVersion
+        ? fromUpdater === cachedVersion
+          ? "both"
+          : "disk-marker"
+        : "autoUpdater";
     log.info("[UPDATE] Restored updateReadyToInstall — pending update already downloaded", {
       currentVersion,
       pendingVersion: cachedVersion,
-      source: fromUpdater ? "autoUpdater" : "disk-marker",
+      source,
     });
+    // Mirror the live update-downloaded path so Install Now / Settings reflect the pending update.
+    // Send now and once more shortly after so subscriptions that attach post-loadURL still receive it.
+    const notifyPayload = buildRestoredUpdateDownloadedPayload(
+      cachedVersion,
+      fromDisk?.releaseNotes,
+    );
+    const sendRestoredNotify = () => {
+      if (!updateReadyToInstall) return;
+      if (!win || win.isDestroyed()) return;
+      win.webContents.send("update-downloaded", notifyPayload);
+      log.info("[UPDATE] Sent update-downloaded for restored ready-to-install", {
+        version: notifyPayload.version,
+      });
+    };
+    sendRestoredNotify();
+    setTimeout(sendRestoredNotify, 1500);
     return;
   }
 

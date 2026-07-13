@@ -292,7 +292,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
   }, [isOpen, activeTab, currentVersion, releases.length]);
 
-  // Listen for update events
+  // Always listen for update-downloaded so startup restore IPC is received while
+  // the modal is closed (listeners gated on isOpen would miss the event).
+  useEffect(() => {
+    if (!window.dh?.onUpdateDownloaded) return;
+
+    const handleUpdateDownloaded = (info: UpdateInfo) => {
+      if (checkForUpdatesTimeoutRef.current) {
+        clearTimeout(checkForUpdatesTimeoutRef.current);
+        checkForUpdatesTimeoutRef.current = null;
+      }
+      setPendingUpdate(info);
+      setUpdateCheckResult('available');
+      setUpdateErrorMessage(null);
+      setIsCheckingUpdate(false);
+    };
+
+    const unsubscribe = window.dh.onUpdateDownloaded(handleUpdateDownloaded);
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
+
+  // Listen for other update events while Settings is open
   useEffect(() => {
     if (!isOpen || !window.dh) return;
 
@@ -308,14 +330,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setIsCheckingUpdate(true);
       setUpdateCheckResult(null);
       setUpdateErrorMessage(null);
-    };
-
-    const handleUpdateDownloaded = (info: UpdateInfo) => {
-      clearCheckForUpdatesTimeout();
-      setPendingUpdate(info);
-      setUpdateCheckResult('available');
-      setUpdateErrorMessage(null);
-      setIsCheckingUpdate(false);
     };
     
     const handleUpdateNotAvailable = () => {
@@ -347,7 +361,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
     
     const unsubscribeUpdateChecking = window.dh.onUpdateChecking?.(handleUpdateChecking);
-    const unsubscribeUpdateDownloaded = window.dh.onUpdateDownloaded?.(handleUpdateDownloaded);
     const unsubscribeUpdateNotAvailable = window.dh.onUpdateNotAvailable?.(handleUpdateNotAvailable);
     const unsubscribeUpdateCheckQueued = window.dh.onUpdateCheckQueued?.(handleUpdateCheckQueued);
     const unsubscribeUpdateError = window.dh.onUpdateError?.(handleUpdateError);
@@ -355,7 +368,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return () => {
       clearCheckForUpdatesTimeout();
       unsubscribeUpdateChecking?.();
-      unsubscribeUpdateDownloaded?.();
       unsubscribeUpdateNotAvailable?.();
       unsubscribeUpdateCheckQueued?.();
       unsubscribeUpdateError?.();

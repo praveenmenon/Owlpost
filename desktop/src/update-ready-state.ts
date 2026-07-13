@@ -41,6 +41,25 @@ export function getCachedUpdateVersionFromUpdater(updater: {
   return null;
 }
 
+/**
+ * Choose the pending update version from autoUpdater cache and/or disk marker.
+ * Always prefer the newer semver — a stale updater cache must not override a
+ * newer ready-to-install marker (and vice versa).
+ */
+export function pickPreferredCachedUpdateVersion(
+  fromUpdater: string | null | undefined,
+  fromDisk: string | null | undefined,
+  compareVersions: (a: string, b: string) => number,
+): string | null {
+  const updater =
+    typeof fromUpdater === "string" ? fromUpdater.trim() : "";
+  const disk = typeof fromDisk === "string" ? fromDisk.trim() : "";
+  if (!updater && !disk) return null;
+  if (!updater) return disk;
+  if (!disk) return updater;
+  return compareVersions(updater, disk) >= 0 ? updater : disk;
+}
+
 export function parseReadyToInstallMarker(raw: unknown): ReadyToInstallMarker | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -50,4 +69,24 @@ export function parseReadyToInstallMarker(raw: unknown): ReadyToInstallMarker | 
     typeof obj.releaseNotes === "string" ? obj.releaseNotes : undefined;
   const savedAt = typeof obj.savedAt === "number" ? obj.savedAt : 0;
   return { version, releaseNotes, savedAt };
+}
+
+export type UpdateDownloadedNotifyPayload = {
+  version: string;
+  releaseNotes: string;
+};
+
+/**
+ * IPC payload for `update-downloaded` when restoring ready-to-install on startup.
+ * Callers MUST send this to the renderer — restoring the main-process flag alone
+ * leaves Install Now / Settings without a pending update.
+ */
+export function buildRestoredUpdateDownloadedPayload(
+  version: string,
+  releaseNotes?: string | null,
+): UpdateDownloadedNotifyPayload {
+  return {
+    version: version.trim(),
+    releaseNotes: typeof releaseNotes === "string" ? releaseNotes : "",
+  };
 }

@@ -36,7 +36,7 @@ sequenceDiagram
 3. Multi-source reports of the same failure (`error` event + promise `.catch`) are collapsed with a **message-agnostic** 2s time-window dedupe (`shouldIgnoreDuplicateUpdaterError`) so retry counters are not double-incremented when strings differ slightly.
 4. Transient tiers schedule a **deduped** delayed recheck; permanent / exhausted emit a **canned** `update-error` (once per offline episode).
 5. If `updateReadyToInstall`, never toast errors (protect Install Now).
-6. On startup, restore `updateReadyToInstall` from a disk marker (or in-memory `autoUpdater` cache) when a newer package is already downloaded; clear the marker once that version is installed. Without this, post-restart check failures incorrectly toast/retry while Install Now is still valid.
+6. On startup, restore `updateReadyToInstall` from a disk marker (or in-memory `autoUpdater` cache) when a newer package is already downloaded; clear the marker once that version is installed. Also send `update-downloaded` IPC so Install Now / Settings reflect the pending update. Without this, post-restart check failures incorrectly toast/retry while Install Now is still valid, and the UI stays blank despite a ready package.
 7. Renderer also ignores error UI while state is already `downloaded`.
 
 ## Error tiers
@@ -89,11 +89,13 @@ Retry always means **`checkForUpdates()` again** — not a separate `downloadUpd
 | Sleep mid-check / mid-download, wake | No raw error toast; update proceeds or Install Now |
 | Airplane mode until retries exhaust | One network canned toast; Try Again works when online |
 | Install ready + later check fails | Install Now stays |
-| Restart with update already downloaded | `updateReadyToInstall` restored; no error toast/retry storm |
+| Restart with update already downloaded | `updateReadyToInstall` restored; `update-downloaded` IPC sent so Install Now / Settings reflect pending update; no error toast/retry storm |
 | Manual Check for Updates | Works; resets episode |
 
 ## Changelog / decision log
 
+- **2026-07-12** — On startup restore of ready-to-install, also send `update-downloaded` IPC (deferred) so Install Now / Settings reflect the pending update. Settings listens for `update-downloaded` even while closed so the restore event is not missed. Root cause: restore only set the main-process flag.
+- **2026-07-12** — Prefer the newer of autoUpdater cache vs disk marker on startup restore. Root cause: `fromUpdater || fromDisk` let a stale/lagging updater version override a newer `ready-to-install-update.json`, so `resolveStartupUpdateReadyAction` cleared the marker and dropped ready-to-install.
 - **2026-07-12** — Restore `updateReadyToInstall` on startup from disk marker / updater cache when a newer update is already downloaded. Root cause: flag was process-local only, so post-restart check failures toasted and retried despite Install Now still being valid.
 - **2026-07-12** — Initial seamless retry: flap/dns tiers, once-per-episode toast, resume + Win/Mac unlock-screen, Install Now protection, toast-only analytics, living doc. Root cause was treating sleep/wake `ERR_NETWORK_CHANGED` as a hard user-facing failure with no retry.
 - **2026-07-12** — Fixed premature retry-budget exhaustion: dedupe was exact-message-only, so one failure reported via `error` event and `downloadPromise`/`checkForUpdates` catch with slightly different strings incremented `flapRetryCount`/`dnsRetryCount` twice. Switched to message-agnostic time-window dedupe (`shouldIgnoreDuplicateUpdaterError`).
