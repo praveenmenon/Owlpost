@@ -169,7 +169,13 @@ func (api *API) collectStaleOwnerCandidates(c *gin.Context, sessionUserID, canon
 }
 
 func readStaleOwnerIDsFromSession(c *gin.Context) []uuid.UUID {
-	sess := sessions.Default(c)
+	return readStaleOwnerIDsFromSess(sessions.Default(c))
+}
+
+func readStaleOwnerIDsFromSess(sess sessions.Session) []uuid.UUID {
+	if sess == nil {
+		return nil
+	}
 	raw := sess.Get(sessKeyStaleOwnerIDs)
 	if raw == nil {
 		return nil
@@ -197,10 +203,9 @@ func readStaleOwnerIDsFromSession(c *gin.Context) []uuid.UUID {
 }
 
 // updateStaleOwnerIDSession recomputes the pending stale-owner-id session
-// list after a sync attempt. A candidate is dropped only if perStaleMigrated
-// confirms its rows actually migrated (collections > 0); candidates that
-// were skipped or failed during ReconcileAndReclaim's per-stale reconcile
-// stay in the list so the next request retries them.
+// list after a sync attempt. A candidate is dropped when it appears in
+// perStaleMigrated (reconcile attempted successfully, even if 0 rows moved).
+// IDs omitted from that map (per-stale reconcile failure) stay pending for retry.
 func (api *API) updateStaleOwnerIDSession(c *gin.Context, canonicalUserID uuid.UUID, candidates []uuid.UUID, perStaleMigrated map[uuid.UUID]map[string]int64) {
 	seen := map[uuid.UUID]struct{}{}
 	remaining := make([]string, 0, len(candidates))
@@ -212,8 +217,7 @@ func (api *API) updateStaleOwnerIDSession(c *gin.Context, canonicalUserID uuid.U
 			return
 		}
 		seen[id] = struct{}{}
-		migrated := perStaleMigrated[id]
-		if migrated != nil && migrated["collections"] > 0 {
+		if _, ok := perStaleMigrated[id]; ok {
 			return
 		}
 		remaining = append(remaining, id.String())
@@ -235,6 +239,35 @@ func (api *API) updateStaleOwnerIDSession(c *gin.Context, canonicalUserID uuid.U
 		sess.Set(sessKeyStaleOwnerIDs, string(b))
 	}
 	_ = sess.Save()
+}
+
+// mergeStaleOwnerIDIntoSession appends id to the pending stale-owner list
+// without dropping any already-queued UUIDs.
+func mergeStaleOwnerIDIntoSession(sess sessions.Session, id uuid.UUID) {
+	if sess == nil || id == uuid.Nil {
+		return
+	}
+	existing := readStaleOwnerIDsFromSess(sess)
+	seen := map[uuid.UUID]struct{}{}
+	out := make([]string, 0, len(existing)+1)
+	for _, existingID := range existing {
+		if existingID == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[existingID]; ok {
+			continue
+		}
+		seen[existingID] = struct{}{}
+		out = append(out, existingID.String())
+	}
+	if _, ok := seen[id]; !ok {
+		out = append(out, id.String())
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return
+	}
+	sess.Set(sessKeyStaleOwnerIDs, string(b))
 }
 
 func sessionSubFromContext(c *gin.Context) string {

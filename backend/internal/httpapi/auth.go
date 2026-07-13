@@ -568,23 +568,34 @@ func (api *API) authCallback(c *gin.Context) {
 				Msg("ensureUserWithIdentity failed (continuing login)")
 		} else {
 			userID = uid
+			var priorNeedsRetry bool
 			if api.ownership != nil {
 				stale := []uuid.UUID{}
 				if priorSessionUserID != uuid.Nil && priorSessionUserID != userID {
 					stale = append(stale, priorSessionUserID)
 				}
-				if _, err := api.ownership.SyncWorkspaceOwnership(ctx, userID, ownerSub, stale); err != nil {
+				perStale, err := api.ownership.SyncWorkspaceOwnership(ctx, userID, ownerSub, stale)
+				if err != nil {
 					api.logger.Warn().Err(err).
 						Str("canonicalUserID", userID.String()).
 						Str("sub", ownerSub).
 						Msg("auth callback: sync workspace ownership failed")
+					priorNeedsRetry = priorSessionUserID != uuid.Nil && priorSessionUserID != userID
+				} else if priorSessionUserID != uuid.Nil && priorSessionUserID != userID {
+					// Only seed for resolveAuthUser retry when this prior ID was not
+					// successfully reconciled (omitted from perStale). Do not re-add
+					// after a successful sync — that sticky entry never clears when
+					// later syncs move 0 rows.
+					if _, ok := perStale[priorSessionUserID]; !ok {
+						priorNeedsRetry = true
+					}
 				}
+			} else if priorSessionUserID != uuid.Nil && priorSessionUserID != userID {
+				priorNeedsRetry = true
 			}
-			// Belt/suspenders: mark prior session user_id as stale so resolveAuthUser
-			// retries reconciliation on the next request even if the sync above failed.
-			if priorSessionUserID != uuid.Nil && priorSessionUserID != userID {
-				staleJSON, _ := json.Marshal([]string{priorSessionUserID.String()})
-				sess.Set(sessKeyStaleOwnerIDs, string(staleJSON))
+			if priorNeedsRetry {
+				// Merge into any existing pending list — never replace it.
+				mergeStaleOwnerIDIntoSession(sess, priorSessionUserID)
 			}
 		}
 	}
