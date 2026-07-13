@@ -1,0 +1,234 @@
+package workspace
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
+	"github.com/rs/zerolog"
+)
+
+// ErrCollectionNotFound is returned when a collection is missing or not
+// visible to the requesting owner.
+var ErrCollectionNotFound = errors.New("collection not found")
+
+// PostgresCollectionsRepository implements CollectionsRepository against a
+// Postgres pool, scoping every query by owner (owner_id or legacy owner_sub).
+type PostgresCollectionsRepository struct {
+	pool   *pgxpool.Pool
+	logger zerolog.Logger
+
+	colExistsOnce sync.Once
+	colExists     bool
+
+	rpcStatsOnce sync.Once
+	hasRPCStats  bool
+}
+
+// NewPostgresCollectionsRepository builds a CollectionsRepository backed by pool.
+func NewPostgresCollectionsRepository(pool *pgxpool.Pool, logger zerolog.Logger) *PostgresCollectionsRepository {
+	return &PostgresCollectionsRepository{pool: pool, logger: logger}
+}
+
+// collectionsOwnerWhereSQL returns the owner predicate used across all
+// collections queries, matching httpapi's collectionOwnerWhereSQL("", ...).
+func collectionsOwnerWhereSQL(uidParam, subParam int) string {
+	return fmt.Sprintf("(owner_id = $%d OR (owner_sub = $%d AND owner_sub <> ''))", uidParam, subParam)
+}
+
+func (r *PostgresCollectionsRepository) hasIsSampleColumn(ctx context.Context) bool {
+	r.colExistsOnce.Do(func() {
+		_ = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='is_sample')`).Scan(&r.colExists)
+	})
+	return r.colExists
+}
+
+func (r *PostgresCollectionsRepository) hasRPCStatsColumns(ctx context.Context) bool {
+	r.rpcStatsOnce.Do(func() {
+		_ = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='rpc_method_count')`).Scan(&r.hasRPCStats)
+	})
+	return r.hasRPCStats
+}
+
+// ListByOwner returns collections visible to ownerID/ownerSub. Requests are
+// left empty; callers that need them attach via their own loader (httpapi
+// keeps this responsibility for now since it owns the requests table compat
+// logic).
+func (r *PostgresCollectionsRepository) ListByOwner(ctx context.Context, ownerID uuid.UUID, ownerSub string) ([]*types.Collection, error) {
+	ownerWhere := collectionsOwnerWhereSQL(1, 2)
+	colExists := r.hasIsSampleColumn(ctx)
+	hasRPCStats := colExists && r.hasRPCStatsColumns(ctx)
+
+	var rows pgx.Rows
+	var err error
+	if colExists {
+		if hasRPCStats {
+			rows, err = r.pool.Query(ctx,
+				`SELECT id, name, description, is_sample, created_at, rpc_method_count, protos_ready FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
+				ownerID, ownerSub)
+		} else {
+			rows, err = r.pool.Query(ctx,
+				`SELECT id, name, description, is_sample, created_at FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
+				ownerID, ownerSub)
+		}
+	} else {
+		r.logger.Warn().Msg("Migration not applied - using old query without is_sample")
+		rows, err = r.pool.Query(ctx,
+			`SELECT id, name, description, created_at FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
+			ownerID, ownerSub)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	collections := make([]*types.Collection, 0)
+	for rows.Next() {
+		var id uuid.UUID
+		var name string
+		var desc sql.NullString
+		var isSample bool
+		var createdAt time.Time
+		var rpcMethodCount int
+		protosReady := true
+		var scanErr error
+		if colExists {
+			if hasRPCStats {
+				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt, &rpcMethodCount, &protosReady)
+			} else {
+				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt)
+			}
+		} else {
+			scanErr = rows.Scan(&id, &name, &desc, &createdAt)
+			isSample = false
+		}
+		if scanErr != nil {
+			continue
+		}
+		col := &types.Collection{
+			ID:          id.String(),
+			Name:        name,
+			Description: desc.String,
+			IsSample:    isSample,
+			ProtoRoots:  []string{},
+			Variables:   map[string]string{},
+			Requests:    []*types.Request{},
+			CreatedAt:   createdAt,
+			UpdatedAt:   createdAt,
+		}
+		if hasRPCStats {
+			// HttpRequestCount/ItemCount are recomputed by the caller once
+			// requests are loaded; RpcMethodCount/ProtosReady are the durable
+			// values persisted on the row.
+			col.Stats = &types.CollectionStats{RpcMethodCount: rpcMethodCount, ProtosReady: protosReady}
+		}
+		collections = append(collections, col)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return collections, nil
+}
+
+// GetByID returns a single collection visible to ownerID/ownerSub.
+func (r *PostgresCollectionsRepository) GetByID(ctx context.Context, id string, ownerID uuid.UUID, ownerSub string) (*types.Collection, error) {
+	ownerWhere := collectionsOwnerWhereSQL(2, 3)
+	var uuidID uuid.UUID
+	var name string
+	var desc sql.NullString
+	var isSample bool
+	var createdAt time.Time
+	row := r.pool.QueryRow(ctx,
+		`SELECT id, name, description, is_sample, created_at FROM collections WHERE id=$1 AND `+ownerWhere,
+		id, ownerID, ownerSub)
+	if err := row.Scan(&uuidID, &name, &desc, &isSample, &createdAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrCollectionNotFound
+		}
+		return nil, err
+	}
+	return &types.Collection{
+		ID:          uuidID.String(),
+		Name:        name,
+		Description: desc.String,
+		IsSample:    isSample,
+		ProtoRoots:  []string{},
+		Variables:   map[string]string{},
+		Requests:    []*types.Request{},
+		CreatedAt:   createdAt,
+		UpdatedAt:   createdAt,
+	}, nil
+}
+
+// Create inserts c, generating an ID and timestamps when unset.
+func (r *PostgresCollectionsRepository) Create(ctx context.Context, ownerID uuid.UUID, ownerSub string, c *types.Collection) error {
+	if strings.TrimSpace(c.ID) == "" {
+		c.ID = uuid.New().String()
+	}
+	id, err := uuid.Parse(c.ID)
+	if err != nil {
+		return fmt.Errorf("parse collection id: %w", err)
+	}
+	now := time.Now()
+	if c.CreatedAt.IsZero() {
+		c.CreatedAt = now
+	}
+	if c.UpdatedAt.IsZero() {
+		c.UpdatedAt = now
+	}
+
+	var desc sql.NullString
+	if strings.TrimSpace(c.Description) != "" {
+		desc = sql.NullString{String: c.Description, Valid: true}
+	}
+
+	if _, err := r.pool.Exec(ctx,
+		`INSERT INTO collections (id, name, description, owner_id, owner_sub) VALUES ($1,$2,$3,$4,$5)`,
+		id, c.Name, desc, ownerID, ownerSub,
+	); err != nil {
+		return fmt.Errorf("insert collection: %w", err)
+	}
+	return nil
+}
+
+// Update updates c's name/description, scoped to ownerID/ownerSub.
+func (r *PostgresCollectionsRepository) Update(ctx context.Context, c *types.Collection, ownerID uuid.UUID, ownerSub string) error {
+	var desc sql.NullString
+	if strings.TrimSpace(c.Description) != "" {
+		desc = sql.NullString{String: c.Description, Valid: true}
+	}
+	ownerWhere := collectionsOwnerWhereSQL(4, 5)
+	ct, err := r.pool.Exec(ctx,
+		`UPDATE collections SET name=$2, description=$3 WHERE id=$1 AND `+ownerWhere,
+		c.ID, c.Name, desc, ownerID, ownerSub)
+	if err != nil {
+		return fmt.Errorf("update collection: %w", err)
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrCollectionNotFound
+	}
+	return nil
+}
+
+// Delete removes the collection identified by id, scoped to ownerID/ownerSub.
+func (r *PostgresCollectionsRepository) Delete(ctx context.Context, id string, ownerID uuid.UUID, ownerSub string) error {
+	ownerWhere := collectionsOwnerWhereSQL(2, 3)
+	ct, err := r.pool.Exec(ctx,
+		`DELETE FROM collections WHERE id=$1 AND `+ownerWhere,
+		id, ownerID, ownerSub)
+	if err != nil {
+		return fmt.Errorf("delete collection: %w", err)
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrCollectionNotFound
+	}
+	return nil
+}

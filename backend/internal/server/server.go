@@ -198,8 +198,13 @@ func (s *Server) initServices(pool *pgxpool.Pool) *Services {
 		regSvc = regSvc.WithRepository(registry.NewRepository(pool))
 	}
 
-	// Initialize workspace service
-	wk := workspace.NewService(memStore)
+	// Initialize workspace service; collections go through Postgres when a
+	// pool is present, otherwise the memory adapter wrapping memStore.
+	var collectionsRepo workspace.CollectionsRepository
+	if pool != nil {
+		collectionsRepo = workspace.NewPostgresCollectionsRepository(pool, s.logger)
+	}
+	wk := workspace.NewService(memStore, collectionsRepo)
 
 	// Initialize runner service
 	run := runner.NewService(regSvc)

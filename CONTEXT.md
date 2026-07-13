@@ -86,3 +86,4 @@ Living glossary. Update when terms crystallize in design sessions.
 - **2026-07-13** — AuthHandoff Phase C landed (desktop login+logout orchestrator; App /me unchanged).
 - **2026-07-13** — ProtoPersistence Phase D landed (global protobufs Handler→registry.Service→Repository; collection_protobufs deferred).
 - **2026-07-13** — Ownership Phase E landed (`authDeleteAccount` / `authCallback` / `resolveAuthUser` call `ownership.DeleteLocalData` / `SyncWorkspaceOwnership`; inline purge/reconcile/reclaim SQL removed from httpapi).
+- **2026-07-13** — Workspace collections Phase F landed: single CRUD path (Handler → `workspace.Service` → `CollectionsRepository`, Postgres or Memory); `if api.pool` dual path removed from `listCollections`/`createCollection`/`getCollection`/`updateCollection`/`deleteCollection`. Sample seed and nested request/proto loading stay in httpapi for this slice.

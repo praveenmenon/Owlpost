@@ -26,7 +26,11 @@ func (r *memoryCollectionsRepository) ListByOwner(_ context.Context, _ uuid.UUID
 }
 
 func (r *memoryCollectionsRepository) GetByID(_ context.Context, id string, _ uuid.UUID, _ string) (*types.Collection, error) {
-	return r.store.GetCollection(id)
+	c, err := r.store.GetCollection(id)
+	if err != nil {
+		return nil, ErrCollectionNotFound
+	}
+	return c, nil
 }
 
 func (r *memoryCollectionsRepository) Create(_ context.Context, _ uuid.UUID, _ string, c *types.Collection) error {
@@ -34,9 +38,18 @@ func (r *memoryCollectionsRepository) Create(_ context.Context, _ uuid.UUID, _ s
 }
 
 func (r *memoryCollectionsRepository) Update(_ context.Context, c *types.Collection, _ uuid.UUID, _ string) error {
-	return r.store.UpdateCollection(c)
+	// store.Store's only failure mode for Update is "not found"; normalize to
+	// the shared sentinel so callers get consistent 404 handling regardless
+	// of backend.
+	if err := r.store.UpdateCollection(c); err != nil {
+		return ErrCollectionNotFound
+	}
+	return nil
 }
 
 func (r *memoryCollectionsRepository) Delete(_ context.Context, id string, _ uuid.UUID, _ string) error {
-	return r.store.DeleteCollection(id)
+	if err := r.store.DeleteCollection(id); err != nil {
+		return ErrCollectionNotFound
+	}
+	return nil
 }
