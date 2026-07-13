@@ -103,7 +103,7 @@ export const DocsPage: React.FC = () => {
     setActiveId(id);
 
     const scrollEl = docsScrollContainer(mainRef.current);
-    let debounceTimer: ReturnType<typeof setTimeout>;
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
     const finish = () => {
       if (!hashNavLockRef.current) return;

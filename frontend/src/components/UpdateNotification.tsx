@@ -67,6 +67,10 @@ export function UpdateNotification() {
     const { dh } = window;
 
     const unsubscribeUpdateChecking = dh.onUpdateChecking(() => {
+      // Don't hide Install Now during background re-checks
+      if (updateStateRef.current === 'downloaded') {
+        return;
+      }
       setUpdateState('checking');
       setError(null);
       // Don't show UI during checking
@@ -74,6 +78,10 @@ export function UpdateNotification() {
     });
 
     const unsubscribeUpdateAvailable = dh.onUpdateAvailable((info: UpdateInfo) => {
+      // Don't hide Install Now during background re-checks
+      if (updateStateRef.current === 'downloaded') {
+        return;
+      }
       setUpdateState('available');
       setUpdateInfo(info);
       setError(null);
@@ -82,12 +90,20 @@ export function UpdateNotification() {
     });
 
     const unsubscribeUpdateNotAvailable = dh.onUpdateNotAvailable(() => {
+      // Don't clear Install Now if a later check reports no update
+      if (updateStateRef.current === 'downloaded') {
+        return;
+      }
       setUpdateState('idle');
       setError(null);
       setIsVisible(false);
     });
 
     const unsubscribeDownloadProgress = dh.onDownloadProgress(() => {
+      // Don't hide Install Now if a background re-check re-downloads
+      if (updateStateRef.current === 'downloaded') {
+        return;
+      }
       setUpdateState('downloading');
       setError(null);
       // Don't show UI during download, let it happen silently
