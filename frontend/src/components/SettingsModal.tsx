@@ -106,6 +106,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [pendingUpdate, setPendingUpdate] = useState<UpdateInfo | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | 'initializing' | null>(null);
+  const [updateErrorMessage, setUpdateErrorMessage] = useState<string | null>(null);
   const [autoDownloadEnabled, setAutoDownloadEnabled] = useState(true);
   const [appUrlBase, setAppUrlBase] = useState<string>('');
   const [allowBackdropClose, setAllowBackdropClose] = useState(false);
@@ -122,6 +123,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [releaseNotesByTag, setReleaseNotesByTag] = useState<Record<string, string>>({});
   const [releaseNotesLoadingTag, setReleaseNotesLoadingTag] = useState<string | null>(null);
   const checkForUpdatesTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingUpdateRef = useRef<UpdateInfo | null>(pendingUpdate);
+  pendingUpdateRef.current = pendingUpdate;
   const mainRef = useRef<HTMLElement>(null);
 
   const [analyticsOptOut, setAnalyticsOptOutState] = useState<boolean>(() => isAnalyticsOptedOut());
@@ -289,7 +292,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
   }, [isOpen, activeTab, currentVersion, releases.length]);
 
-  // Listen for update events
+  // Always listen for update-downloaded so startup restore IPC is received while
+  // the modal is closed (listeners gated on isOpen would miss the event).
+  useEffect(() => {
+    if (!window.dh?.onUpdateDownloaded) return;
+
+    const handleUpdateDownloaded = (info: UpdateInfo) => {
+      if (checkForUpdatesTimeoutRef.current) {
+        clearTimeout(checkForUpdatesTimeoutRef.current);
+        checkForUpdatesTimeoutRef.current = null;
+      }
+      setPendingUpdate(info);
+      setUpdateCheckResult('available');
+      setUpdateErrorMessage(null);
+      setIsCheckingUpdate(false);
+    };
+
+    const unsubscribe = window.dh.onUpdateDownloaded(handleUpdateDownloaded);
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
+
+  // Listen for other update events while Settings is open
   useEffect(() => {
     if (!isOpen || !window.dh) return;
 
@@ -304,18 +329,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       clearCheckForUpdatesTimeout();
       setIsCheckingUpdate(true);
       setUpdateCheckResult(null);
-    };
-
-    const handleUpdateDownloaded = (info: UpdateInfo) => {
-      clearCheckForUpdatesTimeout();
-      setPendingUpdate(info);
-      setUpdateCheckResult('available');
-      setIsCheckingUpdate(false);
+      setUpdateErrorMessage(null);
     };
     
     const handleUpdateNotAvailable = () => {
       clearCheckForUpdatesTimeout();
+      // Don't claim "latest version" when Install Now is already available
+      if (pendingUpdateRef.current) {
+        setIsCheckingUpdate(false);
+        return;
+      }
       setUpdateCheckResult('none');
+      setUpdateErrorMessage(null);
       setIsCheckingUpdate(false);
     };
 
@@ -327,13 +352,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     
     const handleUpdateError = (error: string) => {
       clearCheckForUpdatesTimeout();
+      // Don't flip Settings to error when Install Now is already available
+      if (pendingUpdateRef.current) {
+        setIsCheckingUpdate(false);
+        return;
+      }
       console.error('Update error:', error);
       setUpdateCheckResult('error');
+      setUpdateErrorMessage(
+        error || "Couldn't check for updates. Check your connection and try again."
+      );
       setIsCheckingUpdate(false);
     };
     
     const unsubscribeUpdateChecking = window.dh.onUpdateChecking?.(handleUpdateChecking);
-    const unsubscribeUpdateDownloaded = window.dh.onUpdateDownloaded?.(handleUpdateDownloaded);
     const unsubscribeUpdateNotAvailable = window.dh.onUpdateNotAvailable?.(handleUpdateNotAvailable);
     const unsubscribeUpdateCheckQueued = window.dh.onUpdateCheckQueued?.(handleUpdateCheckQueued);
     const unsubscribeUpdateError = window.dh.onUpdateError?.(handleUpdateError);
@@ -341,7 +373,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return () => {
       clearCheckForUpdatesTimeout();
       unsubscribeUpdateChecking?.();
-      unsubscribeUpdateDownloaded?.();
       unsubscribeUpdateNotAvailable?.();
       unsubscribeUpdateCheckQueued?.();
       unsubscribeUpdateError?.();
@@ -359,6 +390,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     trackUpdateCheck('check');
     setIsCheckingUpdate(true);
     setUpdateCheckResult(null);
+    setUpdateErrorMessage(null);
     
     try {
       await window.dh.checkForUpdates();
@@ -371,6 +403,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch (e) {
       console.error('Failed to check for updates:', e);
       setUpdateCheckResult('error');
+      setUpdateErrorMessage("Couldn't check for updates. Check your connection and try again.");
       setIsCheckingUpdate(false);
     }
   };
@@ -869,7 +902,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {updateCheckResult === 'error' && (
                     <div className="flex items-center gap-2 text-sm text-danger-fg">
                       <AlertCircle className="h-4 w-4" />
-                      <span>Failed to check for updates</span>
+                      <span>
+                        {updateErrorMessage ||
+                          "Couldn't check for updates. Check your connection and try again."}
+                      </span>
                     </div>
                   )}
 

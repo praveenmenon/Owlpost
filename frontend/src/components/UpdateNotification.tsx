@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Gift, AlertCircle } from 'lucide-react';
 
 interface UpdateInfo {
@@ -67,6 +67,8 @@ export function UpdateNotification() {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isVisible, setIsVisible] = useState<boolean>(false);
+  const updateStateRef = useRef<UpdateState>(updateState);
+  updateStateRef.current = updateState;
 
   // Check for pending updates on component mount
   useEffect(() => {
@@ -112,25 +114,45 @@ export function UpdateNotification() {
     const { dh } = window;
 
     const unsubscribeUpdateChecking = dh.onUpdateChecking(() => {
+      // Don't hide Install Now during background re-checks
+      if (updateStateRef.current === 'downloaded') {
+        return;
+      }
       setUpdateState('checking');
+      setError(null);
       // Don't show UI during checking
       setIsVisible(false);
     });
 
     const unsubscribeUpdateAvailable = dh.onUpdateAvailable((info: UpdateInfo) => {
+      // Don't hide Install Now during background re-checks
+      if (updateStateRef.current === 'downloaded') {
+        return;
+      }
       setUpdateState('available');
       setUpdateInfo(info);
+      setError(null);
       // Don't show UI when update is available, let it download silently
       setIsVisible(false);
     });
 
     const unsubscribeUpdateNotAvailable = dh.onUpdateNotAvailable(() => {
+      // Don't clear Install Now if a later check reports no update
+      if (updateStateRef.current === 'downloaded') {
+        return;
+      }
       setUpdateState('idle');
+      setError(null);
       setIsVisible(false);
     });
 
     const unsubscribeDownloadProgress = dh.onDownloadProgress(() => {
+      // Don't hide Install Now if a background re-check re-downloads
+      if (updateStateRef.current === 'downloaded') {
+        return;
+      }
       setUpdateState('downloading');
+      setError(null);
       // Don't show UI during download, let it happen silently
       setIsVisible(false);
     });
@@ -157,6 +179,7 @@ export function UpdateNotification() {
       
       setUpdateState('downloaded');
       setUpdateInfo(info);
+      setError(null);
       setIsVisible(true);
       
       // Store pending update info for persistence across restarts
@@ -170,8 +193,12 @@ export function UpdateNotification() {
     });
 
     const unsubscribeUpdateError = dh.onUpdateError((errorMsg: string) => {
+      // Never replace Install Now with an error toast
+      if (updateStateRef.current === 'downloaded') {
+        return;
+      }
       setUpdateState('error');
-      setError(errorMsg);
+      setError(errorMsg || "Couldn't check for updates. Check your connection and try again.");
       setIsVisible(true);
     });
 

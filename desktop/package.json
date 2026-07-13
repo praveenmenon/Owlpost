@@ -16,6 +16,8 @@
     "dev:with-web": "concurrently -k \"npm --prefix ../frontend run dev\" \"wait-on tcp:3000 && cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .\"",
     "build": "tsc -p tsconfig.json && node scripts/inject-env.js",
     "test:deep-link": "node scripts/deep-link.test.js",
+    "test:update-network-errors": "node scripts/update-network-errors.test.js",
+    "test:update-ready-state": "node scripts/update-ready-state.test.js",
     "test:workspace": "npm run build && node scripts/local-workspace.test.js && node scripts/demo-grpc-local.test.js",
     "package": "node scripts/run-electron-builder.js",
     "package:unsigned": "cross-env SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false node scripts/run-electron-builder.js",

@@ -103,8 +103,7 @@ export const DocsPage: React.FC = () => {
     setActiveId(id);
 
     const scrollEl = docsScrollContainer(mainRef.current);
-    let debounceTimer: ReturnType<typeof setTimeout>;
-    let maxTimer: ReturnType<typeof setTimeout>;
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
     const finish = () => {
       if (!hashNavLockRef.current) return;
@@ -124,7 +123,7 @@ export const DocsPage: React.FC = () => {
 
     scrollEl.addEventListener('scroll', onScroll, { passive: true });
     scrollEl.addEventListener('scrollend', finish, { once: true });
-    maxTimer = setTimeout(finish, 1000);
+    const maxTimer = setTimeout(finish, 1000);
 
     releaseHashNavLockRef.current = finish;
   }, [releaseHashNavLock]);

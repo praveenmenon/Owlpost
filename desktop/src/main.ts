@@ -1,8 +1,36 @@
-import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents, Menu, nativeTheme, dialog } from "electron";
+import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents, Menu, nativeTheme, dialog, powerMonitor } from "electron";
 import { autoUpdater, type ProgressInfo, type UpdateDownloadedEvent, type UpdateInfo } from "electron-updater";
 import log from "electron-log";
 import path from "node:path";
 import fs from "node:fs";
+import {
+  cannedMessageForTier,
+  classifyUpdateNetworkError,
+  getMaxRetries,
+  getRetryDelayMs,
+  isManualUpdateCheckSource,
+  mergePendingUpdateCheckSource,
+  refundSupersededTransientRetry,
+  resetUpdateErrorEpisodeState,
+  resolveFlushedUpdateCheckSource,
+  shouldClearPendingDelayedCheckOnEpisodeReset,
+  shouldEndErrorEpisodeOnUpdateAvailable,
+  shouldIgnoreDuplicateUpdaterError,
+  UPDATER_ERROR_DEDUPE_MS,
+  type UpdateEpisodeResetReason,
+  type UpdateErrorTier,
+} from "./update-network-errors.js";
+import {
+  buildRestoredUpdateDownloadedPayload,
+  getCachedUpdateVersionFromUpdater,
+  parseReadyToInstallMarker,
+  pickPreferredCachedUpdateVersion,
+  releaseNotesForRestoredUpdate,
+  resolveStartupUpdateReadyAction,
+  shouldClearReadyToInstallMarkerBeforeQuitAndInstall,
+  shouldClearReadyToInstallOnStaleDownload,
+  type ReadyToInstallMarker,
+} from "./update-ready-state.js";
 import { handleNodeRequest } from "./node-request.js";
 import { handleGrpcInvoke } from "./grpc-request.js";
 import { cancelInFlightRequest } from "./in-flight-request.js";
@@ -97,6 +125,8 @@ let updaterIpcHandlersRegistered = false;
 let autoUpdaterWired = false;
 let autoUpdaterReady = false;
 let pendingUpdateCheckRequested = false;
+/** Original source of the check queued before autoUpdater was ready (manual preferred). */
+let pendingUpdateCheckSource: string | null = null;
 
 // Debounce update checks to avoid duplicates when multiple close/quit events fire
 let lastUpdateCheckTimestamp = 0;
@@ -105,6 +135,169 @@ const UPDATE_CHECK_DEBOUNCE_MS = 30_000; // 30 seconds
 // Periodic update checks while the app is running (like Cursor/VS Code)
 const UPDATE_PERIODIC_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 let periodicUpdateInterval: ReturnType<typeof setInterval> | null = null;
+
+// Silent retry / toast policy for sleep-wake and network flaps (see UPDATE_RETRY.md)
+let flapRetryCount = 0;
+let dnsRetryCount = 0;
+let updateErrorToastShown = false;
+let updateReadyToInstall = false;
+let pendingDelayedUpdateCheckTimer: ReturnType<typeof setTimeout> | null = null;
+/** Source of the pending delayed check; used to refund transient-retry budget if superseded. */
+let pendingDelayedUpdateCheckSource: string | null = null;
+/** Tier whose budget was consumed when scheduling a pending transient-retry. */
+let pendingTransientRetryTier: "flap" | "dns" | null = null;
+let powerMonitorUpdateChecksWired = false;
+let lastHandledUpdaterErrorAt = 0;
+const OS_RESUME_UPDATE_DELAY_MS = 3000;
+
+function clearPendingDelayedUpdateCheck(): void {
+  if (pendingDelayedUpdateCheckTimer) {
+    // Refund budget for an unfired silent retry; resume/unlock shares this timer.
+    const next = refundSupersededTransientRetry(
+      pendingDelayedUpdateCheckSource,
+      pendingTransientRetryTier,
+      flapRetryCount,
+      dnsRetryCount,
+    );
+    if (next.flapRetryCount !== flapRetryCount || next.dnsRetryCount !== dnsRetryCount) {
+      log.info("[UPDATE] Refunding transient-retry budget after superseded delayed check", {
+        pendingSource: pendingDelayedUpdateCheckSource,
+        pendingTier: pendingTransientRetryTier,
+        flapRetryCount: next.flapRetryCount,
+        dnsRetryCount: next.dnsRetryCount,
+      });
+    }
+    flapRetryCount = next.flapRetryCount;
+    dnsRetryCount = next.dnsRetryCount;
+    clearTimeout(pendingDelayedUpdateCheckTimer);
+    pendingDelayedUpdateCheckTimer = null;
+  }
+  pendingDelayedUpdateCheckSource = null;
+  pendingTransientRetryTier = null;
+}
+
+function resetUpdateErrorEpisode(reason: UpdateEpisodeResetReason = "manual-check"): void {
+  const next = resetUpdateErrorEpisodeState();
+  flapRetryCount = next.flapRetryCount;
+  dnsRetryCount = next.dnsRetryCount;
+  updateErrorToastShown = next.updateErrorToastShown;
+  lastHandledUpdaterErrorAt = next.lastHandledUpdaterErrorAt;
+  if (shouldClearPendingDelayedCheckOnEpisodeReset(reason)) {
+    clearPendingDelayedUpdateCheck();
+  } else {
+    // Keep the scheduled check, but drop budget ownership — counters were reset.
+    pendingTransientRetryTier = null;
+  }
+}
+
+function scheduleDelayedUpdateCheck(
+  source: string,
+  delayMs: number,
+  bypassDebounce = false,
+  consumedRetryTier?: "flap" | "dns",
+): void {
+  clearPendingDelayedUpdateCheck();
+  pendingDelayedUpdateCheckSource = source;
+  pendingTransientRetryTier =
+    source === "transient-retry" && consumedRetryTier ? consumedRetryTier : null;
+  pendingDelayedUpdateCheckTimer = setTimeout(() => {
+    // Timer fired — do not refund; clear metadata without going through clearPending.
+    pendingDelayedUpdateCheckTimer = null;
+    pendingDelayedUpdateCheckSource = null;
+    pendingTransientRetryTier = null;
+    triggerUpdateCheckDebounced(source, bypassDebounce);
+  }, delayMs);
+  log.info(`[UPDATE] Scheduled delayed update check (${source}) in ${delayMs}ms`);
+}
+
+function emitUpdateErrorToast(tier: UpdateErrorTier, rawMessage: string): void {
+  if (updateReadyToInstall) {
+    log.info("[UPDATE] Suppressing update-error toast — update already ready to install", {
+      tier,
+      error: rawMessage.substring(0, 200),
+    });
+    return;
+  }
+  if (updateErrorToastShown) {
+    log.info("[UPDATE] Suppressing update-error toast — already shown this episode", {
+      tier,
+      error: rawMessage.substring(0, 200),
+    });
+    return;
+  }
+  updateErrorToastShown = true;
+  const canned = cannedMessageForTier(tier);
+  win?.webContents.send("update-error", canned);
+  win?.webContents.send("dh:track-event", "desktop_update_error", {
+    error_message: (rawMessage || "").substring(0, 200),
+    error_tier: tier,
+    app_version: app.getVersion(),
+    event_category: "Desktop",
+  });
+}
+
+function handleAutoUpdaterFailure(rawMessage: unknown, source: string): void {
+  const message = String(rawMessage || "Unknown update error");
+  const now = Date.now();
+  // Message-agnostic: the same failure often arrives via error event + promise.catch
+  // with slightly different strings; exact-match dedupe would double-count retries.
+  if (shouldIgnoreDuplicateUpdaterError(now, lastHandledUpdaterErrorAt, UPDATER_ERROR_DEDUPE_MS)) {
+    log.debug(`[UPDATE] Ignoring duplicate updater error within ${UPDATER_ERROR_DEDUPE_MS}ms`, {
+      source,
+      error: message.substring(0, 200),
+    });
+    return;
+  }
+  lastHandledUpdaterErrorAt = now;
+
+  const tier = classifyUpdateNetworkError(message);
+  log.error("[UPDATE] autoUpdater failure", { source, tier, error: message.substring(0, 300) });
+
+  if (updateReadyToInstall) {
+    log.info("[UPDATE] Update already ready to install — skipping retry/toast for failure", { source, tier });
+    return;
+  }
+
+  if (tier === "flap" || tier === "dns") {
+    const max = getMaxRetries(tier);
+    const current = tier === "flap" ? flapRetryCount : dnsRetryCount;
+    if (current < max) {
+      const delay = getRetryDelayMs(tier, current);
+      if (tier === "flap") flapRetryCount += 1;
+      else dnsRetryCount += 1;
+      log.info("[UPDATE] Silent retry for transient updater error", {
+        tier,
+        attempt: current + 1,
+        max,
+        delayMs: delay,
+        source,
+      });
+      scheduleDelayedUpdateCheck("transient-retry", delay, true, tier);
+      return;
+    }
+  }
+
+  emitUpdateErrorToast(tier, message);
+}
+
+function wirePowerMonitorUpdateChecks(): void {
+  if (powerMonitorUpdateChecksWired) return;
+  powerMonitorUpdateChecksWired = true;
+
+  powerMonitor.on("resume", () => {
+    log.info("[UPDATE] System resume — scheduling update check");
+    // Bypass debounce: a failed pre-sleep check may have just stamped lastUpdateCheckTimestamp.
+    // Replacing a pending transient-retry refunds that attempt's budget in clearPending.
+    scheduleDelayedUpdateCheck("os-resume", OS_RESUME_UPDATE_DELAY_MS, true);
+  });
+
+  if (process.platform === "darwin" || process.platform === "win32") {
+    powerMonitor.on("unlock-screen", () => {
+      log.info("[UPDATE] Screen unlock — scheduling update check");
+      scheduleDelayedUpdateCheck("os-unlock", OS_RESUME_UPDATE_DELAY_MS, true);
+    });
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Theme Settings Persistence (for smooth window startup without white flash)
@@ -509,6 +702,128 @@ function compareVersions(a: string, b: string): number {
   if (preA > preB) return 1;
   if (preA < preB) return -1;
   return 0;
+}
+
+function readyToInstallMarkerPath(): string {
+  return path.join(app.getPath("userData"), "ready-to-install-update.json");
+}
+
+function readReadyToInstallMarker(): ReadyToInstallMarker | null {
+  const markerPath = readyToInstallMarkerPath();
+  if (!fs.existsSync(markerPath)) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(markerPath, "utf-8")) as unknown;
+    return parseReadyToInstallMarker(raw);
+  } catch (e) {
+    log.warn("[UPDATE] Failed to read ready-to-install marker", e);
+    return null;
+  }
+}
+
+function writeReadyToInstallMarker(info: { version: string; releaseNotes?: string }): void {
+  const marker: ReadyToInstallMarker = {
+    version: info.version,
+    releaseNotes: info.releaseNotes,
+    savedAt: Date.now(),
+  };
+  try {
+    fs.writeFileSync(readyToInstallMarkerPath(), JSON.stringify(marker, null, 2));
+  } catch (e) {
+    log.warn("[UPDATE] Failed to persist ready-to-install marker", e);
+  }
+}
+
+function clearReadyToInstallMarker(): void {
+  const markerPath = readyToInstallMarkerPath();
+  try {
+    if (fs.existsSync(markerPath)) {
+      fs.unlinkSync(markerPath);
+    }
+  } catch (e) {
+    log.warn("[UPDATE] Failed to clear ready-to-install marker", e);
+  }
+}
+
+/**
+ * Restore `updateReadyToInstall` after restart when a newer update was already
+ * downloaded, or clear stale cache/marker once that version is installed.
+ */
+function restoreUpdateReadyStateOnStartup(currentVersion: string): void {
+  const fromUpdater = getCachedUpdateVersionFromUpdater(autoUpdater as any);
+  const fromDisk = readReadyToInstallMarker();
+  const cachedVersion = pickPreferredCachedUpdateVersion(
+    fromUpdater,
+    fromDisk?.version,
+    compareVersions,
+  );
+  const action = resolveStartupUpdateReadyAction(currentVersion, cachedVersion, compareVersions);
+
+  if (action === "restore" && cachedVersion) {
+    updateReadyToInstall = true;
+    // Notes must match the preferred version — never reuse an older disk marker's notes.
+    const updaterNotes =
+      fromUpdater === cachedVersion
+        ? normalizeReleaseNotes((autoUpdater as any).updateInfo?.releaseNotes)
+        : undefined;
+    const releaseNotes = releaseNotesForRestoredUpdate(
+      cachedVersion,
+      fromDisk,
+      updaterNotes || undefined,
+    );
+    // Keep disk marker in sync so later cold starts still restore without a check.
+    if (!fromDisk || fromDisk.version !== cachedVersion) {
+      writeReadyToInstallMarker({
+        version: cachedVersion,
+        releaseNotes,
+      });
+    }
+    const source =
+      fromDisk?.version === cachedVersion
+        ? fromUpdater === cachedVersion
+          ? "both"
+          : "disk-marker"
+        : "autoUpdater";
+    log.info("[UPDATE] Restored updateReadyToInstall — pending update already downloaded", {
+      currentVersion,
+      pendingVersion: cachedVersion,
+      source,
+    });
+    // Mirror the live update-downloaded path so Install Now / Settings reflect the pending update.
+    // Send now and once more shortly after so subscriptions that attach post-loadURL still receive it.
+    const notifyPayload = buildRestoredUpdateDownloadedPayload(
+      cachedVersion,
+      releaseNotes,
+    );
+    const sendRestoredNotify = () => {
+      if (!updateReadyToInstall) return;
+      if (!win || win.isDestroyed()) return;
+      win.webContents.send("update-downloaded", notifyPayload);
+      log.info("[UPDATE] Sent update-downloaded for restored ready-to-install", {
+        version: notifyPayload.version,
+      });
+    };
+    sendRestoredNotify();
+    setTimeout(sendRestoredNotify, 1500);
+    return;
+  }
+
+  if (action === "clear-stale") {
+    log.info("[UPDATE] Clearing stale ready-to-install state — already on version", {
+      currentVersion,
+      cachedVersion,
+    });
+    clearReadyToInstallMarker();
+    try {
+      if ((autoUpdater as any).updateInfo) {
+        (autoUpdater as any).updateInfo = null;
+      }
+      if ((autoUpdater as any).updateInfoAndProvider) {
+        (autoUpdater as any).updateInfoAndProvider = null;
+      }
+    } catch (e) {
+      log.debug("[UPDATE] Could not clear autoUpdater cached update info", e);
+    }
+  }
 }
 
 function normalizeReleaseNotes(releaseNotes: unknown): string {
@@ -1086,6 +1401,12 @@ function registerUpdaterIpcHandlers(): void {
     } catch (err: any) {
       log.error('[AUTO-UPDATE] Failed to save pending update info:', err?.message);
     }
+    // Do not clear ready-to-install-update.json here. If quit/install aborts,
+    // the downloaded package can remain on disk while startup restore / Install
+    // Now would be lost. Startup clear-stale removes the marker after install.
+    if (shouldClearReadyToInstallMarkerBeforeQuitAndInstall()) {
+      clearReadyToInstallMarker();
+    }
     autoUpdater.quitAndInstall();
   });
 
@@ -1144,16 +1465,8 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     });
 
     autoUpdaterEvents.on("error", (e) => {
-    log.error("autoUpdater error:", e);
-    // Send to renderer for user notification
-    win?.webContents.send("update-error", e.message);
-    // Track update error via analytics
-    win?.webContents.send("dh:track-event", "desktop_update_error", {
-      error_message: (e.message || '').substring(0, 200),
-      app_version: app.getVersion(),
-      event_category: 'Desktop',
+      handleAutoUpdaterFailure(e?.message || String(e), "autoUpdater-error-event");
     });
-  });
 
     autoUpdaterEvents.on("checking-for-update", () => {
     log.info("Checking for updates...");
@@ -1168,11 +1481,13 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       current: currentVersion,
       available: availableVersion
     });
-    
-    // Verify that the available version is actually newer
+
+    // Verify that the available version is actually newer before ending the
+    // error episode. Resetting early would wipe retry counters and cancel a
+    // pending silent retry when the report is stale/equal.
     const versionComparison = compareVersions(availableVersion, currentVersion);
     
-    if (versionComparison <= 0) {
+    if (!shouldEndErrorEpisodeOnUpdateAvailable(versionComparison)) {
       log.warn("Available update is not newer than current version - canceling download", {
         current: currentVersion,
         available: availableVersion,
@@ -1190,6 +1505,8 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       
       return;
     }
+
+    resetUpdateErrorEpisode("update-available");
     
     log.info("Available update is newer, allowing download");
     
@@ -1202,6 +1519,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
 
     autoUpdaterEvents.on("update-not-available", () => {
     log.info("Update not available");
+    resetUpdateErrorEpisode("update-not-available");
     win?.webContents.send("update-not-available");
   });
 
@@ -1241,6 +1559,29 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       } catch (e) {
         log.warn("Could not clear update cache", e);
       }
+
+      // Do not wipe a newer pending ready-to-install marker. A stale/equal
+      // update-downloaded event must not delete Install Now across restart.
+      const pendingMarker = readReadyToInstallMarker();
+      if (
+        shouldClearReadyToInstallOnStaleDownload(
+          currentVersion,
+          downloadedVersion,
+          pendingMarker?.version,
+          compareVersions,
+        )
+      ) {
+        clearReadyToInstallMarker();
+        updateReadyToInstall = false;
+      } else {
+        // Keep Install Now in this session as well as across restart.
+        updateReadyToInstall = true;
+        log.info("Preserving ready-to-install marker despite stale update-downloaded", {
+          current: currentVersion,
+          staleDownloaded: downloadedVersion,
+          pendingVersion: pendingMarker?.version,
+        });
+      }
       
       // Don't send update-downloaded event to renderer - not a real update
       return;
@@ -1249,6 +1590,13 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     log.info("Downloaded version is newer, notifying user", {
       current: currentVersion,
       downloaded: downloadedVersion
+    });
+
+    resetUpdateErrorEpisode("update-downloaded");
+    updateReadyToInstall = true;
+    writeReadyToInstallMarker({
+      version: info.version,
+      releaseNotes: normalizeReleaseNotes(info.releaseNotes),
     });
     
     // Only show notification if it's actually a newer version
@@ -1266,33 +1614,27 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     // NO automatic quitAndInstall() here - user controls when to install
   });
 
-    // Clear any stale update notifications on startup
-    // Check if there's a cached "update downloaded" state for the current version
-    const currentVersion = app.getVersion();
-    try {
-      const cachedUpdateInfo = (autoUpdater as any).updateInfo;
-      if (cachedUpdateInfo && cachedUpdateInfo.version === currentVersion) {
-        log.info("Clearing stale update notification - already on version", { currentVersion });
-        (autoUpdater as any).updateInfo = null;
-      }
-    } catch (e) {
-      // Ignore errors - updateInfo might not be accessible yet
-      log.debug("Could not check for stale updates on startup", e);
-    }
+    // Restore ready-to-install across restarts (or clear stale after install)
+    restoreUpdateReadyStateOnStartup(app.getVersion());
 
     autoUpdaterWired = true;
     autoUpdaterReady = true;
     log.info("[AUTO-UPDATE] Auto-updater is ready to serve renderer requests");
     if (pendingUpdateCheckRequested) {
       pendingUpdateCheckRequested = false;
-      log.info("[AUTO-UPDATE] Running update check queued before updater initialization");
-      triggerUpdateCheckDebounced("queued-before-ready", true);
+      const queuedSource = resolveFlushedUpdateCheckSource(pendingUpdateCheckSource);
+      pendingUpdateCheckSource = null;
+      log.info("[AUTO-UPDATE] Running update check queued before updater initialization", {
+        source: queuedSource,
+      });
+      triggerUpdateCheckDebounced(queuedSource, true);
     }
   }
 
   // Non-blocking automatic check after startup
   // Backend handles GitHub authentication; desktop app needs no token
   if (isAutoUpdateAllowedInCurrentRuntime()) {
+    wirePowerMonitorUpdateChecks();
     setTimeout(() => {
       log.info("Starting auto-update check...");
       triggerUpdateCheckDebounced("startup");
@@ -1322,6 +1664,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
 function triggerUpdateCheckDebounced(source: string, bypassDebounce = false, notifyRendererWhenQueued = false): void {
   if (!autoUpdaterReady) {
     pendingUpdateCheckRequested = true;
+    pendingUpdateCheckSource = mergePendingUpdateCheckSource(pendingUpdateCheckSource, source);
     if (notifyRendererWhenQueued) {
       win?.webContents.send("update-check-queued");
     }
@@ -1332,6 +1675,10 @@ function triggerUpdateCheckDebounced(source: string, bypassDebounce = false, not
   if (!isAutoUpdateAllowedInCurrentRuntime()) {
     log.info(`[UPDATE] Skipping update check (${source}) — development mode. Set DH_ALLOW_AUTO_UPDATE=1 to enable.`);
     return;
+  }
+
+  if (isManualUpdateCheckSource(source)) {
+    resetUpdateErrorEpisode("manual-check");
   }
   
   const now = Date.now();
@@ -1344,7 +1691,21 @@ function triggerUpdateCheckDebounced(source: string, bypassDebounce = false, not
   
   lastUpdateCheckTimestamp = now;
   log.info(`[UPDATE] Triggering update check (${source})`);
-  autoUpdater.checkForUpdates().catch(err => log.error(`[UPDATE] checkForUpdates failed (${source}):`, err));
+  autoUpdater
+    .checkForUpdates()
+    .then((result) => {
+      const downloadPromise = (result as { downloadPromise?: Promise<unknown> } | null)?.downloadPromise;
+      if (downloadPromise) {
+        downloadPromise.catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          handleAutoUpdaterFailure(msg, `downloadPromise:${source}`);
+        });
+      }
+    })
+    .catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      handleAutoUpdaterFailure(msg, `checkForUpdates:${source}`);
+    });
 }
 
 // --------------------------------------------------------
