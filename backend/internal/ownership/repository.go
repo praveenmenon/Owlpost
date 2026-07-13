@@ -98,12 +98,19 @@ func (r *PostgresRepository) ReconcileAndReclaim(ctx context.Context, canonical 
 		}
 	}
 
+	// Soft-fail reclaim like the old resolveAuthUser path: a reclaim error must
+	// not discard perStale, or the caller would skip session cleanup for stale
+	// IDs that already migrated successfully and leave them stuck forever.
 	reclaimed, err := r.reclaimCollectionsByOwnerSub(ctx, canonical, sub)
 	if err != nil {
-		return nil, nil, err
-	}
-	for k, v := range reclaimed {
-		stats[k] += v
+		r.logger.Warn().Err(err).
+			Str("canonicalUserID", canonical.String()).
+			Str("sub", sub).
+			Msg("ownership: owner_sub reclaim failed")
+	} else {
+		for k, v := range reclaimed {
+			stats[k] += v
+		}
 	}
 
 	if len(stats) == 0 {

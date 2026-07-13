@@ -100,7 +100,28 @@ func TestService_SyncWorkspaceOwnership_returnsRepoError(t *testing.T) {
 		t.Fatalf("expected wrapped boom, got %v", err)
 	}
 	if perStale != nil {
-		t.Fatalf("expected nil perStale on error, got %v", perStale)
+		t.Fatalf("expected nil perStale on bare error, got %v", perStale)
+	}
+}
+
+func TestService_SyncWorkspaceOwnership_preservesPartialPerStaleOnError(t *testing.T) {
+	boom := errors.New("reclaim failed")
+	migratedID := uuid.New()
+	partial := map[uuid.UUID]map[string]int64{
+		migratedID: {"collections": 3},
+	}
+	repo := &mockRepo{
+		reconcileFn: func(ctx context.Context, canonical uuid.UUID, sub string, staleOwnerIDs []uuid.UUID) (map[string]int64, map[uuid.UUID]map[string]int64, error) {
+			return map[string]int64{"collections": 3}, partial, boom
+		},
+	}
+	svc := ownership.NewService(repo, zerolog.Nop())
+	perStale, err := svc.SyncWorkspaceOwnership(context.Background(), uuid.New(), "auth0|abc", []uuid.UUID{migratedID})
+	if !errors.Is(err, boom) {
+		t.Fatalf("expected wrapped boom, got %v", err)
+	}
+	if perStale[migratedID]["collections"] != 3 {
+		t.Fatalf("expected partial perStale preserved on error, got %v", perStale)
 	}
 }
 

@@ -61,16 +61,18 @@ func (s *Service) DeleteLocalData(ctx context.Context, userID uuid.UUID, ownerSu
 // reclaims rows owned by sub onto the canonical user_id. On success it
 // returns the per-stale-ID migration breakdown (which may be nil/empty) so
 // callers can tell exactly which stale IDs were reconciled rather than
-// assuming all candidates were cleared. On error it returns (nil, err);
-// callers treat that error as best-effort (e.g. log a warning and continue
-// serving the request) rather than hard-failing.
+// assuming all candidates were cleared. On error it still returns any
+// partial per-stale results so callers can clear successfully migrated
+// session IDs; callers treat the error as best-effort (log + continue).
 func (s *Service) SyncWorkspaceOwnership(ctx context.Context, canonical uuid.UUID, sub string, staleOwnerIDs []uuid.UUID) (map[uuid.UUID]map[string]int64, error) {
 	if s == nil || s.repo == nil {
 		return nil, fmt.Errorf("ownership service not configured")
 	}
 	_, perStale, err := s.repo.ReconcileAndReclaim(ctx, canonical, sub, staleOwnerIDs)
 	if err != nil {
-		return nil, fmt.Errorf("sync workspace ownership: %w", err)
+		// Preserve any partial per-stale results so callers can still clear
+		// successfully migrated session IDs even when a later step failed.
+		return perStale, fmt.Errorf("sync workspace ownership: %w", err)
 	}
 	return perStale, nil
 }

@@ -118,10 +118,11 @@ func (api *API) resolveAuthUser(c *gin.Context) (AuthUser, bool) {
 					Str("sessionUserID", sessionUserID.String()).
 					Str("canonicalUserID", canonicalUserID.String()).
 					Msg("resolveAuthUser: sync workspace ownership failed")
-			} else {
-				// Sync succeeding overall does not mean every stale ID migrated:
-				// ReconcileAndReclaim swallows per-stale reconcile errors, so only
-				// drop IDs that perStaleMigrated confirms actually moved rows.
+			}
+			// Apply session cleanup whenever we have per-stale results, even if
+			// Sync returned an error (e.g. transient reclaim failure). Only drop
+			// IDs that perStaleMigrated confirms actually moved collections.
+			if err == nil || perStaleMigrated != nil {
 				api.updateStaleOwnerIDSession(c, canonicalUserID, staleCandidates, perStaleMigrated)
 			}
 		}
