@@ -14,8 +14,8 @@ import {
   MessageSchemaMeta,
   ValidationResponse 
 } from './types';
-import { getApiBase, isGuestLocalMode, getSidecarBase } from './config';
-import { readGuestEnvironments, writeGuestEnvironments } from './guestEnvironments';
+import { isGuestLocalMode, getSidecarBase } from './config';
+import { resolveWorkspaceBackend } from './workspaceBackend';
 import { persistLastResponse } from './lastResponseBridge';
 import { sidecarFetch, SidecarClientError, sidecarDecode, sidecarEncode } from './sidecarClient';
 import {
@@ -30,18 +30,8 @@ import { demoGrpcRunUrl, resolveDemoGrpcRunUrl } from './sampleDemoGrpc';
 import { formatRequestError } from './requestErrorMessage';
 import { grpcStatusToHttp } from './grpc-status';
 import { substituteVariables } from './variables';
-import { crossFetch } from '../platform/transport';
-import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, trackProtobufError } from '../analytics';
-
-
-class ApiError extends Error {
-  dependencyCheck?: import('./types').ProtoDependencyCheck;
-
-  constructor(public status: number, message: string) {
-    super(message);
-    this.name = 'ApiError';
-  }
-}
+import { trackProtobufError } from '../analytics';
+import { apiRequest, ApiError } from './apiRequest';
 
 async function sidecarRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const base = getSidecarBase();
@@ -83,7 +73,11 @@ async function listSidecarMessageTypes(): Promise<MessageType[]> {
   return messageTypesFromRegistryPayload(data);
 }
 
-function mapLocalCollection(file: Record<string, any>): Collection {
+function mapLocalCollection(file: Record<string, any>): Collection & {
+  version?: number;
+  sampleSeedVersion?: number;
+  demoEndpointPending?: boolean;
+} {
   const stats = file.stats
     ? {
         httpRequestCount: Number(file.stats.httpRequestCount ?? 0),
@@ -92,7 +86,11 @@ function mapLocalCollection(file: Record<string, any>): Collection {
         protosReady: Boolean(file.stats.protosReady ?? true),
       }
     : undefined;
-  return {
+  const mapped: Collection & {
+    version?: number;
+    sampleSeedVersion?: number;
+    demoEndpointPending?: boolean;
+  } = {
     id: String(file.id),
     name: String(file.name),
     description: file.description,
@@ -104,14 +102,13 @@ function mapLocalCollection(file: Record<string, any>): Collection {
     createdAt: String(file.createdAt || new Date().toISOString()),
     updatedAt: String(file.updatedAt || new Date().toISOString()),
   };
-}
-
-async function guestWorkspaceBootstrap() {
-  const dh = (window as any).dh;
-  if (!dh?.ensureGuestWorkspace) {
-    throw new ApiError(503, 'Guest workspace is unavailable');
+  // Keep disk-only seed markers so guest map→save does not trigger reseed.
+  if (file.version !== undefined) mapped.version = Number(file.version);
+  if (file.sampleSeedVersion !== undefined) mapped.sampleSeedVersion = Number(file.sampleSeedVersion);
+  if (file.demoEndpointPending !== undefined) {
+    mapped.demoEndpointPending = Boolean(file.demoEndpointPending);
   }
-  return dh.ensureGuestWorkspace();
+  return mapped;
 }
 
 async function encodeBodyRequest(body: Record<string, unknown>): Promise<{
@@ -155,196 +152,6 @@ async function decodeBodyRequest(body: Record<string, unknown>): Promise<{
     method: 'POST',
     body: JSON.stringify(body),
   });
-}
-
-// Fallback list for inferring rate-limit kind when the backend response doesn't include `limit_kind`
-// (e.g., 429s from CDNs, proxies, or third-party services). For first-party 429s, we prefer
-// the backend's `limit_kind` field (see rate-limit handling in apiRequest). Keep this in sync
-// with backend/internal/httpapi/ratelimit.go if you need the fallback to be accurate.
-const EXPENSIVE_ENDPOINTS = [
-  '/api/run',
-  '/api/demo/grpc/client-stream',
-  '/api/demo/grpc/server-stream',
-  '/api/demo/grpc/bidi-chunk',
-  '/api/encode',
-  '/api/decode',
-  '/api/protobufs/register',
-  '/api/protobufs/register/upload',
-  '/api/protobufs/register/collection',
-  '/api/protobufs/validate',
-];
-
-// Fallback inference for unstructured 429 responses; prefer errorData.limit_kind when available.
-function inferRateLimitKind(endpoint: string): 'global' | 'auth' | 'expensive' {
-  // Strip query string and hash, then trailing slash
-  const pathNorm = endpoint.split(/[?#]/)[0].replace(/\/$/, '');
-  if (pathNorm.includes('/login') || pathNorm.includes('/callback') || pathNorm === '/me' || pathNorm.endsWith('/me')) {
-    return 'auth';
-  }
-  if (EXPENSIVE_ENDPOINTS.includes(pathNorm)) {
-    return 'expensive';
-  }
-  return 'global';
-}
-
-async function apiRequest<T = any>(
-  endpoint: string, 
-  options: RequestInit = {}
-): Promise<T> {
-  const base = getApiBase();
-  const url = `${base}${endpoint}`;
-  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
-  const headers: Record<string, any> = {
-    ...(isForm ? {} : { 'Content-Type': 'application/json' }),
-    ...(options.headers || {}),
-  };
-
-  // Fail fast if a request hangs (helps avoid infinite spinners)
-  const controller = new AbortController();
-  const timeoutMs = 15000;
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  const startTime = performance.now();
-  
-  try {
-    const response = await crossFetch(url, {
-      ...options,
-      headers,
-      // Send cookies for session-based auth
-      credentials: 'include',
-      signal: controller.signal,
-    });
-
-    const duration = Math.round(performance.now() - startTime);
-
-    if (!response.ok) {
-      // Try to parse as JSON to check if it's a structured error response
-      let errorData: any = null;
-      const errorText = await response.text();
-      try {
-        errorData = JSON.parse(errorText);
-      } catch {
-        // Not JSON, treat as plain text error
-      }
-      
-      const errorType = response.status === 429 ? 'RATE_LIMIT' : 'HTTP_ERROR';
-      // Track failed API request
-      trackAPIRequestExecution(
-        options.method || 'GET',
-        endpoint,
-        false, // success = false
-        duration,
-        response.status,
-        errorType
-      );
-      
-      // Track detailed error information
-      trackRequestError(
-        options.method || 'GET',
-        url,
-        errorType,
-        `HTTP ${response.status}: ${errorText}`,
-        duration,
-        response.status
-      );
-      
-      // If this is a structured error response (from /api/encode with errorResponseType),
-      // attach it to the error so the caller can handle it
-      const apiError = new ApiError(response.status, errorText || `HTTP ${response.status}`);
-      if (errorData && errorData.isError && errorData.decoded) {
-        (apiError as any).isErrorResponse = true;
-        (apiError as any).decodedError = errorData.decoded;
-        (apiError as any).errorBodyBase64 = errorData.bodyBase64;
-      }
-      if (errorData && errorData.dependencyCheck && typeof errorData.dependencyCheck === 'object') {
-        apiError.dependencyCheck = errorData.dependencyCheck;
-      }
-      // Rate limit (429): user-friendly message, retry_after, and dedicated analytics.
-      // Handle both structured (JSON with limit_kind) and unstructured (CDN/proxy) 429 responses.
-      if (response.status === 429) {
-        let retryAfter: number | undefined;
-        // Prefer structured response, fall back to Retry-After header
-        if (errorData && typeof errorData.retry_after_seconds === 'number') {
-          retryAfter = errorData.retry_after_seconds;
-        } else {
-          const headerVal = response.headers.get('Retry-After');
-          if (headerVal) {
-            const parsed = parseInt(headerVal, 10);
-            if (!isNaN(parsed)) {
-              retryAfter = parsed;
-            }
-          }
-        }
-        (apiError as any).retryAfterSeconds = retryAfter;
-        const retryMsg = retryAfter != null && retryAfter > 0
-          ? `Too many requests; please try again in ${retryAfter} second${retryAfter === 1 ? '' : 's'}.`
-          : 'Too many requests; please try again later.';
-        apiError.message = retryMsg;
-        const limitKind = (errorData && typeof errorData.limit_kind === 'string' && errorData.limit_kind)
-          ? errorData.limit_kind
-          : inferRateLimitKind(endpoint);
-        trackRateLimitExceeded(
-          limitKind,
-          endpoint,
-          retryAfter,
-          options.method || 'GET'
-        );
-      }
-      throw apiError;
-    }
-
-    // Track successful API request
-    trackAPIRequestExecution(
-      options.method || 'GET',
-      endpoint,
-      true, // success = true
-      duration,
-      response.status
-    );
-
-    if (response.status === 204) {
-      return {} as T;
-    }
-
-    return response.json();
-  } catch (error) {
-    const duration = Math.round(performance.now() - startTime);
-    
-    // Track failed API request (for network errors, timeouts, etc.)
-    if (error instanceof ApiError) {
-      // Already tracked above for HTTP errors
-    } else {
-      // Network errors, timeouts, etc.
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      let errorType = 'NETWORK_ERROR';
-      
-      if (errorMessage.includes('timeout') || errorMessage.includes('aborted')) {
-        errorType = 'TIMEOUT';
-      } else if (errorMessage.includes('network') || errorMessage.includes('fetch')) {
-        errorType = 'NETWORK_ERROR';
-      }
-      
-      trackAPIRequestExecution(
-        options.method || 'GET',
-        endpoint,
-        false, // success = false
-        duration,
-        undefined, // no status code for network errors
-        errorType
-      );
-      
-      trackRequestError(
-        options.method || 'GET',
-        url,
-        errorType,
-        errorMessage,
-        duration
-      );
-    }
-    
-    throw error;
-  } finally {
-    clearTimeout(timeout);
-  }
 }
 
 /** Sidecar returns a bare field array; backend returns { fqn, fields }. */
@@ -514,180 +321,45 @@ export const protoApi = {
 
 // Collections API
 export const collectionsApi = {
-  list: async (): Promise<Collection[]> => {
-    if (isGuestLocalMode()) {
-      const dh = (window as any).dh;
-      if (dh?.listGuestCollections) {
-        const rows = await dh.listGuestCollections();
-        return (rows || []).map((c: Record<string, any>) => mapLocalCollection(c));
-      }
-      const boot = await guestWorkspaceBootstrap();
-      return (boot.collections || []).map((c: Record<string, any>) => mapLocalCollection(c));
-    }
-    return apiRequest('/api/collections');
-  },
+  list: async (): Promise<Collection[]> => resolveWorkspaceBackend().listCollections(),
 
-  get: async (id: string): Promise<Collection> => {
-    if (isGuestLocalMode()) {
-      const dh = (window as any).dh;
-      if (dh?.listGuestCollections) {
-        const rows = await dh.listGuestCollections();
-        const found = (rows || []).find((c: Record<string, any>) => c.id === id);
-        if (!found) throw new ApiError(404, 'collection not found');
-        return mapLocalCollection(found);
-      }
-      const boot = await guestWorkspaceBootstrap();
-      const found = (boot.collections || []).find((c: Record<string, any>) => c.id === id);
-      if (!found) throw new ApiError(404, 'collection not found');
-      return mapLocalCollection(found);
-    }
-    return apiRequest(`/api/collections/${id}`);
-  },
+  get: async (id: string): Promise<Collection> => resolveWorkspaceBackend().getCollection(id),
 
-  create: async (data: CreateCollectionRequest): Promise<Collection> => {
-    if (isGuestLocalMode()) {
-      const now = new Date().toISOString();
-      const collection = mapLocalCollection({
-        version: 1,
-        id: crypto.randomUUID(),
-        name: data.name,
-        description: data.description,
-        protoRoots: data.protoRoots || [],
-        variables: data.variables,
-        requests: [],
-        createdAt: now,
-        updatedAt: now,
-      });
-      const saved = await (window as any).dh.saveGuestCollection(collection);
-      return mapLocalCollection(saved);
-    }
-    return apiRequest('/api/collections', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  },
+  create: async (data: CreateCollectionRequest): Promise<Collection> =>
+    resolveWorkspaceBackend().createCollection(data),
 
-  update: async (id: string, data: Partial<Collection>): Promise<Collection> => {
-    if (isGuestLocalMode()) {
-      const current = await collectionsApi.get(id);
-      const merged = { ...current, ...data, id: current.id };
-      const saved = await (window as any).dh.saveGuestCollection(merged);
-      return mapLocalCollection(saved);
-    }
-    return apiRequest(`/api/collections/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    });
-  },
+  update: async (id: string, data: Partial<Collection>): Promise<Collection> =>
+    resolveWorkspaceBackend().updateCollection(id, data),
 
-  delete: async (id: string): Promise<void> => {
-    if (isGuestLocalMode()) {
-      void id;
-      throw new ApiError(400, 'Delete is not supported in guest-local mode yet');
-    }
-    return apiRequest(`/api/collections/${id}`, {
-      method: 'DELETE',
-    });
-  },
+  delete: async (id: string): Promise<void> => resolveWorkspaceBackend().deleteCollection(id),
 };
 
 // Requests API
 export const requestsApi = {
   create: (collectionId: string, data: CreateRequestRequest): Promise<Request> =>
-    apiRequest(`/api/collections/${collectionId}/requests`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+    resolveWorkspaceBackend().createRequest(collectionId, data),
 
   get: (collectionId: string, requestId: string): Promise<Request> =>
     apiRequest(`/api/collections/${collectionId}/requests/${requestId}`),
 
   update: (collectionId: string, requestId: string, data: UpdateRequestRequest): Promise<Request> =>
-    apiRequest(`/api/collections/${collectionId}/requests/${requestId}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    }),
+    resolveWorkspaceBackend().updateRequest(collectionId, requestId, data),
 
   delete: (collectionId: string, requestId: string): Promise<void> =>
-    apiRequest(`/api/collections/${collectionId}/requests/${requestId}`, {
-      method: 'DELETE',
-    }),
+    resolveWorkspaceBackend().deleteRequest(collectionId, requestId),
 };
 
 // Environments API
 export const environmentsApi = {
-  list: async (): Promise<Environment[]> => {
-    if (isGuestLocalMode()) {
-      const boot = await guestWorkspaceBootstrap();
-      return readGuestEnvironments(boot.installId);
-    }
-    return apiRequest('/api/environments');
-  },
+  list: async (): Promise<Environment[]> => resolveWorkspaceBackend().listEnvironments(),
 
-  create: async (data: Omit<Environment, 'name'> & { name: string }): Promise<Environment> => {
-    if (isGuestLocalMode()) {
-      const boot = await guestWorkspaceBootstrap();
-      const envs = readGuestEnvironments(boot.installId);
-      if (envs.some((e) => e.name === data.name)) {
-        throw new ApiError(409, 'environment already exists');
-      }
-      const created: Environment = {
-        name: data.name,
-        variables: data.variables || {},
-        secretKeys: data.secretKeys,
-        variableMeta: data.variableMeta,
-      };
-      writeGuestEnvironments(boot.installId, [...envs, created]);
-      return created;
-    }
-    return apiRequest('/api/environments', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  },
+  create: async (data: Omit<Environment, 'name'> & { name: string }): Promise<Environment> =>
+    resolveWorkspaceBackend().createEnvironment(data),
 
-  update: async (name: string, data: Partial<Environment>): Promise<Environment> => {
-    if (isGuestLocalMode()) {
-      const boot = await guestWorkspaceBootstrap();
-      const envs = readGuestEnvironments(boot.installId);
-      const idx = envs.findIndex((e) => e.name === name);
-      if (idx < 0) {
-        throw new ApiError(404, 'environment not found');
-      }
-      const nextName = data.name?.trim() || name;
-      if (nextName !== name && envs.some((e) => e.name === nextName)) {
-        throw new ApiError(409, 'environment already exists');
-      }
-      const updated: Environment = {
-        ...envs[idx],
-        ...data,
-        name: nextName,
-        variables: data.variables ?? envs[idx].variables ?? {},
-      };
-      const next = envs.filter((_, i) => i !== idx);
-      next.push(updated);
-      writeGuestEnvironments(boot.installId, next);
-      return updated;
-    }
-    return apiRequest(`/api/environments/${name}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    });
-  },
+  update: async (name: string, data: Partial<Environment>): Promise<Environment> =>
+    resolveWorkspaceBackend().updateEnvironment(name, data),
 
-  delete: async (name: string): Promise<void> => {
-    if (isGuestLocalMode()) {
-      const boot = await guestWorkspaceBootstrap();
-      writeGuestEnvironments(
-        boot.installId,
-        readGuestEnvironments(boot.installId).filter((e) => e.name !== name),
-      );
-      return;
-    }
-    return apiRequest(`/api/environments/${name}`, {
-      method: 'DELETE',
-    });
-  },
+  delete: async (name: string): Promise<void> => resolveWorkspaceBackend().deleteEnvironment(name),
 };
 
 // Request Runner API
@@ -1627,7 +1299,7 @@ export const saveRequest = async (payload: SaveRequestPayload): Promise<SaveRequ
     if (!collectionId) {
       throw new ApiError(400, 'collection.id is required');
     }
-    const current = await collectionsApi.get(collectionId);
+    const current = await resolveWorkspaceBackend().getCollection(collectionId);
     const reqPayload = payload.request;
     const requestId = reqPayload.id || `local-req-${Date.now()}`;
     const existingReq = (current.requests || []).find((r) => r.id === requestId);
