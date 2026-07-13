@@ -10,6 +10,7 @@ import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/praveenmenon/Owlpost/backend/internal/identity"
 )
 
 const ctxKeyAuthUser = "auth_user"
@@ -79,19 +80,19 @@ func (api *API) resolveAuthUser(c *gin.Context) (AuthUser, bool) {
 	sessionUserID, _ := api.getUserID(c)
 
 	var canonicalUserID uuid.UUID
-	if api.pool != nil {
+	if api.identity != nil {
 		prov, subject := parseProviderSubject(sub)
 		ctx := c.Request.Context()
-		uid, err := lookupUserIDByIdentity(ctx, api.pool, prov, subject)
+		uid, err := api.identity.LookupUserID(ctx, prov, subject)
 		if err != nil {
 			api.logger.Warn().Err(err).Str("sub", sub).Msg("resolveAuthUser: identity lookup failed")
 		} else if uid != uuid.Nil {
 			canonicalUserID = uid
 		} else {
-			uid, err = ensureUserWithIdentity(ctx, api.pool, &api.logger, prov, subject, profile{})
+			uid, err = api.identity.EnsureUser(ctx, prov, subject, identity.Profile{})
 			if err != nil {
 				api.logger.Warn().Err(err).Str("sub", sub).Msg("resolveAuthUser: ensureUserWithIdentity failed")
-				if retry, rerr := lookupUserIDByIdentity(ctx, api.pool, prov, subject); rerr == nil && retry != uuid.Nil {
+				if retry, rerr := api.identity.LookupUserID(ctx, prov, subject); rerr == nil && retry != uuid.Nil {
 					canonicalUserID = retry
 				}
 			} else {

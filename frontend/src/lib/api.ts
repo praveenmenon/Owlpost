@@ -15,16 +15,21 @@ import {
   ValidationResponse 
 } from './types';
 import { getApiBase, isGuestLocalMode, getSidecarBase } from './config';
+import { ApiError } from './apiError';
 import { readGuestEnvironments, writeGuestEnvironments } from './guestEnvironments';
 import { persistLastResponse } from './lastResponseBridge';
-import { sidecarFetch, SidecarClientError, sidecarDecode, sidecarEncode } from './sidecarClient';
+import { sidecarFetch, SidecarClientError } from './sidecarClient';
 import {
   filesToProtoMap,
   loadGuestSidecarProtosForCollection,
-  ensureGuestSidecarProtosBeforeCodec,
   preferSidecarForDemoMocks,
-  shouldUseSidecarCodec,
 } from './guestSidecar';
+import {
+  attachProtoCodecCloudRequest,
+  decodeBodyRequest,
+  encodeBodyRequest,
+} from './protoCodec';
+import { resolveStreamOpenTransport, resolveUnaryTransport } from './resolveTransport';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from './constants';
 import { demoGrpcRunUrl, resolveDemoGrpcRunUrl } from './sampleDemoGrpc';
 import { formatRequestError } from './requestErrorMessage';
@@ -32,15 +37,6 @@ import { grpcStatusToHttp } from './grpc-status';
 import { crossFetch } from '../platform/transport';
 import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, trackProtobufError } from '../analytics';
 
-
-class ApiError extends Error {
-  dependencyCheck?: import('./types').ProtoDependencyCheck;
-
-  constructor(public status: number, message: string) {
-    super(message);
-    this.name = 'ApiError';
-  }
-}
 
 async function sidecarRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const base = getSidecarBase();
@@ -111,49 +107,6 @@ async function guestWorkspaceBootstrap() {
     throw new ApiError(503, 'Guest workspace is unavailable');
   }
   return dh.ensureGuestWorkspace();
-}
-
-async function encodeBodyRequest(body: Record<string, unknown>): Promise<{
-  contentType: string;
-  bodyBase64: string;
-  isError?: boolean;
-  decoded?: string;
-}> {
-  if (shouldUseSidecarCodec(body.messageType)) {
-    await ensureGuestSidecarProtosBeforeCodec(body.collectionId);
-    try {
-      return await sidecarEncode(getSidecarBase(), body);
-    } catch (err) {
-      if (err instanceof SidecarClientError) {
-        const apiErr = new ApiError(err.status, err.message);
-        if (err.isErrorResponse && err.decodedError) {
-          (apiErr as any).isErrorResponse = true;
-          (apiErr as any).decodedError = err.decodedError;
-          (apiErr as any).errorBodyBase64 = err.errorBodyBase64;
-        }
-        throw apiErr;
-      }
-      throw err;
-    }
-  }
-  return apiRequest('/api/encode', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
-}
-
-async function decodeBodyRequest(body: Record<string, unknown>): Promise<{
-  decoded: string;
-  decodeError?: string;
-}> {
-  if (shouldUseSidecarCodec(body.responseType)) {
-    await ensureGuestSidecarProtosBeforeCodec(body.collectionId);
-    return sidecarDecode(getSidecarBase(), body);
-  }
-  return apiRequest('/api/decode', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
 }
 
 // Fallback list for inferring rate-limit kind when the backend response doesn't include `limit_kind`
@@ -345,6 +298,8 @@ async function apiRequest<T = any>(
     clearTimeout(timeout);
   }
 }
+
+attachProtoCodecCloudRequest(apiRequest);
 
 /** Sidecar returns a bare field array; backend returns { fqn, fields }. */
 export function normalizeMessageFieldsResponse(
@@ -1064,7 +1019,7 @@ export async function openClientStream(opts: {
     metadata: opts.resolvedHeaders,
     useTls,
     collectionId: opts.collectionId,
-    demoMockViaSidecar: preferSidecarForDemoMocks(opts.collectionId),
+    demoMockViaSidecar: resolveStreamOpenTransport({ collectionId: opts.collectionId }).demoMockViaSidecar,
   });
 }
 
@@ -1176,7 +1131,7 @@ export async function startServerStream(opts: {
         body: opts.fields,
         methodType: 'SERVER_STREAMING',
         collectionId: opts.collectionId,
-        demoMockViaSidecar: preferSidecarForDemoMocks(opts.collectionId),
+        demoMockViaSidecar: resolveStreamOpenTransport({ collectionId: opts.collectionId }).demoMockViaSidecar,
       }
     : undefined;
   return window.dh.grpcServerStreamStart({
@@ -1229,7 +1184,7 @@ export async function openBidiStream(opts: {
     metadata: opts.resolvedHeaders,
     useTls,
     collectionId: opts.collectionId,
-    demoMockViaSidecar: preferSidecarForDemoMocks(opts.collectionId),
+    demoMockViaSidecar: resolveStreamOpenTransport({ collectionId: opts.collectionId }).demoMockViaSidecar,
   });
 }
 
@@ -1325,18 +1280,29 @@ export const runnerApi = {
     );
 
     const methodType = data.methodType || 'UNARY';
+    const isDemoUrl = isDemoURL(resolvedUrl);
+    const transport = resolveUnaryTransport({
+      resolvedUrl,
+      isRpcRequest,
+      methodType,
+      hasClientStreamMessages: resolvedBodyMessages.length > 0,
+      collectionId: data.collectionId,
+      isDesktopApp,
+      hasGrpcInvoke: !!window.dh?.grpcInvoke,
+      isDemoUrl,
+    });
+
     const isDemoClientStreamBatch =
-      isDemoURL(resolvedUrl) &&
+      isDemoUrl &&
       isRpcRequest &&
       methodType === 'CLIENT_STREAMING' &&
       resolvedBodyMessages.length > 0;
 
-    // Desktop + RPC: real gRPC targets, or demo client-stream batch (sidecar mock inside runGrpcViaElectron)
-    if (isDesktopApp && isRpcRequest && window.dh?.grpcInvoke && (!isDemoURL(resolvedUrl) || isDemoClientStreamBatch)) {
+    if (transport === 'desktop-grpc') {
       return runGrpcViaElectron(data, resolvedUrl, resolvedHeaders, resolvedFields, resolvedBodyMessages);
     }
 
-    if (isDemoURL(resolvedUrl)) {
+    if (transport === 'demo-sidecar' || transport === 'demo-cloud') {
       if (isDemoClientStreamBatch) {
         return runDemoClientStreamBatch(data, resolvedBodyMessages);
       }
@@ -1354,7 +1320,7 @@ export const runnerApi = {
         collectionId: data.collectionId,
         requestId: data.requestId,
       };
-      if (preferSidecarForDemoMocks(data.collectionId)) {
+      if (transport === 'demo-sidecar') {
         return sidecarRequest<RunResponse>('/v1/demo/run', {
           method: 'POST',
           body: JSON.stringify(demoPayload),
@@ -1363,9 +1329,7 @@ export const runnerApi = {
       return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(demoPayload) });
     }
 
-    const shouldLocal = isDesktopApp && !isRpcRequest;
-    if (!shouldLocal) {
-      // Web version, local execution disabled, or web RPC — proxy through backend
+    if (transport === 'cloud-http') {
       const resolvedPayload: RunRequest = {
         ...data,
         url: resolvedUrl,
@@ -1377,6 +1341,7 @@ export const runnerApi = {
       return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(resolvedPayload) });
     }
 
+    // transport === 'desktop-http'
     // Desktop local execution — all requests run from Electron via net.fetch (like Postman)
     const headers: Record<string, string> = { ...resolvedHeaders };
     let bodyBase64: string | undefined;
@@ -1817,4 +1782,4 @@ export const getCannySSOToken = async (): Promise<string> => {
   return response.token;
 };
 
-export { ApiError };
+export { ApiError } from './apiError';

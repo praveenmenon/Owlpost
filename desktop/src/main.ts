@@ -3,13 +3,15 @@ import { autoUpdater, type ProgressInfo, type UpdateDownloadedEvent, type Update
 import log from "electron-log";
 import path from "node:path";
 import fs from "node:fs";
+import { UpdateRetryController } from "./update-retry-controller.js";
 import {
-  cannedMessageForTier,
-  classifyUpdateNetworkError,
-  getMaxRetries,
-  getRetryDelayMs,
-  type UpdateErrorTier,
-} from "./update-network-errors.js";
+  buildPendingUpdateMarker,
+  decidePendingReleaseNotes,
+  normalizeReleaseNotes,
+  parsePendingUpdateMarker,
+  PENDING_UPDATE_MARKER_FILENAME,
+  type PendingUpdateMarkerV2,
+} from "./pending-update-disk.js";
 import { handleNodeRequest } from "./node-request.js";
 import { handleGrpcInvoke } from "./grpc-request.js";
 import { cancelInFlightRequest } from "./in-flight-request.js";
@@ -114,15 +116,9 @@ const UPDATE_PERIODIC_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 let periodicUpdateInterval: ReturnType<typeof setInterval> | null = null;
 
 // Silent retry / toast policy for sleep-wake and network flaps (see UPDATE_RETRY.md)
-let flapRetryCount = 0;
-let dnsRetryCount = 0;
-let updateErrorToastShown = false;
-let updateReadyToInstall = false;
+const updateRetryController = new UpdateRetryController();
 let pendingDelayedUpdateCheckTimer: ReturnType<typeof setTimeout> | null = null;
 let powerMonitorUpdateChecksWired = false;
-let lastHandledUpdaterErrorKey = "";
-let lastHandledUpdaterErrorAt = 0;
-const UPDATER_ERROR_DEDUPE_MS = 2000;
 const OS_RESUME_UPDATE_DELAY_MS = 3000;
 
 function isManualUpdateCheckSource(source: string): boolean {
@@ -137,9 +133,7 @@ function clearPendingDelayedUpdateCheck(): void {
 }
 
 function resetUpdateErrorEpisode(): void {
-  flapRetryCount = 0;
-  dnsRetryCount = 0;
-  updateErrorToastShown = false;
+  updateRetryController.resetEpisode();
   clearPendingDelayedUpdateCheck();
 }
 
@@ -152,74 +146,48 @@ function scheduleDelayedUpdateCheck(source: string, delayMs: number, bypassDebou
   log.info(`[UPDATE] Scheduled delayed update check (${source}) in ${delayMs}ms`);
 }
 
-function emitUpdateErrorToast(tier: UpdateErrorTier, rawMessage: string): void {
-  if (updateReadyToInstall) {
-    log.info("[UPDATE] Suppressing update-error toast — update already ready to install", {
-      tier,
-      error: rawMessage.substring(0, 200),
+function handleAutoUpdaterFailure(rawMessage: unknown, source: string): void {
+  const action = updateRetryController.onFailure(rawMessage);
+  const preview = String(rawMessage || "Unknown update error").substring(0, 300);
+
+  if (action.type === "suppress") {
+    if (action.reason === "duplicate") {
+      log.debug(`[UPDATE] Ignoring duplicate updater error within dedupe window`, { source });
+      return;
+    }
+    log.info("[UPDATE] Suppressing updater failure action", {
+      source,
+      reason: action.reason,
+      tier: action.tier,
+      error: preview,
     });
     return;
   }
-  if (updateErrorToastShown) {
-    log.info("[UPDATE] Suppressing update-error toast — already shown this episode", {
-      tier,
-      error: rawMessage.substring(0, 200),
+
+  if (action.type === "retry") {
+    log.error("[UPDATE] autoUpdater failure — silent retry", {
+      source,
+      tier: action.tier,
+      attempt: action.attempt,
+      delayMs: action.delayMs,
+      error: preview,
     });
+    scheduleDelayedUpdateCheck("transient-retry", action.delayMs, true);
     return;
   }
-  updateErrorToastShown = true;
-  const canned = cannedMessageForTier(tier);
-  win?.webContents.send("update-error", canned);
+
+  log.error("[UPDATE] autoUpdater failure — toast", {
+    source,
+    tier: action.tier,
+    error: preview,
+  });
+  win?.webContents.send("update-error", action.message);
   win?.webContents.send("dh:track-event", "desktop_update_error", {
-    error_message: (rawMessage || "").substring(0, 200),
-    error_tier: tier,
+    error_message: action.rawMessage.substring(0, 200),
+    error_tier: action.tier,
     app_version: app.getVersion(),
     event_category: "Desktop",
   });
-}
-
-function handleAutoUpdaterFailure(rawMessage: unknown, source: string): void {
-  const message = String(rawMessage || "Unknown update error");
-  const now = Date.now();
-  if (
-    message &&
-    message === lastHandledUpdaterErrorKey &&
-    now - lastHandledUpdaterErrorAt < UPDATER_ERROR_DEDUPE_MS
-  ) {
-    log.debug(`[UPDATE] Ignoring duplicate updater error within ${UPDATER_ERROR_DEDUPE_MS}ms`, { source });
-    return;
-  }
-  lastHandledUpdaterErrorKey = message;
-  lastHandledUpdaterErrorAt = now;
-
-  const tier = classifyUpdateNetworkError(message);
-  log.error("[UPDATE] autoUpdater failure", { source, tier, error: message.substring(0, 300) });
-
-  if (updateReadyToInstall) {
-    log.info("[UPDATE] Update already ready to install — skipping retry/toast for failure", { source, tier });
-    return;
-  }
-
-  if (tier === "flap" || tier === "dns") {
-    const max = getMaxRetries(tier);
-    const current = tier === "flap" ? flapRetryCount : dnsRetryCount;
-    if (current < max) {
-      const delay = getRetryDelayMs(tier, current);
-      if (tier === "flap") flapRetryCount += 1;
-      else dnsRetryCount += 1;
-      log.info("[UPDATE] Silent retry for transient updater error", {
-        tier,
-        attempt: current + 1,
-        max,
-        delayMs: delay,
-        source,
-      });
-      scheduleDelayedUpdateCheck("transient-retry", delay, true);
-      return;
-    }
-  }
-
-  emitUpdateErrorToast(tier, message);
 }
 
 function wirePowerMonitorUpdateChecks(): void {
@@ -646,78 +614,8 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-function normalizeReleaseNotes(releaseNotes: unknown): string {
-  if (!releaseNotes) {
-    return "";
-  }
-  if (typeof releaseNotes === "string") {
-    return releaseNotes;
-  }
-  if (Array.isArray(releaseNotes)) {
-    // electron-updater (GitHub provider) can send ReleaseNoteInfo[] (or strings)
-    return releaseNotes
-      .map((entry) => {
-        if (!entry) return "";
-        if (typeof entry === "string") return entry;
-        if (typeof entry === "object") {
-          const note = (entry as any).note;
-          if (typeof note === "string") return note;
-          const text = (entry as any).text;
-          if (typeof text === "string") return text;
-        }
-        try {
-          return JSON.stringify(entry);
-        } catch {
-          return String(entry);
-        }
-      })
-      .filter((s) => String(s).trim())
-      .join("\n");
-  }
-  try {
-    return JSON.stringify(releaseNotes);
-  } catch {
-    return String(releaseNotes);
-  }
-}
-
-type PendingUpdateMarkerV2 = {
-  schemaVersion: 2;
-  /** Version running when user clicked "Install Now" */
-  previousVersion: string;
-  /** Version expected after relaunch */
-  targetVersion: string;
-  /** Normalized markdown */
-  releaseNotes: string;
-  /** When user clicked install */
-  createdAt: number;
-  /** Proof this came from in-app updater flow */
-  source: "auto-update";
-};
-
-function isPendingUpdateMarkerV2(x: unknown): x is PendingUpdateMarkerV2 {
-  if (!x || typeof x !== "object") return false;
-  const o = x as any;
-  return (
-    o.schemaVersion === 2 &&
-    typeof o.previousVersion === "string" &&
-    typeof o.targetVersion === "string" &&
-    typeof o.releaseNotes === "string" &&
-    typeof o.createdAt === "number" &&
-    o.source === "auto-update"
-  );
-}
-
-type PendingUpdateMarkerV1 = {
-  version?: unknown;
-  releaseNotes?: unknown;
-  installedAt?: unknown;
-};
-
-function isPendingUpdateMarkerV1(x: unknown): x is Required<Pick<PendingUpdateMarkerV1, "version">> & PendingUpdateMarkerV1 {
-  if (!x || typeof x !== "object") return false;
-  const o = x as any;
-  return typeof o.version === "string" && String(o.version).trim().length > 0;
+function pendingUpdateMarkerPath(): string {
+  return path.join(app.getPath("userData"), PENDING_UPDATE_MARKER_FILENAME);
 }
 
 function readPendingUpdateMarker(pendingUpdatePath: string): PendingUpdateMarkerV2 | null {
@@ -726,26 +624,10 @@ function readPendingUpdateMarker(pendingUpdatePath: string): PendingUpdateMarker
   }
   try {
     const raw = JSON.parse(fs.readFileSync(pendingUpdatePath, "utf-8")) as unknown;
-    if (isPendingUpdateMarkerV2(raw)) {
-      return raw;
+    const parsed = parsePendingUpdateMarker(raw);
+    if (parsed.ok) {
+      return parsed.marker;
     }
-    // Legacy schema (written by older builds): { version, releaseNotes?, installedAt? }
-    // We can safely migrate it to v2 format so upgrades from older versions still show the modal once.
-    if (isPendingUpdateMarkerV1(raw)) {
-      const o = raw as any;
-      const legacyInstalledAt =
-        typeof o.installedAt === "number" && Number.isFinite(o.installedAt) ? o.installedAt : Date.now();
-      return {
-        schemaVersion: 2,
-        previousVersion: "legacy",
-        targetVersion: String(o.version).trim(),
-        releaseNotes: normalizeReleaseNotes(o.releaseNotes),
-        createdAt: legacyInstalledAt,
-        source: "auto-update",
-      };
-    }
-
-    // Unknown/corrupt -> clear to avoid stale modals on future launches
     log.warn("[AUTO-UPDATE] Found corrupt pending update marker; clearing.", {});
     fs.unlinkSync(pendingUpdatePath);
     return null;
@@ -994,47 +876,18 @@ function registerCoreDesktopIpcHandlers(): void {
   // Check for pending release notes (shown after auto-update restart)
   ipcMain.handle("get-pending-release-notes", () => {
     try {
-      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      const pendingUpdatePath = pendingUpdateMarkerPath();
       const marker = readPendingUpdateMarker(pendingUpdatePath);
       if (!marker) {
         return null;
       }
 
-      const currentVersion = app.getVersion();
-      const targetVersion = String(marker.targetVersion || "").trim();
-
-      // Version mismatch: never show stale modal; clear marker.
-      if (!targetVersion || currentVersion !== targetVersion) {
-        log.warn("[AUTO-UPDATE] Pending update marker targetVersion does not match running version; clearing.", {
-          currentVersion,
-          targetVersion,
-        });
-        try {
-          fs.unlinkSync(pendingUpdatePath);
-        } catch {}
-        return null;
-      }
-
-      // Fresh install / no-op safety: if previous == target, do not show.
-      if (marker.previousVersion === marker.targetVersion) {
-        log.warn("[AUTO-UPDATE] Pending update marker has no version transition; clearing.", {
-          currentVersion,
-        });
-        try {
-          fs.unlinkSync(pendingUpdatePath);
-        } catch {}
-        return null;
-      }
-
-      // Fresh install / stale file safety:
-      // Only show shortly after the updater-triggered relaunch, not days/weeks later.
-      // This prevents old markers from showing up after downloading a "fresh installer".
-      const maxAgeMs = 30 * 60 * 1000; // 30 minutes
-      const ageMs = Date.now() - marker.createdAt;
-      if (!(ageMs >= 0 && ageMs <= maxAgeMs)) {
-        log.warn("[AUTO-UPDATE] Pending update marker is too old; clearing.", {
-          targetVersion,
-          ageMs,
+      const decision = decidePendingReleaseNotes(marker, app.getVersion());
+      if (decision.action === "clear") {
+        log.warn("[AUTO-UPDATE] Pending update marker cleared by policy", {
+          reason: decision.reason,
+          currentVersion: app.getVersion(),
+          targetVersion: marker.targetVersion,
         });
         try {
           fs.unlinkSync(pendingUpdatePath);
@@ -1043,13 +896,13 @@ function registerCoreDesktopIpcHandlers(): void {
       }
 
       // One-shot consumption: return once, then delete so it won't show on future launches
-      // (prevents leftover modals after reinstalling the same version).
-      const payload = marker;
       try {
         fs.unlinkSync(pendingUpdatePath);
-        log.info("[AUTO-UPDATE] Consumed pending release notes marker", { targetVersion });
+        log.info("[AUTO-UPDATE] Consumed pending release notes marker", {
+          targetVersion: decision.marker.targetVersion,
+        });
       } catch {}
-      return payload;
+      return decision.marker;
     } catch (err: any) {
       log.error('[AUTO-UPDATE] Failed to read pending update info:', err?.message);
     }
@@ -1059,7 +912,7 @@ function registerCoreDesktopIpcHandlers(): void {
   // Clear pending release notes after modal is shown
   ipcMain.handle("clear-pending-release-notes", () => {
     try {
-      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      const pendingUpdatePath = pendingUpdateMarkerPath();
       if (fs.existsSync(pendingUpdatePath)) {
         fs.unlinkSync(pendingUpdatePath);
         log.info('[AUTO-UPDATE] Cleared pending release notes');
@@ -1203,15 +1056,12 @@ function registerUpdaterIpcHandlers(): void {
       // Get update info from argument or from autoUpdater cache
       const updateInfo = updateInfoArg || (autoUpdater as any).updateInfo;
       if (updateInfo) {
-        const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
-        const pendingData: PendingUpdateMarkerV2 = {
-          schemaVersion: 2,
+        const pendingUpdatePath = pendingUpdateMarkerPath();
+        const pendingData = buildPendingUpdateMarker({
           previousVersion: app.getVersion(),
           targetVersion: String(updateInfo.version || "").trim(),
-          releaseNotes: normalizeReleaseNotes(updateInfo.releaseNotes),
-          createdAt: Date.now(),
-          source: "auto-update",
-        };
+          releaseNotes: updateInfo.releaseNotes,
+        });
         fs.writeFileSync(pendingUpdatePath, JSON.stringify(pendingData, null, 2));
         log.info('[AUTO-UPDATE] Saved pending update info for post-restart modal', {
           previousVersion: pendingData.previousVersion,
@@ -1382,7 +1232,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     });
 
     resetUpdateErrorEpisode();
-    updateReadyToInstall = true;
+    updateRetryController.markReadyToInstall();
     
     // Only show notification if it's actually a newer version
     log.info("update-downloaded: prompting user for newer version");

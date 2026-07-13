@@ -1,51 +1,13 @@
 import { describe, it, expect } from 'vitest';
-
-// Simple semver comparison: returns true if newVersion > currentVersion
-function isNewerVersion(currentVersion: string, newVersion: string): boolean {
-  const cleanCurrent = currentVersion.replace(/^v/, '');
-  const cleanNew = newVersion.replace(/^v/, '');
-  
-  // Split version and prerelease parts (handle multiple dashes by joining the rest)
-  const currentSplit = cleanCurrent.split('-');
-  const newSplit = cleanNew.split('-');
-  const currentBase = currentSplit[0];
-  const currentPre = currentSplit.slice(1).join('-');
-  const newBase = newSplit[0];
-  const newPre = newSplit.slice(1).join('-');
-  
-  // Compare base version (0.1.42 vs 0.1.41)
-  const currentParts = currentBase.split('.').map(Number);
-  const newParts = newBase.split('.').map(Number);
-  
-  for (let i = 0; i < Math.max(currentParts.length, newParts.length); i++) {
-    const curr = currentParts[i] || 0;
-    const newV = newParts[i] || 0;
-    if (newV > curr) return true;
-    if (newV < curr) return false;
-  }
-  
-  // Base versions are equal - check prerelease
-  // No prerelease (stable) > prerelease (dev/test)
-  if (!currentPre && newPre) return false; // stable > prerelease
-  if (currentPre && !newPre) return true;   // prerelease < stable
-  if (currentPre && newPre && currentPre !== newPre) {
-    // Both have prerelease - extract any numeric suffix for comparison
-    // e.g., "dev" vs "dev", "52" vs "53", "alpha.1" vs "alpha.2"
-    const currentPreNum = parseInt(currentPre.match(/\d+/)?.[0] || '0', 10);
-    const newPreNum = parseInt(newPre.match(/\d+/)?.[0] || '0', 10);
-    
-    // If both have numeric parts, compare numerically
-    if (currentPreNum > 0 || newPreNum > 0) {
-      return newPreNum > currentPreNum;
-    }
-    
-    // Otherwise, compare lexicographically
-    return newPre > currentPre;
-  }
-  
-  // Versions are identical
-  return false;
-}
+import {
+  clearPendingUpdateToast,
+  createPendingUpdateToast,
+  isNewerVersion,
+  parsePendingUpdateToast,
+  recordPendingUpdateDismiss,
+  writePendingUpdateToast,
+  PENDING_UPDATE_TOAST_KEY,
+} from '../lib/pendingUpdateToast';
 
 describe('isNewerVersion', () => {
   describe('Basic semantic versioning', () => {
@@ -202,10 +164,48 @@ describe('isNewerVersion', () => {
     });
 
     it('should handle non-numeric version parts as 0', () => {
-      // Split and map will convert non-numbers to NaN, which is falsy
-      // The function treats missing/invalid parts as 0
       expect(isNewerVersion('0.1.x', '0.1.1')).toBe(true);
     });
   });
 });
 
+describe('pending update toast store helpers', () => {
+  it('createPendingUpdateToast seeds dismiss fields', () => {
+    const t = createPendingUpdateToast('1.2.3', 100);
+    expect(t).toEqual({
+      version: '1.2.3',
+      downloadedAt: 100,
+      dismissedAt: 0,
+      dismissCount: 0,
+    });
+  });
+
+  it('recordPendingUpdateDismiss increments dismissCount', () => {
+    const next = recordPendingUpdateDismiss(createPendingUpdateToast('1.0.0', 1), 50);
+    expect(next.dismissedAt).toBe(50);
+    expect(next.dismissCount).toBe(1);
+  });
+
+  it('parsePendingUpdateToast rejects invalid payloads', () => {
+    expect(parsePendingUpdateToast(null)).toBeNull();
+    expect(parsePendingUpdateToast('{')).toBeNull();
+    expect(parsePendingUpdateToast(JSON.stringify({ version: '' }))).toBeNull();
+  });
+
+  it('write/clear round-trip via storage stub', () => {
+    const mem = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+      removeItem: (k: string) => {
+        mem.delete(k);
+      },
+    };
+    writePendingUpdateToast(createPendingUpdateToast('9.9.9', 1), storage);
+    expect(mem.get(PENDING_UPDATE_TOAST_KEY)).toContain('9.9.9');
+    clearPendingUpdateToast(storage);
+    expect(mem.has(PENDING_UPDATE_TOAST_KEY)).toBe(false);
+  });
+});

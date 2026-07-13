@@ -13,6 +13,7 @@ Closing the laptop lid (or other network interface changes) aborts in-flight Chr
 sequenceDiagram
   participant OS
   participant Main as MainProcess
+  participant Ctrl as UpdateRetryController
   participant EU as electronUpdater
   participant UI as UpdateNotification
 
@@ -20,21 +21,25 @@ sequenceDiagram
   Main->>Main: delay 3s (deduped timer)
   Main->>EU: checkForUpdates
   EU-->>Main: error ERR_NETWORK_CHANGED
-  Main->>Main: classify flap or dns or permanent
-  alt flap or dns with retries left
-    Main->>Main: silent backoff retry
+  Main->>Ctrl: onFailure(message)
+  Ctrl-->>Main: retry or toast or suppress
+  alt retry
+    Main->>Main: silent backoff checkForUpdates
     Note over Main,UI: No update-error IPC
-  else exhausted or permanent
+  else toast
     Main->>UI: canned update-error (once per episode)
+  else suppress
+    Note over Main: ready-to-install / toast-once / duplicate
   end
   EU-->>Main: update-downloaded
+  Main->>Ctrl: resetEpisode + markReadyToInstall
   Main->>UI: update-downloaded / Install Now
 ```
 
 1. `triggerUpdateCheckDebounced` → `autoUpdater.checkForUpdates()` (+ `downloadPromise.catch`).
-2. Failures go through `handleAutoUpdaterFailure` → `classifyUpdateNetworkError`.
-3. Transient tiers schedule a **deduped** delayed recheck; permanent / exhausted emit a **canned** `update-error` (once per offline episode).
-4. If `updateReadyToInstall`, never toast errors (protect Install Now).
+2. Failures go through `UpdateRetryController.onFailure` → action `{ retry | toast | suppress }`.
+3. Main schedules delayed recheck / IPC from the action; controller owns counters, toast-once, ready-to-install, dedupe.
+4. If ready-to-install, controller returns `suppress` (protect Install Now).
 5. Renderer also ignores error UI while state is already `downloaded`.
 
 ## Error tiers
@@ -45,12 +50,13 @@ sequenceDiagram
 | `dns` | `ERR_NAME_NOT_RESOLVED`, `ENOTFOUND`, `ECONNREFUSED` | 1 | 3s |
 | `permanent` | signature / 404 / unknown | 0 | — |
 
-Classifier: [`update-network-errors.ts`](./update-network-errors.ts).
+Classifier: [`update-network-errors.ts`](./update-network-errors.ts) (re-exported from controller).  
+Controller: [`update-retry-controller.ts`](./update-retry-controller.ts).
 
 ## Toast and analytics policy
 
 - **Once per offline episode:** after a toast is shown, suppress further automatic `update-error` IPC until a check succeeds (`update-available` / `update-not-available` / `update-downloaded`) or the user manually checks (Try Again / Settings / menu).
-- **Canned UI strings** (chosen in main):
+- **Canned UI strings** (from controller via `cannedMessageForTier`):
   - Network: `Couldn't check for updates. Check your connection and try again.`
   - Permanent: `Couldn't install this update. Please try again later or download from owlpostapp.com.`
 - **Analytics** (`desktop_update_error`): only when toasting; include `error_tier` + truncated raw message. Silent retries are log-only.
@@ -72,11 +78,16 @@ Retry always means **`checkForUpdates()` again** — not a separate `downloadUpd
 
 | File | Role |
 |------|------|
+| [`update-retry-controller.ts`](./update-retry-controller.ts) | Decision-only: `onFailure` → retry/toast/suppress; episode + ready-to-install |
 | [`update-network-errors.ts`](./update-network-errors.ts) | Classify tier, delays, canned copy |
-| [`main.ts`](./main.ts) | `handleAutoUpdaterFailure`, resume/unlock, debounce, IPC |
+| [`pending-update-disk.ts`](./pending-update-disk.ts) | Post-restart marker parse/migrate/decide/build (fs stays in main) |
+| [`main.ts`](./main.ts) | Adapter: timers, `checkForUpdates`, resume/unlock, IPC, disk I/O |
+| [`../../frontend/src/lib/pendingUpdateToast.ts`](../../frontend/src/lib/pendingUpdateToast.ts) | Install Now localStorage toast lifetime |
 | [`../../frontend/src/components/UpdateNotification.tsx`](../../frontend/src/components/UpdateNotification.tsx) | Bottom toast; protect Install Now |
 | [`../../frontend/src/components/SettingsModal.tsx`](../../frontend/src/components/SettingsModal.tsx) | Settings error copy; ignore error if pending update |
-| [`../scripts/update-network-errors.test.js`](../scripts/update-network-errors.test.js) | Unit tests for classifier |
+| [`../scripts/update-retry-controller.test.js`](../scripts/update-retry-controller.test.js) | Controller unit tests |
+| [`../scripts/update-network-errors.test.js`](../scripts/update-network-errors.test.js) | Classifier unit tests |
+| [`../scripts/pending-update-disk.test.js`](../scripts/pending-update-disk.test.js) | Disk lifetime unit tests |
 
 ## Manual verification
 
@@ -89,4 +100,6 @@ Retry always means **`checkForUpdates()` again** — not a separate `downloadUpd
 
 ## Changelog / decision log
 
+- **2026-07-12** — Deepen **UpdateRetryController** (decision-only): episode counters, toast-once, ready-to-install, dedupe live in the module; main adapts timers/IPC. `resetEpisode` does not clear ready-to-install.
+- **2026-07-12** — Deepen **Pending-Update Lifetime**: disk policy in `pending-update-disk.ts` (parse/migrate/decide/build); toast store helpers in frontend `pendingUpdateToast.ts`. Clear ownership stays split.
 - **2026-07-12** — Initial seamless retry: flap/dns tiers, once-per-episode toast, resume + Win/Mac unlock-screen, Install Now protection, toast-only analytics, living doc. Root cause was treating sleep/wake `ERR_NETWORK_CHANGED` as a hard user-facing failure with no retry.
