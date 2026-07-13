@@ -102,16 +102,19 @@ function buildRequestFromCreate(data: CreateRequestRequest, requestId: string): 
 
 function mergeRequestUpdate(existing: Request, data: UpdateRequestRequest): Request {
   const now = new Date().toISOString();
+  const { httpBodyMode, headers, body, ...rest } = data;
   const updated: Request = {
     ...existing,
-    ...data,
+    ...rest,
     id: existing.id,
-    headers: data.headers ?? existing.headers,
-    body: data.body ?? existing.body,
+    headers: headers ?? existing.headers,
+    body: body ?? existing.body,
     updatedAt: now,
   };
-  if (data.httpBodyMode === '') {
+  if (httpBodyMode === '') {
     delete updated.httpBodyMode;
+  } else if (httpBodyMode !== undefined) {
+    updated.httpBodyMode = httpBodyMode;
   }
   return updated;
 }

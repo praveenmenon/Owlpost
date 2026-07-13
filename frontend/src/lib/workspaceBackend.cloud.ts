@@ -1,12 +1,5 @@
 import { apiRequest } from './apiRequest';
-import type {
-  Collection,
-  CreateCollectionRequest,
-  CreateRequestRequest,
-  Environment,
-  Request,
-  UpdateRequestRequest,
-} from './types';
+import type { Collection, Environment, Request } from './types';
 import type { WorkspaceBackend } from './workspaceBackend';
 
 export function createCloudWorkspaceBackend(): WorkspaceBackend {

@@ -81,3 +81,4 @@ Living glossary. Update when terms crystallize in design sessions.
 - **2026-07-13** — Program implementation plan: [`docs/superpowers/plans/2026-07-13-architecture-deepenings.md`](docs/superpowers/plans/2026-07-13-architecture-deepenings.md) (phases A–G).
 
 - **2026-07-13** — VariableSubstitute Phase A landed (`substituteVariables` + runner/RequestEditor wiring).
+- **2026-07-13** — WorkspaceBackend Phase B landed (`resolveWorkspaceBackend` + guest/cloud adapters; collections/envs/request mutations strangled).
