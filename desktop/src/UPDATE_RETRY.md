@@ -21,8 +21,7 @@ sequenceDiagram
   Main->>Main: delay 3s (deduped timer)
   Main->>EU: checkForUpdates
   EU-->>Main: error ERR_NETWORK_CHANGED
-  Main->>Ctrl: onFailure(message)
-  Ctrl-->>Main: retry or toast or suppress
+  Main->>Main: handleAutoUpdaterFailure (classify + counters)
   alt retry
     Main->>Main: silent backoff checkForUpdates
     Note over Main,UI: No update-error IPC
@@ -37,10 +36,10 @@ sequenceDiagram
 ```
 
 1. `triggerUpdateCheckDebounced` → `autoUpdater.checkForUpdates()` (+ `downloadPromise.catch`).
-2. Failures go through `handleAutoUpdaterFailure` → `UpdateRetryController.onFailure` (decision-only) → action `{ retry | toast | suppress }`, with classification from `classifyUpdateNetworkError`.
+2. Failures go through `handleAutoUpdaterFailure` in main: `classifyUpdateNetworkError` + **main-owned** flap/dns counters / toast latch / ready-to-install guard. Do **not** call `UpdateRetryController.onFailure` on this path — that would drop message-agnostic dedupe and superseded-retry refunds for an exact-message controller path.
 3. Multi-source reports of the same failure (`error` event + promise `.catch`) are collapsed with a **message-agnostic** 2s time-window dedupe (`shouldIgnoreDuplicateUpdaterError`) so retry counters are not double-incremented when strings differ slightly. Episode reset (`resetUpdateErrorEpisode` / `resetUpdateErrorEpisodeState`) clears that dedupe timestamp along with retry counters and toast latch. `update-not-available` does **not** cancel a pending delayed check (`shouldClearPendingDelayedCheckOnEpisodeReset`) so an overlapping successful check cannot drop a newer failure's silent retry. `update-available` only ends the episode after confirming the feed version is strictly newer (`shouldEndErrorEpisodeOnUpdateAvailable`) so a stale/equal report cannot wipe retries or cancel a pending silent retry.
-4. Transient tiers schedule a **deduped** delayed recheck; permanent / exhausted emit a **canned** `update-error` (once per offline episode). Main schedules timers/IPC from the controller action; controller owns counters, toast-once, ready-to-install, dedupe. If resume/unlock (or another delayed check) supersedes an unfired `transient-retry`, that attempt's flap/dns budget is refunded (`refundSupersededTransientRetry`).
-5. If ready-to-install / `updateReadyToInstall`, controller returns `suppress` (protect Install Now).
+4. Transient tiers schedule a **deduped** delayed recheck; permanent / exhausted emit a **canned** `update-error` (once per offline episode). If resume/unlock (or another delayed check) supersedes an unfired `transient-retry`, that attempt's flap/dns budget is refunded (`refundSupersededTransientRetry`).
+5. If `updateReadyToInstall`, skip retry/toast (protect Install Now). Main also calls controller `markReadyToInstall` / `resetEpisode` so that lifecycle stays in sync for a later full cutover.
 6. On startup, restore `updateReadyToInstall` from a disk marker (or in-memory `autoUpdater` cache) when a newer package is already downloaded; clear the marker once that version is installed. Also send `update-downloaded` IPC so Install Now / Settings reflect the pending update. Without this, post-restart check failures incorrectly toast/retry while Install Now is still valid, and the UI stays blank despite a ready package. Disk policy lives in `pending-update-disk.ts` (parse/migrate/decide/build) with startup restore/clear policy in `update-ready-state.ts`.
 7. Renderer also ignores error UI while state is already `downloaded`.
 
@@ -52,14 +51,14 @@ sequenceDiagram
 | `dns` | `ERR_NAME_NOT_RESOLVED`, `ENOTFOUND`, `ECONNREFUSED` | 1 | 3s |
 | `permanent` | signature / 404 / unknown | 0 | — |
 
-Classifier: [`update-network-errors.ts`](./update-network-errors.ts) (re-exported from controller).  
-Controller: [`update-retry-controller.ts`](./update-retry-controller.ts).
+Classifier / live episode policy: [`update-network-errors.ts`](./update-network-errors.ts).  
+Controller (lifecycle only in production today; `onFailure` covered by unit tests for eventual cutover): [`update-retry-controller.ts`](./update-retry-controller.ts).
 
 ## Toast and analytics policy
 
 - **Once per offline episode:** after a toast is shown, suppress further automatic `update-error` IPC until a check succeeds (`update-available` / `update-not-available` / `update-downloaded`) or the user manually checks (Try Again / Settings / menu).
 - Manual checks queued before `autoUpdaterReady` preserve their source on flush (`mergePendingUpdateCheckSource` / `resolveFlushedUpdateCheckSource`) so `resetUpdateErrorEpisode("manual-check")` still clears the toast latch.
-- **Canned UI strings** (from controller via `cannedMessageForTier`, applied in main):
+- **Canned UI strings** (chosen in main via `cannedMessageForTier`):
   - Network: `Couldn't check for updates. Check your connection and try again.`
   - Permanent: `Couldn't install this update. Please try again later or download from owlpostapp.com.`
 - **Analytics** (`desktop_update_error`): only when toasting; include `error_tier` + truncated raw message. Silent retries are log-only.
@@ -81,7 +80,7 @@ Retry always means **`checkForUpdates()` again** — not a separate `downloadUpd
 
 | File | Role |
 |------|------|
-| [`update-retry-controller.ts`](./update-retry-controller.ts) | Decision-only: `onFailure` → retry/toast/suppress; episode + ready-to-install |
+| [`update-retry-controller.ts`](./update-retry-controller.ts) | Decision-only module + unit tests; production currently uses `resetEpisode` / `markReadyToInstall` only (failure decisions stay in main) |
 | [`update-network-errors.ts`](./update-network-errors.ts) | Classify tier, delays, canned copy, failure dedupe, episode-reset timer policy, superseded-retry refund, queued-check source merge/flush |
 | [`pending-update-disk.ts`](./pending-update-disk.ts) | Post-restart marker parse/migrate/decide/build (fs stays in main) |
 | [`update-ready-state.ts`](./update-ready-state.ts) | Startup restore/clear policy for ready-to-install |
@@ -122,7 +121,8 @@ Retry always means **`checkForUpdates()` again** — not a separate `downloadUpd
 - **2026-07-13** — Startup restore release notes now follow the preferred pending version (`releaseNotesForRestoredUpdate`). Root cause: preferring a newer autoUpdater cache still wrote/sent `fromDisk.releaseNotes` from an older marker.
 - **2026-07-13** — `resetUpdateErrorEpisode` now clears `lastHandledUpdaterErrorAt` (via `resetUpdateErrorEpisodeState`). Root cause: episode reset cleared retries/toast but left the dedupe timestamp, so a genuine new failure within 2s of the prior episode was ignored and never toasted/retried.
 - **2026-07-13** — Stale `update-downloaded` (downloaded ≤ current) no longer unconditionally clears the ready-to-install disk marker / flag. Root cause: ignoring a non-newer download wiped a newer pending package's marker, so restart lost Install Now even though the download remained valid.
-- **2026-07-12** — Deepen **UpdateRetryController** (decision-only): episode counters, toast-once, ready-to-install, dedupe live in the module; main adapts timers/IPC. `resetEpisode` does not clear ready-to-install.
+- **2026-07-13** — Document production updater failure path accurately: live decisions stay in `handleAutoUpdaterFailure` (message-agnostic dedupe + refunds); `UpdateRetryController.onFailure` is not called from main so those policies are not regressed.
+- **2026-07-12** — Deepen **UpdateRetryController** (decision-only module + tests): production currently mirrors episode lifecycle via `resetEpisode` / `markReadyToInstall`; full `onFailure` cutover deferred until counters/refunds move with it.
 - **2026-07-12** — Deepen **Pending-Update Lifetime**: disk policy in `pending-update-disk.ts` (parse/migrate/decide/build); toast store helpers in frontend `pendingUpdateToast.ts`. Clear ownership stays split.
 - **2026-07-12** — On startup restore of ready-to-install, also send `update-downloaded` IPC (deferred) so Install Now / Settings reflect the pending update. Settings listens for `update-downloaded` even while closed so the restore event is not missed. Root cause: restore only set the main-process flag.
 - **2026-07-12** — Prefer the newer of autoUpdater cache vs disk marker on startup restore. Root cause: `fromUpdater || fromDisk` let a stale/lagging updater version override a newer `ready-to-install-update.json`, so `resolveStartupUpdateReadyAction` cleared the marker and dropped ready-to-install.
