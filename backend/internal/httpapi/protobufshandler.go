@@ -138,8 +138,9 @@ func (api *API) registerProtosFromUpload(c *gin.Context) {
 		return
 	}
 
-	// Persist uploaded protos as GLOBAL versioned records with content hash dedupe
-	if api.registry != nil {
+	// Persist uploaded protos as GLOBAL versioned records with content hash dedupe.
+	// Guard on store wiring (not mere registry presence): registry exists without DB.
+	if api.registry != nil && api.registry.HasProtobufStore() {
 		user, ok := api.requireAuthUser(c)
 		if !ok {
 			return
@@ -214,6 +215,10 @@ func (api *API) registerCollectionProtobuf(c *gin.Context) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
 			return
 		}
+		if api.registry == nil || !api.registry.HasProtobufStore() {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "protobuf persistence unavailable"})
+			return
+		}
 		id, err = api.registry.InsertGlobalProtobuf(ctx, user.UserID, req.Name, req.Content)
 	} else {
 		err = api.pool.QueryRow(c,
@@ -271,6 +276,10 @@ func (api *API) listGlobalProtobufs(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
 		return
 	}
+	if api.registry == nil || !api.registry.HasProtobufStore() {
+		c.JSON(http.StatusOK, gin.H{"global": []types.ProtobufDescriptor{}})
+		return
+	}
 	ctx := c.Request.Context()
 	api.logger.Info().Msg("listGlobalProtobufs: starting to process database rows")
 	result, err := api.registry.ListGlobalProtobufs(ctx, user.UserID, limit, lastName, lastUpdated)
@@ -315,7 +324,7 @@ func (api *API) deleteGlobalProtobuf(c *gin.Context) {
 	if v := strings.TrimSpace(c.Query("version")); v != "" {
 		versionPtr = &v
 	}
-	if api.registry != nil {
+	if api.registry != nil && api.registry.HasProtobufStore() {
 		user, ok := api.authUserFromContext(c)
 		if !ok {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})

@@ -943,6 +943,12 @@ func (s *Service) LoadAnyAvailableRegistry(ctx context.Context) error {
 	return s.LoadFromDatabase(ctx, rec.Name)
 }
 
+// HasProtobufStore reports whether owner-aware protobuf persistence is wired
+// (false when running without a DB / repository).
+func (s *Service) HasProtobufStore() bool {
+	return s != nil && s.protoStore != nil
+}
+
 func (s *Service) requireProtobufStore() error {
 	if s == nil || s.protoStore == nil {
 		return fmt.Errorf("protobuf store not configured")

@@ -356,7 +356,8 @@ func (r *Repository) TouchProtobufUpdatedAt(ctx context.Context, id int) error {
 	return nil
 }
 
-// InsertOrUpsertUploadedProtobuf inserts a new versioned row or upserts on (name, content_sha256).
+// InsertOrUpsertUploadedProtobuf inserts a new versioned row or upserts on
+// (owner_id, name, content_sha256) so another owner's identical hash cannot steal the row.
 func (r *Repository) InsertOrUpsertUploadedProtobuf(ctx context.Context, ownerID uuid.UUID, name, content, version, contentSHA string, importPath *string) error {
 	if err := r.requirePool(); err != nil {
 		return err
@@ -364,12 +365,11 @@ func (r *Repository) InsertOrUpsertUploadedProtobuf(ctx context.Context, ownerID
 	_, err := r.pool.Exec(ctx, `
 		INSERT INTO protobufs (name, content, version, active, content_sha256, import_path, owner_id)
 		VALUES ($1, $2, $3, TRUE, $4, $5, $6)
-		ON CONFLICT (name, content_sha256) DO UPDATE
+		ON CONFLICT (owner_id, name, content_sha256) DO UPDATE
 		SET content=EXCLUDED.content,
 			content_sha256=EXCLUDED.content_sha256,
 			version=EXCLUDED.version,
 			import_path=EXCLUDED.import_path,
-			owner_id=EXCLUDED.owner_id,
 			active=TRUE,
 			deleted_at=NULL,
 			updated_at=NOW()`, name, content, version, contentSHA, importPath, ownerID)
@@ -427,7 +427,8 @@ func (r *Repository) ListGlobalProtobufs(ctx context.Context, ownerID uuid.UUID,
 	for rows.Next() {
 		var rec ProtobufRecord
 		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Content, &rec.Version, &rec.ImportPath, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("failed to scan global protobuf: %w", err)
+			// Match prior handler behavior: skip a bad row rather than fail the whole list.
+			continue
 		}
 		out = append(out, rec)
 	}

@@ -228,6 +228,9 @@ func TestPersistUploadedProtobuf_insertsWhenMissing(t *testing.T) {
 
 func TestProtobufPersist_requiresStore(t *testing.T) {
 	svc := registry.NewService()
+	if svc.HasProtobufStore() {
+		t.Fatal("expected HasProtobufStore false without store")
+	}
 	_, err := svc.ListGlobalProtobufs(context.Background(), uuid.New(), 10, "", time.Time{})
 	if err == nil {
 		t.Fatal("expected error without store")
@@ -241,5 +244,10 @@ func TestProtobufPersist_requiresStore(t *testing.T) {
 	}
 	if err := svc.PersistUploadedProtobuf(context.Background(), uuid.New(), "n", "c", "h", nil); err == nil {
 		t.Fatal("expected error without store")
+	}
+
+	withStore := registry.NewService().WithProtobufStore(&mockProtobufStore{})
+	if !withStore.HasProtobufStore() {
+		t.Fatal("expected HasProtobufStore true with store")
 	}
 }
