@@ -85,3 +85,4 @@ Living glossary. Update when terms crystallize in design sessions.
 - **2026-07-13** — Guest WorkspaceBackend map→save must preserve disk-only `sampleSeedVersion` / `demoEndpointPending` (and `version`) so request mutations do not drop seed markers and trigger reseed.
 - **2026-07-13** — AuthHandoff Phase C landed (desktop login+logout orchestrator; App /me unchanged).
 - **2026-07-13** — ProtoPersistence Phase D landed (global protobufs Handler→registry.Service→Repository; collection_protobufs deferred).
+- **2026-07-13** — Ownership Phase E landed (`authDeleteAccount` / `authCallback` / `resolveAuthUser` call `ownership.DeleteLocalData` / `SyncWorkspaceOwnership`; inline purge/reconcile/reclaim SQL removed from httpapi).
