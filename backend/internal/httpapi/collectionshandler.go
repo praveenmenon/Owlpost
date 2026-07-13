@@ -89,7 +89,7 @@ func (api *API) createCollection(c *gin.Context) {
 	collection, err := api.workspace.CreateCollection(ctx, user.UserID, user.Sub, &req)
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to create collection")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"})
 		return
 	}
 	c.JSON(http.StatusCreated, collection)
@@ -106,10 +106,12 @@ func (api *API) getCollection(c *gin.Context) {
 
 	collection, err := api.workspace.GetCollection(ctx, id, user.UserID, user.Sub)
 	if err != nil {
-		if !errors.Is(err, workspace.ErrCollectionNotFound) {
-			api.logger.Error().Err(err).Str("collectionId", id).Msg("Failed to get collection")
+		if errors.Is(err, workspace.ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
+			return
 		}
-		c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
+		api.logger.Error().Err(err).Str("collectionId", id).Msg("Failed to get collection")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to get collection"})
 		return
 	}
 
@@ -140,7 +142,7 @@ func (api *API) updateCollection(c *gin.Context) {
 			return
 		}
 		api.logger.Error().Err(err).Msg("Failed to update collection")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection"})
 		return
 	}
 	c.JSON(http.StatusOK, &collection)
@@ -161,7 +163,7 @@ func (api *API) deleteCollection(c *gin.Context) {
 			return
 		}
 		api.logger.Error().Err(err).Msg("Failed to delete collection")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete collection"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Collection deleted successfully"})

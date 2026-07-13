@@ -26,11 +26,12 @@ type PostgresCollectionsRepository struct {
 	pool   *pgxpool.Pool
 	logger zerolog.Logger
 
-	colExistsOnce sync.Once
-	colExists     bool
-
-	rpcStatsOnce sync.Once
-	hasRPCStats  bool
+	// Schema capabilities are cached only after a positive probe. A miss or
+	// probe error is not sticky, so migrations applied after process start can
+	// still be discovered on a later request.
+	schemaMu      sync.Mutex
+	hasIsSample   bool
+	hasRPCStats   bool
 }
 
 // NewPostgresCollectionsRepository builds a CollectionsRepository backed by pool.
@@ -44,18 +45,50 @@ func collectionsOwnerWhereSQL(uidParam, subParam int) string {
 	return fmt.Sprintf("(owner_id = $%d OR (owner_sub = $%d AND owner_sub <> ''))", uidParam, subParam)
 }
 
+func (r *PostgresCollectionsRepository) probeColumn(ctx context.Context, column string) (bool, error) {
+	var exists bool
+	err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = current_schema()
+			  AND table_name = 'collections'
+			  AND column_name = $1
+		)`, column).Scan(&exists)
+	return exists, err
+}
+
 func (r *PostgresCollectionsRepository) hasIsSampleColumn(ctx context.Context) bool {
-	r.colExistsOnce.Do(func() {
-		_ = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='is_sample')`).Scan(&r.colExists)
-	})
-	return r.colExists
+	r.schemaMu.Lock()
+	defer r.schemaMu.Unlock()
+	if r.hasIsSample {
+		return true
+	}
+	exists, err := r.probeColumn(ctx, "is_sample")
+	if err != nil {
+		r.logger.Warn().Err(err).Msg("failed to probe collections.is_sample column")
+		return false
+	}
+	if exists {
+		r.hasIsSample = true
+	}
+	return exists
 }
 
 func (r *PostgresCollectionsRepository) hasRPCStatsColumns(ctx context.Context) bool {
-	r.rpcStatsOnce.Do(func() {
-		_ = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='rpc_method_count')`).Scan(&r.hasRPCStats)
-	})
-	return r.hasRPCStats
+	r.schemaMu.Lock()
+	defer r.schemaMu.Unlock()
+	if r.hasRPCStats {
+		return true
+	}
+	exists, err := r.probeColumn(ctx, "rpc_method_count")
+	if err != nil {
+		r.logger.Warn().Err(err).Msg("failed to probe collections.rpc_method_count column")
+		return false
+	}
+	if exists {
+		r.hasRPCStats = true
+	}
+	return exists
 }
 
 // ListByOwner returns collections visible to ownerID/ownerSub. Requests are
@@ -141,15 +174,27 @@ func (r *PostgresCollectionsRepository) ListByOwner(ctx context.Context, ownerID
 // GetByID returns a single collection visible to ownerID/ownerSub.
 func (r *PostgresCollectionsRepository) GetByID(ctx context.Context, id string, ownerID uuid.UUID, ownerSub string) (*types.Collection, error) {
 	ownerWhere := collectionsOwnerWhereSQL(2, 3)
+	colExists := r.hasIsSampleColumn(ctx)
+
 	var uuidID uuid.UUID
 	var name string
 	var desc sql.NullString
 	var isSample bool
 	var createdAt time.Time
-	row := r.pool.QueryRow(ctx,
-		`SELECT id, name, description, is_sample, created_at FROM collections WHERE id=$1 AND `+ownerWhere,
-		id, ownerID, ownerSub)
-	if err := row.Scan(&uuidID, &name, &desc, &isSample, &createdAt); err != nil {
+	var err error
+	if colExists {
+		row := r.pool.QueryRow(ctx,
+			`SELECT id, name, description, is_sample, created_at FROM collections WHERE id=$1 AND `+ownerWhere,
+			id, ownerID, ownerSub)
+		err = row.Scan(&uuidID, &name, &desc, &isSample, &createdAt)
+	} else {
+		row := r.pool.QueryRow(ctx,
+			`SELECT id, name, description, created_at FROM collections WHERE id=$1 AND `+ownerWhere,
+			id, ownerID, ownerSub)
+		err = row.Scan(&uuidID, &name, &desc, &createdAt)
+		isSample = false
+	}
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrCollectionNotFound
 		}
