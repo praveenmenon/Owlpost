@@ -32,6 +32,7 @@ import { resolveHttpBodyMode, validateJsonString, type JsonValidationResult } fr
 import { extractGrpcServerBaseFromSavedUrl, parseGrpcEndpoint } from '../lib/grpcEndpoint';
 import { DEMO_GRPC_SERVER, isSampleDemoGrpcFullMethod, sampleDemoGrpcUrl } from '../lib/sampleDemoGrpc';
 import { isBodyWithoutUserValues, sampleDemoGrpcBody } from '../lib/sampleDemoBody';
+import { substituteVariables } from '../lib/variables';
 import { loadHttpBodyMode, loadRawJsonBody, saveHttpBodyMode, saveRawJsonBody } from '../lib/jsonBodyModeStorage';
 import { isJsonBodyModeEnabled } from '../lib/features';
 import { formatRequestError } from '../lib/requestErrorMessage';
@@ -964,32 +965,19 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   type RestrictionCategory = 'localhost' | 'private-ip' | 'mixed-content' | 'insecure' | 'none';
   type UrlRestriction = { willFail: boolean; category: RestrictionCategory; reason?: string; suggestion?: string } | null;
 
-  const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
   const mergedVariables = React.useMemo(() => ({ ...(collection?.variables || {}), ...(environment?.variables || {}) }), [collection?.variables, environment?.variables]);
 
   const resolvedUrl = React.useMemo(() => {
-    let r = (url || '').trim();
+    const r = (url || '').trim();
     if (!r) return r;
-    try {
-      for (const [k, v] of Object.entries(mergedVariables)) {
-        r = r.replace(new RegExp(`\\{\\{\\s*${escapeRegExp(k)}\\s*\\}}`, 'g'), String(v ?? ''));
-      }
-    } catch {}
-    return r;
+    return substituteVariables(r, mergedVariables);
   }, [url, mergedVariables]);
 
   const resolvedHeaders = React.useMemo(() => {
     const out: Record<string, string> = {};
     headers.forEach((h) => {
       if (!h.key.trim()) return;
-      let val = String(h.value ?? '');
-      try {
-        for (const [k, v] of Object.entries(mergedVariables)) {
-          val = val.replace(new RegExp(`\\{\\{\\s*${escapeRegExp(k)}\\s*\\}}`, 'g'), String(v ?? ''));
-        }
-      } catch {}
-      out[h.key.trim()] = val;
+      out[h.key.trim()] = substituteVariables(String(h.value ?? ''), mergedVariables);
     });
     return out;
   }, [headers, mergedVariables]);

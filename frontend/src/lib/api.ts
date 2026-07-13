@@ -29,6 +29,7 @@ import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from './constants';
 import { demoGrpcRunUrl, resolveDemoGrpcRunUrl } from './sampleDemoGrpc';
 import { formatRequestError } from './requestErrorMessage';
 import { grpcStatusToHttp } from './grpc-status';
+import { substituteVariables } from './variables';
 import { crossFetch } from '../platform/transport';
 import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, trackProtobufError } from '../analytics';
 
@@ -1286,19 +1287,12 @@ export const runnerApi = {
   run: async (data: RunRequest): Promise<RunResponse> => {
     // Resolve {{variable}} placeholders in URL, headers and body using provided variables
     const variables: Record<string, string> = { ...(data.variables || {}) };
-    const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const resolveText = (input: any): any => {
+    function resolveText(input: string): string;
+    function resolveText<T>(input: T): T;
+    function resolveText(input: unknown): unknown {
       if (typeof input !== 'string') return input;
-      let out = input;
-      try {
-        for (const [k, v] of Object.entries(variables)) {
-          out = out.replace(new RegExp(`\\{\\{\\s*${escapeRegExp(k)}\\s*\\}}`, 'g'), String(v ?? ''));
-        }
-      } catch {
-        // noop – fall back to original
-      }
-      return out;
-    };
+      return substituteVariables(input, variables);
+    }
     const resolvedUrl = resolveText(data.url || '');
     const resolvedHeaders: Record<string, string> = {};
     Object.entries(data.headers || {}).forEach(([k, v]) => {
