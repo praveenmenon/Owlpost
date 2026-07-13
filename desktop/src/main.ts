@@ -8,9 +8,13 @@ import {
   classifyUpdateNetworkError,
   getMaxRetries,
   getRetryDelayMs,
+  isManualUpdateCheckSource,
+  mergePendingUpdateCheckSource,
   refundSupersededTransientRetry,
   resetUpdateErrorEpisodeState,
+  resolveFlushedUpdateCheckSource,
   shouldClearPendingDelayedCheckOnEpisodeReset,
+  shouldEndErrorEpisodeOnUpdateAvailable,
   shouldIgnoreDuplicateUpdaterError,
   UPDATER_ERROR_DEDUPE_MS,
   type UpdateEpisodeResetReason,
@@ -23,6 +27,7 @@ import {
   pickPreferredCachedUpdateVersion,
   releaseNotesForRestoredUpdate,
   resolveStartupUpdateReadyAction,
+  shouldClearReadyToInstallMarkerBeforeQuitAndInstall,
   shouldClearReadyToInstallOnStaleDownload,
   type ReadyToInstallMarker,
 } from "./update-ready-state.js";
@@ -120,6 +125,8 @@ let updaterIpcHandlersRegistered = false;
 let autoUpdaterWired = false;
 let autoUpdaterReady = false;
 let pendingUpdateCheckRequested = false;
+/** Original source of the check queued before autoUpdater was ready (manual preferred). */
+let pendingUpdateCheckSource: string | null = null;
 
 // Debounce update checks to avoid duplicates when multiple close/quit events fire
 let lastUpdateCheckTimestamp = 0;
@@ -142,10 +149,6 @@ let pendingTransientRetryTier: "flap" | "dns" | null = null;
 let powerMonitorUpdateChecksWired = false;
 let lastHandledUpdaterErrorAt = 0;
 const OS_RESUME_UPDATE_DELAY_MS = 3000;
-
-function isManualUpdateCheckSource(source: string): boolean {
-  return source === "renderer-check-for-updates" || source === "menu-check-for-updates";
-}
 
 function clearPendingDelayedUpdateCheck(): void {
   if (pendingDelayedUpdateCheckTimer) {
@@ -1398,7 +1401,12 @@ function registerUpdaterIpcHandlers(): void {
     } catch (err: any) {
       log.error('[AUTO-UPDATE] Failed to save pending update info:', err?.message);
     }
-    clearReadyToInstallMarker();
+    // Do not clear ready-to-install-update.json here. If quit/install aborts,
+    // the downloaded package can remain on disk while startup restore / Install
+    // Now would be lost. Startup clear-stale removes the marker after install.
+    if (shouldClearReadyToInstallMarkerBeforeQuitAndInstall()) {
+      clearReadyToInstallMarker();
+    }
     autoUpdater.quitAndInstall();
   });
 
@@ -1474,12 +1482,12 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       available: availableVersion
     });
 
-    resetUpdateErrorEpisode("update-available");
-    
-    // Verify that the available version is actually newer
+    // Verify that the available version is actually newer before ending the
+    // error episode. Resetting early would wipe retry counters and cancel a
+    // pending silent retry when the report is stale/equal.
     const versionComparison = compareVersions(availableVersion, currentVersion);
     
-    if (versionComparison <= 0) {
+    if (!shouldEndErrorEpisodeOnUpdateAvailable(versionComparison)) {
       log.warn("Available update is not newer than current version - canceling download", {
         current: currentVersion,
         available: availableVersion,
@@ -1497,6 +1505,8 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       
       return;
     }
+
+    resetUpdateErrorEpisode("update-available");
     
     log.info("Available update is newer, allowing download");
     
@@ -1612,8 +1622,12 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     log.info("[AUTO-UPDATE] Auto-updater is ready to serve renderer requests");
     if (pendingUpdateCheckRequested) {
       pendingUpdateCheckRequested = false;
-      log.info("[AUTO-UPDATE] Running update check queued before updater initialization");
-      triggerUpdateCheckDebounced("queued-before-ready", true);
+      const queuedSource = resolveFlushedUpdateCheckSource(pendingUpdateCheckSource);
+      pendingUpdateCheckSource = null;
+      log.info("[AUTO-UPDATE] Running update check queued before updater initialization", {
+        source: queuedSource,
+      });
+      triggerUpdateCheckDebounced(queuedSource, true);
     }
   }
 
@@ -1650,6 +1664,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
 function triggerUpdateCheckDebounced(source: string, bypassDebounce = false, notifyRendererWhenQueued = false): void {
   if (!autoUpdaterReady) {
     pendingUpdateCheckRequested = true;
+    pendingUpdateCheckSource = mergePendingUpdateCheckSource(pendingUpdateCheckSource, source);
     if (notifyRendererWhenQueued) {
       win?.webContents.send("update-check-queued");
     }

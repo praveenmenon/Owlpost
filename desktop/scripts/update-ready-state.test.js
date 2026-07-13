@@ -11,6 +11,7 @@ const {
   parseReadyToInstallMarker,
   buildRestoredUpdateDownloadedPayload,
   shouldClearReadyToInstallOnStaleDownload,
+  shouldClearReadyToInstallMarkerBeforeQuitAndInstall,
   releaseNotesForRestoredUpdate,
 } = require("../out/update-ready-state.js");
 
@@ -175,6 +176,14 @@ test("restore notify payload matches update-downloaded IPC shape", () => {
     version: "1.0.2",
     releaseNotes: "",
   });
+});
+
+test("restart-and-install must not clear ready-to-install marker before quitAndInstall", () => {
+  // Bug: clearing ready-to-install-update.json immediately before quitAndInstall
+  // drops durable restore / Install Now if quit or install aborts while the
+  // downloaded package remains on disk. Clear only after the new version runs
+  // (startup clear-stale) or when the pending package is known invalid.
+  assert.equal(shouldClearReadyToInstallMarkerBeforeQuitAndInstall(), false);
 });
 
 test("stale update-downloaded preserves newer ready-to-install marker", () => {

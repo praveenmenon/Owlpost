@@ -33,7 +33,7 @@ sequenceDiagram
 
 1. `triggerUpdateCheckDebounced` → `autoUpdater.checkForUpdates()` (+ `downloadPromise.catch`).
 2. Failures go through `handleAutoUpdaterFailure` → `classifyUpdateNetworkError`.
-3. Multi-source reports of the same failure (`error` event + promise `.catch`) are collapsed with a **message-agnostic** 2s time-window dedupe (`shouldIgnoreDuplicateUpdaterError`) so retry counters are not double-incremented when strings differ slightly. Episode reset (`resetUpdateErrorEpisode` / `resetUpdateErrorEpisodeState`) clears that dedupe timestamp along with retry counters and toast latch. `update-not-available` does **not** cancel a pending delayed check (`shouldClearPendingDelayedCheckOnEpisodeReset`) so an overlapping successful check cannot drop a newer failure's silent retry.
+3. Multi-source reports of the same failure (`error` event + promise `.catch`) are collapsed with a **message-agnostic** 2s time-window dedupe (`shouldIgnoreDuplicateUpdaterError`) so retry counters are not double-incremented when strings differ slightly. Episode reset (`resetUpdateErrorEpisode` / `resetUpdateErrorEpisodeState`) clears that dedupe timestamp along with retry counters and toast latch. `update-not-available` does **not** cancel a pending delayed check (`shouldClearPendingDelayedCheckOnEpisodeReset`) so an overlapping successful check cannot drop a newer failure's silent retry. `update-available` only ends the episode after confirming the feed version is strictly newer (`shouldEndErrorEpisodeOnUpdateAvailable`) so a stale/equal report cannot wipe retries or cancel a pending silent retry.
 4. Transient tiers schedule a **deduped** delayed recheck; permanent / exhausted emit a **canned** `update-error` (once per offline episode). If resume/unlock (or another delayed check) supersedes an unfired `transient-retry`, that attempt's flap/dns budget is refunded (`refundSupersededTransientRetry`).
 5. If `updateReadyToInstall`, never toast errors (protect Install Now).
 6. On startup, restore `updateReadyToInstall` from a disk marker (or in-memory `autoUpdater` cache) when a newer package is already downloaded; clear the marker once that version is installed. Also send `update-downloaded` IPC so Install Now / Settings reflect the pending update. Without this, post-restart check failures incorrectly toast/retry while Install Now is still valid, and the UI stays blank despite a ready package.
@@ -52,6 +52,7 @@ Classifier: [`update-network-errors.ts`](./update-network-errors.ts).
 ## Toast and analytics policy
 
 - **Once per offline episode:** after a toast is shown, suppress further automatic `update-error` IPC until a check succeeds (`update-available` / `update-not-available` / `update-downloaded`) or the user manually checks (Try Again / Settings / menu).
+- Manual checks queued before `autoUpdaterReady` preserve their source on flush (`mergePendingUpdateCheckSource` / `resolveFlushedUpdateCheckSource`) so `resetUpdateErrorEpisode("manual-check")` still clears the toast latch.
 - **Canned UI strings** (chosen in main):
   - Network: `Couldn't check for updates. Check your connection and try again.`
   - Permanent: `Couldn't install this update. Please try again later or download from owlpostapp.com.`
@@ -74,7 +75,7 @@ Retry always means **`checkForUpdates()` again** — not a separate `downloadUpd
 
 | File | Role |
 |------|------|
-| [`update-network-errors.ts`](./update-network-errors.ts) | Classify tier, delays, canned copy, failure dedupe, episode-reset timer policy, superseded-retry refund |
+| [`update-network-errors.ts`](./update-network-errors.ts) | Classify tier, delays, canned copy, failure dedupe, episode-reset timer policy, superseded-retry refund, queued-check source merge/flush |
 | [`update-ready-state.ts`](./update-ready-state.ts) | Startup restore/clear policy for ready-to-install |
 | [`main.ts`](./main.ts) | `handleAutoUpdaterFailure`, resume/unlock, debounce, IPC, ready-marker I/O |
 | [`../../frontend/src/components/UpdateNotification.tsx`](../../frontend/src/components/UpdateNotification.tsx) | Bottom toast; protect Install Now |
@@ -91,13 +92,19 @@ Retry always means **`checkForUpdates()` again** — not a separate `downloadUpd
 | Install ready + later check fails | Install Now stays |
 | Install ready + later check reports not-available | Settings keeps ready-to-install; no “latest version” copy |
 | Restart with update already downloaded | `updateReadyToInstall` restored; `update-downloaded` IPC sent so Install Now / Settings reflect pending update; no error toast/retry storm |
+| Install Now quit/install aborts | Ready-to-install marker kept on disk; Install Now / startup restore still work until install succeeds |
 | Stale/equal `update-downloaded` while newer package pending | Ready-to-install marker preserved; Install Now still restores after restart |
 | Newer updater cache + older disk marker on restore | Marker/IPC use preferred version; release notes from matching disk or updater — not the older marker |
 | Overlapping check: failure schedules retry, then another check emits not-available | Silent retry still fires; not cancelled by episode reset |
+| Overlapping check: failure schedules retry, then stale/equal update-available | Silent retry still fires; episode not reset until version is newer |
 | Manual Check for Updates | Works; resets episode |
+| Try Again while updater still initializing | Queued check flushes as manual source; toast latch clears; new error can toast |
 
 ## Changelog / decision log
 
+- **2026-07-13** — Manual checks queued before `autoUpdaterReady` now preserve their source on flush (`mergePendingUpdateCheckSource` / `resolveFlushedUpdateCheckSource`). Root cause: early return skipped `resetUpdateErrorEpisode("manual-check")`, and flush used `queued-before-ready` (not manual), leaving `updateErrorToastShown` latched after Try Again during updater startup.
+- **2026-07-13** — `update-available` only ends the error episode after confirming the feed version is strictly newer (`shouldEndErrorEpisodeOnUpdateAvailable`). Root cause: resetting before the version gate wiped retry counters and cancelled a pending silent retry when the report was stale/equal.
+- **2026-07-13** — `restart-and-install` no longer deletes `ready-to-install-update.json` before `quitAndInstall()` (`shouldClearReadyToInstallMarkerBeforeQuitAndInstall`). Root cause: clearing the durable marker before quit/install completed dropped startup restore / Install Now if quit aborted while the package remained on disk; startup clear-stale already removes the marker after a successful install.
 - **2026-07-13** — `update-not-available` episode reset no longer clears a pending delayed update check (`shouldClearPendingDelayedCheckOnEpisodeReset`). Root cause: overlapping `checkForUpdates` could emit not-available while a newer transient failure still had a silent retry scheduled; clearing that timer dropped the retry without toasting.
 - **2026-07-13** — Superseding an unfired `transient-retry` (e.g. `powerMonitor` resume/unlock via `scheduleDelayedUpdateCheck`) now refunds `flapRetryCount`/`dnsRetryCount` (`refundSupersededTransientRetry`). Root cause: counters were incremented when scheduling the silent retry, but clearing the shared timer left the budget consumed even though the retry never ran.
 - **2026-07-13** — Settings `handleUpdateNotAvailable` now skips “You're on the latest version” when `pendingUpdate` is set (same guard as `handleUpdateError`). Root cause: a later check could emit not-available while a downloaded package was still pending, so Settings showed contradictory latest-version copy beside Install Now.

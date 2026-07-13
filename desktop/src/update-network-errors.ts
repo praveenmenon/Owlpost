@@ -79,6 +79,24 @@ export function shouldClearPendingDelayedCheckOnEpisodeReset(
 }
 
 /**
+ * Whether `update-available` should end the error episode (reset counters / clear
+ * pending silent retry).
+ *
+ * Only a strictly newer feed version is a successful check. Stale/equal reports
+ * must not wipe retry state — overlapping `checkForUpdates` can emit
+ * update-available for a non-newer version while a newer transient failure still
+ * has a silent retry scheduled.
+ *
+ * `availableVsCurrent` is the result of compareVersions(available, current):
+ * positive = newer, 0 = equal, negative = older.
+ */
+export function shouldEndErrorEpisodeOnUpdateAvailable(
+  availableVsCurrent: number,
+): boolean {
+  return availableVsCurrent > 0;
+}
+
+/**
  * When a pending delayed check is cancelled before it runs, refund any
  * transient-retry budget consumed when that check was scheduled.
  *
@@ -162,4 +180,32 @@ export function getRetryDelayMs(tier: UpdateErrorTier, attemptIndex: number): nu
 
 export function cannedMessageForTier(tier: UpdateErrorTier): string {
   return tier === "permanent" ? UPDATE_ERROR_PERMANENT_MESSAGE : UPDATE_ERROR_NETWORK_MESSAGE;
+}
+
+/** Sources that represent an explicit user-triggered update check. */
+export function isManualUpdateCheckSource(source: string): boolean {
+  return source === "renderer-check-for-updates" || source === "menu-check-for-updates";
+}
+
+/**
+ * Choose which source to keep when another check is queued before autoUpdater is ready.
+ * Manual sources win so the eventual flush still resets the error-episode toast latch.
+ */
+export function mergePendingUpdateCheckSource(
+  existing: string | null | undefined,
+  incoming: string,
+): string {
+  if (isManualUpdateCheckSource(incoming)) return incoming;
+  if (existing) return existing;
+  return incoming;
+}
+
+/**
+ * Source used when flushing a check queued before autoUpdater was ready.
+ * Must preserve manual sources so `resetUpdateErrorEpisode("manual-check")` runs.
+ */
+export function resolveFlushedUpdateCheckSource(
+  queuedSource: string | null | undefined,
+): string {
+  return queuedSource || "queued-before-ready";
 }

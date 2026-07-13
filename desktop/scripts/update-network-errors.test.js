@@ -13,6 +13,10 @@ const {
   resetUpdateErrorEpisodeState,
   refundSupersededTransientRetry,
   shouldClearPendingDelayedCheckOnEpisodeReset,
+  shouldEndErrorEpisodeOnUpdateAvailable,
+  isManualUpdateCheckSource,
+  mergePendingUpdateCheckSource,
+  resolveFlushedUpdateCheckSource,
   UPDATER_ERROR_DEDUPE_MS,
   FLAP_MAX_RETRIES,
   DNS_MAX_RETRIES,
@@ -164,6 +168,41 @@ test("update-not-available episode reset must not cancel a pending silent retry"
   assert.equal(shouldClearPendingDelayedCheckOnEpisodeReset("update-available"), true);
   assert.equal(shouldClearPendingDelayedCheckOnEpisodeReset("update-downloaded"), true);
   assert.equal(shouldClearPendingDelayedCheckOnEpisodeReset("manual-check"), true);
+});
+
+test("stale update-available must not end the error episode", () => {
+  // Bug: update-available handler reset episode state before confirming the feed
+  // version was newer. That wiped retry counters and (via update-available reset
+  // reason) cancelled a pending silent retry even when the report was stale/equal.
+  assert.equal(shouldEndErrorEpisodeOnUpdateAvailable(0), false);
+  assert.equal(shouldEndErrorEpisodeOnUpdateAvailable(-1), false);
+  assert.equal(shouldEndErrorEpisodeOnUpdateAvailable(1), true);
+});
+
+test("flushed queued check preserves manual source so episode reset still runs", () => {
+  // Bug: manual check-for-updates while autoUpdaterReady=false returned early before
+  // resetUpdateErrorEpisode, then flush used source "queued-before-ready" (not manual),
+  // leaving updateErrorToastShown latched and suppressing Try Again toasts.
+  assert.equal(isManualUpdateCheckSource("queued-before-ready"), false);
+  assert.equal(isManualUpdateCheckSource("renderer-check-for-updates"), true);
+  assert.equal(isManualUpdateCheckSource("menu-check-for-updates"), true);
+
+  const queued = mergePendingUpdateCheckSource(null, "renderer-check-for-updates");
+  const flushed = resolveFlushedUpdateCheckSource(queued);
+  assert.equal(flushed, "renderer-check-for-updates");
+  assert.equal(isManualUpdateCheckSource(flushed), true);
+
+  assert.equal(resolveFlushedUpdateCheckSource(null), "queued-before-ready");
+  assert.equal(isManualUpdateCheckSource(resolveFlushedUpdateCheckSource(null)), false);
+
+  assert.equal(
+    mergePendingUpdateCheckSource("something-else", "menu-check-for-updates"),
+    "menu-check-for-updates",
+  );
+  assert.equal(
+    mergePendingUpdateCheckSource("renderer-check-for-updates", "startup"),
+    "renderer-check-for-updates",
+  );
 });
 
 console.log("all update-network-errors tests passed");

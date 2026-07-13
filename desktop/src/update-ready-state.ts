@@ -61,6 +61,19 @@ export function pickPreferredCachedUpdateVersion(
 }
 
 /**
+ * Whether `restart-and-install` may delete `ready-to-install-update.json`
+ * immediately before `quitAndInstall()`.
+ *
+ * Must be false: if quit or install aborts, clearing drops durable startup
+ * restore / Install Now while the downloaded package may still be on disk.
+ * Clear only after the new version is running (startup clear-stale) or when
+ * the pending package is known invalid.
+ */
+export function shouldClearReadyToInstallMarkerBeforeQuitAndInstall(): boolean {
+  return false;
+}
+
+/**
  * When `update-downloaded` reports a version that is not newer than the running
  * app, decide whether to clear ready-to-install state.
  *
