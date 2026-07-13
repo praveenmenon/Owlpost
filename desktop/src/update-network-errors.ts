@@ -19,6 +19,25 @@ export const UPDATE_ERROR_NETWORK_MESSAGE =
 export const UPDATE_ERROR_PERMANENT_MESSAGE =
   "Couldn't install this update. Please try again later or download from owlpostapp.com.";
 
+/**
+ * Collapse multi-source reports of the same failure (error event + promise.catch)
+ * into one handled episode. Message-agnostic: electron-updater often surfaces
+ * slightly different strings for the same underlying failure.
+ */
+export const UPDATER_ERROR_DEDUPE_MS = 2000;
+
+/**
+ * Returns true when `now` falls within `windowMs` of a previously handled failure.
+ * `lastHandledAt === 0` means nothing has been handled yet.
+ */
+export function shouldIgnoreDuplicateUpdaterError(
+  now: number,
+  lastHandledAt: number,
+  windowMs: number = UPDATER_ERROR_DEDUPE_MS,
+): boolean {
+  return lastHandledAt > 0 && now - lastHandledAt < windowMs;
+}
+
 const FLAP_PATTERNS = [
   "ERR_NETWORK_CHANGED",
   "ERR_NETWORK_IO_SUSPENDED",

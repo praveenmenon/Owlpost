@@ -8,8 +8,16 @@ import {
   classifyUpdateNetworkError,
   getMaxRetries,
   getRetryDelayMs,
+  shouldIgnoreDuplicateUpdaterError,
+  UPDATER_ERROR_DEDUPE_MS,
   type UpdateErrorTier,
 } from "./update-network-errors.js";
+import {
+  getCachedUpdateVersionFromUpdater,
+  parseReadyToInstallMarker,
+  resolveStartupUpdateReadyAction,
+  type ReadyToInstallMarker,
+} from "./update-ready-state.js";
 import { handleNodeRequest } from "./node-request.js";
 import { handleGrpcInvoke } from "./grpc-request.js";
 import { cancelInFlightRequest } from "./in-flight-request.js";
@@ -120,9 +128,7 @@ let updateErrorToastShown = false;
 let updateReadyToInstall = false;
 let pendingDelayedUpdateCheckTimer: ReturnType<typeof setTimeout> | null = null;
 let powerMonitorUpdateChecksWired = false;
-let lastHandledUpdaterErrorKey = "";
 let lastHandledUpdaterErrorAt = 0;
-const UPDATER_ERROR_DEDUPE_MS = 2000;
 const OS_RESUME_UPDATE_DELAY_MS = 3000;
 
 function isManualUpdateCheckSource(source: string): boolean {
@@ -181,15 +187,15 @@ function emitUpdateErrorToast(tier: UpdateErrorTier, rawMessage: string): void {
 function handleAutoUpdaterFailure(rawMessage: unknown, source: string): void {
   const message = String(rawMessage || "Unknown update error");
   const now = Date.now();
-  if (
-    message &&
-    message === lastHandledUpdaterErrorKey &&
-    now - lastHandledUpdaterErrorAt < UPDATER_ERROR_DEDUPE_MS
-  ) {
-    log.debug(`[UPDATE] Ignoring duplicate updater error within ${UPDATER_ERROR_DEDUPE_MS}ms`, { source });
+  // Message-agnostic: the same failure often arrives via error event + promise.catch
+  // with slightly different strings; exact-match dedupe would double-count retries.
+  if (shouldIgnoreDuplicateUpdaterError(now, lastHandledUpdaterErrorAt, UPDATER_ERROR_DEDUPE_MS)) {
+    log.debug(`[UPDATE] Ignoring duplicate updater error within ${UPDATER_ERROR_DEDUPE_MS}ms`, {
+      source,
+      error: message.substring(0, 200),
+    });
     return;
   }
-  lastHandledUpdaterErrorKey = message;
   lastHandledUpdaterErrorAt = now;
 
   const tier = classifyUpdateNetworkError(message);
@@ -644,6 +650,92 @@ function compareVersions(a: string, b: string): number {
   if (preA > preB) return 1;
   if (preA < preB) return -1;
   return 0;
+}
+
+function readyToInstallMarkerPath(): string {
+  return path.join(app.getPath("userData"), "ready-to-install-update.json");
+}
+
+function readReadyToInstallMarker(): ReadyToInstallMarker | null {
+  const markerPath = readyToInstallMarkerPath();
+  if (!fs.existsSync(markerPath)) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(markerPath, "utf-8")) as unknown;
+    return parseReadyToInstallMarker(raw);
+  } catch (e) {
+    log.warn("[UPDATE] Failed to read ready-to-install marker", e);
+    return null;
+  }
+}
+
+function writeReadyToInstallMarker(info: { version: string; releaseNotes?: string }): void {
+  const marker: ReadyToInstallMarker = {
+    version: info.version,
+    releaseNotes: info.releaseNotes,
+    savedAt: Date.now(),
+  };
+  try {
+    fs.writeFileSync(readyToInstallMarkerPath(), JSON.stringify(marker, null, 2));
+  } catch (e) {
+    log.warn("[UPDATE] Failed to persist ready-to-install marker", e);
+  }
+}
+
+function clearReadyToInstallMarker(): void {
+  const markerPath = readyToInstallMarkerPath();
+  try {
+    if (fs.existsSync(markerPath)) {
+      fs.unlinkSync(markerPath);
+    }
+  } catch (e) {
+    log.warn("[UPDATE] Failed to clear ready-to-install marker", e);
+  }
+}
+
+/**
+ * Restore `updateReadyToInstall` after restart when a newer update was already
+ * downloaded, or clear stale cache/marker once that version is installed.
+ */
+function restoreUpdateReadyStateOnStartup(currentVersion: string): void {
+  const fromUpdater = getCachedUpdateVersionFromUpdater(autoUpdater as any);
+  const fromDisk = readReadyToInstallMarker();
+  const cachedVersion = fromUpdater || fromDisk?.version || null;
+  const action = resolveStartupUpdateReadyAction(currentVersion, cachedVersion, compareVersions);
+
+  if (action === "restore" && cachedVersion) {
+    updateReadyToInstall = true;
+    // Keep disk marker in sync so later cold starts still restore without a check.
+    if (!fromDisk || fromDisk.version !== cachedVersion) {
+      writeReadyToInstallMarker({
+        version: cachedVersion,
+        releaseNotes: fromDisk?.releaseNotes,
+      });
+    }
+    log.info("[UPDATE] Restored updateReadyToInstall — pending update already downloaded", {
+      currentVersion,
+      pendingVersion: cachedVersion,
+      source: fromUpdater ? "autoUpdater" : "disk-marker",
+    });
+    return;
+  }
+
+  if (action === "clear-stale") {
+    log.info("[UPDATE] Clearing stale ready-to-install state — already on version", {
+      currentVersion,
+      cachedVersion,
+    });
+    clearReadyToInstallMarker();
+    try {
+      if ((autoUpdater as any).updateInfo) {
+        (autoUpdater as any).updateInfo = null;
+      }
+      if ((autoUpdater as any).updateInfoAndProvider) {
+        (autoUpdater as any).updateInfoAndProvider = null;
+      }
+    } catch (e) {
+      log.debug("[UPDATE] Could not clear autoUpdater cached update info", e);
+    }
+  }
 }
 
 function normalizeReleaseNotes(releaseNotes: unknown): string {
@@ -1221,6 +1313,7 @@ function registerUpdaterIpcHandlers(): void {
     } catch (err: any) {
       log.error('[AUTO-UPDATE] Failed to save pending update info:', err?.message);
     }
+    clearReadyToInstallMarker();
     autoUpdater.quitAndInstall();
   });
 
@@ -1371,6 +1464,8 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       } catch (e) {
         log.warn("Could not clear update cache", e);
       }
+      clearReadyToInstallMarker();
+      updateReadyToInstall = false;
       
       // Don't send update-downloaded event to renderer - not a real update
       return;
@@ -1383,6 +1478,10 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
 
     resetUpdateErrorEpisode();
     updateReadyToInstall = true;
+    writeReadyToInstallMarker({
+      version: info.version,
+      releaseNotes: normalizeReleaseNotes(info.releaseNotes),
+    });
     
     // Only show notification if it's actually a newer version
     log.info("update-downloaded: prompting user for newer version");
@@ -1399,19 +1498,8 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     // NO automatic quitAndInstall() here - user controls when to install
   });
 
-    // Clear any stale update notifications on startup
-    // Check if there's a cached "update downloaded" state for the current version
-    const currentVersion = app.getVersion();
-    try {
-      const cachedUpdateInfo = (autoUpdater as any).updateInfo;
-      if (cachedUpdateInfo && cachedUpdateInfo.version === currentVersion) {
-        log.info("Clearing stale update notification - already on version", { currentVersion });
-        (autoUpdater as any).updateInfo = null;
-      }
-    } catch (e) {
-      // Ignore errors - updateInfo might not be accessible yet
-      log.debug("Could not check for stale updates on startup", e);
-    }
+    // Restore ready-to-install across restarts (or clear stale after install)
+    restoreUpdateReadyStateOnStartup(app.getVersion());
 
     autoUpdaterWired = true;
     autoUpdaterReady = true;

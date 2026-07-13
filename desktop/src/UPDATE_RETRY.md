@@ -33,9 +33,11 @@ sequenceDiagram
 
 1. `triggerUpdateCheckDebounced` → `autoUpdater.checkForUpdates()` (+ `downloadPromise.catch`).
 2. Failures go through `handleAutoUpdaterFailure` → `classifyUpdateNetworkError`.
-3. Transient tiers schedule a **deduped** delayed recheck; permanent / exhausted emit a **canned** `update-error` (once per offline episode).
-4. If `updateReadyToInstall`, never toast errors (protect Install Now).
-5. Renderer also ignores error UI while state is already `downloaded`.
+3. Multi-source reports of the same failure (`error` event + promise `.catch`) are collapsed with a **message-agnostic** 2s time-window dedupe (`shouldIgnoreDuplicateUpdaterError`) so retry counters are not double-incremented when strings differ slightly.
+4. Transient tiers schedule a **deduped** delayed recheck; permanent / exhausted emit a **canned** `update-error` (once per offline episode).
+5. If `updateReadyToInstall`, never toast errors (protect Install Now).
+6. On startup, restore `updateReadyToInstall` from a disk marker (or in-memory `autoUpdater` cache) when a newer package is already downloaded; clear the marker once that version is installed. Without this, post-restart check failures incorrectly toast/retry while Install Now is still valid.
+7. Renderer also ignores error UI while state is already `downloaded`.
 
 ## Error tiers
 
@@ -72,11 +74,13 @@ Retry always means **`checkForUpdates()` again** — not a separate `downloadUpd
 
 | File | Role |
 |------|------|
-| [`update-network-errors.ts`](./update-network-errors.ts) | Classify tier, delays, canned copy |
-| [`main.ts`](./main.ts) | `handleAutoUpdaterFailure`, resume/unlock, debounce, IPC |
+| [`update-network-errors.ts`](./update-network-errors.ts) | Classify tier, delays, canned copy, failure dedupe window |
+| [`update-ready-state.ts`](./update-ready-state.ts) | Startup restore/clear policy for ready-to-install |
+| [`main.ts`](./main.ts) | `handleAutoUpdaterFailure`, resume/unlock, debounce, IPC, ready-marker I/O |
 | [`../../frontend/src/components/UpdateNotification.tsx`](../../frontend/src/components/UpdateNotification.tsx) | Bottom toast; protect Install Now |
 | [`../../frontend/src/components/SettingsModal.tsx`](../../frontend/src/components/SettingsModal.tsx) | Settings error copy; ignore error if pending update |
 | [`../scripts/update-network-errors.test.js`](../scripts/update-network-errors.test.js) | Unit tests for classifier |
+| [`../scripts/update-ready-state.test.js`](../scripts/update-ready-state.test.js) | Unit tests for startup ready restore |
 
 ## Manual verification
 
@@ -85,8 +89,11 @@ Retry always means **`checkForUpdates()` again** — not a separate `downloadUpd
 | Sleep mid-check / mid-download, wake | No raw error toast; update proceeds or Install Now |
 | Airplane mode until retries exhaust | One network canned toast; Try Again works when online |
 | Install ready + later check fails | Install Now stays |
+| Restart with update already downloaded | `updateReadyToInstall` restored; no error toast/retry storm |
 | Manual Check for Updates | Works; resets episode |
 
 ## Changelog / decision log
 
+- **2026-07-12** — Restore `updateReadyToInstall` on startup from disk marker / updater cache when a newer update is already downloaded. Root cause: flag was process-local only, so post-restart check failures toasted and retried despite Install Now still being valid.
 - **2026-07-12** — Initial seamless retry: flap/dns tiers, once-per-episode toast, resume + Win/Mac unlock-screen, Install Now protection, toast-only analytics, living doc. Root cause was treating sleep/wake `ERR_NETWORK_CHANGED` as a hard user-facing failure with no retry.
+- **2026-07-12** — Fixed premature retry-budget exhaustion: dedupe was exact-message-only, so one failure reported via `error` event and `downloadPromise`/`checkForUpdates` catch with slightly different strings incremented `flapRetryCount`/`dnsRetryCount` twice. Switched to message-agnostic time-window dedupe (`shouldIgnoreDuplicateUpdaterError`).

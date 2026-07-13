@@ -9,6 +9,8 @@ const {
   getRetryDelayMs,
   getMaxRetries,
   cannedMessageForTier,
+  shouldIgnoreDuplicateUpdaterError,
+  UPDATER_ERROR_DEDUPE_MS,
   FLAP_MAX_RETRIES,
   DNS_MAX_RETRIES,
   UPDATE_ERROR_NETWORK_MESSAGE,
@@ -68,6 +70,16 @@ test("canned messages by tier", () => {
   assert.equal(cannedMessageForTier("flap"), UPDATE_ERROR_NETWORK_MESSAGE);
   assert.equal(cannedMessageForTier("dns"), UPDATE_ERROR_NETWORK_MESSAGE);
   assert.equal(cannedMessageForTier("permanent"), UPDATE_ERROR_PERMANENT_MESSAGE);
+});
+
+test("dedupes any updater failure within the time window (message-agnostic)", () => {
+  // Same failure often arrives via error event + promise.catch with slightly different strings.
+  assert.equal(UPDATER_ERROR_DEDUPE_MS, 2000);
+  assert.equal(shouldIgnoreDuplicateUpdaterError(1000, 0, UPDATER_ERROR_DEDUPE_MS), false);
+  assert.equal(shouldIgnoreDuplicateUpdaterError(1500, 1000, UPDATER_ERROR_DEDUPE_MS), true);
+  assert.equal(shouldIgnoreDuplicateUpdaterError(2999, 1000, UPDATER_ERROR_DEDUPE_MS), true);
+  assert.equal(shouldIgnoreDuplicateUpdaterError(3000, 1000, UPDATER_ERROR_DEDUPE_MS), false);
+  assert.equal(shouldIgnoreDuplicateUpdaterError(5000, 1000, UPDATER_ERROR_DEDUPE_MS), false);
 });
 
 console.log("all update-network-errors tests passed");
