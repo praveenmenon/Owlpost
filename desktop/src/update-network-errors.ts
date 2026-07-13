@@ -38,6 +38,69 @@ export function shouldIgnoreDuplicateUpdaterError(
   return lastHandledAt > 0 && now - lastHandledAt < windowMs;
 }
 
+export type UpdateErrorEpisodeState = {
+  flapRetryCount: number;
+  dnsRetryCount: number;
+  updateErrorToastShown: boolean;
+  lastHandledUpdaterErrorAt: number;
+};
+
+/**
+ * Counter/toast/dedupe fields after an error episode ends (successful check or
+ * manual retry). Must clear `lastHandledUpdaterErrorAt` so a new failure within
+ * UPDATER_ERROR_DEDUPE_MS of the prior episode is not treated as a duplicate.
+ */
+export function resetUpdateErrorEpisodeState(): UpdateErrorEpisodeState {
+  return {
+    flapRetryCount: 0,
+    dnsRetryCount: 0,
+    updateErrorToastShown: false,
+    lastHandledUpdaterErrorAt: 0,
+  };
+}
+
+export type UpdateEpisodeResetReason =
+  | "update-not-available"
+  | "update-available"
+  | "update-downloaded"
+  | "manual-check";
+
+/**
+ * Whether episode reset should cancel a pending delayed update check.
+ *
+ * `update-not-available` must not: overlapping `checkForUpdates` calls can emit
+ * it while a newer transient failure still has a silent retry scheduled. Clearing
+ * that timer drops the retry without toasting the original failure.
+ */
+export function shouldClearPendingDelayedCheckOnEpisodeReset(
+  reason: UpdateEpisodeResetReason,
+): boolean {
+  return reason !== "update-not-available";
+}
+
+/**
+ * When a pending delayed check is cancelled before it runs, refund any
+ * transient-retry budget consumed when that check was scheduled.
+ *
+ * powerMonitor resume/unlock (and any other scheduleDelayedUpdateCheck) clears
+ * the shared timer; without a refund, flap/dns counters stay incremented even
+ * though the silent retry never executed.
+ */
+export function refundSupersededTransientRetry(
+  pendingSource: string | null | undefined,
+  pendingTier: "flap" | "dns" | null | undefined,
+  flapRetryCount: number,
+  dnsRetryCount: number,
+): { flapRetryCount: number; dnsRetryCount: number } {
+  if (pendingSource !== "transient-retry" || (pendingTier !== "flap" && pendingTier !== "dns")) {
+    return { flapRetryCount, dnsRetryCount };
+  }
+  if (pendingTier === "flap") {
+    return { flapRetryCount: Math.max(0, flapRetryCount - 1), dnsRetryCount };
+  }
+  return { flapRetryCount, dnsRetryCount: Math.max(0, dnsRetryCount - 1) };
+}
+
 const FLAP_PATTERNS = [
   "ERR_NETWORK_CHANGED",
   "ERR_NETWORK_IO_SUSPENDED",

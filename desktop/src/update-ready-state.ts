@@ -60,6 +60,32 @@ export function pickPreferredCachedUpdateVersion(
   return compareVersions(updater, disk) >= 0 ? updater : disk;
 }
 
+/**
+ * When `update-downloaded` reports a version that is not newer than the running
+ * app, decide whether to clear ready-to-install state.
+ *
+ * Must preserve a disk marker for a still-newer pending package — clearing it
+ * would drop Install Now across restart even though the download remains valid.
+ */
+export function shouldClearReadyToInstallOnStaleDownload(
+  currentVersion: string,
+  downloadedVersion: string,
+  pendingMarkerVersion: string | null | undefined,
+  compareVersions: (a: string, b: string) => number,
+): boolean {
+  // Callers should only invoke this for non-newer downloads; if misused with a
+  // newer download, do not clear (newer path writes its own marker).
+  if (compareVersions(downloadedVersion, currentVersion) > 0) {
+    return false;
+  }
+  const pending =
+    typeof pendingMarkerVersion === "string" ? pendingMarkerVersion.trim() : "";
+  if (pending && compareVersions(pending, currentVersion) > 0) {
+    return false;
+  }
+  return true;
+}
+
 export function parseReadyToInstallMarker(raw: unknown): ReadyToInstallMarker | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -75,6 +101,33 @@ export type UpdateDownloadedNotifyPayload = {
   version: string;
   releaseNotes: string;
 };
+
+/**
+ * Release notes for the preferred pending version on startup restore.
+ *
+ * Disk marker notes belong only to `fromDisk.version`. When the preferred
+ * version comes from a newer autoUpdater cache, do not reuse notes from an
+ * older marker — prefer updater notes (if provided) or omit them.
+ */
+export function releaseNotesForRestoredUpdate(
+  preferredVersion: string,
+  fromDisk: Pick<ReadyToInstallMarker, "version" | "releaseNotes"> | null | undefined,
+  updaterReleaseNotes?: string | null,
+): string | undefined {
+  const preferred =
+    typeof preferredVersion === "string" ? preferredVersion.trim() : "";
+  if (!preferred) return undefined;
+
+  const diskVersion =
+    typeof fromDisk?.version === "string" ? fromDisk.version.trim() : "";
+  if (diskVersion === preferred) {
+    return typeof fromDisk?.releaseNotes === "string"
+      ? fromDisk.releaseNotes
+      : undefined;
+  }
+
+  return typeof updaterReleaseNotes === "string" ? updaterReleaseNotes : undefined;
+}
 
 /**
  * IPC payload for `update-downloaded` when restoring ready-to-install on startup.

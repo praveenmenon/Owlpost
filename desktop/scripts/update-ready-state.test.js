@@ -10,6 +10,8 @@ const {
   pickPreferredCachedUpdateVersion,
   parseReadyToInstallMarker,
   buildRestoredUpdateDownloadedPayload,
+  shouldClearReadyToInstallOnStaleDownload,
+  releaseNotesForRestoredUpdate,
 } = require("../out/update-ready-state.js");
 
 /** Minimal semver compare matching main.ts policy for these cases. */
@@ -173,4 +175,79 @@ test("restore notify payload matches update-downloaded IPC shape", () => {
     version: "1.0.2",
     releaseNotes: "",
   });
+});
+
+test("stale update-downloaded preserves newer ready-to-install marker", () => {
+  // Bug: handler always cleared marker when downloaded <= current, wiping a
+  // newer pending package so restart no longer restores Install Now.
+  assert.equal(
+    shouldClearReadyToInstallOnStaleDownload("1.0.1", "1.0.1", "1.0.2", compareVersions),
+    false,
+  );
+  assert.equal(
+    shouldClearReadyToInstallOnStaleDownload("1.0.1", "1.0.0", "1.0.2", compareVersions),
+    false,
+  );
+});
+
+test("stale update-downloaded clears when no newer pending marker", () => {
+  assert.equal(
+    shouldClearReadyToInstallOnStaleDownload("1.0.1", "1.0.1", null, compareVersions),
+    true,
+  );
+  assert.equal(
+    shouldClearReadyToInstallOnStaleDownload("1.0.1", "1.0.0", undefined, compareVersions),
+    true,
+  );
+  assert.equal(
+    shouldClearReadyToInstallOnStaleDownload("1.0.2", "1.0.1", "1.0.1", compareVersions),
+    true,
+  );
+  assert.equal(
+    shouldClearReadyToInstallOnStaleDownload("1.0.2", "1.0.2", "1.0.2", compareVersions),
+    true,
+  );
+  assert.equal(
+    shouldClearReadyToInstallOnStaleDownload("1.0.1", "1.0.1", "  ", compareVersions),
+    true,
+  );
+});
+
+test("restore release notes only when disk marker matches preferred version", () => {
+  // Bug: preferring newer updater cache still passed fromDisk.releaseNotes from
+  // an older marker into writeReadyToInstallMarker / update-downloaded IPC.
+  assert.equal(
+    releaseNotesForRestoredUpdate("1.0.2", {
+      version: "1.0.1",
+      releaseNotes: "notes for 1.0.1",
+      savedAt: 1,
+    }),
+    undefined,
+  );
+  assert.equal(
+    releaseNotesForRestoredUpdate(
+      "1.0.2",
+      { version: "1.0.1", releaseNotes: "notes for 1.0.1", savedAt: 1 },
+      "notes for 1.0.2",
+    ),
+    "notes for 1.0.2",
+  );
+  assert.equal(
+    releaseNotesForRestoredUpdate("1.0.2", {
+      version: "1.0.2",
+      releaseNotes: "notes for 1.0.2",
+      savedAt: 1,
+    }),
+    "notes for 1.0.2",
+  );
+  assert.equal(
+    releaseNotesForRestoredUpdate("1.0.2", {
+      version: " 1.0.2 ",
+      releaseNotes: "notes for 1.0.2",
+      savedAt: 1,
+    }),
+    "notes for 1.0.2",
+  );
+  assert.equal(releaseNotesForRestoredUpdate("1.0.2", null, "from updater"), "from updater");
+  assert.equal(releaseNotesForRestoredUpdate("1.0.2", null), undefined);
 });

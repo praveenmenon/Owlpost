@@ -33,8 +33,8 @@ sequenceDiagram
 
 1. `triggerUpdateCheckDebounced` → `autoUpdater.checkForUpdates()` (+ `downloadPromise.catch`).
 2. Failures go through `handleAutoUpdaterFailure` → `classifyUpdateNetworkError`.
-3. Multi-source reports of the same failure (`error` event + promise `.catch`) are collapsed with a **message-agnostic** 2s time-window dedupe (`shouldIgnoreDuplicateUpdaterError`) so retry counters are not double-incremented when strings differ slightly.
-4. Transient tiers schedule a **deduped** delayed recheck; permanent / exhausted emit a **canned** `update-error` (once per offline episode).
+3. Multi-source reports of the same failure (`error` event + promise `.catch`) are collapsed with a **message-agnostic** 2s time-window dedupe (`shouldIgnoreDuplicateUpdaterError`) so retry counters are not double-incremented when strings differ slightly. Episode reset (`resetUpdateErrorEpisode` / `resetUpdateErrorEpisodeState`) clears that dedupe timestamp along with retry counters and toast latch. `update-not-available` does **not** cancel a pending delayed check (`shouldClearPendingDelayedCheckOnEpisodeReset`) so an overlapping successful check cannot drop a newer failure's silent retry.
+4. Transient tiers schedule a **deduped** delayed recheck; permanent / exhausted emit a **canned** `update-error` (once per offline episode). If resume/unlock (or another delayed check) supersedes an unfired `transient-retry`, that attempt's flap/dns budget is refunded (`refundSupersededTransientRetry`).
 5. If `updateReadyToInstall`, never toast errors (protect Install Now).
 6. On startup, restore `updateReadyToInstall` from a disk marker (or in-memory `autoUpdater` cache) when a newer package is already downloaded; clear the marker once that version is installed. Also send `update-downloaded` IPC so Install Now / Settings reflect the pending update. Without this, post-restart check failures incorrectly toast/retry while Install Now is still valid, and the UI stays blank despite a ready package.
 7. Renderer also ignores error UI while state is already `downloaded`.
@@ -66,7 +66,7 @@ Classifier: [`update-network-errors.ts`](./update-network-errors.ts).
 | `powerMonitor` `unlock-screen` | Windows, macOS only |
 | Periodic check (30 min) | All (covers minimize-only / no resume) |
 
-Resume and unlock share one delayed-check timer with transient retries so they do not stack storms. Resume/unlock checks **bypass** the 30s debounce after the 3s delay (otherwise a failed pre-sleep check would stamp the debounce clock and the post-wake check would be skipped). No focus-based recheck; no Linux D-Bus lock listener.
+Resume and unlock share one delayed-check timer with transient retries so they do not stack storms. Superseding an unfired `transient-retry` **refunds** that attempt's flap/dns budget. Resume/unlock checks **bypass** the 30s debounce after the 3s delay (otherwise a failed pre-sleep check would stamp the debounce clock and the post-wake check would be skipped). No focus-based recheck; no Linux D-Bus lock listener.
 
 Retry always means **`checkForUpdates()` again** — not a separate `downloadUpdate()` / byte-range resume.
 
@@ -74,11 +74,11 @@ Retry always means **`checkForUpdates()` again** — not a separate `downloadUpd
 
 | File | Role |
 |------|------|
-| [`update-network-errors.ts`](./update-network-errors.ts) | Classify tier, delays, canned copy, failure dedupe window |
+| [`update-network-errors.ts`](./update-network-errors.ts) | Classify tier, delays, canned copy, failure dedupe, episode-reset timer policy, superseded-retry refund |
 | [`update-ready-state.ts`](./update-ready-state.ts) | Startup restore/clear policy for ready-to-install |
 | [`main.ts`](./main.ts) | `handleAutoUpdaterFailure`, resume/unlock, debounce, IPC, ready-marker I/O |
 | [`../../frontend/src/components/UpdateNotification.tsx`](../../frontend/src/components/UpdateNotification.tsx) | Bottom toast; protect Install Now |
-| [`../../frontend/src/components/SettingsModal.tsx`](../../frontend/src/components/SettingsModal.tsx) | Settings error copy; ignore error if pending update |
+| [`../../frontend/src/components/SettingsModal.tsx`](../../frontend/src/components/SettingsModal.tsx) | Settings update copy; ignore error / not-available if pending update |
 | [`../scripts/update-network-errors.test.js`](../scripts/update-network-errors.test.js) | Unit tests for classifier |
 | [`../scripts/update-ready-state.test.js`](../scripts/update-ready-state.test.js) | Unit tests for startup ready restore |
 
@@ -89,11 +89,21 @@ Retry always means **`checkForUpdates()` again** — not a separate `downloadUpd
 | Sleep mid-check / mid-download, wake | No raw error toast; update proceeds or Install Now |
 | Airplane mode until retries exhaust | One network canned toast; Try Again works when online |
 | Install ready + later check fails | Install Now stays |
+| Install ready + later check reports not-available | Settings keeps ready-to-install; no “latest version” copy |
 | Restart with update already downloaded | `updateReadyToInstall` restored; `update-downloaded` IPC sent so Install Now / Settings reflect pending update; no error toast/retry storm |
+| Stale/equal `update-downloaded` while newer package pending | Ready-to-install marker preserved; Install Now still restores after restart |
+| Newer updater cache + older disk marker on restore | Marker/IPC use preferred version; release notes from matching disk or updater — not the older marker |
+| Overlapping check: failure schedules retry, then another check emits not-available | Silent retry still fires; not cancelled by episode reset |
 | Manual Check for Updates | Works; resets episode |
 
 ## Changelog / decision log
 
+- **2026-07-13** — `update-not-available` episode reset no longer clears a pending delayed update check (`shouldClearPendingDelayedCheckOnEpisodeReset`). Root cause: overlapping `checkForUpdates` could emit not-available while a newer transient failure still had a silent retry scheduled; clearing that timer dropped the retry without toasting.
+- **2026-07-13** — Superseding an unfired `transient-retry` (e.g. `powerMonitor` resume/unlock via `scheduleDelayedUpdateCheck`) now refunds `flapRetryCount`/`dnsRetryCount` (`refundSupersededTransientRetry`). Root cause: counters were incremented when scheduling the silent retry, but clearing the shared timer left the budget consumed even though the retry never ran.
+- **2026-07-13** — Settings `handleUpdateNotAvailable` now skips “You're on the latest version” when `pendingUpdate` is set (same guard as `handleUpdateError`). Root cause: a later check could emit not-available while a downloaded package was still pending, so Settings showed contradictory latest-version copy beside Install Now.
+- **2026-07-13** — Startup restore release notes now follow the preferred pending version (`releaseNotesForRestoredUpdate`). Root cause: preferring a newer autoUpdater cache still wrote/sent `fromDisk.releaseNotes` from an older marker.
+- **2026-07-13** — `resetUpdateErrorEpisode` now clears `lastHandledUpdaterErrorAt` (via `resetUpdateErrorEpisodeState`). Root cause: episode reset cleared retries/toast but left the dedupe timestamp, so a genuine new failure within 2s of the prior episode was ignored and never toasted/retried.
+- **2026-07-13** — Stale `update-downloaded` (downloaded ≤ current) no longer unconditionally clears the ready-to-install disk marker / flag. Root cause: ignoring a non-newer download wiped a newer pending package's marker, so restart lost Install Now even though the download remained valid.
 - **2026-07-12** — On startup restore of ready-to-install, also send `update-downloaded` IPC (deferred) so Install Now / Settings reflect the pending update. Settings listens for `update-downloaded` even while closed so the restore event is not missed. Root cause: restore only set the main-process flag.
 - **2026-07-12** — Prefer the newer of autoUpdater cache vs disk marker on startup restore. Root cause: `fromUpdater || fromDisk` let a stale/lagging updater version override a newer `ready-to-install-update.json`, so `resolveStartupUpdateReadyAction` cleared the marker and dropped ready-to-install.
 - **2026-07-12** — Restore `updateReadyToInstall` on startup from disk marker / updater cache when a newer update is already downloaded. Root cause: flag was process-local only, so post-restart check failures toasted and retried despite Install Now still being valid.

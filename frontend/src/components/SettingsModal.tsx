@@ -334,6 +334,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     
     const handleUpdateNotAvailable = () => {
       clearCheckForUpdatesTimeout();
+      // Don't claim "latest version" when Install Now is already available
+      if (pendingUpdateRef.current) {
+        setIsCheckingUpdate(false);
+        return;
+      }
       setUpdateCheckResult('none');
       setUpdateErrorMessage(null);
       setIsCheckingUpdate(false);
