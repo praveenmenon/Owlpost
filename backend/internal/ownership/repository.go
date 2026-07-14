@@ -11,6 +11,12 @@ import (
 	"github.com/rs/zerolog"
 )
 
+// ErrStaleOwnerDifferentIdentity is returned when a stale owner_id is linked
+// to a different OIDC subject than the current user. Callers must omit that
+// stale ID from the "reconciled" set so it is not dropped from the session
+// retry queue (and so foreign-identity data is never claimed as migrated).
+var ErrStaleOwnerDifferentIdentity = errors.New("stale owner linked to a different identity")
+
 // PostgresRepository implements Repository against PostgreSQL.
 type PostgresRepository struct {
 	pool   *pgxpool.Pool
@@ -134,7 +140,12 @@ func (r *PostgresRepository) reconcileStaleOwnerID(ctx context.Context, staleOwn
 		 WHERE user_id=$1
 		 LIMIT 1`, staleOwnerID).Scan(&staleIdentitySub)
 	if err == nil && staleIdentitySub != sub {
-		return nil, nil
+		// Do not return success: ReconcileAndReclaim would put this ID in
+		// perStale and the session retry queue would drop it while rows stay
+		// under the other identity. Returning an error omits it from perStale
+		// so resolveAuthUser / auth callback keep retrying (and never migrate
+		// foreign-owned data).
+		return nil, ErrStaleOwnerDifferentIdentity
 	}
 
 	tx, err := r.pool.Begin(ctx)
