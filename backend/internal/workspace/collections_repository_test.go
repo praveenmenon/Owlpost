@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -139,5 +140,23 @@ func TestServiceCollections_MemoryBackend(t *testing.T) {
 	}
 	if _, err := svc.GetCollection(ctx, created.ID, owner, sub); err == nil {
 		t.Fatal("expected error getting deleted collection")
+	}
+}
+
+func TestParseCollectionID(t *testing.T) {
+	valid := uuid.New().String()
+	got, err := parseCollectionID(valid)
+	if err != nil {
+		t.Fatalf("expected valid UUID to parse, got %v", err)
+	}
+	if got.String() != valid {
+		t.Fatalf("expected %s, got %s", valid, got)
+	}
+
+	if _, err := parseCollectionID("not-a-uuid"); !errors.Is(err, ErrCollectionNotFound) {
+		t.Fatalf("expected ErrCollectionNotFound for malformed id, got %v", err)
+	}
+	if _, err := parseCollectionID(""); !errors.Is(err, ErrCollectionNotFound) {
+		t.Fatalf("expected ErrCollectionNotFound for empty id, got %v", err)
 	}
 }

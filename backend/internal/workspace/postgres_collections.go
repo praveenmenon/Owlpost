@@ -45,6 +45,17 @@ func collectionsOwnerWhereSQL(uidParam, subParam int) string {
 	return fmt.Sprintf("(owner_id = $%d OR (owner_sub = $%d AND owner_sub <> ''))", uidParam, subParam)
 }
 
+// parseCollectionID returns ErrCollectionNotFound for non-UUID ids so path
+// lookups match the historical handler behavior (404, not 500 from Postgres
+// "invalid input syntax for type uuid").
+func parseCollectionID(id string) (uuid.UUID, error) {
+	parsed, err := uuid.Parse(strings.TrimSpace(id))
+	if err != nil {
+		return uuid.Nil, ErrCollectionNotFound
+	}
+	return parsed, nil
+}
+
 func (r *PostgresCollectionsRepository) probeColumn(ctx context.Context, column string) (bool, error) {
 	var exists bool
 	err := r.pool.QueryRow(ctx, `
@@ -173,6 +184,10 @@ func (r *PostgresCollectionsRepository) ListByOwner(ctx context.Context, ownerID
 
 // GetByID returns a single collection visible to ownerID/ownerSub.
 func (r *PostgresCollectionsRepository) GetByID(ctx context.Context, id string, ownerID uuid.UUID, ownerSub string) (*types.Collection, error) {
+	collectionID, err := parseCollectionID(id)
+	if err != nil {
+		return nil, err
+	}
 	ownerWhere := collectionsOwnerWhereSQL(2, 3)
 	colExists := r.hasIsSampleColumn(ctx)
 
@@ -181,16 +196,15 @@ func (r *PostgresCollectionsRepository) GetByID(ctx context.Context, id string, 
 	var desc sql.NullString
 	var isSample bool
 	var createdAt time.Time
-	var err error
 	if colExists {
 		row := r.pool.QueryRow(ctx,
 			`SELECT id, name, description, is_sample, created_at FROM collections WHERE id=$1 AND `+ownerWhere,
-			id, ownerID, ownerSub)
+			collectionID, ownerID, ownerSub)
 		err = row.Scan(&uuidID, &name, &desc, &isSample, &createdAt)
 	} else {
 		row := r.pool.QueryRow(ctx,
 			`SELECT id, name, description, created_at FROM collections WHERE id=$1 AND `+ownerWhere,
-			id, ownerID, ownerSub)
+			collectionID, ownerID, ownerSub)
 		err = row.Scan(&uuidID, &name, &desc, &createdAt)
 		isSample = false
 	}
@@ -246,6 +260,10 @@ func (r *PostgresCollectionsRepository) Create(ctx context.Context, ownerID uuid
 
 // Update updates c's name/description, scoped to ownerID/ownerSub.
 func (r *PostgresCollectionsRepository) Update(ctx context.Context, c *types.Collection, ownerID uuid.UUID, ownerSub string) error {
+	collectionID, err := parseCollectionID(c.ID)
+	if err != nil {
+		return err
+	}
 	var desc sql.NullString
 	if strings.TrimSpace(c.Description) != "" {
 		desc = sql.NullString{String: c.Description, Valid: true}
@@ -253,7 +271,7 @@ func (r *PostgresCollectionsRepository) Update(ctx context.Context, c *types.Col
 	ownerWhere := collectionsOwnerWhereSQL(4, 5)
 	ct, err := r.pool.Exec(ctx,
 		`UPDATE collections SET name=$2, description=$3 WHERE id=$1 AND `+ownerWhere,
-		c.ID, c.Name, desc, ownerID, ownerSub)
+		collectionID, c.Name, desc, ownerID, ownerSub)
 	if err != nil {
 		return fmt.Errorf("update collection: %w", err)
 	}
@@ -265,10 +283,14 @@ func (r *PostgresCollectionsRepository) Update(ctx context.Context, c *types.Col
 
 // Delete removes the collection identified by id, scoped to ownerID/ownerSub.
 func (r *PostgresCollectionsRepository) Delete(ctx context.Context, id string, ownerID uuid.UUID, ownerSub string) error {
+	collectionID, err := parseCollectionID(id)
+	if err != nil {
+		return err
+	}
 	ownerWhere := collectionsOwnerWhereSQL(2, 3)
 	ct, err := r.pool.Exec(ctx,
 		`DELETE FROM collections WHERE id=$1 AND `+ownerWhere,
-		id, ownerID, ownerSub)
+		collectionID, ownerID, ownerSub)
 	if err != nil {
 		return fmt.Errorf("delete collection: %w", err)
 	}
