@@ -29,8 +29,8 @@ func (api *API) listCollections(c *gin.Context) {
 		return
 	}
 
-	if api.pool != nil {
-		if err := api.ensureSampleSeeded(ctx, user.UserID, user.Sub); err != nil {
+	if api.sampleSeed != nil {
+		if err := api.sampleSeed.Ensure(ctx, user.UserID, user.Sub); err != nil {
 			api.logger.Warn().Err(err).Msg("Failed to seed sample collection")
 		}
 	}
@@ -346,7 +346,6 @@ func (api *API) checkCollectionProtobufs(c *gin.Context) {
 
 	c.JSON(http.StatusOK, protoCompileResultToDependencyCheck(result))
 }
-
 
 // listCollectionProtobufs returns all protobuf descriptors available for a collection
 func (api *API) listCollectionProtobufs(c *gin.Context) {
