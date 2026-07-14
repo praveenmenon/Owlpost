@@ -3,6 +3,15 @@ import { autoUpdater, type ProgressInfo, type UpdateDownloadedEvent, type Update
 import log from "electron-log";
 import path from "node:path";
 import fs from "node:fs";
+import { UpdateRetryController } from "./update-retry-controller.js";
+import {
+  buildPendingUpdateMarker,
+  decidePendingReleaseNotes,
+  normalizeReleaseNotes,
+  parsePendingUpdateMarker,
+  PENDING_UPDATE_MARKER_FILENAME,
+  type PendingUpdateMarkerV2,
+} from "./pending-update-disk.js";
 import {
   cannedMessageForTier,
   classifyUpdateNetworkError,
@@ -62,11 +71,13 @@ import {
   isDesktopLogoutUrl,
   parseDesktopLogoutReturnTo,
   getOAuthScheme,
-  oauthCallbackPrefix,
   isAnyOAuthDeepLink,
-  DATAHOPPER_SCHEME,
-  DATAHOPPER_DEV_SCHEME,
 } from "./deep-link-utils.js";
+import {
+  createAuthHandoff,
+  isAuthCallbackUrl,
+  type OpenAuthWindowResult,
+} from "./auth-handoff.js";
 import { getAppIcon, resolveAppIconPath } from "./appIcon.js";
 import { startSidecar, stopSidecar, getSidecarBaseUrl } from "./sidecar-spawn.js";
 import { loadWorkspaceProtosIntoSidecar } from "./sidecar-protos.js";
@@ -137,6 +148,7 @@ const UPDATE_PERIODIC_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 let periodicUpdateInterval: ReturnType<typeof setInterval> | null = null;
 
 // Silent retry / toast policy for sleep-wake and network flaps (see UPDATE_RETRY.md)
+const updateRetryController = new UpdateRetryController();
 let flapRetryCount = 0;
 let dnsRetryCount = 0;
 let updateErrorToastShown = false;
@@ -177,6 +189,7 @@ function clearPendingDelayedUpdateCheck(): void {
 }
 
 function resetUpdateErrorEpisode(reason: UpdateEpisodeResetReason = "manual-check"): void {
+  updateRetryController.resetEpisode();
   const next = resetUpdateErrorEpisodeState();
   flapRetryCount = next.flapRetryCount;
   dnsRetryCount = next.dnsRetryCount;
@@ -250,6 +263,9 @@ function handleAutoUpdaterFailure(rawMessage: unknown, source: string): void {
   }
   lastHandledUpdaterErrorAt = now;
 
+  // Prefer origin/dev episode counters so superseded-retry refund in
+  // clearPendingDelayedUpdateCheck stays authoritative. UpdateRetryController is
+  // still wired for resetEpisode + markReadyToInstall lifecycle.
   const tier = classifyUpdateNetworkError(message);
   log.error("[UPDATE] autoUpdater failure", { source, tier, error: message.substring(0, 300) });
 
@@ -704,6 +720,10 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+function pendingUpdateMarkerPath(): string {
+  return path.join(app.getPath("userData"), PENDING_UPDATE_MARKER_FILENAME);
+}
+
 function readyToInstallMarkerPath(): string {
   return path.join(app.getPath("userData"), "ready-to-install-update.json");
 }
@@ -760,6 +780,7 @@ function restoreUpdateReadyStateOnStartup(currentVersion: string): void {
 
   if (action === "restore" && cachedVersion) {
     updateReadyToInstall = true;
+    updateRetryController.markReadyToInstall();
     // Notes must match the preferred version — never reuse an older disk marker's notes.
     const updaterNotes =
       fromUpdater === cachedVersion
@@ -826,79 +847,6 @@ function restoreUpdateReadyStateOnStartup(currentVersion: string): void {
   }
 }
 
-function normalizeReleaseNotes(releaseNotes: unknown): string {
-  if (!releaseNotes) {
-    return "";
-  }
-  if (typeof releaseNotes === "string") {
-    return releaseNotes;
-  }
-  if (Array.isArray(releaseNotes)) {
-    // electron-updater (GitHub provider) can send ReleaseNoteInfo[] (or strings)
-    return releaseNotes
-      .map((entry) => {
-        if (!entry) return "";
-        if (typeof entry === "string") return entry;
-        if (typeof entry === "object") {
-          const note = (entry as any).note;
-          if (typeof note === "string") return note;
-          const text = (entry as any).text;
-          if (typeof text === "string") return text;
-        }
-        try {
-          return JSON.stringify(entry);
-        } catch {
-          return String(entry);
-        }
-      })
-      .filter((s) => String(s).trim())
-      .join("\n");
-  }
-  try {
-    return JSON.stringify(releaseNotes);
-  } catch {
-    return String(releaseNotes);
-  }
-}
-
-type PendingUpdateMarkerV2 = {
-  schemaVersion: 2;
-  /** Version running when user clicked "Install Now" */
-  previousVersion: string;
-  /** Version expected after relaunch */
-  targetVersion: string;
-  /** Normalized markdown */
-  releaseNotes: string;
-  /** When user clicked install */
-  createdAt: number;
-  /** Proof this came from in-app updater flow */
-  source: "auto-update";
-};
-
-function isPendingUpdateMarkerV2(x: unknown): x is PendingUpdateMarkerV2 {
-  if (!x || typeof x !== "object") return false;
-  const o = x as any;
-  return (
-    o.schemaVersion === 2 &&
-    typeof o.previousVersion === "string" &&
-    typeof o.targetVersion === "string" &&
-    typeof o.releaseNotes === "string" &&
-    typeof o.createdAt === "number" &&
-    o.source === "auto-update"
-  );
-}
-
-type PendingUpdateMarkerV1 = {
-  version?: unknown;
-  releaseNotes?: unknown;
-  installedAt?: unknown;
-};
-
-function isPendingUpdateMarkerV1(x: unknown): x is Required<Pick<PendingUpdateMarkerV1, "version">> & PendingUpdateMarkerV1 {
-  if (!x || typeof x !== "object") return false;
-  const o = x as any;
-  return typeof o.version === "string" && String(o.version).trim().length > 0;
-}
 
 function readPendingUpdateMarker(pendingUpdatePath: string): PendingUpdateMarkerV2 | null {
   if (!fs.existsSync(pendingUpdatePath)) {
@@ -906,26 +854,10 @@ function readPendingUpdateMarker(pendingUpdatePath: string): PendingUpdateMarker
   }
   try {
     const raw = JSON.parse(fs.readFileSync(pendingUpdatePath, "utf-8")) as unknown;
-    if (isPendingUpdateMarkerV2(raw)) {
-      return raw;
+    const parsed = parsePendingUpdateMarker(raw);
+    if (parsed.ok) {
+      return parsed.marker;
     }
-    // Legacy schema (written by older builds): { version, releaseNotes?, installedAt? }
-    // We can safely migrate it to v2 format so upgrades from older versions still show the modal once.
-    if (isPendingUpdateMarkerV1(raw)) {
-      const o = raw as any;
-      const legacyInstalledAt =
-        typeof o.installedAt === "number" && Number.isFinite(o.installedAt) ? o.installedAt : Date.now();
-      return {
-        schemaVersion: 2,
-        previousVersion: "legacy",
-        targetVersion: String(o.version).trim(),
-        releaseNotes: normalizeReleaseNotes(o.releaseNotes),
-        createdAt: legacyInstalledAt,
-        source: "auto-update",
-      };
-    }
-
-    // Unknown/corrupt -> clear to avoid stale modals on future launches
     log.warn("[AUTO-UPDATE] Found corrupt pending update marker; clearing.", {});
     fs.unlinkSync(pendingUpdatePath);
     return null;
@@ -1174,47 +1106,18 @@ function registerCoreDesktopIpcHandlers(): void {
   // Check for pending release notes (shown after auto-update restart)
   ipcMain.handle("get-pending-release-notes", () => {
     try {
-      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      const pendingUpdatePath = pendingUpdateMarkerPath();
       const marker = readPendingUpdateMarker(pendingUpdatePath);
       if (!marker) {
         return null;
       }
 
-      const currentVersion = app.getVersion();
-      const targetVersion = String(marker.targetVersion || "").trim();
-
-      // Version mismatch: never show stale modal; clear marker.
-      if (!targetVersion || currentVersion !== targetVersion) {
-        log.warn("[AUTO-UPDATE] Pending update marker targetVersion does not match running version; clearing.", {
-          currentVersion,
-          targetVersion,
-        });
-        try {
-          fs.unlinkSync(pendingUpdatePath);
-        } catch {}
-        return null;
-      }
-
-      // Fresh install / no-op safety: if previous == target, do not show.
-      if (marker.previousVersion === marker.targetVersion) {
-        log.warn("[AUTO-UPDATE] Pending update marker has no version transition; clearing.", {
-          currentVersion,
-        });
-        try {
-          fs.unlinkSync(pendingUpdatePath);
-        } catch {}
-        return null;
-      }
-
-      // Fresh install / stale file safety:
-      // Only show shortly after the updater-triggered relaunch, not days/weeks later.
-      // This prevents old markers from showing up after downloading a "fresh installer".
-      const maxAgeMs = 30 * 60 * 1000; // 30 minutes
-      const ageMs = Date.now() - marker.createdAt;
-      if (!(ageMs >= 0 && ageMs <= maxAgeMs)) {
-        log.warn("[AUTO-UPDATE] Pending update marker is too old; clearing.", {
-          targetVersion,
-          ageMs,
+      const decision = decidePendingReleaseNotes(marker, app.getVersion());
+      if (decision.action === "clear") {
+        log.warn("[AUTO-UPDATE] Pending update marker cleared by policy", {
+          reason: decision.reason,
+          currentVersion: app.getVersion(),
+          targetVersion: marker.targetVersion,
         });
         try {
           fs.unlinkSync(pendingUpdatePath);
@@ -1223,13 +1126,13 @@ function registerCoreDesktopIpcHandlers(): void {
       }
 
       // One-shot consumption: return once, then delete so it won't show on future launches
-      // (prevents leftover modals after reinstalling the same version).
-      const payload = marker;
       try {
         fs.unlinkSync(pendingUpdatePath);
-        log.info("[AUTO-UPDATE] Consumed pending release notes marker", { targetVersion });
+        log.info("[AUTO-UPDATE] Consumed pending release notes marker", {
+          targetVersion: decision.marker.targetVersion,
+        });
       } catch {}
-      return payload;
+      return decision.marker;
     } catch (err: any) {
       log.error('[AUTO-UPDATE] Failed to read pending update info:', err?.message);
     }
@@ -1239,7 +1142,7 @@ function registerCoreDesktopIpcHandlers(): void {
   // Clear pending release notes after modal is shown
   ipcMain.handle("clear-pending-release-notes", () => {
     try {
-      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      const pendingUpdatePath = pendingUpdateMarkerPath();
       if (fs.existsSync(pendingUpdatePath)) {
         fs.unlinkSync(pendingUpdatePath);
         log.info('[AUTO-UPDATE] Cleared pending release notes');
@@ -1383,15 +1286,12 @@ function registerUpdaterIpcHandlers(): void {
       // Get update info from argument or from autoUpdater cache
       const updateInfo = updateInfoArg || (autoUpdater as any).updateInfo;
       if (updateInfo) {
-        const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
-        const pendingData: PendingUpdateMarkerV2 = {
-          schemaVersion: 2,
+        const pendingUpdatePath = pendingUpdateMarkerPath();
+        const pendingData = buildPendingUpdateMarker({
           previousVersion: app.getVersion(),
           targetVersion: String(updateInfo.version || "").trim(),
-          releaseNotes: normalizeReleaseNotes(updateInfo.releaseNotes),
-          createdAt: Date.now(),
-          source: "auto-update",
-        };
+          releaseNotes: updateInfo.releaseNotes,
+        });
         fs.writeFileSync(pendingUpdatePath, JSON.stringify(pendingData, null, 2));
         log.info('[AUTO-UPDATE] Saved pending update info for post-restart modal', {
           previousVersion: pendingData.previousVersion,
@@ -1576,6 +1476,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       } else {
         // Keep Install Now in this session as well as across restart.
         updateReadyToInstall = true;
+        updateRetryController.markReadyToInstall();
         log.info("Preserving ready-to-install marker despite stale update-downloaded", {
           current: currentVersion,
           staleDownloaded: downloadedVersion,
@@ -1594,6 +1495,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
 
     resetUpdateErrorEpisode("update-downloaded");
     updateReadyToInstall = true;
+    updateRetryController.markReadyToInstall();
     writeReadyToInstallMarker({
       version: info.version,
       releaseNotes: normalizeReleaseNotes(info.releaseNotes),
@@ -2044,11 +1946,6 @@ async function completeAuthCallback(callbackUrl: string): Promise<{ nextLocation
 
   return { nextLocation: response.headers.get("location") || undefined };
 }
-
-type OpenAuthWindowResult =
-  | { ok: true }
-  | { ok: false; blocked: true }
-  | { ok: false; blocked: false };
 
 function normalizeDesktopOAuthLoginUrl(loginUrl: string): string {
   const registeredScheme = getOAuthScheme(!!process.defaultApp);
@@ -2567,6 +2464,24 @@ async function navigateMainWindow(pathSuffix: string): Promise<void> {
   focusMainWindow();
 }
 
+const authHandoff = createAuthHandoff({
+  defaultApp: !!process.defaultApp,
+  openAuthWindow,
+  setSessionCookie: setBackendSessionCookie,
+  completeAuthCallback,
+  getBackendBase,
+  clearBackendSessionCookie,
+  emitSessionChanged: emitRendererSessionChanged,
+  emitRendererLog,
+  navigateMainWindow,
+  loadCallbackFallback: async (callbackUrl: string) => {
+    const mainWin = await ensureMainWindow("/app");
+    await mainWin.loadURL(callbackUrl);
+    focusMainWindow();
+  },
+  log,
+});
+
 async function handleDesktopLogoutNavigation(
   event: { preventDefault: () => void },
   navigationUrl: string,
@@ -2579,83 +2494,19 @@ async function handleDesktopLogoutNavigation(
   const returnTo = parseDesktopLogoutReturnTo(navigationUrl);
   log.info(`[NAVIGATION] Intercepted desktop logout ${source}:`, navigationUrl);
   emitRendererLog("info", `[NAVIGATION] Intercepted desktop logout ${source}`, { navigationUrl, returnTo });
-  void handleDesktopLogout(returnTo);
-}
-
-async function handleDesktopLogout(returnTo: string = "/app"): Promise<void> {
-  await clearBackendSessionCookie("desktop-logout");
-  emitRendererSessionChanged(false);
-  const pathSuffix = returnTo.startsWith("/") ? returnTo : "/app";
-  await navigateMainWindow(pathSuffix);
+  void authHandoff.completeLogout(returnTo);
 }
 
 async function handleDeepLink(url: string): Promise<void> {
   log.info("[PROTOCOL] Received deep-link:", url);
   emitRendererLog("info", "[PROTOCOL] Received deep-link", { url });
-  const callbackPrefix = oauthCallbackPrefix(!!process.defaultApp);
-  const isAuthCallback =
-    url.startsWith(`${callbackPrefix}`) ||
-    url.startsWith(`${DATAHOPPER_SCHEME}://callback`) ||
-    url.startsWith(`${DATAHOPPER_DEV_SCHEME}://callback`);
+  const isAuthCallback = isAuthCallbackUrl(url, !!process.defaultApp);
   win?.webContents.send("dh:track-event", "desktop_deep_link_received", {
     link_type: isAuthCallback ? "auth_callback" : "other",
     event_category: "Desktop",
   });
 
-  if (isAuthCallback) {
-    try {
-      const urlObj = new URL(url);
-      const hasCodeParam = urlObj.searchParams.has("code");
-      const sessionParam = urlObj.searchParams.get("session");
-      log.info("[PROTOCOL] Parsed deep-link params:", {
-        hasCodeParam,
-        hasSessionParam: Boolean(sessionParam),
-        rawQuery: urlObj.search,
-      });
-      emitRendererLog("info", "[PROTOCOL] Parsed deep-link params", {
-        hasCodeParam,
-        hasSessionParam: Boolean(sessionParam),
-        rawQuery: urlObj.search,
-      });
-
-      if (sessionParam) {
-        try {
-          await setBackendSessionCookie(sessionParam);
-          emitRendererLog("info", "[PROTOCOL] ✅ Session cookie stored from deep-link");
-          emitRendererSessionChanged(true);
-        } catch (err: any) {
-          log.error("[PROTOCOL] ❌ Failed to set session cookie:", err?.message, err?.stack);
-          emitRendererLog("error", "[PROTOCOL] ❌ Failed to set session cookie", {
-            error: err?.message,
-          });
-        }
-      } else {
-        log.warn("[PROTOCOL] Deep-link did not include session param; cookie sync will be skipped");
-        emitRendererLog("warn", "[PROTOCOL] Deep-link missing session param; cookie sync skipped");
-      }
-
-      if (!hasCodeParam) {
-        log.info("[PROTOCOL] Deep-link callback without code param - user already authenticated");
-        emitRendererLog("info", "[PROTOCOL] Deep-link without code param; assuming authenticated");
-        await navigateMainWindow("/app");
-      } else {
-        const callbackUrl = url.replace(/^datahopper-dev:\/\/callback|^datahopper:\/\/callback/, getBackendBase() + "/callback");
-        try {
-          const { nextLocation } = await completeAuthCallback(callbackUrl);
-          log.info("[PROTOCOL] Auth callback completed", { originalNextLocation: nextLocation });
-          await navigateMainWindow("/app");
-        } catch (err: any) {
-          log.error("[PROTOCOL] Failed to complete callback via net.fetch, falling back to window load", {
-            error: err?.message,
-          });
-          const mainWin = await ensureMainWindow("/app");
-          await mainWin.loadURL(callbackUrl);
-          focusMainWindow();
-        }
-      }
-    } catch (err: any) {
-      log.error("[PROTOCOL] Failed to handle callback:", err?.message);
-    }
+  if (await authHandoff.onProtocolUrl(url)) {
     return;
   }
 
@@ -2761,11 +2612,10 @@ app.whenReady().then(async () => {
     ipcMain.handle("dh:grpc-bidi-stream-end", handleGrpcBidiStreamEnd);
     ipcMain.handle("dh:grpc-bidi-stream-cancel", handleGrpcBidiStreamCancel);
     ipcMain.handle("dh:open-auth-window", (_event, loginUrl: string) => {
-      return openAuthWindow(loginUrl);
+      return authHandoff.beginLogin(loginUrl);
     });
     ipcMain.handle("dh:complete-logout", async (_event, returnTo?: string) => {
-      const pathSuffix = typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : "/app";
-      await handleDesktopLogout(pathSuffix);
+      await authHandoff.completeLogout(returnTo);
       return { ok: true };
     });
     ipcHandlersRegistered = true;

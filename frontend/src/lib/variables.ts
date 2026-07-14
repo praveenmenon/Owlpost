@@ -1,5 +1,23 @@
 export const VAR_REGEX = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Replace `{{ key }}` placeholders. Unknown keys left intact. Replace errors swallowed. */
+export function substituteVariables(text: string, vars: Record<string, string>): string {
+  if (typeof text !== 'string') return text as unknown as string;
+  let out = text;
+  try {
+    for (const [k, v] of Object.entries(vars || {})) {
+      out = out.replace(new RegExp(`\\{\\{\\s*${escapeRegExp(k)}\\s*\\}}`, 'g'), String(v ?? ''));
+    }
+  } catch {
+    // leave `out` as last good value
+  }
+  return out;
+}
+
 export type VariableSpan = {
   from: number;
   to: number;

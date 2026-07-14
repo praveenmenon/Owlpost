@@ -6,6 +6,7 @@ import {
   findVariableSpans,
   maskVariablesForJsonValidation,
   maskVariablesForJsonValidationWithMap,
+  substituteVariables,
 } from './variables';
 
 describe('variables helpers', () => {
@@ -50,5 +51,24 @@ describe('variables helpers', () => {
     const malformed = findMalformedPlaceholderSpans('x={{bad!}} y={{name} z=}}');
     expect(malformed.length).toBeGreaterThan(0);
     expect(malformed[0]?.message).toMatch(/Invalid variable name|Stray/i);
+  });
+});
+
+describe('substituteVariables', () => {
+  it('replaces known keys with whitespace-tolerant placeholders', () => {
+    expect(substituteVariables('https://{{ host }}/{{path}}', { host: 'api.example', path: 'v1' }))
+      .toBe('https://api.example/v1');
+  });
+
+  it('leaves unknown placeholders intact', () => {
+    expect(substituteVariables('{{known}}-{{missing}}', { known: 'x' })).toBe('x-{{missing}}');
+  });
+
+  it('treats nullish values as empty string', () => {
+    expect(substituteVariables('a{{k}}b', { k: undefined as unknown as string })).toBe('ab');
+  });
+
+  it('returns non-stringish input coerced via String for empty', () => {
+    expect(substituteVariables('', {})).toBe('');
   });
 });
