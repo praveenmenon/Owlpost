@@ -156,17 +156,33 @@ func (w *PostgresWriter) UpgradeSample(ctx context.Context, ownerID uuid.UUID, o
 
 	w.lockOwner(ctx, tx, ownerID, ownerSub, hasUID)
 
-	if hasUID && fromVersion < bundle.Version {
-		if _, err := applyVersionUpgrade(ctx, tx, collectionID, ownerID, ownerSub, fromVersion, bundle, colExists); err != nil {
-			return err
-		}
-	} else {
-		if _, err := applyCollectionUpgrades(ctx, tx, collectionID, bundle, colExists); err != nil {
-			return err
-		}
+	if err := upgradeSampleTx(ctx, tx, collectionID, ownerID, ownerSub, hasUID, fromVersion, bundle, colExists); err != nil {
+		return err
 	}
 
 	return tx.Commit(ctx)
+}
+
+// upgradeSampleTx mirrors the old httpapi upgradeSampleCollectionTx: when the
+// stored seed version is behind the bundle version, run the full version
+// bump; otherwise only apply lightweight collection upgrades.
+func upgradeSampleTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	collectionID uuid.UUID,
+	ownerID uuid.UUID,
+	ownerSub string,
+	hasUID bool,
+	fromVersion int,
+	bundle SampleBundle,
+	colExists bool,
+) error {
+	if hasUID && fromVersion < bundle.Version {
+		_, err := applyVersionUpgrade(ctx, tx, collectionID, ownerID, ownerSub, fromVersion, bundle, colExists)
+		return err
+	}
+	_, err := applyCollectionUpgrades(ctx, tx, collectionID, bundle, colExists)
+	return err
 }
 
 // InsertSampleBundle implements SeedWriter.
@@ -199,7 +215,12 @@ func (w *PostgresWriter) InsertSampleBundle(ctx context.Context, ownerID uuid.UU
 	// concurrent Ensure, or a legacy row without the seeded preference set).
 	sampleColID := findSampleID(ctx, tx, ownerID, ownerSub, hasUID, colExists)
 	if sampleColID != uuid.Nil {
-		if _, err := applyCollectionUpgrades(ctx, tx, sampleColID, bundle, colExists); err != nil {
+		// Match the pre-refactor insert race path: run the full upgrade
+		// (version bump + request upserts when behind) before marking seeded.
+		// applyCollectionUpgrades alone would leave missing requests in place
+		// and never persist the seed-version preference.
+		fromVersion := seedVersion(ctx, tx, ownerID, hasUID)
+		if err := upgradeSampleTx(ctx, tx, sampleColID, ownerID, ownerSub, hasUID, fromVersion, bundle, colExists); err != nil {
 			return uuid.Nil, false, err
 		}
 		if err := markSeeded(ctx, tx, ownerID); err != nil {
