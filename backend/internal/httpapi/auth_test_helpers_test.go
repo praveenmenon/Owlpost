@@ -97,13 +97,17 @@ func newIntegrationTestRouter(pool *pgxpool.Pool) *gin.Engine {
 func newIntegrationTestRouterWithConfig(pool *pgxpool.Pool, cfg *config.Config) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
+	logger := zerolog.New(nil).Level(zerolog.Disabled)
 	reg := registry.NewService()
 	if pool != nil {
 		reg = reg.WithRepository(registry.NewRepository(pool))
 	}
-	wk := workspace.NewService(store.NewInMemoryStore())
+	var collectionsRepo workspace.CollectionsRepository
+	if pool != nil {
+		collectionsRepo = workspace.NewPostgresCollectionsRepository(pool, logger)
+	}
+	wk := workspace.NewService(store.NewInMemoryStore(), collectionsRepo)
 	run := runner.NewService(reg)
-	logger := zerolog.New(nil).Level(zerolog.Disabled)
 	if err := RegisterRoutes(r, reg, wk, run, logger, cfg, nil, pool); err != nil {
 		panic(err)
 	}

@@ -1,7 +1,10 @@
 package workspace
 
 import (
+	"context"
 	"testing"
+
+	"github.com/google/uuid"
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
@@ -38,7 +41,7 @@ func TestWorkspaceService(t *testing.T) {
 			ProtoRoots:  []string{"/path/to/protos"},
 		}
 
-		collection, err := service.CreateCollection(&req)
+		collection, err := service.CreateCollection(context.Background(), uuid.Nil, "", &req)
 		if err != nil {
 			t.Errorf("Failed to create collection: %v", err)
 		}
@@ -62,16 +65,16 @@ func TestWorkspaceService(t *testing.T) {
 
 	t.Run("CreateRequest", func(t *testing.T) {
 		// First create a collection
-		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+		collection, _ := service.CreateCollection(context.Background(), uuid.Nil, "", &types.CreateCollectionRequest{
 			Name: "Test Collection for Request",
 		})
 
 		req := types.CreateRequestRequest{
-			Name:         "Test Request",
-			Method:       "POST",
-			URL:          "{{base_url}}/api/test",
-			ProtoMessage: "user.v1.CreateUserRequest",
-			ResponseType: "user.v1.CreateUserResponse",
+			Name:           "Test Request",
+			Method:         "POST",
+			URL:            "{{base_url}}/api/test",
+			ProtoMessage:   "user.v1.CreateUserRequest",
+			ResponseType:   "user.v1.CreateUserResponse",
 			TimeoutSeconds: 30,
 		}
 
@@ -106,7 +109,7 @@ func TestWorkspaceService(t *testing.T) {
 	})
 
 	t.Run("CreateRequest_PreservesHttpBodyMode", func(t *testing.T) {
-		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+		collection, _ := service.CreateCollection(context.Background(), uuid.Nil, "", &types.CreateCollectionRequest{
 			Name: "Test Collection for JSON mode",
 		})
 
@@ -129,11 +132,11 @@ func TestWorkspaceService(t *testing.T) {
 	})
 
 	t.Run("GetCollection", func(t *testing.T) {
-		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+		collection, _ := service.CreateCollection(context.Background(), uuid.Nil, "", &types.CreateCollectionRequest{
 			Name: "Test Collection for Get",
 		})
 
-		retrieved, err := service.GetCollection(collection.ID)
+		retrieved, err := service.GetCollection(context.Background(), collection.ID, uuid.Nil, "")
 		if err != nil {
 			t.Errorf("Failed to get collection: %v", err)
 		}
@@ -148,14 +151,14 @@ func TestWorkspaceService(t *testing.T) {
 	})
 
 	t.Run("GetRequest", func(t *testing.T) {
-		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+		collection, _ := service.CreateCollection(context.Background(), uuid.Nil, "", &types.CreateCollectionRequest{
 			Name: "Test Collection for Get Request",
 		})
 
 		request, _ := service.CreateRequest(collection.ID, &types.CreateRequestRequest{
-			Name:         "Test Request for Get",
-			Method:       "GET",
-			URL:          "/api/test",
+			Name:   "Test Request for Get",
+			Method: "GET",
+			URL:    "/api/test",
 		})
 
 		retrieved, err := service.GetRequest(collection.ID, request.ID)
@@ -173,22 +176,22 @@ func TestWorkspaceService(t *testing.T) {
 	})
 
 	t.Run("UpdateRequest", func(t *testing.T) {
-		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+		collection, _ := service.CreateCollection(context.Background(), uuid.Nil, "", &types.CreateCollectionRequest{
 			Name: "Test Collection for Update",
 		})
 
 		request, _ := service.CreateRequest(collection.ID, &types.CreateRequestRequest{
-			Name:         "Test Request for Update",
-			Method:       "GET",
-			URL:          "/api/test",
+			Name:   "Test Request for Update",
+			Method: "GET",
+			URL:    "/api/test",
 		})
 
 		updateReq := types.UpdateRequestRequest{
-			Name:         "Updated Request",
-			Method:       "POST",
-			URL:          "/api/updated",
-			ProtoMessage: "user.v1.UpdateUserRequest",
-			ResponseType: "user.v1.UpdateUserResponse",
+			Name:           "Updated Request",
+			Method:         "POST",
+			URL:            "/api/updated",
+			ProtoMessage:   "user.v1.UpdateUserRequest",
+			ResponseType:   "user.v1.UpdateUserResponse",
 			TimeoutSeconds: 60,
 		}
 
@@ -223,7 +226,7 @@ func TestWorkspaceService(t *testing.T) {
 	})
 
 	t.Run("UpdateRequest_ClearsRawJSONBody", func(t *testing.T) {
-		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+		collection, _ := service.CreateCollection(context.Background(), uuid.Nil, "", &types.CreateCollectionRequest{
 			Name: "Test Collection for JSON clear",
 		})
 
@@ -252,11 +255,11 @@ func TestWorkspaceService(t *testing.T) {
 
 	t.Run("ListCollections", func(t *testing.T) {
 		// Create a few collections
-		service.CreateCollection(&types.CreateCollectionRequest{Name: "Collection 1"})
-		service.CreateCollection(&types.CreateCollectionRequest{Name: "Collection 2"})
-		service.CreateCollection(&types.CreateCollectionRequest{Name: "Collection 3"})
+		service.CreateCollection(context.Background(), uuid.Nil, "", &types.CreateCollectionRequest{Name: "Collection 1"})
+		service.CreateCollection(context.Background(), uuid.Nil, "", &types.CreateCollectionRequest{Name: "Collection 2"})
+		service.CreateCollection(context.Background(), uuid.Nil, "", &types.CreateCollectionRequest{Name: "Collection 3"})
 
-		collections, err := service.ListCollections()
+		collections, err := service.ListCollections(context.Background(), uuid.Nil, "")
 		if err != nil {
 			t.Errorf("Failed to list collections: %v", err)
 		}
@@ -306,31 +309,31 @@ func TestWorkspaceService(t *testing.T) {
 	})
 
 	t.Run("DeleteCollection", func(t *testing.T) {
-		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+		collection, _ := service.CreateCollection(context.Background(), uuid.Nil, "", &types.CreateCollectionRequest{
 			Name: "Test Collection for Delete",
 		})
 
-		err := service.DeleteCollection(collection.ID)
+		err := service.DeleteCollection(context.Background(), collection.ID, uuid.Nil, "")
 		if err != nil {
 			t.Errorf("Failed to delete collection: %v", err)
 		}
 
 		// Try to get the deleted collection
-		_, err = service.GetCollection(collection.ID)
+		_, err = service.GetCollection(context.Background(), collection.ID, uuid.Nil, "")
 		if err == nil {
 			t.Error("Expected error when getting deleted collection")
 		}
 	})
 
 	t.Run("DeleteRequest", func(t *testing.T) {
-		collection, _ := service.CreateCollection(&types.CreateCollectionRequest{
+		collection, _ := service.CreateCollection(context.Background(), uuid.Nil, "", &types.CreateCollectionRequest{
 			Name: "Test Collection for Delete Request",
 		})
 
 		request, _ := service.CreateRequest(collection.ID, &types.CreateRequestRequest{
-			Name:         "Test Request for Delete",
-			Method:       "GET",
-			URL:          "/api/test",
+			Name:   "Test Request for Delete",
+			Method: "GET",
+			URL:    "/api/test",
 		})
 
 		err := service.DeleteRequest(collection.ID, request.ID)
@@ -348,9 +351,9 @@ func TestWorkspaceService(t *testing.T) {
 
 // Mock store implementation for testing
 type mockStore struct {
-	collections map[string]*types.Collection
+	collections  map[string]*types.Collection
 	environments map[string]*types.Environment
-	nextID      int
+	nextID       int
 }
 
 func (m *mockStore) CreateCollection(collection *types.Collection) error {

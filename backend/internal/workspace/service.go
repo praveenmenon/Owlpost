@@ -1,26 +1,49 @@
 package workspace
 
 import (
+	"context"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/praveenmenon/Owlpost/backend/internal/store"
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 // Service provides workspace management functionality
 type Service struct {
-	store store.Store
+	store       store.Store
+	collections CollectionsRepository
 }
 
-// NewService creates a new workspace service
-func NewService(store store.Store) *Service {
+// NewService creates a new workspace service. Requests/environments continue
+// to go through store.Store. Collections go through repo when provided;
+// otherwise a memory adapter wrapping store is constructed so callers that
+// don't pass a repository (e.g. the no-DB path) keep working unchanged.
+func NewService(s store.Store, repo ...CollectionsRepository) *Service {
+	var collectionsRepo CollectionsRepository
+	if len(repo) > 0 && repo[0] != nil {
+		collectionsRepo = repo[0]
+	} else {
+		collectionsRepo = newMemoryCollectionsRepository(s)
+	}
 	return &Service{
-		store: store,
+		store:       s,
+		collections: collectionsRepo,
 	}
 }
 
-// CreateCollection creates a new collection
-func (s *Service) CreateCollection(req *types.CreateCollectionRequest) (*types.Collection, error) {
+// ListCollections returns collections visible to the given owner.
+func (s *Service) ListCollections(ctx context.Context, ownerID uuid.UUID, ownerSub string) ([]*types.Collection, error) {
+	return s.collections.ListByOwner(ctx, ownerID, ownerSub)
+}
+
+// GetCollection retrieves a collection by ID, scoped to the given owner.
+func (s *Service) GetCollection(ctx context.Context, id string, ownerID uuid.UUID, ownerSub string) (*types.Collection, error) {
+	return s.collections.GetByID(ctx, id, ownerID, ownerSub)
+}
+
+// CreateCollection creates a new collection owned by the given owner.
+func (s *Service) CreateCollection(ctx context.Context, ownerID uuid.UUID, ownerSub string, req *types.CreateCollectionRequest) (*types.Collection, error) {
 	collection := &types.Collection{
 		Name:        req.Name,
 		Description: req.Description,
@@ -31,32 +54,22 @@ func (s *Service) CreateCollection(req *types.CreateCollectionRequest) (*types.C
 		UpdatedAt:   time.Now(),
 	}
 
-	if err := s.store.CreateCollection(collection); err != nil {
+	if err := s.collections.Create(ctx, ownerID, ownerSub, collection); err != nil {
 		return nil, err
 	}
 
 	return collection, nil
 }
 
-// GetCollection retrieves a collection by ID
-func (s *Service) GetCollection(id string) (*types.Collection, error) {
-	return s.store.GetCollection(id)
-}
-
-// ListCollections returns all collections
-func (s *Service) ListCollections() ([]*types.Collection, error) {
-	return s.store.ListCollections()
-}
-
-// UpdateCollection updates an existing collection
-func (s *Service) UpdateCollection(collection *types.Collection) error {
+// UpdateCollection updates an existing collection, scoped to the given owner.
+func (s *Service) UpdateCollection(ctx context.Context, ownerID uuid.UUID, ownerSub string, collection *types.Collection) error {
 	collection.UpdatedAt = time.Now()
-	return s.store.UpdateCollection(collection)
+	return s.collections.Update(ctx, collection, ownerID, ownerSub)
 }
 
-// DeleteCollection removes a collection
-func (s *Service) DeleteCollection(id string) error {
-	return s.store.DeleteCollection(id)
+// DeleteCollection removes a collection, scoped to the given owner.
+func (s *Service) DeleteCollection(ctx context.Context, id string, ownerID uuid.UUID, ownerSub string) error {
+	return s.collections.Delete(ctx, id, ownerID, ownerSub)
 }
 
 // CreateRequest adds a new request to a collection
@@ -119,9 +132,9 @@ func (s *Service) UpdateRequest(collectionID string, req *types.UpdateRequestReq
 	if req.ResponseType != "" {
 		existing.ResponseType = req.ResponseType
 	}
-    if req.ErrorResponseType != "" {
-        existing.ErrorResponseType = req.ErrorResponseType
-    }
+	if req.ErrorResponseType != "" {
+		existing.ErrorResponseType = req.ErrorResponseType
+	}
 	if req.Headers != nil {
 		existing.Headers = req.Headers
 	}

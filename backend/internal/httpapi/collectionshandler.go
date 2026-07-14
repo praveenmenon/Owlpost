@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -18,115 +17,59 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
+	"github.com/praveenmenon/Owlpost/backend/internal/workspace"
 )
 
 // Collections
 func (api *API) listCollections(c *gin.Context) {
+	ctx := c.Request.Context()
+	user, ok := api.authUserFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+		return
+	}
+
 	if api.pool != nil {
-		ctx := c.Request.Context()
-		user, ok := api.authUserFromContext(c)
-		if !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
-			return
-		}
-
-		var colExists bool
-		_ = api.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='collections' AND column_name='is_sample')`).Scan(&colExists)
-
-		uid := user.UserID
-		ownerSub := user.Sub
-		if err := api.ensureSampleSeeded(ctx, uid, ownerSub); err != nil {
+		if err := api.ensureSampleSeeded(ctx, user.UserID, user.Sub); err != nil {
 			api.logger.Warn().Err(err).Msg("Failed to seed sample collection")
 		}
-
-		collections, err := api.scanCollectionsForUser(ctx, user, colExists)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to query collections")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list collections"})
-			return
-		}
-
-		c.JSON(http.StatusOK, collections)
-		return
 	}
 
-	collections, err := api.workspace.ListCollections()
+	collections, err := api.workspace.ListCollections(ctx, user.UserID, user.Sub)
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to list collections")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list collections"})
 		return
 	}
+
+	api.attachCollectionRequests(ctx, collections)
+
 	c.JSON(http.StatusOK, collections)
 }
 
-func (api *API) scanCollectionsForUser(ctx context.Context, user AuthUser, colExists bool) ([]*types.Collection, error) {
-	ownerWhere := collectionOwnerWhereSQL("", 1, 2)
-	hasRPCStats := api.collectionsTableHasRPCStatsColumns(ctx)
-	var rows pgx.Rows
-	var err error
-	if colExists {
-		if hasRPCStats {
-			rows, err = api.pool.Query(ctx,
-				`SELECT id, name, description, is_sample, created_at, rpc_method_count, protos_ready FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
-				user.UserID, user.Sub)
-		} else {
-			rows, err = api.pool.Query(ctx,
-				`SELECT id, name, description, is_sample, created_at FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
-				user.UserID, user.Sub)
-		}
-	} else {
-		api.logger.Warn().Msg("Migration not applied - using old query without is_sample")
-		rows, err = api.pool.Query(ctx,
-			`SELECT id, name, description, created_at FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
-			user.UserID, user.Sub)
+// attachCollectionRequests fills in Requests (and recomputes Stats once
+// requests are known) for any collection the repository returned without
+// them. Only needed for the Postgres path: the memory repository already
+// returns fully-populated collections straight from the in-memory store.
+func (api *API) attachCollectionRequests(ctx context.Context, collections []*types.Collection) {
+	if api.pool == nil {
+		return
 	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
 	hasJSONCols := api.requestsTableHasJSONBodyColumns(ctx)
-	collections := make([]*types.Collection, 0)
-	for rows.Next() {
-		var id uuid.UUID
-		var name string
-		var desc sql.NullString
-		var isSample bool
-		var createdAt time.Time
-		var rpcMethodCount int
-		var protosReady bool = true
-		var scanErr error
-		if colExists {
-			if hasRPCStats {
-				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt, &rpcMethodCount, &protosReady)
-			} else {
-				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt)
-			}
-		} else {
-			scanErr = rows.Scan(&id, &name, &desc, &createdAt)
-			isSample = false
-		}
-		if scanErr != nil {
+	for _, col := range collections {
+		if col == nil || len(col.Requests) > 0 {
 			continue
 		}
-		requests := api.loadCollectionRequestsCompat(ctx, id, name, hasJSONCols)
-		col := &types.Collection{
-			ID:          id.String(),
-			Name:        name,
-			Description: desc.String,
-			IsSample:    isSample,
-			ProtoRoots:  []string{},
-			Variables:   map[string]string{},
-			Requests:    requests,
-			CreatedAt:   createdAt,
-			UpdatedAt:   createdAt,
+		id, err := uuid.Parse(col.ID)
+		if err != nil {
+			continue
 		}
-		if hasRPCStats {
-			col.Stats = buildCollectionStats(requests, rpcMethodCount, protosReady)
+		requests := api.loadCollectionRequestsCompat(ctx, id, col.Name, hasJSONCols)
+		col.Requests = requests
+		if col.Stats != nil {
+			col.Stats = buildCollectionStats(requests, col.Stats.RpcMethodCount, col.Stats.ProtosReady)
 		}
-		collections = append(collections, col)
 	}
-	return collections, nil
 }
 
 func (api *API) createCollection(c *gin.Context) {
@@ -136,42 +79,17 @@ func (api *API) createCollection(c *gin.Context) {
 		return
 	}
 
-	if api.pool != nil {
-		ctx := c.Request.Context()
-		user, ok := api.authUserFromContext(c)
-		if !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
-			return
-		}
-		id := uuid.New()
-		var desc sql.NullString
-		if strings.TrimSpace(req.Description) != "" {
-			desc = sql.NullString{String: req.Description, Valid: true}
-		}
-		_, err := api.pool.Exec(ctx, `INSERT INTO collections (id, name, description, owner_id, owner_sub) VALUES ($1,$2,$3,$4,$5)`,
-			id, req.Name, desc, user.UserID, user.Sub)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to insert collection")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"})
-			return
-		}
-		c.JSON(http.StatusCreated, &types.Collection{
-			ID:          id.String(),
-			Name:        req.Name,
-			Description: req.Description,
-			ProtoRoots:  req.ProtoRoots,
-			Variables:   req.Variables,
-			Requests:    []*types.Request{},
-			CreatedAt:   time.Now(),
-			UpdatedAt:   time.Now(),
-		})
+	ctx := c.Request.Context()
+	user, ok := api.authUserFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
 		return
 	}
 
-	collection, err := api.workspace.CreateCollection(&req)
+	collection, err := api.workspace.CreateCollection(ctx, user.UserID, user.Sub, &req)
 	if err != nil {
 		api.logger.Error().Err(err).Msg("Failed to create collection")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create collection"})
 		return
 	}
 	c.JSON(http.StatusCreated, collection)
@@ -179,47 +97,26 @@ func (api *API) createCollection(c *gin.Context) {
 
 func (api *API) getCollection(c *gin.Context) {
 	id := c.Param("id")
-	if api.pool != nil {
-		ctx := c.Request.Context()
-		user, ok := api.authUserFromContext(c)
-		if !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
-			return
-		}
-		var uuidID uuid.UUID
-		var name string
-		var desc sql.NullString
-		var isSample bool
-		var createdAt time.Time
-		ownerWhere := collectionOwnerWhereSQL("", 2, 3)
-		row := api.pool.QueryRow(ctx,
-			`SELECT id, name, description, is_sample, created_at FROM collections WHERE id=$1 AND `+ownerWhere,
-			id, user.UserID, user.Sub)
-		if err := row.Scan(&uuidID, &name, &desc, &isSample, &createdAt); err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
-			return
-		}
-		hasJSONCols := api.requestsTableHasJSONBodyColumns(ctx)
-		requests := api.loadCollectionRequestsCompat(ctx, uuidID, name, hasJSONCols)
-		c.JSON(http.StatusOK, &types.Collection{
-			ID:          uuidID.String(),
-			Name:        name,
-			Description: desc.String,
-			IsSample:    isSample,
-			ProtoRoots:  []string{},
-			Variables:   map[string]string{},
-			Requests:    requests,
-			CreatedAt:   createdAt,
-			UpdatedAt:   createdAt,
-		})
+	ctx := c.Request.Context()
+	user, ok := api.authUserFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
 		return
 	}
 
-	collection, err := api.workspace.GetCollection(id)
+	collection, err := api.workspace.GetCollection(ctx, id, user.UserID, user.Sub)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
+		if errors.Is(err, workspace.ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
+			return
+		}
+		api.logger.Error().Err(err).Str("collectionId", id).Msg("Failed to get collection")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to get collection"})
 		return
 	}
+
+	api.attachCollectionRequests(ctx, []*types.Collection{collection})
+
 	c.JSON(http.StatusOK, collection)
 }
 
@@ -231,39 +128,21 @@ func (api *API) updateCollection(c *gin.Context) {
 		return
 	}
 
-	if api.pool != nil {
-		ctx := c.Request.Context()
-		user, ok := api.authUserFromContext(c)
-		if !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
-			return
-		}
-		var desc sql.NullString
-		if strings.TrimSpace(collection.Description) != "" {
-			desc = sql.NullString{String: collection.Description, Valid: true}
-		}
-		ownerWhere := collectionOwnerWhereSQL("", 4, 5)
-		ct, err := api.pool.Exec(ctx,
-			`UPDATE collections SET name=$2, description=$3 WHERE id=$1 AND `+ownerWhere,
-			id, collection.Name, desc, user.UserID, user.Sub)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to update collection")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection"})
-			return
-		}
-		if ct.RowsAffected() == 0 {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
-			return
-		}
-		collection.ID = id
-		c.JSON(http.StatusOK, &collection)
+	ctx := c.Request.Context()
+	user, ok := api.authUserFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
 		return
 	}
 
 	collection.ID = id
-	if err := api.workspace.UpdateCollection(&collection); err != nil {
+	if err := api.workspace.UpdateCollection(ctx, user.UserID, user.Sub, &collection); err != nil {
+		if errors.Is(err, workspace.ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
+			return
+		}
 		api.logger.Error().Err(err).Msg("Failed to update collection")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection"})
 		return
 	}
 	c.JSON(http.StatusOK, &collection)
@@ -271,33 +150,20 @@ func (api *API) updateCollection(c *gin.Context) {
 
 func (api *API) deleteCollection(c *gin.Context) {
 	id := c.Param("id")
-	if api.pool != nil {
-		ctx := c.Request.Context()
-		user, ok := api.authUserFromContext(c)
-		if !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
-			return
-		}
-		ownerWhere := collectionOwnerWhereSQL("", 2, 3)
-		ct, err := api.pool.Exec(ctx,
-			`DELETE FROM collections WHERE id=$1 AND `+ownerWhere,
-			id, user.UserID, user.Sub)
-		if err != nil {
-			api.logger.Error().Err(err).Msg("Failed to delete collection")
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete collection"})
-			return
-		}
-		if ct.RowsAffected() == 0 {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"message": "Collection deleted successfully"})
+	ctx := c.Request.Context()
+	user, ok := api.authUserFromContext(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
 		return
 	}
 
-	if err := api.workspace.DeleteCollection(id); err != nil {
+	if err := api.workspace.DeleteCollection(ctx, id, user.UserID, user.Sub); err != nil {
+		if errors.Is(err, workspace.ErrCollectionNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
+			return
+		}
 		api.logger.Error().Err(err).Msg("Failed to delete collection")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete collection"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Collection deleted successfully"})
