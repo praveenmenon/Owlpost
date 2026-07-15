@@ -9,6 +9,10 @@ describe('Marketing analytics', () => {
 
   it('getMarketingPageMeta maps marketing routes', async () => {
     const { getMarketingPageMeta } = await import('./analytics');
+    expect(getMarketingPageMeta('/')).toEqual({
+      page_type: 'marketing',
+      content_group: 'home',
+    });
     expect(getMarketingPageMeta('/home')).toEqual({
       page_type: 'marketing',
       content_group: 'home',
@@ -30,14 +34,14 @@ describe('Marketing analytics', () => {
 
   it('trackMarketingCTAClick sends cta_type and location', async () => {
     const { trackMarketingCTAClick } = await import('./analytics');
-    trackMarketingCTAClick('compare', 'header', '/home#compare');
+    trackMarketingCTAClick('compare', 'header', '/#compare');
     expect((window as any).gtag).toHaveBeenCalledWith(
       'event',
       'marketing_cta_click',
       expect.objectContaining({
         cta_type: 'compare',
         location: 'header',
-        link_target: '/home#compare',
+        link_target: '/#compare',
         event_category: 'Marketing',
       }),
     );

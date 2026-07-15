@@ -33,7 +33,7 @@ export const Home: React.FC = () => {
       <SEO
         title="Owlpost - Protobuf & gRPC API Client"
         description="Desktop app for testing Protobuf/gRPC APIs. Upload .proto files, build requests visually, and test your APIs in minutes—not hours."
-        path="/home"
+        path="/"
         structuredData={SOFTWARE_APPLICATION_JSONLD}
       />
       <Header />

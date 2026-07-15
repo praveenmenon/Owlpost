@@ -96,8 +96,8 @@ const RootRouter: React.FC = () => {
       <RouteChangeTracker />
       <MarketingThemeSync />
       <Routes>
-        <Route path="/" element={<Navigate to={isDesktop ? '/app' : '/home'} replace />} />
-        <Route path="/home" element={isDesktop ? <DesktopHome /> : <Home />} />
+        <Route path="/" element={isDesktop ? <Navigate to="/app" replace /> : <Home />} />
+        <Route path="/home" element={isDesktop ? <DesktopHome /> : <Navigate to="/" replace />} />
         <Route path="/features" element={<FeaturesPage />} />
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/docs" element={<DocsPage />} />
@@ -112,7 +112,7 @@ const RootRouter: React.FC = () => {
         <Route path="/profile" element={<><SEO title="Owlpost App" description="Owlpost application." path="/profile" noindex /><App /></>} />
         <Route path="/login" element={<><SEO title="Owlpost App" description="Owlpost application." path="/login" noindex /><LoginRedirect /></>} />
         {/* Fallback to home for any unmatched routes */}
-        <Route path="*" element={<Navigate to={isDesktop ? '/app' : '/home'} replace />} />
+        <Route path="*" element={<Navigate to={isDesktop ? '/app' : '/'} replace />} />
       </Routes>
     </BrowserRouter>
   )

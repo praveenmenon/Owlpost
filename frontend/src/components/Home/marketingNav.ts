@@ -7,5 +7,6 @@ export function scrollToMarketingSection(id: string) {
 }
 
 export function isOnHomePage(): boolean {
-  return window.location.pathname.replace(/\/$/, '') === '/home';
+  const p = window.location.pathname.replace(/\/$/, '') || '/';
+  return p === '/' || p === '/home';
 }
