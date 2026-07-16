@@ -9,6 +9,7 @@ import { initThemeEarly, migrateThemeToDesktopSettings, applyTheme, getStoredThe
 import { isMarketingPath, initMarketingTheme } from './lib/marketingTheme'
 import { syncLocalExecFromDesktop } from './lib/config'
 import { Home } from './components/Home/Home'
+import { HomeWebRedirect } from './components/HomeWebRedirect'
 import { DesktopHome } from './components/DesktopHome'
 import { DemoPage } from './components/Home/DemoPage'
 import { DocsPage } from './components/Home/DocsPage'
@@ -97,7 +98,7 @@ const RootRouter: React.FC = () => {
       <MarketingThemeSync />
       <Routes>
         <Route path="/" element={isDesktop ? <Navigate to="/app" replace /> : <Home />} />
-        <Route path="/home" element={isDesktop ? <DesktopHome /> : <Navigate to="/" replace />} />
+        <Route path="/home" element={isDesktop ? <DesktopHome /> : <HomeWebRedirect />} />
         <Route path="/features" element={<FeaturesPage />} />
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/docs" element={<DocsPage />} />

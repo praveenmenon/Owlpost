@@ -70,7 +70,12 @@ func (r *PostgresCollectionsRepository) probeColumn(ctx context.Context, column 
 	return exists, err
 }
 
-func (r *PostgresCollectionsRepository) hasIsSampleColumn(ctx context.Context) bool {
+// schemaProbeTimeout bounds information_schema probes that run under
+// singleflight. They must not inherit a caller's request ctx: the first
+// coalesced request's cancel would abort discovery for every waiter.
+const schemaProbeTimeout = 5 * time.Second
+
+func (r *PostgresCollectionsRepository) hasIsSampleColumn() bool {
 	if r.hasIsSample.Load() {
 		return true
 	}
@@ -78,7 +83,9 @@ func (r *PostgresCollectionsRepository) hasIsSampleColumn(ctx context.Context) b
 		if r.hasIsSample.Load() {
 			return true, nil
 		}
-		exists, err := r.probeColumn(ctx, "is_sample")
+		probeCtx, cancel := context.WithTimeout(context.Background(), schemaProbeTimeout)
+		defer cancel()
+		exists, err := r.probeColumn(probeCtx, "is_sample")
 		if err != nil {
 			r.logger.Warn().Err(err).Msg("failed to probe collections.is_sample column")
 			return false, nil
@@ -92,7 +99,7 @@ func (r *PostgresCollectionsRepository) hasIsSampleColumn(ctx context.Context) b
 	return ok
 }
 
-func (r *PostgresCollectionsRepository) hasRPCStatsColumns(ctx context.Context) bool {
+func (r *PostgresCollectionsRepository) hasRPCStatsColumns() bool {
 	if r.hasRPCStats.Load() {
 		return true
 	}
@@ -100,7 +107,9 @@ func (r *PostgresCollectionsRepository) hasRPCStatsColumns(ctx context.Context) 
 		if r.hasRPCStats.Load() {
 			return true, nil
 		}
-		exists, err := r.probeColumn(ctx, "rpc_method_count")
+		probeCtx, cancel := context.WithTimeout(context.Background(), schemaProbeTimeout)
+		defer cancel()
+		exists, err := r.probeColumn(probeCtx, "rpc_method_count")
 		if err != nil {
 			r.logger.Warn().Err(err).Msg("failed to probe collections.rpc_method_count column")
 			return false, nil
@@ -120,8 +129,8 @@ func (r *PostgresCollectionsRepository) hasRPCStatsColumns(ctx context.Context) 
 // logic).
 func (r *PostgresCollectionsRepository) ListByOwner(ctx context.Context, ownerID uuid.UUID, ownerSub string) ([]*types.Collection, error) {
 	ownerWhere := collectionsOwnerWhereSQL(1, 2)
-	colExists := r.hasIsSampleColumn(ctx)
-	hasRPCStats := colExists && r.hasRPCStatsColumns(ctx)
+	colExists := r.hasIsSampleColumn()
+	hasRPCStats := colExists && r.hasRPCStatsColumns()
 
 	var rows pgx.Rows
 	var err error
@@ -201,7 +210,7 @@ func (r *PostgresCollectionsRepository) GetByID(ctx context.Context, id string, 
 		return nil, err
 	}
 	ownerWhere := collectionsOwnerWhereSQL(2, 3)
-	colExists := r.hasIsSampleColumn(ctx)
+	colExists := r.hasIsSampleColumn()
 
 	var uuidID uuid.UUID
 	var name string

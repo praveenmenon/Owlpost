@@ -13,7 +13,7 @@ interface SEOProps {
 
 /** Per-route document title, meta description, canonical URL, and social tags. */
 export const SEO: FC<SEOProps> = ({ title, description, path, noindex, image, structuredData }) => {
-  const url = `${SITE_URL}${path === '/' ? '/' : path}`;
+  const url = `${SITE_URL}${path}`;
   const ogImage = image || DEFAULT_OG_IMAGE;
   return (
     <Helmet>
