@@ -17,7 +17,7 @@ export const Footer: React.FC<{ compact?: boolean }> = ({ compact = false }) => 
       <div className="mx-auto max-w-[1200px] flex flex-col md:flex-row justify-between items-center gap-6">
         <div className="flex flex-col md:flex-row items-center gap-12">
           <Link
-            to="/home"
+            to="/"
             onClick={() => trackMarketingFooterClick('home')}
             className="mkt-footer-brand flex items-center gap-2.5 font-bold text-xl no-underline"
           >

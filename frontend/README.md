@@ -54,11 +54,26 @@ The frontend expects the Owlpost backend to be running on `http://localhost:8080
 
 ## Hosted environments (Firebase Hosting)
 
-- **Prod**: `https://www.owlpostapp.com` (apex `https://owlpostapp.com` redirects to `www`)
+- **Prod**: marketing canonical host is apex `https://owlpostapp.com` (`www.owlpostapp.com` redirects to apex). App/Auth0 URL may still use `https://www.owlpostapp.com` until a dedicated auth pass.
 - **Test**: `https://test.owlpostapp.com`
 - **Dev**: `https://dev.owlpostapp.com`
 
 These domains map to the existing Firebase Hosting sites (`dh-web-prod`, `dh-web-test`, `dh-web-dev`) defined in the repo’s `firebase.json`.
+
+### SEO: deferred Playwright prerender
+
+Marketing pages stay CSR for now. Raw HTTP of `/` returning an empty `#root` is expected and is **not** the resume gate.
+
+**Resume Phase 5 only if**, after the SEO metadata/host deploy:
+
+1. Google Search Console → URL Inspection for `https://owlpostapp.com/`
+2. “View crawled page” shows no hero `h1` / marketing body copy
+
+Then add a post-`vite build` Playwright step (web builds only; skip `build:desktop`) that:
+
+- Visits `/`, `/features`, `/docs`, `/download`, `/download/{mac,windows,linux}`, `/support`, `/roadmap`, `/contact`, `/privacy`, `/terms`
+- Waits for `h1`, fails if `#root` is empty
+- Writes `dist/<route>/index.html` (and `dist/index.html` for `/`)
 
 ## Project Structure
 

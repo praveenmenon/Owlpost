@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
@@ -356,27 +357,48 @@ func (r *Repository) TouchProtobufUpdatedAt(ctx context.Context, id int) error {
 	return nil
 }
 
-// InsertOrUpsertUploadedProtobuf inserts a new versioned row or upserts on
-// (owner_id, name, content_sha256) so another owner's identical hash cannot steal the row.
+// InsertOrUpsertUploadedProtobuf inserts a new versioned row or updates the
+// owner's existing (name, content_sha256) row. Uses UPDATE-then-INSERT instead
+// of ON CONFLICT so uploads keep working across the 000011 index cutover
+// (old global vs owner-scoped unique indexes) in either deploy order.
 func (r *Repository) InsertOrUpsertUploadedProtobuf(ctx context.Context, ownerID uuid.UUID, name, content, version, contentSHA string, importPath *string) error {
 	if err := r.requirePool(); err != nil {
 		return err
 	}
-	_, err := r.pool.Exec(ctx, `
-		INSERT INTO protobufs (name, content, version, active, content_sha256, import_path, owner_id)
-		VALUES ($1, $2, $3, TRUE, $4, $5, $6)
-		ON CONFLICT (owner_id, name, content_sha256) DO UPDATE
-		SET content=EXCLUDED.content,
-			content_sha256=EXCLUDED.content_sha256,
-			version=EXCLUDED.version,
-			import_path=EXCLUDED.import_path,
-			active=TRUE,
-			deleted_at=NULL,
-			updated_at=NOW()`, name, content, version, contentSHA, importPath, ownerID)
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE protobufs
+		SET content=$1, version=$2, import_path=$3, active=TRUE, deleted_at=NULL, updated_at=NOW()
+		WHERE owner_id=$4 AND name=$5 AND content_sha256=$6`,
+		content, version, importPath, ownerID, name, contentSHA)
 	if err != nil {
-		return fmt.Errorf("failed to insert/upsert uploaded protobuf: %w", err)
+		return fmt.Errorf("failed to update uploaded protobuf: %w", err)
 	}
-	return nil
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	_, err = r.pool.Exec(ctx, `
+		INSERT INTO protobufs (name, content, version, active, content_sha256, import_path, owner_id)
+		VALUES ($1, $2, $3, TRUE, $4, $5, $6)`,
+		name, content, version, contentSHA, importPath, ownerID)
+	if err == nil {
+		return nil
+	}
+	// Concurrent insert or leftover uniqueness: refresh the owner-scoped row.
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		tag, uerr := r.pool.Exec(ctx, `
+			UPDATE protobufs
+			SET content=$1, version=$2, import_path=$3, active=TRUE, deleted_at=NULL, updated_at=NOW()
+			WHERE owner_id=$4 AND name=$5 AND content_sha256=$6`,
+			content, version, importPath, ownerID, name, contentSHA)
+		if uerr != nil {
+			return fmt.Errorf("failed to upsert uploaded protobuf after conflict: %w", uerr)
+		}
+		if tag.RowsAffected() > 0 {
+			return nil
+		}
+	}
+	return fmt.Errorf("failed to insert/upsert uploaded protobuf: %w", err)
 }
 
 // DeactivateOtherProtobufVersions deactivates other hashes for the same name+owner.

@@ -4,6 +4,9 @@
       "site": "dh-web-dev",
       "public": "frontend/dist",
       "ignore": ["**/.*", "**/node_modules/**"],
+      "redirects": [
+        { "source": "/home", "destination": "/", "type": 301 }
+      ],
       "rewrites": [
         { "source": "/login",    "run": { "serviceId": "dh-api-dev",  "region": "us-central1" } },
         { "source": "/logout",   "run": { "serviceId": "dh-api-dev",  "region": "us-central1" } },
@@ -25,6 +28,9 @@
       "site": "dh-web-test",
       "public": "frontend/dist",
       "ignore": ["**/.*", "**/node_modules/**"],
+      "redirects": [
+        { "source": "/home", "destination": "/", "type": 301 }
+      ],
       "rewrites": [
         { "source": "/login",    "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
         { "source": "/logout",   "run": { "serviceId": "dh-api-test", "region": "us-central1" } },
@@ -46,6 +52,9 @@
       "site": "dh-web-prod",
       "public": "frontend/dist",
       "ignore": ["**/.*", "**/node_modules/**"],
+      "redirects": [
+        { "source": "/home", "destination": "/", "type": 301 }
+      ],
       "rewrites": [
         { "source": "/login",    "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },
         { "source": "/logout",   "run": { "serviceId": "dh-api-prod", "region": "us-central1" } },

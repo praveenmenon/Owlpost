@@ -66,7 +66,7 @@ VITE_AUTH0_CALLBACK_URL=http://localhost:8080/callback
   - Session status: `GET http://localhost:3000/me`
 
 - **Hosted (Firebase Hosting)**:
-  - **Prod**: `https://www.owlpostapp.com` (apex `owlpostapp.com` should redirect to `www`)
+  - **Prod**: marketing canonical host is apex `https://owlpostapp.com` (`www` redirects to apex). App/Auth0 base URL may still be `https://www.owlpostapp.com` until a dedicated auth pass.
     - Login: `GET https://www.owlpostapp.com/login`
     - Callback: `GET https://www.owlpostapp.com/callback`
     - Logout: `GET https://www.owlpostapp.com/logout`
@@ -295,8 +295,8 @@ make docker-run
 Firebase Hosting is configured with 3 sites (dev/test/prod) in `firebase.json`. Custom domains are attached in the Firebase Console:
 
 - **Prod site**: `dh-web-prod`
-  - `www.owlpostapp.com`
-  - `owlpostapp.com` → redirect to `www.owlpostapp.com`
+  - `owlpostapp.com` (marketing canonical)
+  - `www.owlpostapp.com` → redirect to `owlpostapp.com`
 - **Test site**: `dh-web-test`
   - `test.owlpostapp.com`
 - **Dev site**: `dh-web-dev`

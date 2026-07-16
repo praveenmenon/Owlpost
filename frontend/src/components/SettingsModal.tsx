@@ -1183,7 +1183,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => openExternal(`${appUrlBase || 'https://owlpostapp.com'}/home`)}
+                        onClick={() => openExternal(`${appUrlBase || 'https://owlpostapp.com'}/`)}
                         className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <span className="text-sm text-fg">Website</span>

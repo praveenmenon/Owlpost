@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/rs/zerolog"
+	"golang.org/x/sync/singleflight"
 )
 
 // ErrCollectionNotFound is returned when a collection is missing or not
@@ -26,12 +27,13 @@ type PostgresCollectionsRepository struct {
 	pool   *pgxpool.Pool
 	logger zerolog.Logger
 
-	// Schema capabilities are cached only after a positive probe. A miss or
-	// probe error is not sticky, so migrations applied after process start can
-	// still be discovered on a later request.
-	schemaMu      sync.Mutex
-	hasIsSample   bool
-	hasRPCStats   bool
+	// Positive probe results are sticky in hasIsSample/hasRPCStats; misses and
+	// probe errors are not. singleflight only deduplicates concurrent in-flight
+	// probes (it does not memoize results), so migrations applied after process
+	// start are still discovered on a later request.
+	hasIsSample atomic.Bool
+	hasRPCStats atomic.Bool
+	schemaSF    singleflight.Group
 }
 
 // NewPostgresCollectionsRepository builds a CollectionsRepository backed by pool.
@@ -68,38 +70,70 @@ func (r *PostgresCollectionsRepository) probeColumn(ctx context.Context, column 
 	return exists, err
 }
 
-func (r *PostgresCollectionsRepository) hasIsSampleColumn(ctx context.Context) bool {
-	r.schemaMu.Lock()
-	defer r.schemaMu.Unlock()
-	if r.hasIsSample {
+// schemaProbeTimeout bounds information_schema probes that run under
+// singleflight. They must not inherit a caller's request ctx: the first
+// coalesced request's cancel would abort discovery for every waiter.
+const schemaProbeTimeout = 5 * time.Second
+
+type schemaColumnProbe func(ctx context.Context) (bool, error)
+
+// checkSchemaColumn probes information_schema for a collections column. Only a
+// positive hit is sticky; misses and probe errors are retried on later calls.
+// Concurrent probes for the same key coalesce via singleflight.
+func checkSchemaColumn(
+	sf *singleflight.Group,
+	key string,
+	sticky *atomic.Bool,
+	probe schemaColumnProbe,
+	logger zerolog.Logger,
+	logLabel string,
+) bool {
+	if sticky.Load() {
 		return true
 	}
-	exists, err := r.probeColumn(ctx, "is_sample")
+	v, err, _ := sf.Do(key, func() (any, error) {
+		if sticky.Load() {
+			return true, nil
+		}
+		probeCtx, cancel := context.WithTimeout(context.Background(), schemaProbeTimeout)
+		defer cancel()
+		exists, err := probe(probeCtx)
+		if err != nil {
+			logger.Warn().Err(err).Str("column", logLabel).Msg("failed to probe collections column")
+			return false, err
+		}
+		if exists {
+			sticky.Store(true)
+		}
+		return exists, nil
+	})
 	if err != nil {
-		r.logger.Warn().Err(err).Msg("failed to probe collections.is_sample column")
 		return false
 	}
-	if exists {
-		r.hasIsSample = true
-	}
-	return exists
+	ok, _ := v.(bool)
+	return ok
 }
 
-func (r *PostgresCollectionsRepository) hasRPCStatsColumns(ctx context.Context) bool {
-	r.schemaMu.Lock()
-	defer r.schemaMu.Unlock()
-	if r.hasRPCStats {
-		return true
-	}
-	exists, err := r.probeColumn(ctx, "rpc_method_count")
-	if err != nil {
-		r.logger.Warn().Err(err).Msg("failed to probe collections.rpc_method_count column")
-		return false
-	}
-	if exists {
-		r.hasRPCStats = true
-	}
-	return exists
+func (r *PostgresCollectionsRepository) hasIsSampleColumn() bool {
+	return checkSchemaColumn(
+		&r.schemaSF,
+		"is_sample",
+		&r.hasIsSample,
+		func(ctx context.Context) (bool, error) { return r.probeColumn(ctx, "is_sample") },
+		r.logger,
+		"is_sample",
+	)
+}
+
+func (r *PostgresCollectionsRepository) hasRPCStatsColumns() bool {
+	return checkSchemaColumn(
+		&r.schemaSF,
+		"rpc_method_count",
+		&r.hasRPCStats,
+		func(ctx context.Context) (bool, error) { return r.probeColumn(ctx, "rpc_method_count") },
+		r.logger,
+		"rpc_method_count",
+	)
 }
 
 // ListByOwner returns collections visible to ownerID/ownerSub. Requests are
@@ -108,8 +142,8 @@ func (r *PostgresCollectionsRepository) hasRPCStatsColumns(ctx context.Context) 
 // logic).
 func (r *PostgresCollectionsRepository) ListByOwner(ctx context.Context, ownerID uuid.UUID, ownerSub string) ([]*types.Collection, error) {
 	ownerWhere := collectionsOwnerWhereSQL(1, 2)
-	colExists := r.hasIsSampleColumn(ctx)
-	hasRPCStats := colExists && r.hasRPCStatsColumns(ctx)
+	colExists := r.hasIsSampleColumn()
+	hasRPCStats := colExists && r.hasRPCStatsColumns()
 
 	var rows pgx.Rows
 	var err error
@@ -189,7 +223,7 @@ func (r *PostgresCollectionsRepository) GetByID(ctx context.Context, id string, 
 		return nil, err
 	}
 	ownerWhere := collectionsOwnerWhereSQL(2, 3)
-	colExists := r.hasIsSampleColumn(ctx)
+	colExists := r.hasIsSampleColumn()
 
 	var uuidID uuid.UUID
 	var name string

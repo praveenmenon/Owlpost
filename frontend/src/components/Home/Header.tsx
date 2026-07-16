@@ -16,7 +16,7 @@ export const Header: React.FC = () => {
     <nav className="mkt-header fixed top-0 left-0 right-0 z-[1000]">
       <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between gap-4">
         <Link
-          to="/home"
+          to="/"
           aria-label="Owlpost"
           className="flex items-center font-bold text-xl no-underline"
           style={{ color: 'var(--mkt-page-text)' }}
@@ -31,26 +31,26 @@ export const Header: React.FC = () => {
         </Link>
         <div className="hidden md:flex items-center gap-6 lg:gap-8">
           <Link
-            to="/home#features"
+            to="/#features"
             onClick={(e) => {
               if (isOnHomePage()) {
                 e.preventDefault();
                 scrollOnHome('features');
               }
-              trackMarketingCTAClick('features', 'header', '/home#features');
+              trackMarketingCTAClick('features', 'header', '/#features');
             }}
             className="mkt-header-link text-[0.95rem] font-medium"
           >
             Features
           </Link>
           <Link
-            to="/home#compare"
+            to="/#compare"
             onClick={(e) => {
               if (isOnHomePage()) {
                 e.preventDefault();
                 scrollOnHome('compare');
               }
-              trackMarketingCTAClick('compare', 'header', '/home#compare');
+              trackMarketingCTAClick('compare', 'header', '/#compare');
             }}
             className="mkt-header-link text-[0.95rem] font-medium"
           >
@@ -81,7 +81,7 @@ export const Header: React.FC = () => {
                 scrollOnHome('download');
                 return;
               }
-              window.location.href = '/home#download';
+              window.location.href = '/#download';
             }}
             className="mkt-btn-primary shrink-0 px-6 py-2.5 rounded-lg font-semibold text-[0.95rem] transition-all"
           >
