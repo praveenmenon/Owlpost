@@ -27,10 +27,10 @@ type PostgresCollectionsRepository struct {
 	pool   *pgxpool.Pool
 	logger zerolog.Logger
 
-	// Positive probe results are sticky; misses are not (so mid-process
-	// migrations can still be discovered). Concurrent miss probes coalesce via
-	// singleflight so a traffic spike before migration does not serialize N
-	// information_schema round-trips behind a mutex.
+	// Positive probe results are sticky in hasIsSample/hasRPCStats; misses and
+	// probe errors are not. singleflight only deduplicates concurrent in-flight
+	// probes (it does not memoize results), so migrations applied after process
+	// start are still discovered on a later request.
 	hasIsSample atomic.Bool
 	hasRPCStats atomic.Bool
 	schemaSF    singleflight.Group
@@ -75,52 +75,65 @@ func (r *PostgresCollectionsRepository) probeColumn(ctx context.Context, column 
 // coalesced request's cancel would abort discovery for every waiter.
 const schemaProbeTimeout = 5 * time.Second
 
-func (r *PostgresCollectionsRepository) hasIsSampleColumn() bool {
-	if r.hasIsSample.Load() {
+type schemaColumnProbe func(ctx context.Context) (bool, error)
+
+// checkSchemaColumn probes information_schema for a collections column. Only a
+// positive hit is sticky; misses and probe errors are retried on later calls.
+// Concurrent probes for the same key coalesce via singleflight.
+func checkSchemaColumn(
+	sf *singleflight.Group,
+	key string,
+	sticky *atomic.Bool,
+	probe schemaColumnProbe,
+	logger zerolog.Logger,
+	logLabel string,
+) bool {
+	if sticky.Load() {
 		return true
 	}
-	v, _, _ := r.schemaSF.Do("is_sample", func() (any, error) {
-		if r.hasIsSample.Load() {
+	v, err, _ := sf.Do(key, func() (any, error) {
+		if sticky.Load() {
 			return true, nil
 		}
 		probeCtx, cancel := context.WithTimeout(context.Background(), schemaProbeTimeout)
 		defer cancel()
-		exists, err := r.probeColumn(probeCtx, "is_sample")
+		exists, err := probe(probeCtx)
 		if err != nil {
-			r.logger.Warn().Err(err).Msg("failed to probe collections.is_sample column")
-			return false, nil
+			logger.Warn().Err(err).Str("column", logLabel).Msg("failed to probe collections column")
+			return false, err
 		}
 		if exists {
-			r.hasIsSample.Store(true)
+			sticky.Store(true)
 		}
 		return exists, nil
 	})
+	if err != nil {
+		return false
+	}
 	ok, _ := v.(bool)
 	return ok
 }
 
+func (r *PostgresCollectionsRepository) hasIsSampleColumn() bool {
+	return checkSchemaColumn(
+		&r.schemaSF,
+		"is_sample",
+		&r.hasIsSample,
+		func(ctx context.Context) (bool, error) { return r.probeColumn(ctx, "is_sample") },
+		r.logger,
+		"is_sample",
+	)
+}
+
 func (r *PostgresCollectionsRepository) hasRPCStatsColumns() bool {
-	if r.hasRPCStats.Load() {
-		return true
-	}
-	v, _, _ := r.schemaSF.Do("rpc_method_count", func() (any, error) {
-		if r.hasRPCStats.Load() {
-			return true, nil
-		}
-		probeCtx, cancel := context.WithTimeout(context.Background(), schemaProbeTimeout)
-		defer cancel()
-		exists, err := r.probeColumn(probeCtx, "rpc_method_count")
-		if err != nil {
-			r.logger.Warn().Err(err).Msg("failed to probe collections.rpc_method_count column")
-			return false, nil
-		}
-		if exists {
-			r.hasRPCStats.Store(true)
-		}
-		return exists, nil
-	})
-	ok, _ := v.(bool)
-	return ok
+	return checkSchemaColumn(
+		&r.schemaSF,
+		"rpc_method_count",
+		&r.hasRPCStats,
+		func(ctx context.Context) (bool, error) { return r.probeColumn(ctx, "rpc_method_count") },
+		r.logger,
+		"rpc_method_count",
+	)
 }
 
 // ListByOwner returns collections visible to ownerID/ownerSub. Requests are
