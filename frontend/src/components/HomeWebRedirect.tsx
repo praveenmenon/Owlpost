@@ -1,4 +1,3 @@
-import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 
 /** Web-only redirect from legacy `/home` to `/`, preserving search and hash. */
