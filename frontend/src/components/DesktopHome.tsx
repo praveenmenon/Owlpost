@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Package, FileEdit, RefreshCw, Code, LogIn, Lock } from 'lucide-react';
 import { loginViaBackend, signupViaBackend } from '../lib/auth';
+import { setAuthMode } from '../lib/authMode';
 import { crossFetch } from '../platform/transport';
 import { getApiBase } from '../lib/config';
 import { LOGO_SRC, LOGO_SRCSET } from '../lib/logo';
@@ -33,27 +34,41 @@ const features = [
 export function DesktopHome() {
   const navigate = useNavigate();
 
+  // The main process normally only routes unauthenticated users here, but the
+  // window can be reused (deep links, manual navigation). Bounce an already
+  // signed-in user straight through rather than asking them to log in twice.
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const base = getApiBase();
-        await crossFetch(`${base}/me`, { credentials: 'include' });
-        if (cancelled) return;
+        const hasSession = await window.dh?.hasBackendSession?.();
+        if (cancelled || hasSession === false) return;
+
+        const resp = await crossFetch(`${getApiBase()}/me`, { credentials: 'include' });
+        const data = await resp.json() as { authenticated?: boolean };
+        if (cancelled || !data.authenticated) return;
 
         navigate('/app', { replace: true });
       } catch (_err) {
-        if (cancelled) return;
-        navigate('/app', { replace: true });
+        // Offline or unreachable API: stay on the welcome screen so the user
+        // can still choose to work locally.
       }
     })();
     return () => { cancelled = true; };
   }, [navigate]);
 
+  const handleSkip = useCallback(async () => {
+    // Persist before navigating: /app reads this to decide whether the user has
+    // already answered, and would bounce back here if it were still unset.
+    await setAuthMode('local');
+    navigate('/app', { replace: true });
+  }, [navigate]);
+
   const isMacDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.dh?.os === 'darwin';
 
   return (
-    <div className="min-h-screen bg-bg text-fg flex flex-col">
+    // relative/z-10 keeps this app surface above any fixed ambient layer.
+    <div className="relative z-10 min-h-screen bg-bg text-fg flex flex-col">
       <header
         className={cn(
           'dh-titlebar-drag border-b border-border bg-bg flex-shrink-0 h-[var(--header-h)]',
@@ -112,27 +127,14 @@ export function DesktopHome() {
             />
 
             {/* Title & Subtitle */}
-            <h1 className="text-2xl font-bold mb-2">Welcome Back</h1>
+            <h1 className="text-2xl font-bold mb-2">Welcome to Owlpost</h1>
             <p className="text-[0.95rem] text-muted mb-6">
-              Sign in to sync collections in the cloud, or start locally without an account.
+              Sign in to sync collections in the cloud, or skip and work locally on this device.
             </p>
-
-            <button
-              type="button"
-              onClick={() => navigate('/app', { replace: true })}
-              className="w-full px-8 py-4 rounded-lg text-base font-semibold border-2 border-accent text-accent hover:bg-accent/10 transition-colors mb-6"
-            >
-              Continue without account
-            </button>
-
-            <div className="flex items-center gap-4 my-2">
-              <div className="flex-1 h-px bg-border" />
-              <span className="text-xs text-muted">or sign in</span>
-              <div className="flex-1 h-px bg-border" />
-            </div>
 
             {/* Login Button */}
             <button
+              type="button"
               onClick={() => loginViaBackend('/app')}
               className="w-full px-8 py-4 bg-accent text-accent-contrast rounded-lg text-base font-semibold flex items-center justify-center gap-2.5 hover:bg-accent/90 hover:-translate-y-0.5 hover:shadow-lg transition-all duration-200"
             >
@@ -144,11 +146,29 @@ export function DesktopHome() {
             <p className="text-sm text-muted mt-5">
               Don't have an account?{' '}
               <button
+                type="button"
                 onClick={() => signupViaBackend('/app')}
                 className="text-accent hover:underline font-medium"
               >
                 Sign Up
               </button>
+            </p>
+
+            <div className="flex items-center gap-4 my-6">
+              <div className="flex-1 h-px bg-border" />
+              <span className="text-xs text-muted">or</span>
+              <div className="flex-1 h-px bg-border" />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSkip}
+              className="w-full px-8 py-4 rounded-lg text-base font-semibold border-2 border-accent text-accent hover:bg-accent/10 transition-colors"
+            >
+              Skip for now
+            </button>
+            <p className="text-xs text-muted mt-3">
+              Work offline on this device. You can sign in any time from your profile menu.
             </p>
 
             {/* Auth Note */}

@@ -121,13 +121,13 @@ test("isAuthCallbackUrl recognizes packaged callback URLs", () => {
     assert.deepEqual(calls.navigateMainWindow, ["/settings"]);
   });
 
-  await testAsync("completeLogout defaults returnTo to /app", async () => {
+  await testAsync("completeLogout defaults returnTo to the welcome screen", async () => {
     const { deps, calls } = makeFakeDeps();
     const handoff = createAuthHandoff(deps);
 
     await handoff.completeLogout();
 
-    assert.deepEqual(calls.navigateMainWindow, ["/app"]);
+    assert.deepEqual(calls.navigateMainWindow, ["/home"]);
   });
 
   await testAsync("beginLogin delegates to openAuthWindow dep", async () => {

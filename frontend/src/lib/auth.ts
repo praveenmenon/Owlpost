@@ -61,9 +61,10 @@ export function logoutViaBackend(returnTo = "/app") {
   const isDesktop = !!(window as any).dh && (window as any).dh.platform === 'desktop';
 
   if (isDesktop) {
-    // Desktop: always land in guest workspace after logout (matches cold-start /app path).
+    // Desktop: signing out is explicit, so land on the welcome screen rather
+    // than dropping the user straight into the guest workspace.
     const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
-    const landingPath = '/app';
+    const landingPath = '/home';
     const rt = `app://index.html${landingPath}`;
     const url = `${base}/logout?returnTo=${encodeURIComponent(rt)}&source=desktop`;
     window.location.href = url;

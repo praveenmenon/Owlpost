@@ -91,10 +91,10 @@ test("isDesktopLogoutUrl detects desktop_logout query param", () => {
   assert.equal(isDesktopLogoutUrl("not-a-url"), false);
 });
 
-test("parseDesktopLogoutReturnTo defaults to /app", () => {
+test("parseDesktopLogoutReturnTo defaults to the welcome screen", () => {
   assert.equal(
     parseDesktopLogoutReturnTo("https://www.owlpostapp.com/desktop-logout?desktop_logout=1"),
-    "/app"
+    "/home"
   );
 });
 

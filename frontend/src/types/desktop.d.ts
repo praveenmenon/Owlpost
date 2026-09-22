@@ -146,6 +146,9 @@ declare global {
       saveSidebarWidth?: (width: number) => Promise<boolean>;
       getLocalExec?: () => Promise<boolean>;
       saveLocalExec?: (enabled: boolean) => Promise<boolean>;
+      getAuthMode?: () => Promise<'cloud' | 'local' | null>;
+      saveAuthMode?: (mode: 'cloud' | 'local' | null) => Promise<boolean>;
+      hasBackendSession?: () => Promise<boolean>;
 
       // Auto-update methods
       checkForUpdates: () => Promise<any>;

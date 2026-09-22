@@ -66,6 +66,13 @@ import {
   syncBackendSetCookie
 } from "./session.js";
 import {
+  DESKTOP_WELCOME_PATH,
+  DESKTOP_WORKSPACE_PATH,
+  nextAuthMode,
+  resolveStartupPath,
+  type DesktopAuthMode,
+} from "./startup-route.js";
+import {
   extractDeepLinkFromArgv,
   getProtocolRegistrationArgs,
   isDesktopLogoutUrl,
@@ -127,8 +134,6 @@ type AutoUpdaterWithEvents = typeof autoUpdater & {
 const autoUpdaterEvents = autoUpdater as AutoUpdaterWithEvents;
 
 let win: BrowserWindow | null = null;
-/** Guest-local and signed-in desktop sessions both load the workspace route. */
-const DESKTOP_WORKSPACE_PATH = '/app';
 let initialAppPath: string = DESKTOP_WORKSPACE_PATH;
 let ipcHandlersRegistered = false;
 let coreDesktopIpcHandlersRegistered = false;
@@ -328,6 +333,7 @@ interface DesktopSettings {
   sidebarCollapsed?: boolean;
   sidebarWidth?: number;
   localExec?: boolean;
+  authMode?: DesktopAuthMode;
 }
 
 const DEFAULT_SETTINGS: DesktopSettings = { theme: 'dark' };
@@ -437,6 +443,9 @@ function readDesktopSettingsFromDisk(): DesktopSettings {
       if (parsed && typeof parsed.localExec === 'boolean') {
         out.localExec = parsed.localExec;
       }
+      if (parsed && (parsed.authMode === 'cloud' || parsed.authMode === 'local')) {
+        out.authMode = parsed.authMode;
+      }
       return out;
     }
   } catch (err) {
@@ -507,6 +516,19 @@ function writeDesktopSettings(settings: DesktopSettings): boolean {
   return true;
 }
 
+function getStoredAuthMode(): DesktopAuthMode | undefined {
+  return readDesktopSettings().authMode;
+}
+
+/** Pass `undefined` to forget the choice, which re-shows the welcome screen. */
+function setStoredAuthMode(mode: DesktopAuthMode | undefined): boolean {
+  const settings = readDesktopSettings();
+  if (settings.authMode === mode) return true;
+  settings.authMode = mode;
+  log.info('[SETTINGS] Auth mode set to:', mode ?? 'unset');
+  return writeDesktopSettings(settings);
+}
+
 function getBackgroundColorForTheme(): string {
   const settings = readDesktopSettings();
   const theme = settings.theme;
@@ -553,21 +575,34 @@ const pendingSessionEvents: SessionChangePayload[] = [];
 let backendBaseCache: string | null = null;
 
 async function resolveInitialPath(): Promise<string> {
+  let authMode: DesktopAuthMode | undefined;
   try {
+    authMode = getStoredAuthMode();
     const hasSessionCookie = await hasBackendSessionCookie();
-    log.info('[STARTUP] initialAppPath selected:', DESKTOP_WORKSPACE_PATH);
-    if (!hasSessionCookie) {
-      emitRendererLog('info', '[STARTUP] No session cookie; opening guest-local workspace');
-    } else {
-      emitRendererLog('info', '[STARTUP] Session detected, opening workspace');
+
+    // Self-heal settings for users who signed in before authMode existed.
+    if (hasSessionCookie && authMode !== 'cloud') {
+      setStoredAuthMode('cloud');
+      authMode = 'cloud';
     }
-    return DESKTOP_WORKSPACE_PATH;
+
+    const initialPath = resolveStartupPath({ hasSessionCookie, authMode });
+    log.info('[STARTUP] initialAppPath selected:', initialPath);
+    emitRendererLog('info', '[STARTUP] Resolved initial path', {
+      initialPath,
+      hasSessionCookie,
+      authMode: authMode ?? 'unset',
+    });
+    return initialPath;
   } catch (err: any) {
     log.error('[STARTUP] Failed to resolve initial path:', err?.message);
-    emitRendererLog('error', '[STARTUP] Failed to resolve initial path; defaulting to guest workspace', {
-      error: err?.message
+    // Only a confirmed local-only choice justifies skipping the welcome screen.
+    const fallback = authMode === 'local' ? DESKTOP_WORKSPACE_PATH : DESKTOP_WELCOME_PATH;
+    emitRendererLog('error', '[STARTUP] Failed to resolve initial path', {
+      error: err?.message,
+      fallback,
     });
-    return DESKTOP_WORKSPACE_PATH;
+    return fallback;
   }
 }
 
@@ -626,6 +661,10 @@ function emitRendererLog(level: RendererLogLevel, message: string, data?: Record
 }
 
 function emitRendererSessionChanged(authenticated: boolean) {
+  // Remember how the user reached the workspace so the next launch can skip the
+  // welcome screen.
+  setStoredAuthMode(nextAuthMode(authenticated, getStoredAuthMode()));
+
   const target =
     (win && !win.isDestroyed() ? win : BrowserWindow.getAllWindows()[0]) || null;
 
@@ -1035,6 +1074,16 @@ function registerCoreDesktopIpcHandlers(): void {
     const settings = readDesktopSettings();
     settings.localExec = enabled;
     return writeDesktopSettings(settings);
+  });
+
+  // Welcome-screen choice: 'cloud' (signed in), 'local' (skipped), null (never asked)
+  ipcMain.handle("dh:get-auth-mode", () => getStoredAuthMode() ?? null);
+  ipcMain.handle("dh:save-auth-mode", (_evt, mode: unknown) => {
+    if (mode !== 'cloud' && mode !== 'local' && mode !== null && mode !== undefined) {
+      log.warn('[SETTINGS] Rejected invalid auth mode', { mode });
+      return false;
+    }
+    return setStoredAuthMode(mode ?? undefined);
   });
 
   ipcMain.handle("dh:secrets:get-environment", (_evt, ownerSub: unknown, envName: unknown) => {
