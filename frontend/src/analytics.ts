@@ -2,6 +2,7 @@
 // This module provides GA4 tracking functionality for the React SPA
 
 import { isMarketingPath } from './lib/marketingTheme';
+import { getAppUrlBase } from './lib/config';
 
 declare global {
   interface Window {
@@ -46,10 +47,81 @@ export const getAnalyticsPlatform = (): 'desktop' | 'web' => {
   return (window as any).dh?.platform === 'desktop' ? 'desktop' : 'web';
 };
 
+/** Virtual HTTPS origin so GA4 accepts desktop hits (app:// is dropped) and Hostname splits website vs app. */
+export const DESKTOP_ANALYTICS_ORIGIN = 'https://desktop.owlpostapp.com';
+
 export type AnalyticsAuthState = 'guest' | 'signed_in' | 'web_anonymous';
+export type AnalyticsClientSurface = 'website' | 'web_app' | 'desktop_app';
+
+const GA_CLIENT_ID_KEY = 'dh:ga_client_id';
 
 let analyticsInstallId: string | null = null;
 let analyticsAuthState: AnalyticsAuthState | null = null;
+let analyticsClientSurface: AnalyticsClientSurface | null = null;
+
+export function getAnalyticsClientSurface(pathname?: string): AnalyticsClientSurface {
+  if (getAnalyticsPlatform() === 'desktop') return 'desktop_app';
+  const raw = pathname ?? (analyticsClientSurface ? null : (typeof window !== 'undefined' ? window.location.pathname : '/'));
+  if (raw) {
+    const p = raw.replace(/\/$/, '') || '/';
+    if (p === '/app' || p === '/profile' || p === '/login') return 'web_app';
+    return 'website';
+  }
+  if (analyticsClientSurface) return analyticsClientSurface;
+  return 'website';
+}
+
+export const setAnalyticsClientSurface = (surface: AnalyticsClientSurface): void => {
+  analyticsClientSurface = surface;
+  if (isGA4Enabled() && window.gtag) {
+    window.gtag('set', { client_surface: surface });
+  }
+};
+
+function normalizeAnalyticsPath(pagePath?: string): string {
+  if (pagePath && pagePath.length > 0) {
+    return pagePath.startsWith('/') ? pagePath : `/${pagePath}`;
+  }
+  if (typeof window === 'undefined') return '/';
+  let pathname = window.location.pathname || '/';
+  if (pathname === '/index.html' || pathname.startsWith('/index.html/')) {
+    pathname = pathname.replace(/^\/index\.html/, '') || '/';
+  }
+  return pathname + (window.location.search || '') + (window.location.hash || '');
+}
+
+/** Canonical page_location for GA4. Desktop never sends app://, which Measurement Protocol drops. */
+export function getAnalyticsPageLocation(pagePath?: string): string {
+  const path = normalizeAnalyticsPath(pagePath);
+  if (getAnalyticsPlatform() === 'desktop') {
+    return `${DESKTOP_ANALYTICS_ORIGIN}${path}`;
+  }
+  if (typeof window !== 'undefined' && window.location?.protocol !== 'http:' && window.location?.protocol !== 'https:') {
+    try {
+      return `${getAppUrlBase()}${path}`;
+    } catch {
+      return `https://www.owlpostapp.com${path}`;
+    }
+  }
+  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+    return `${window.location.origin}${path}`;
+  }
+  return path;
+}
+
+export function getOrCreateGaClientId(): string {
+  try {
+    const existing = localStorage.getItem(GA_CLIENT_ID_KEY);
+    if (existing) return existing;
+    const created = (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : `ga-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    localStorage.setItem(GA_CLIENT_ID_KEY, created);
+    return created;
+  } catch {
+    return `ga-${Date.now()}`;
+  }
+}
 
 /** Set stable desktop install ID for event context and user properties. */
 export const setAnalyticsInstallId = (installId: string): void => {
@@ -71,10 +143,13 @@ export const setAnalyticsAuthState = (state: AnalyticsAuthState): void => {
 export const resetAnalyticsContextForTests = (): void => {
   analyticsInstallId = null;
   analyticsAuthState = null;
+  analyticsClientSurface = null;
 };
 
 const getAnalyticsEventContext = (): Record<string, string> => {
-  const ctx: Record<string, string> = {};
+  const ctx: Record<string, string> = {
+    client_surface: getAnalyticsClientSurface(),
+  };
   if (analyticsAuthState) {
     ctx.auth_state = analyticsAuthState;
   }
@@ -104,16 +179,29 @@ export const initializeGA4 = (): void => {
 
   // Configure GA4
   const platform = getAnalyticsPlatform();
-  window.gtag('config', GA4_MEASUREMENT_ID, {
+  const pageLocation = getAnalyticsPageLocation();
+  const clientSurface = getAnalyticsClientSurface();
+  const config: Record<string, unknown> = {
     page_title: document.title,
-    page_location: window.location.href,
+    page_location: pageLocation,
     send_page_view: false, // We'll handle page views manually for SPA
+  };
+  if (platform === 'desktop') {
+    // app:// cannot store GA cookies; persist client_id ourselves so installs are stable.
+    config.client_id = getOrCreateGaClientId();
+    config.client_storage = 'none';
+  }
+  window.gtag('config', GA4_MEASUREMENT_ID, config);
+
+  // Sticky defaults so GA4 auto-collected events carry segmentation after re-init.
+  window.gtag('set', {
+    platform,
+    client_surface: clientSurface,
+    page_location: pageLocation,
+    ...(analyticsAuthState ? { auth_state: analyticsAuthState } : {}),
   });
 
-  // Sticky default so GA4 auto-collected events carry platform after re-init.
-  window.gtag('set', { platform });
-
-  gaDebug(`GA4: Initialized with measurement ID ${GA4_MEASUREMENT_ID} (platform: ${platform})`);
+  gaDebug(`GA4: Initialized with measurement ID ${GA4_MEASUREMENT_ID} (platform: ${platform}, surface: ${clientSurface})`);
 };
 
 // Track page view
@@ -123,7 +211,8 @@ export const trackPageView = (pagePath: string, pageTitle?: string): void => {
   trackEvent('page_view', {
     page_path: pagePath,
     page_title: pageTitle || document.title,
-    page_location: window.location.origin + pagePath,
+    page_location: getAnalyticsPageLocation(pagePath),
+    client_surface: getAnalyticsClientSurface(pathname),
     ...meta,
   });
 };
@@ -135,6 +224,9 @@ export function getMarketingPageMeta(pathname: string): {
 } {
   const p = pathname.replace(/\/$/, '') || '/';
   if (!isMarketingPath(p)) {
+    if (p === '/home' || p === '/') {
+      return { page_type: 'app', content_group: 'login' };
+    }
     return { page_type: 'app' };
   }
   const byPath: Record<string, string> = {
@@ -1136,6 +1228,7 @@ export const setAnalyticsUserProperties = (props: {
   app_version?: string;
   install_id?: string;
   guest_mode?: string;
+  client_surface?: AnalyticsClientSurface;
   total_collections?: number;
   total_environments?: number;
   total_protos?: number;
@@ -1144,8 +1237,38 @@ export const setAnalyticsUserProperties = (props: {
   window.gtag('set', 'user_properties', {
     ...props,
     platform: getAnalyticsPlatform(),
+    client_surface: props.client_surface || getAnalyticsClientSurface(),
   });
   gaDebug('GA4: User properties set', props);
+};
+
+/** Marketing-site visitor (web). Distinguishes website traffic from signed-in web app usage. */
+export const bootstrapWebsiteAnalytics = (): void => {
+  if (getAnalyticsPlatform() === 'desktop') return;
+  setAnalyticsClientSurface(getAnalyticsClientSurface());
+  if (getAnalyticsClientSurface() === 'web_app') return;
+  setAnalyticsAuthState('web_anonymous');
+  setAnalyticsUserProperties({
+    auth_state: 'web_anonymous',
+    guest_mode: 'false',
+    client_surface: 'website',
+  });
+};
+
+export const trackDesktopLoginShown = (): void => {
+  setAnalyticsClientSurface('desktop_app');
+  setAnalyticsAuthState('guest');
+  trackEvent('desktop_login_shown', {
+    event_category: 'Authentication',
+  });
+};
+
+export const trackDesktopContinueAsGuest = (): void => {
+  setAnalyticsClientSurface('desktop_app');
+  setAnalyticsAuthState('guest');
+  trackEvent('desktop_continue_as_guest', {
+    event_category: 'Authentication',
+  });
 };
 
 // Phase 0 guest-local funnel events (desktop)
@@ -1159,6 +1282,7 @@ export const trackAppOpened = (installId?: string): void => {
 
 /** Signed-in web app load — parallel retention signal to desktop app_opened. */
 export const trackWebAppOpened = (): void => {
+  setAnalyticsClientSurface('web_app');
   setAnalyticsAuthState('signed_in');
   trackAppOpened();
 };
@@ -1169,6 +1293,7 @@ export const bootstrapGuestDesktopAnalytics = async (
   appVersion?: string
 ): Promise<void> => {
   setAnalyticsInstallId(installId);
+  setAnalyticsClientSurface('desktop_app');
   setAnalyticsAuthState('guest');
   let version = appVersion;
   if (!version && window.dh?.getAppVersion) {
@@ -1186,6 +1311,7 @@ export const bootstrapGuestDesktopAnalytics = async (
     install_id: installId,
     guest_mode: 'true',
     auth_state: 'guest',
+    client_surface: 'desktop_app',
     ...(version ? { app_version: version } : {}),
   });
 };
@@ -1193,6 +1319,7 @@ export const bootstrapGuestDesktopAnalytics = async (
 /** Signed-in desktop boot: first launch + session (guest path uses bootstrapGuestDesktopAnalytics). */
 export const bootstrapSignedInDesktopAnalytics = async (installId: string): Promise<void> => {
   setAnalyticsInstallId(installId);
+  setAnalyticsClientSurface('desktop_app');
   setAnalyticsAuthState('signed_in');
   let appVersion: string | undefined;
   if (window.dh?.getAppVersion) {
@@ -1210,6 +1337,7 @@ export const bootstrapSignedInDesktopAnalytics = async (installId: string): Prom
     install_id: installId,
     guest_mode: 'false',
     auth_state: 'signed_in',
+    client_surface: 'desktop_app',
     ...(appVersion ? { app_version: appVersion } : {}),
   });
 };

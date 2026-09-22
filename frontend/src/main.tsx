@@ -27,7 +27,7 @@ import { SEO } from './components/SEO'
 import { createRoot as createRootBadge } from "react-dom/client";
 import TransportBadge from "./components/TransportBadge";
 import { RouteChangeTracker } from './RouteChangeTracker';
-import { initializeGA4, trackEvent } from './analytics';
+import { initializeGA4, trackEvent, bootstrapWebsiteAnalytics } from './analytics';
 
 // Apply theme on startup (system-aware)
 initThemeEarly()
@@ -75,6 +75,9 @@ const RootRouter: React.FC = () => {
     // Initialize GA4 for both web and desktop (prod only — controlled by
     // measurement ID presence at build time, plus user opt-out check).
     initializeGA4();
+    if (!isDesktop) {
+      bootstrapWebsiteAnalytics();
+    }
 
     if (isDesktop) {
       // Listen for analytics events pushed from Electron main process via IPC
@@ -97,8 +100,8 @@ const RootRouter: React.FC = () => {
       <RouteChangeTracker />
       <MarketingThemeSync />
       <Routes>
-        <Route path="/" element={isDesktop ? <Navigate to="/app" replace /> : <Home />} />
-        <Route path="/home" element={isDesktop ? <DesktopHome /> : <HomeWebRedirect />} />
+        <Route path="/" element={isDesktop ? <Navigate to="/home" replace /> : <Home />} />
+        <Route path="/home" element={isDesktop ? <><SEO title="Sign in - Owlpost" description="Sign in to Owlpost or continue locally without an account." path="/home" noindex /><DesktopHome /></> : <HomeWebRedirect />} />
         <Route path="/features" element={<FeaturesPage />} />
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/docs" element={<DocsPage />} />

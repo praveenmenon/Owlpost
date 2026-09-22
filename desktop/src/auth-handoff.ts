@@ -1,6 +1,8 @@
 import {
   DATAHOPPER_SCHEME,
   DATAHOPPER_DEV_SCHEME,
+  DESKTOP_LOGIN_PATH,
+  DESKTOP_WORKSPACE_PATH,
   oauthCallbackPrefix,
 } from "./deep-link-utils.js";
 
@@ -51,7 +53,7 @@ export function createAuthHandoff(deps: AuthHandoffDeps) {
     await deps.clearBackendSessionCookie("desktop-logout");
     deps.emitSessionChanged(false);
     const pathSuffix =
-      typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : "/app";
+      typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : DESKTOP_LOGIN_PATH;
     await deps.navigateMainWindow(pathSuffix);
   }
 
@@ -106,7 +108,7 @@ export function createAuthHandoff(deps: AuthHandoffDeps) {
           "info",
           "[PROTOCOL] Deep-link without code param; assuming authenticated",
         );
-        await deps.navigateMainWindow("/app");
+        await deps.navigateMainWindow(DESKTOP_WORKSPACE_PATH);
       } else {
         const callbackUrl = url.replace(
           /^datahopper-dev:\/\/callback|^datahopper:\/\/callback/,
@@ -117,7 +119,7 @@ export function createAuthHandoff(deps: AuthHandoffDeps) {
           deps.log.info("[PROTOCOL] Auth callback completed", {
             originalNextLocation: nextLocation,
           });
-          await deps.navigateMainWindow("/app");
+          await deps.navigateMainWindow(DESKTOP_WORKSPACE_PATH);
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : String(err);
           deps.log.error(

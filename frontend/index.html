@@ -91,12 +91,23 @@
         window.gtag = gtag;
 
         gtag('js', new Date());
-        // SPA: we'll send page_view manually on route change
-        gtag('config', GA_ID, { send_page_view: false });
-        // Sticky default param so GA4's auto-collected events (session_start,
-        // first_visit, scroll, user_engagement) carry platform too, not just
-        // events sent through analytics.ts's trackEvent().
-        gtag('set', { platform: (window.dh && window.dh.platform === 'desktop') ? 'desktop' : 'web' });
+        var isDesktop = window.dh && window.dh.platform === 'desktop';
+        var path = location.pathname || '/';
+        if (path === '/index.html' || path.indexOf('/index.html/') === 0) {
+          path = path.replace(/^\/index\.html/, '') || '/';
+        }
+        var pageLoc = isDesktop
+          ? ('https://desktop.owlpostapp.com' + path + (location.search || '') + (location.hash || ''))
+          : location.href;
+        // SPA: we'll send page_view manually on route change.
+        // Desktop uses a virtual https hostname so GA4 does not drop app:// hits, and so
+        // Reports can split website vs desktop app by Hostname without custom dimensions.
+        gtag('config', GA_ID, { send_page_view: false, page_location: pageLoc });
+        gtag('set', {
+          platform: isDesktop ? 'desktop' : 'web',
+          client_surface: isDesktop ? 'desktop_app' : 'website',
+          page_location: pageLoc
+        });
       })();
     </script>
   </head>

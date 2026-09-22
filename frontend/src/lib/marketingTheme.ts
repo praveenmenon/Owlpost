@@ -4,13 +4,20 @@ export type MarketingTheme = 'sand' | 'dark';
 
 const STORAGE_KEY = 'owlpost-theme';
 
-/** Public marketing / docs routes (not /app). */
+/** Public marketing / docs routes (not /app). Desktop / and /home are the in-app login, not marketing. */
 const MARKETING_EXACT = new Set(['/', '/home', '/features', '/contact', '/demo']);
 
 const MARKETING_PREFIXES = ['/docs', '/privacy', '/terms', '/support', '/roadmap', '/download'];
 
+function isDesktopAppRuntime(): boolean {
+  return typeof window !== 'undefined' && (window as any).dh?.platform === 'desktop';
+}
+
 export function isMarketingPath(pathname: string): boolean {
   const p = pathname.replace(/\/$/, '') || '/';
+  if (isDesktopAppRuntime() && (p === '/' || p === '/home')) {
+    return false;
+  }
   if (MARKETING_EXACT.has(p)) return true;
   return MARKETING_PREFIXES.some((prefix) => p === prefix || p.startsWith(`${prefix}/`));
 }
@@ -114,6 +121,7 @@ export function marketingThemeInitScript(): string {
   return `(function(){
     function isMarketingPath(pathname){
       var p=pathname.replace(/\\/$/,'')||'/';
+      if(window.dh&&window.dh.platform==='desktop'&&(p==='/'||p==='/home')) return false;
       if(['/','/home','/features','/contact','/demo'].indexOf(p)!==-1) return true;
       var prefixes=['/docs','/privacy','/terms','/support','/roadmap','/download'];
       for(var i=0;i<prefixes.length;i++){

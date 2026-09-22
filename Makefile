@@ -243,6 +243,8 @@ test-frontend:
 test-desktop: install-desktop-deps
 	@echo "Running desktop tests..."
 	@cd desktop && npm run test:workspace
+	@cd desktop && node scripts/deep-link.test.js
+	@cd desktop && node scripts/auth-handoff.test.js
 
 # Dependencies
 install-deps:
