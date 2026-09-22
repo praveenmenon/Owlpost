@@ -20,11 +20,11 @@ import (
 
 // Session keys and defaults used across handlers.
 const (
-	sessKeyOAuthState = "oauth_state" // CSRF state param saved before redirecting to IdP
-	sessKeyNonce      = "nonce"       // nonce saved before redirecting to IdP
-	sessKeyReturnTo   = "returnTo"    // optional post-login redirect target
-	sessKeyUserJSON   = "uj"          // compact JSON user object stored in session
-	sessKeyUserID     = "user_id"     // internal UUID of the user (string form)
+	sessKeyOAuthState    = "oauth_state"     // CSRF state param saved before redirecting to IdP
+	sessKeyNonce         = "nonce"           // nonce saved before redirecting to IdP
+	sessKeyReturnTo      = "returnTo"        // optional post-login redirect target
+	sessKeyUserJSON      = "uj"              // compact JSON user object stored in session
+	sessKeyUserID        = "user_id"         // internal UUID of the user (string form)
 	sessKeyStaleOwnerIDs = "stale_owner_ids" // prior session user_ids pending ownership reclaim
 
 	defaultAppURL = "http://localhost:3000"
@@ -738,7 +738,8 @@ func (api *API) authLogout(c *gin.Context) {
 		// Must stay on the site root (or another Auth0 Allowed Logout URL); /desktop-logout
 		// paths are rejected by Auth0 until explicitly whitelisted in the tenant.
 		webReturnURL := strings.TrimRight(computeWebReturnURL(), "/")
-		returnTo = webReturnURL + "?desktop_logout=1&returnTo=%2Fapp"
+		landingPath := desktopLogoutLandingPath(returnTo)
+		returnTo = webReturnURL + "?desktop_logout=1&returnTo=" + url.QueryEscape(landingPath)
 	} else if returnTo == "" || !(strings.HasPrefix(returnTo, "http://") || strings.HasPrefix(returnTo, "https://")) {
 		// Web logout: use safe web origin
 		returnTo = computeWebReturnURL()
@@ -749,6 +750,40 @@ func (api *API) authLogout(c *gin.Context) {
 	logoutURL := fmt.Sprintf("https://%s/v2/logout?client_id=%s&returnTo=%s",
 		domain, url.QueryEscape(clientID), url.QueryEscape(returnTo))
 	c.Redirect(http.StatusFound, logoutURL)
+}
+
+const desktopLogoutFallbackPath = "/home"
+
+// desktopLogoutLandingPath extracts a same-app path from the desktop logout returnTo
+// (typically app://index.html/home). Auth0 cannot accept app://, so this path is
+// forwarded as a query param on the web logout URL.
+func desktopLogoutLandingPath(returnTo string) string {
+	raw := strings.TrimSpace(returnTo)
+	if raw == "" {
+		return desktopLogoutFallbackPath
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "app") {
+		return desktopLogoutFallbackPath
+	}
+	path := strings.TrimPrefix(u.Path, "/index.html")
+	return sanitizeDesktopLogoutPath(path)
+}
+
+func sanitizeDesktopLogoutPath(path string) string {
+	if path == "" || path == "/" {
+		return desktopLogoutFallbackPath
+	}
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return desktopLogoutFallbackPath
+	}
+	if strings.Contains(path, "..") || strings.ContainsAny(path, "?#\\ \t\n\r:@") {
+		return desktopLogoutFallbackPath
+	}
+	if len(path) > 1 {
+		path = strings.TrimRight(path, "/")
+	}
+	return path
 }
 
 // buildDesktopDeepLink returns a deep-link URL that includes the latest __session cookie

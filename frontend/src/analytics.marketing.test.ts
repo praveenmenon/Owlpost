@@ -82,6 +82,30 @@ describe('Marketing analytics', () => {
     );
   });
 
+  it('trackPageView updates sticky page_location for auto-collected events', async () => {
+    const { trackPageView } = await import('./analytics');
+    trackPageView('/docs', 'Documentation - Owlpost');
+    expect((window as any).gtag).toHaveBeenCalledWith(
+      'set',
+      expect.objectContaining({
+        page_location: expect.stringContaining('/docs'),
+        client_surface: 'website',
+      }),
+    );
+  });
+
+  it('trackPageView classifies web /app as web_app in sticky context', async () => {
+    const { trackPageView } = await import('./analytics');
+    trackPageView('/app', 'Owlpost App');
+    expect((window as any).gtag).toHaveBeenCalledWith(
+      'set',
+      expect.objectContaining({
+        page_location: expect.stringContaining('/app'),
+        client_surface: 'web_app',
+      }),
+    );
+  });
+
   it('trackContactFormSubmit omits PII', async () => {
     const { trackContactFormSubmit } = await import('./analytics');
     trackContactFormSubmit('success', 'Enterprise / Sales');

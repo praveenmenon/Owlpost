@@ -7,6 +7,7 @@
       (function(){
         function isMarketingPath(pathname){
           var p=pathname.replace(/\/$/,'')||'/';
+          if(window.dh&&window.dh.platform==='desktop'&&(p==='/'||p==='/home')) return false;
           if(['/','/home','/features','/contact','/demo'].indexOf(p)!==-1) return true;
           var prefixes=['/docs','/privacy','/terms','/support','/roadmap','/download'];
           for(var i=0;i<prefixes.length;i++){
@@ -99,13 +100,16 @@
         var pageLoc = isDesktop
           ? ('https://desktop.owlpostapp.com' + path + (location.search || '') + (location.hash || ''))
           : location.href;
+        var pathOnly = (path.split('?')[0] || '/').replace(/\/$/, '') || '/';
+        var isWebAppPath = pathOnly === '/app' || pathOnly === '/profile' || pathOnly === '/login';
+        var clientSurface = isDesktop ? 'desktop_app' : (isWebAppPath ? 'web_app' : 'website');
         // SPA: we'll send page_view manually on route change.
         // Desktop uses a virtual https hostname so GA4 does not drop app:// hits, and so
         // Reports can split website vs desktop app by Hostname without custom dimensions.
         gtag('config', GA_ID, { send_page_view: false, page_location: pageLoc });
         gtag('set', {
           platform: isDesktop ? 'desktop' : 'web',
-          client_surface: isDesktop ? 'desktop_app' : 'website',
+          client_surface: clientSurface,
           page_location: pageLoc
         });
       })();

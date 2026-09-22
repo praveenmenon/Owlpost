@@ -207,6 +207,7 @@ export const initializeGA4 = (): void => {
 // Track page view
 export const trackPageView = (pagePath: string, pageTitle?: string): void => {
   const pathname = pagePath.split('?')[0] || '/';
+  applyStickyPageContext(pagePath);
   const meta = getMarketingPageMeta(pathname);
   trackEvent('page_view', {
     page_path: pagePath,
@@ -216,6 +217,20 @@ export const trackPageView = (pagePath: string, pageTitle?: string): void => {
     ...meta,
   });
 };
+
+/** Keep auto-collected GA4 events (scroll, user_engagement) on the current SPA route. */
+function applyStickyPageContext(pagePath: string): void {
+  const pathname = pagePath.split('?')[0] || '/';
+  const pageLocation = getAnalyticsPageLocation(pagePath);
+  const clientSurface = getAnalyticsClientSurface(pathname);
+  analyticsClientSurface = clientSurface;
+  if (isGA4Enabled() && window.gtag) {
+    window.gtag('set', {
+      page_location: pageLocation,
+      client_surface: clientSurface,
+    });
+  }
+}
 
 /** GA4 content grouping for marketing vs app routes. */
 export function getMarketingPageMeta(pathname: string): {
