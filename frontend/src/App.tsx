@@ -47,7 +47,7 @@ function App() {
     if ((window as any).dh?.platform !== 'desktop') return;
 
     const returnTo = params.get('returnTo');
-    const pathSuffix = returnTo && returnTo.startsWith('/') ? returnTo : '/app';
+    const pathSuffix = returnTo && returnTo.startsWith('/') ? returnTo : '/home';
 
     if ((window as any).dh?.completeLogout) {
       void (window as any).dh.completeLogout(pathSuffix);

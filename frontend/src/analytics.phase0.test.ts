@@ -16,8 +16,14 @@ describe('Phase 0 funnel analytics', () => {
   let bootstrapSignedInDesktopAnalytics: (installId: string) => Promise<void>;
   let bootstrapGuestDesktopAnalytics: (installId: string, appVersion?: string) => Promise<void>;
   let trackWebAppOpened: () => void;
+  let bootstrapWebsiteAnalytics: () => void;
+  let trackDesktopLoginShown: () => void;
+  let trackDesktopContinueAsGuest: () => void;
   let setAnalyticsAuthState: (state: 'guest' | 'signed_in' | 'web_anonymous') => void;
   let resetAnalyticsContextForTests: () => void;
+  let getAnalyticsPageLocation: (pagePath?: string) => string;
+  let getMarketingPageMeta: (pathname: string) => { page_type: 'marketing' | 'app'; content_group?: string };
+  let DESKTOP_ANALYTICS_ORIGIN: string;
 
   beforeAll(async () => {
     (window as any).GA4_MEASUREMENT_ID = 'G-TEST123';
@@ -34,8 +40,14 @@ describe('Phase 0 funnel analytics', () => {
     bootstrapSignedInDesktopAnalytics = mod.bootstrapSignedInDesktopAnalytics;
     bootstrapGuestDesktopAnalytics = mod.bootstrapGuestDesktopAnalytics;
     trackWebAppOpened = mod.trackWebAppOpened;
+    bootstrapWebsiteAnalytics = mod.bootstrapWebsiteAnalytics;
+    trackDesktopLoginShown = mod.trackDesktopLoginShown;
+    trackDesktopContinueAsGuest = mod.trackDesktopContinueAsGuest;
     setAnalyticsAuthState = mod.setAnalyticsAuthState;
     resetAnalyticsContextForTests = mod.resetAnalyticsContextForTests;
+    getAnalyticsPageLocation = mod.getAnalyticsPageLocation;
+    getMarketingPageMeta = mod.getMarketingPageMeta;
+    DESKTOP_ANALYTICS_ORIGIN = mod.DESKTOP_ANALYTICS_ORIGIN;
   });
 
   beforeEach(() => {
@@ -43,6 +55,11 @@ describe('Phase 0 funnel analytics', () => {
     localStorage.removeItem('dh:analytics_opt_out');
     localStorage.removeItem('dh:milestone:first_launch');
     localStorage.removeItem('dh:milestone:first_request_created');
+    localStorage.removeItem('dh:ga_client_id');
+    (window as any).dh = {
+      platform: 'desktop',
+      getAppVersion: vi.fn().mockResolvedValue('1.2.3'),
+    };
     resetAnalyticsContextForTests();
   });
 
@@ -149,7 +166,65 @@ describe('Phase 0 funnel analytics', () => {
     expect((window as any).gtag).toHaveBeenCalledWith(
       'event',
       'app_opened',
-      expect.objectContaining({ auth_state: 'signed_in', platform: 'web' }),
+      expect.objectContaining({ auth_state: 'signed_in', platform: 'web', client_surface: 'web_app' }),
     );
+    (window as any).dh = { platform: 'desktop', getAppVersion: vi.fn().mockResolvedValue('1.2.3') };
+  });
+
+  it('desktop page_location uses the virtual https origin instead of app://', () => {
+    (window as any).dh = { platform: 'desktop' };
+    expect(getAnalyticsPageLocation('/app')).toBe(`${DESKTOP_ANALYTICS_ORIGIN}/app`);
+    expect(getAnalyticsPageLocation('/home')).toBe(`${DESKTOP_ANALYTICS_ORIGIN}/home`);
+  });
+
+  it('desktop /home is an app login page, not marketing', () => {
+    (window as any).dh = { platform: 'desktop' };
+    expect(getMarketingPageMeta('/home')).toEqual({
+      page_type: 'app',
+      content_group: 'login',
+    });
+  });
+
+  it('trackDesktopLoginShown records guest desktop_app', () => {
+    (window as any).dh = { platform: 'desktop' };
+    trackDesktopLoginShown();
+    expect((window as any).gtag).toHaveBeenCalledWith(
+      'event',
+      'desktop_login_shown',
+      expect.objectContaining({
+        auth_state: 'guest',
+        platform: 'desktop',
+        client_surface: 'desktop_app',
+      }),
+    );
+  });
+
+  it('trackDesktopContinueAsGuest records guest continuation', () => {
+    (window as any).dh = { platform: 'desktop' };
+    trackDesktopContinueAsGuest();
+    expect((window as any).gtag).toHaveBeenCalledWith(
+      'event',
+      'desktop_continue_as_guest',
+      expect.objectContaining({
+        auth_state: 'guest',
+        platform: 'desktop',
+        client_surface: 'desktop_app',
+      }),
+    );
+  });
+
+  it('bootstrapWebsiteAnalytics tags marketing visitors as web_anonymous', () => {
+    (window as any).dh = { platform: undefined };
+    bootstrapWebsiteAnalytics();
+    expect((window as any).gtag).toHaveBeenCalledWith(
+      'set',
+      'user_properties',
+      expect.objectContaining({
+        auth_state: 'web_anonymous',
+        client_surface: 'website',
+        platform: 'web',
+      }),
+    );
+    (window as any).dh = { platform: 'desktop', getAppVersion: vi.fn().mockResolvedValue('1.2.3') };
   });
 });

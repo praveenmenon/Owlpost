@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Package, FileEdit, RefreshCw, Code, LogIn, Lock } from 'lucide-react';
 import { loginViaBackend, signupViaBackend } from '../lib/auth';
@@ -6,6 +6,7 @@ import { crossFetch } from '../platform/transport';
 import { getApiBase } from '../lib/config';
 import { LOGO_SRC, LOGO_SRCSET } from '../lib/logo';
 import { cn } from '../lib/cn';
+import { trackDesktopContinueAsGuest, trackDesktopLoginShown } from '../analytics';
 
 const features = [
   {
@@ -32,25 +33,47 @@ const features = [
 
 export function DesktopHome() {
   const navigate = useNavigate();
+  const [checkingSession, setCheckingSession] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const base = getApiBase();
-        await crossFetch(`${base}/me`, { credentials: 'include' });
+        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
         if (cancelled) return;
-
-        navigate('/app', { replace: true });
-      } catch (_err) {
-        if (cancelled) return;
-        navigate('/app', { replace: true });
+        if (resp.ok) {
+          const data = await resp.json() as { authenticated?: boolean };
+          if (data?.authenticated) {
+            navigate('/app', { replace: true });
+            return;
+          }
+        }
+      } catch {
+        // Stay on sign-in; user can continue locally without an account.
       }
+      if (!cancelled) setCheckingSession(false);
     })();
     return () => { cancelled = true; };
   }, [navigate]);
 
+  useEffect(() => {
+    if (checkingSession) return;
+    trackDesktopLoginShown();
+  }, [checkingSession]);
+
   const isMacDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.dh?.os === 'darwin';
+
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
+          <p className="mt-4 text-muted">Loading…</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-bg text-fg flex flex-col">
@@ -119,7 +142,10 @@ export function DesktopHome() {
 
             <button
               type="button"
-              onClick={() => navigate('/app', { replace: true })}
+              onClick={() => {
+                trackDesktopContinueAsGuest();
+                navigate('/app', { replace: true });
+              }}
               className="w-full px-8 py-4 rounded-lg text-base font-semibold border-2 border-accent text-accent hover:bg-accent/10 transition-colors mb-6"
             >
               Continue without account
@@ -162,5 +188,3 @@ export function DesktopHome() {
     </div>
   );
 }
-
-

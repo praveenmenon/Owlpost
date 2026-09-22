@@ -10,6 +10,9 @@ const {
   buildProtocolClientCheckArgs,
   isDesktopLogoutUrl,
   parseDesktopLogoutReturnTo,
+  initialDesktopPath,
+  DESKTOP_LOGIN_PATH,
+  DESKTOP_WORKSPACE_PATH,
   DATAHOPPER_SCHEME,
   DATAHOPPER_DEV_SCHEME,
   getOAuthScheme,
@@ -91,10 +94,10 @@ test("isDesktopLogoutUrl detects desktop_logout query param", () => {
   assert.equal(isDesktopLogoutUrl("not-a-url"), false);
 });
 
-test("parseDesktopLogoutReturnTo defaults to /app", () => {
+test("parseDesktopLogoutReturnTo defaults to /home", () => {
   assert.equal(
     parseDesktopLogoutReturnTo("https://www.owlpostapp.com/desktop-logout?desktop_logout=1"),
-    "/app"
+    "/home"
   );
 });
 
@@ -112,6 +115,13 @@ test("isDesktopLogoutUrl true for legacy root desktop_logout", () => {
     isDesktopLogoutUrl("https://www.owlpostapp.com/?desktop_logout=1&returnTo=%2Fapp"),
     true
   );
+});
+
+test("initialDesktopPath sends signed-in users to workspace and others to login", () => {
+  assert.equal(initialDesktopPath(true), DESKTOP_WORKSPACE_PATH);
+  assert.equal(initialDesktopPath(false), DESKTOP_LOGIN_PATH);
+  assert.equal(DESKTOP_WORKSPACE_PATH, "/app");
+  assert.equal(DESKTOP_LOGIN_PATH, "/home");
 });
 
 console.log("All deep-link-utils tests passed.");

@@ -72,6 +72,9 @@ import {
   parseDesktopLogoutReturnTo,
   getOAuthScheme,
   isAnyOAuthDeepLink,
+  DESKTOP_LOGIN_PATH,
+  DESKTOP_WORKSPACE_PATH,
+  initialDesktopPath,
 } from "./deep-link-utils.js";
 import {
   createAuthHandoff,
@@ -127,9 +130,8 @@ type AutoUpdaterWithEvents = typeof autoUpdater & {
 const autoUpdaterEvents = autoUpdater as AutoUpdaterWithEvents;
 
 let win: BrowserWindow | null = null;
-/** Guest-local and signed-in desktop sessions both load the workspace route. */
-const DESKTOP_WORKSPACE_PATH = '/app';
-let initialAppPath: string = DESKTOP_WORKSPACE_PATH;
+/** Signed-in sessions open the workspace; everyone else starts on the login screen. */
+let initialAppPath: string = DESKTOP_LOGIN_PATH;
 let ipcHandlersRegistered = false;
 let coreDesktopIpcHandlersRegistered = false;
 let updaterIpcHandlersRegistered = false;
@@ -555,19 +557,20 @@ let backendBaseCache: string | null = null;
 async function resolveInitialPath(): Promise<string> {
   try {
     const hasSessionCookie = await hasBackendSessionCookie();
-    log.info('[STARTUP] initialAppPath selected:', DESKTOP_WORKSPACE_PATH);
+    const pathSuffix = initialDesktopPath(hasSessionCookie);
+    log.info('[STARTUP] initialAppPath selected:', pathSuffix);
     if (!hasSessionCookie) {
-      emitRendererLog('info', '[STARTUP] No session cookie; opening guest-local workspace');
+      emitRendererLog('info', '[STARTUP] No session cookie; opening sign-in');
     } else {
       emitRendererLog('info', '[STARTUP] Session detected, opening workspace');
     }
-    return DESKTOP_WORKSPACE_PATH;
+    return pathSuffix;
   } catch (err: any) {
     log.error('[STARTUP] Failed to resolve initial path:', err?.message);
-    emitRendererLog('error', '[STARTUP] Failed to resolve initial path; defaulting to guest workspace', {
+    emitRendererLog('error', '[STARTUP] Failed to resolve initial path; defaulting to sign-in', {
       error: err?.message
     });
-    return DESKTOP_WORKSPACE_PATH;
+    return DESKTOP_LOGIN_PATH;
   }
 }
 
@@ -2388,7 +2391,7 @@ const focusMainWindow = () => {
   }
 };
 
-async function ensureMainWindow(pathSuffix: string = '/app'): Promise<BrowserWindow> {
+async function ensureMainWindow(pathSuffix: string = DESKTOP_WORKSPACE_PATH): Promise<BrowserWindow> {
   if (win && !win.isDestroyed()) {
     focusMainWindow();
     return win;
@@ -2475,7 +2478,7 @@ const authHandoff = createAuthHandoff({
   emitRendererLog,
   navigateMainWindow,
   loadCallbackFallback: async (callbackUrl: string) => {
-    const mainWin = await ensureMainWindow("/app");
+    const mainWin = await ensureMainWindow(DESKTOP_WORKSPACE_PATH);
     await mainWin.loadURL(callbackUrl);
     focusMainWindow();
   },
