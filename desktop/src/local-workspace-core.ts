@@ -67,6 +67,15 @@ export function installIdFilePath(userDataDir: string): string {
   return path.join(userDataDir, "install-id.json");
 }
 
+/** True when this device already had an install-id from a previous launch. */
+export function hasInstallIdAt(userDataDir: string): boolean {
+  try {
+    return fs.existsSync(installIdFilePath(userDataDir));
+  } catch {
+    return false;
+  }
+}
+
 export function workspaceMigrationsFilePath(userDataDir: string): string {
   return path.join(userDataDir, "workspace-migrations.json");
 }

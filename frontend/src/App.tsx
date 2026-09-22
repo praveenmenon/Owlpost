@@ -17,6 +17,7 @@ import { Archive } from 'lucide-react';
 import { UpdateNotification } from './components/UpdateNotification';
 import { ReleaseNotesModal } from './components/ReleaseNotesModal';
 import { loginViaBackend } from './lib/auth';
+import { getAuthMode, type AuthMode } from './lib/authMode';
 import { crossFetch } from './platform/transport';
 import { trackCollectionSelection, trackEnvironmentSelection, trackSignInCompleted, setAnalyticsUserProperties, trackProtobufManagement, trackProtoLoaded, trackRpcMethodSelected, bootstrapGuestDesktopAnalytics, bootstrapSignedInDesktopAnalytics, trackWebAppOpened } from './analytics';
 import { ProfileModal } from './components/ProfileModal';
@@ -39,6 +40,9 @@ const EMPTY_SECRETS: Record<string, string> = {};
 function App() {
   const [session, setSession] = useState<{ authenticated: boolean; user?: any } | null>(null);
   const [showCloudSwitchBanner, setShowCloudSwitchBanner] = useState(false);
+  // undefined while loading; null once we know the user has never chosen.
+  const [desktopAuthMode, setDesktopAuthMode] = useState<AuthMode | null | undefined>(undefined);
+  const appNavigate = useNavigate();
 
   // Handle desktop logout redirect (after Auth0 redirects to web URL with ?desktop_logout=1)
   useEffect(() => {
@@ -99,6 +103,29 @@ function App() {
   useEffect(() => {
     refreshSession();
   }, [refreshSession]);
+
+  // Web has no local-only workspace to skip into, so it never needs the prompt.
+  useEffect(() => {
+    if ((window as any).dh?.platform !== 'desktop') {
+      setDesktopAuthMode('cloud');
+      return;
+    }
+    let cancelled = false;
+    void getAuthMode().then((mode) => {
+      if (!cancelled) setDesktopAuthMode(mode);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Only a deliberate "skip" earns a silent drop into the guest workspace.
+  // Everyone else without a session — never asked, or a cloud session that
+  // expired — gets the welcome screen so they can sign in again.
+  useEffect(() => {
+    if ((window as any).dh?.platform !== 'desktop') return;
+    if (!session || session.authenticated) return;
+    if (desktopAuthMode === undefined || desktopAuthMode === 'local') return;
+    appNavigate('/home', { replace: true });
+  }, [session, desktopAuthMode, appNavigate]);
 
   useEffect(() => {
     if (window.dh?.platform !== 'desktop') {
@@ -198,6 +225,18 @@ function App() {
   if (!session.authenticated) {
     const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
     if (isDesktop) {
+      // Hold the spinner while we load the stored choice, and while the effect
+      // above redirects, so the guest workspace never flashes behind it.
+      if (desktopAuthMode !== 'local') {
+        return (
+          <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+            <div className="text-center">
+              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
+              <p className="mt-4 text-muted">Loading…</p>
+            </div>
+          </div>
+        );
+      }
       return <DesktopGuestApp />;
     }
     return (

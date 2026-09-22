@@ -15,6 +15,10 @@ vi.mock('../lib/auth', () => ({
   signupViaBackend: vi.fn(),
 }));
 
+vi.mock('../lib/authMode', () => ({
+  setAuthMode: vi.fn(),
+}));
+
 vi.mock('../analytics', () => ({
   trackDesktopLoginShown: vi.fn(),
   trackDesktopContinueAsGuest: vi.fn(),
@@ -22,6 +26,7 @@ vi.mock('../analytics', () => ({
 
 import { crossFetch } from '../platform/transport';
 import { loginViaBackend } from '../lib/auth';
+import { setAuthMode } from '../lib/authMode';
 import { trackDesktopContinueAsGuest, trackDesktopLoginShown } from '../analytics';
 import { resetConfigCachesForTests } from '../lib/config';
 
@@ -39,6 +44,8 @@ describe('DesktopHome', () => {
     resetConfigCachesForTests();
     vi.mocked(crossFetch).mockReset();
     vi.mocked(loginViaBackend).mockReset();
+    vi.mocked(setAuthMode).mockReset();
+    vi.mocked(setAuthMode).mockResolvedValue(undefined);
     vi.mocked(trackDesktopLoginShown).mockReset();
     vi.mocked(trackDesktopContinueAsGuest).mockReset();
     (window as any).dh = { platform: 'desktop', os: 'linux', apiBase: '' };
@@ -76,7 +83,7 @@ describe('DesktopHome', () => {
       await Promise.resolve();
     });
 
-    expect(container.querySelector('h1')?.textContent).toBe('Welcome Back');
+    expect(container.querySelector('h1')?.textContent).toBe('Welcome to Owlpost');
     expect(trackDesktopLoginShown).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[data-testid="workspace"]')).toBeNull();
   });
@@ -99,7 +106,7 @@ describe('DesktopHome', () => {
       await Promise.resolve();
     });
 
-    expect(container.querySelector('h1')?.textContent).toBe('Welcome Back');
+    expect(container.querySelector('h1')?.textContent).toBe('Welcome to Owlpost');
     expect(container.querySelector('[data-testid="workspace"]')).toBeNull();
   });
 
@@ -129,7 +136,7 @@ describe('DesktopHome', () => {
     expect(trackDesktopLoginShown).not.toHaveBeenCalled();
   });
 
-  it('Continue without account goes to /app and records the event', async () => {
+  it('Skip for now goes to /app, persists local mode, and records the event', async () => {
     vi.mocked(crossFetch).mockResolvedValue({
       ok: true,
       json: async () => ({ authenticated: false }),
@@ -151,16 +158,17 @@ describe('DesktopHome', () => {
       await Promise.resolve();
     });
 
-    const continueBtn = Array.from(container.querySelectorAll('button')).find(
-      (btn) => btn.textContent === 'Continue without account',
+    const skipBtn = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent === 'Skip for now',
     );
-    expect(continueBtn).toBeTruthy();
+    expect(skipBtn).toBeTruthy();
 
     await act(async () => {
-      continueBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      skipBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(trackDesktopContinueAsGuest).toHaveBeenCalledTimes(1);
+    expect(setAuthMode).toHaveBeenCalledWith('local');
     expect(pathname).toBe('/app');
   });
 });

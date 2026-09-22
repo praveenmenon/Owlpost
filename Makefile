@@ -23,7 +23,7 @@ help:
 	@echo "  test         - Run all tests (backend + frontend)"
 	@echo "  test-backend - Run backend tests"
 	@echo "  test-frontend - Run frontend tests"
-	@echo "  test-desktop  - Run desktop unit tests (workspace core)"
+	@echo "  test-desktop  - Run desktop unit tests (workspace core, startup routing, auth)"
 	@echo ""
 	@echo "Quality:"
 	@echo "  check        - Run pre-push checks (backend, frontend, desktop typecheck) - fast"
@@ -243,8 +243,9 @@ test-frontend:
 test-desktop: install-desktop-deps
 	@echo "Running desktop tests..."
 	@cd desktop && npm run test:workspace
-	@cd desktop && node scripts/deep-link.test.js
+	@cd desktop && node scripts/startup-route.test.js
 	@cd desktop && node scripts/auth-handoff.test.js
+	@cd desktop && node scripts/deep-link.test.js
 
 # Dependencies
 install-deps:

@@ -89,7 +89,7 @@ export function isDesktopLogoutUrl(navigationUrl: string): boolean {
   }
 }
 
-/** Path suffix after desktop logout (default sign-in screen). */
+/** Path suffix after desktop logout (default sign-in / welcome screen). */
 export function parseDesktopLogoutReturnTo(navigationUrl: string): string {
   try {
     const rt = new URL(navigationUrl).searchParams.get("returnTo");

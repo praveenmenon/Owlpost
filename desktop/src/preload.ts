@@ -147,6 +147,8 @@ contextBridge.exposeInMainWorld("dh", {
   // Theme persistence (for smooth window startup without white flash)
   saveThemePreference: (theme: string) => ipcRenderer.invoke("dh:save-theme-preference", theme),
   getThemePreference: () => ipcRenderer.invoke("dh:get-theme-preference"),
+  getAuthMode: () => ipcRenderer.invoke("dh:get-auth-mode"),
+  saveAuthMode: (mode: "cloud" | "local" | null) => ipcRenderer.invoke("dh:save-auth-mode", mode),
   getVariablesPanelCollapsed: (userKey?: string) => ipcRenderer.invoke("dh:get-variables-panel-collapsed", userKey),
   saveVariablesPanelCollapsed: (collapsed: boolean, userKey?: string) => ipcRenderer.invoke("dh:save-variables-panel-collapsed", collapsed, userKey),
   getSidebarCollapsed: () => ipcRenderer.invoke("dh:get-sidebar-collapsed"),
@@ -384,6 +386,8 @@ declare global {
       // Theme persistence (for smooth window startup without white flash)
       saveThemePreference: (theme: string) => Promise<boolean>;
       getThemePreference: () => Promise<string>;
+      getAuthMode: () => Promise<"cloud" | "local" | null>;
+      saveAuthMode: (mode: "cloud" | "local" | null) => Promise<boolean>;
       getVariablesPanelCollapsed: (userKey?: string) => Promise<boolean>;
       saveVariablesPanelCollapsed: (collapsed: boolean, userKey?: string) => Promise<boolean>;
       getSidebarCollapsed: () => Promise<boolean>;

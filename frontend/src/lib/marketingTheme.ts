@@ -9,8 +9,14 @@ const MARKETING_EXACT = new Set(['/', '/home', '/features', '/contact', '/demo']
 
 const MARKETING_PREFIXES = ['/docs', '/privacy', '/terms', '/support', '/roadmap', '/download'];
 
+/**
+ * `/` and `/home` are the marketing landing page on the web, but the
+ * welcome/login screen inside the desktop app. The desktop surface must keep
+ * the user's app theme and must not get the fixed `.home-atmosphere` overlay,
+ * which would paint over its content.
+ */
 function isDesktopAppRuntime(): boolean {
-  return typeof window !== 'undefined' && (window as any).dh?.platform === 'desktop';
+  return typeof window !== 'undefined' && window.dh?.platform === 'desktop';
 }
 
 export function isMarketingPath(pathname: string): boolean {

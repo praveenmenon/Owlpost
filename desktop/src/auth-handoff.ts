@@ -52,6 +52,8 @@ export function createAuthHandoff(deps: AuthHandoffDeps) {
   async function completeLogout(returnTo?: string): Promise<void> {
     await deps.clearBackendSessionCookie("desktop-logout");
     deps.emitSessionChanged(false);
+    // Signing out is explicit, so land on the welcome screen rather than
+    // silently dropping the user into the guest-local workspace.
     const pathSuffix =
       typeof returnTo === "string" && returnTo.startsWith("/") ? returnTo : DESKTOP_LOGIN_PATH;
     await deps.navigateMainWindow(pathSuffix);
