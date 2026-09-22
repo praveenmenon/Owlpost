@@ -29,6 +29,7 @@ import {
   SAMPLE_COLLECTION_ID,
   getOrCreateInstallIdAt,
   installIdFilePath,
+  hasInstallIdAt,
 } from "./local-workspace-core.js";
 
 export type {
@@ -46,6 +47,14 @@ function workspaceLayout() {
     owlPostDir: OWLPOST_DIR,
     userDataDir: app.getPath("userData"),
   };
+}
+
+export function hasExistingInstallId(): boolean {
+  try {
+    return hasInstallIdAt(app.getPath("userData"));
+  } catch {
+    return false;
+  }
 }
 
 export function getOrCreateInstallId(): string {

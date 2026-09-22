@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Package, FileEdit, RefreshCw, Code, LogIn, Lock } from 'lucide-react';
 import { loginViaBackend, signupViaBackend } from '../lib/auth';
@@ -7,6 +7,7 @@ import { crossFetch } from '../platform/transport';
 import { getApiBase } from '../lib/config';
 import { LOGO_SRC, LOGO_SRCSET } from '../lib/logo';
 import { cn } from '../lib/cn';
+import { trackDesktopContinueAsGuest, trackDesktopLoginShown } from '../analytics';
 
 const features = [
   {
@@ -33,6 +34,7 @@ const features = [
 
 export function DesktopHome() {
   const navigate = useNavigate();
+  const [checkingSession, setCheckingSession] = useState(true);
 
   // The main process normally only routes unauthenticated users here, but the
   // window can be reused (deep links, manual navigation). Bounce an already
@@ -40,31 +42,57 @@ export function DesktopHome() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      let redirected = false;
       try {
         const hasSession = await window.dh?.hasBackendSession?.();
-        if (cancelled || hasSession === false) return;
+        if (cancelled) return;
+        if (hasSession === false) return;
 
         const resp = await crossFetch(`${getApiBase()}/me`, { credentials: 'include' });
-        const data = await resp.json() as { authenticated?: boolean };
-        if (cancelled || !data.authenticated) return;
-
-        navigate('/app', { replace: true });
-      } catch (_err) {
+        if (cancelled) return;
+        if (resp.ok) {
+          const data = await resp.json() as { authenticated?: boolean };
+          if (data?.authenticated) {
+            redirected = true;
+            navigate('/app', { replace: true });
+            return;
+          }
+        }
+      } catch {
         // Offline or unreachable API: stay on the welcome screen so the user
         // can still choose to work locally.
+      } finally {
+        if (!cancelled && !redirected) setCheckingSession(false);
       }
     })();
     return () => { cancelled = true; };
   }, [navigate]);
 
+  useEffect(() => {
+    if (checkingSession) return;
+    trackDesktopLoginShown();
+  }, [checkingSession]);
+
   const handleSkip = useCallback(async () => {
     // Persist before navigating: /app reads this to decide whether the user has
     // already answered, and would bounce back here if it were still unset.
+    trackDesktopContinueAsGuest();
     await setAuthMode('local');
     navigate('/app', { replace: true });
   }, [navigate]);
 
   const isMacDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.dh?.os === 'darwin';
+
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
+          <p className="mt-4 text-muted">Loading…</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     // relative/z-10 keeps this app surface above any fixed ambient layer.
@@ -182,5 +210,3 @@ export function DesktopHome() {
     </div>
   );
 }
-
-

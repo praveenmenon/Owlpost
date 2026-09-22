@@ -66,8 +66,7 @@ import {
   syncBackendSetCookie
 } from "./session.js";
 import {
-  DESKTOP_WELCOME_PATH,
-  DESKTOP_WORKSPACE_PATH,
+  migrateUnsetAuthMode,
   nextAuthMode,
   resolveStartupPath,
   type DesktopAuthMode,
@@ -79,6 +78,8 @@ import {
   parseDesktopLogoutReturnTo,
   getOAuthScheme,
   isAnyOAuthDeepLink,
+  DESKTOP_LOGIN_PATH,
+  DESKTOP_WORKSPACE_PATH,
 } from "./deep-link-utils.js";
 import {
   createAuthHandoff,
@@ -110,6 +111,7 @@ import {
   recomputeGuestCollectionStats,
   recomputeAllGuestCollectionStats,
   listLocalCollections,
+  hasExistingInstallId,
   OWLPOST_DIR,
   type LocalCollectionFile,
 } from "./local-workspace.js";
@@ -134,7 +136,8 @@ type AutoUpdaterWithEvents = typeof autoUpdater & {
 const autoUpdaterEvents = autoUpdater as AutoUpdaterWithEvents;
 
 let win: BrowserWindow | null = null;
-let initialAppPath: string = DESKTOP_WORKSPACE_PATH;
+/** Signed-in / local-only sessions open the workspace; everyone else starts on the login screen. */
+let initialAppPath: string = DESKTOP_LOGIN_PATH;
 let ipcHandlersRegistered = false;
 let coreDesktopIpcHandlersRegistered = false;
 let updaterIpcHandlersRegistered = false;
@@ -334,6 +337,8 @@ interface DesktopSettings {
   sidebarWidth?: number;
   localExec?: boolean;
   authMode?: DesktopAuthMode;
+  /** True once we have decided whether to migrate a pre-authMode install. */
+  authPromptInitialized?: boolean;
 }
 
 const DEFAULT_SETTINGS: DesktopSettings = { theme: 'dark' };
@@ -446,6 +451,9 @@ function readDesktopSettingsFromDisk(): DesktopSettings {
       if (parsed && (parsed.authMode === 'cloud' || parsed.authMode === 'local')) {
         out.authMode = parsed.authMode;
       }
+      if (parsed && typeof parsed.authPromptInitialized === 'boolean') {
+        out.authPromptInitialized = parsed.authPromptInitialized;
+      }
       return out;
     }
   } catch (err) {
@@ -529,6 +537,17 @@ function setStoredAuthMode(mode: DesktopAuthMode | undefined): boolean {
   return writeDesktopSettings(settings);
 }
 
+function isAuthPromptInitialized(): boolean {
+  return readDesktopSettings().authPromptInitialized === true;
+}
+
+function markAuthPromptInitialized(): boolean {
+  const settings = readDesktopSettings();
+  if (settings.authPromptInitialized === true) return true;
+  settings.authPromptInitialized = true;
+  return writeDesktopSettings(settings);
+}
+
 function getBackgroundColorForTheme(): string {
   const settings = readDesktopSettings();
   const theme = settings.theme;
@@ -574,11 +593,24 @@ type SessionChangePayload = { authenticated: boolean };
 const pendingSessionEvents: SessionChangePayload[] = [];
 let backendBaseCache: string | null = null;
 
-async function resolveInitialPath(): Promise<string> {
+async function resolveInitialPath(hadPriorInstallId: boolean): Promise<string> {
   let authMode: DesktopAuthMode | undefined;
   try {
     authMode = getStoredAuthMode();
     const hasSessionCookie = await hasBackendSessionCookie();
+
+    const migrated = migrateUnsetAuthMode({
+      authMode,
+      alreadyInitialized: isAuthPromptInitialized(),
+      hadPriorInstallId,
+    });
+    if (migrated.authMode !== authMode) {
+      setStoredAuthMode(migrated.authMode);
+      authMode = migrated.authMode;
+    }
+    if (migrated.markInitialized) {
+      markAuthPromptInitialized();
+    }
 
     // Self-heal settings for users who signed in before authMode existed.
     if (hasSessionCookie && authMode !== 'cloud') {
@@ -592,12 +624,13 @@ async function resolveInitialPath(): Promise<string> {
       initialPath,
       hasSessionCookie,
       authMode: authMode ?? 'unset',
+      hadPriorInstallId,
     });
     return initialPath;
   } catch (err: any) {
     log.error('[STARTUP] Failed to resolve initial path:', err?.message);
     // Only a confirmed local-only choice justifies skipping the welcome screen.
-    const fallback = authMode === 'local' ? DESKTOP_WORKSPACE_PATH : DESKTOP_WELCOME_PATH;
+    const fallback = authMode === 'local' ? DESKTOP_WORKSPACE_PATH : DESKTOP_LOGIN_PATH;
     emitRendererLog('error', '[STARTUP] Failed to resolve initial path', {
       error: err?.message,
       fallback,
@@ -2437,7 +2470,7 @@ const focusMainWindow = () => {
   }
 };
 
-async function ensureMainWindow(pathSuffix: string = '/app'): Promise<BrowserWindow> {
+async function ensureMainWindow(pathSuffix: string = DESKTOP_WORKSPACE_PATH): Promise<BrowserWindow> {
   if (win && !win.isDestroyed()) {
     focusMainWindow();
     return win;
@@ -2524,7 +2557,7 @@ const authHandoff = createAuthHandoff({
   emitRendererLog,
   navigateMainWindow,
   loadCallbackFallback: async (callbackUrl: string) => {
-    const mainWin = await ensureMainWindow("/app");
+    const mainWin = await ensureMainWindow(DESKTOP_WORKSPACE_PATH);
     await mainWin.loadURL(callbackUrl);
     focusMainWindow();
   },
@@ -2637,6 +2670,10 @@ app.whenReady().then(async () => {
   registerCoreDesktopIpcHandlers();
   registerUpdaterIpcHandlers();
 
+  // Snapshot before sidecar bootstrap: ensureGuestWorkspace creates install-id.json
+  // on a fresh machine, so a later check would treat first-run as an upgrade.
+  const hadPriorInstallId = hasExistingInstallId();
+
   const sidecarBase = await startSidecar();
   if (!sidecarBase) {
     log.warn("[STARTUP] Sidecar unavailable; guest-local API features degraded");
@@ -2644,7 +2681,7 @@ app.whenReady().then(async () => {
     await loadWorkspaceProtosIntoSidecar();
   }
 
-  initialAppPath = await resolveInitialPath();
+  initialAppPath = await resolveInitialPath(hadPriorInstallId);
   
   if (!ipcHandlersRegistered) {
     ipcMain.handle("dh:request", handleNodeRequest);
@@ -2702,7 +2739,7 @@ app.on("will-quit", () => {
 
 app.on("activate", async () => {
   if (BrowserWindow.getAllWindows().length === 0) {
-    const pathSuffix = await resolveInitialPath();
+    const pathSuffix = await resolveInitialPath(hasExistingInstallId());
     await createWindow(pathSuffix);
   }
 });

@@ -12,31 +12,28 @@ function setDesktop(enabled: boolean) {
 describe('isMarketingPath', () => {
   afterEach(() => setDesktop(false));
 
-  it('treats public routes as marketing on the web', () => {
-    for (const path of ['/', '/home', '/features', '/contact', '/demo', '/docs/getting-started']) {
-      expect(isMarketingPath(path)).toBe(true);
-    }
-  });
-
-  it('ignores a trailing slash', () => {
+  it('treats public website routes as marketing on web', () => {
+    expect(isMarketingPath('/')).toBe(true);
+    expect(isMarketingPath('/home')).toBe(true);
+    expect(isMarketingPath('/features')).toBe(true);
+    expect(isMarketingPath('/contact')).toBe(true);
+    expect(isMarketingPath('/demo')).toBe(true);
+    expect(isMarketingPath('/docs')).toBe(true);
+    expect(isMarketingPath('/docs/getting-started')).toBe(true);
+    expect(isMarketingPath('/download/mac')).toBe(true);
     expect(isMarketingPath('/features/')).toBe(true);
-  });
-
-  it('never treats app routes as marketing', () => {
     expect(isMarketingPath('/app')).toBe(false);
     expect(isMarketingPath('/profile')).toBe(false);
   });
 
-  // /home is the desktop welcome screen, so it must keep the app theme and stay
-  // clear of the fixed .home-atmosphere overlay that marketing pages render.
-  it('excludes /home from marketing routes in the desktop app', () => {
+  // / and /home are the desktop welcome screen, so they must keep the app theme
+  // and stay clear of the fixed .home-atmosphere overlay.
+  it('does not treat desktop login routes as marketing', () => {
     setDesktop(true);
+    expect(isMarketingPath('/')).toBe(false);
     expect(isMarketingPath('/home')).toBe(false);
-  });
-
-  it('still treats other public routes as marketing in the desktop app', () => {
-    setDesktop(true);
-    expect(isMarketingPath('/support')).toBe(true);
     expect(isMarketingPath('/docs')).toBe(true);
+    expect(isMarketingPath('/support')).toBe(true);
+    expect(isMarketingPath('/app')).toBe(false);
   });
 });

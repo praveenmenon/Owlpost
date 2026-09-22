@@ -5,10 +5,12 @@
  * Kept free of Electron imports so it can be unit-tested directly.
  */
 
-/** Guest-local and signed-in desktop sessions both load the workspace route. */
-export const DESKTOP_WORKSPACE_PATH = "/app";
-/** Welcome/login screen shown before the user has chosen cloud or local-only. */
-export const DESKTOP_WELCOME_PATH = "/home";
+import {
+  DESKTOP_LOGIN_PATH,
+  DESKTOP_WORKSPACE_PATH,
+} from "./deep-link-utils.js";
+
+export { DESKTOP_LOGIN_PATH as DESKTOP_WELCOME_PATH, DESKTOP_WORKSPACE_PATH };
 
 /**
  * Which workspace the user last chose on the welcome screen. `undefined` means
@@ -27,7 +29,33 @@ export function resolveStartupPath(input: {
   if (input.authMode === "local") return DESKTOP_WORKSPACE_PATH;
 
   // Never asked, or a cloud session that expired — let them sign in again.
-  return DESKTOP_WELCOME_PATH;
+  return DESKTOP_LOGIN_PATH;
+}
+
+/**
+ * One-time upgrade of installs that predate `authMode`.
+ *
+ * Existing guest users already have an install-id on disk before this version
+ * bootstraps the sidecar. A brand-new machine does not. We record that we
+ * have made the decision so a later launch — after sidecar created an
+ * install-id for a user who closed the welcome screen without skipping —
+ * is not mistaken for an upgrade.
+ */
+export function migrateUnsetAuthMode(input: {
+  authMode: DesktopAuthMode | undefined;
+  alreadyInitialized: boolean;
+  hadPriorInstallId: boolean;
+}): {
+  authMode: DesktopAuthMode | undefined;
+  markInitialized: boolean;
+} {
+  if (input.alreadyInitialized) {
+    return { authMode: input.authMode, markInitialized: false };
+  }
+  if (!input.authMode && input.hadPriorInstallId) {
+    return { authMode: "local", markInitialized: true };
+  }
+  return { authMode: input.authMode, markInitialized: true };
 }
 
 /**

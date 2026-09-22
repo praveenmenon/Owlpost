@@ -121,7 +121,7 @@ test("isAuthCallbackUrl recognizes packaged callback URLs", () => {
     assert.deepEqual(calls.navigateMainWindow, ["/settings"]);
   });
 
-  await testAsync("completeLogout defaults returnTo to the welcome screen", async () => {
+  await testAsync("completeLogout defaults returnTo to /home", async () => {
     const { deps, calls } = makeFakeDeps();
     const handoff = createAuthHandoff(deps);
 

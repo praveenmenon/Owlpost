@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -119,7 +120,7 @@ func TestAuthLogout_DesktopReturnTo(t *testing.T) {
 	setHostedSessionEnv(t)
 	r := newIntegrationTestRouter(nil)
 
-	w := doAPIRequest(r, http.MethodGet, "/logout?returnTo=app%3A%2F%2Findex.html%2Fapp&source=desktop", nil, nil)
+	w := doAPIRequest(r, http.MethodGet, "/logout?returnTo=app%3A%2F%2Findex.html%2Fhome&source=desktop", nil, nil)
 	if w.Code != http.StatusFound {
 		t.Fatalf("expected 302, got %d", w.Code)
 	}
@@ -127,10 +128,75 @@ func TestAuthLogout_DesktopReturnTo(t *testing.T) {
 	if !strings.Contains(loc, "tenant.example.com/v2/logout") {
 		t.Fatalf("expected Auth0 logout URL, got %q", loc)
 	}
-	if !strings.Contains(loc, "desktop_logout%3D1") &&
-		!strings.Contains(loc, "desktop_logout=1") {
-		t.Fatalf("expected desktop_logout in Auth0 returnTo, got %q", loc)
+	inner := auth0LogoutReturnTo(t, loc)
+	if inner.Query().Get("desktop_logout") != "1" {
+		t.Fatalf("expected desktop_logout=1 in Auth0 returnTo, got %q", inner.String())
 	}
+	if inner.Query().Get("returnTo") != "/home" {
+		t.Fatalf("expected inner returnTo=/home, got %q from %q", inner.Query().Get("returnTo"), inner.String())
+	}
+}
+
+func TestAuthLogout_DesktopReturnTo_PreservesRequestedPath(t *testing.T) {
+	setHostedSessionEnv(t)
+	r := newIntegrationTestRouter(nil)
+
+	w := doAPIRequest(r, http.MethodGet, "/logout?returnTo=app%3A%2F%2Findex.html%2Fapp&source=desktop", nil, nil)
+	inner := auth0LogoutReturnTo(t, w.Header().Get("Location"))
+	if inner.Query().Get("returnTo") != "/app" {
+		t.Fatalf("expected inner returnTo=/app, got %q", inner.Query().Get("returnTo"))
+	}
+}
+
+func TestAuthLogout_DesktopReturnTo_DefaultsToHome(t *testing.T) {
+	setHostedSessionEnv(t)
+	r := newIntegrationTestRouter(nil)
+
+	w := doAPIRequest(r, http.MethodGet, "/logout?source=desktop", nil, nil)
+	inner := auth0LogoutReturnTo(t, w.Header().Get("Location"))
+	if inner.Query().Get("returnTo") != "/home" {
+		t.Fatalf("expected default inner returnTo=/home, got %q", inner.Query().Get("returnTo"))
+	}
+}
+
+func TestDesktopLogoutLandingPath(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", "/home"},
+		{"app://index.html/home", "/home"},
+		{"app://index.html/app", "/app"},
+		{"app://index.html", "/home"},
+		{"app://index.html/", "/home"},
+		{"https://evil.example/phish", "/home"},
+		{"app://index.html/../../etc/passwd", "/home"},
+		{"app://index.html//evil", "/home"},
+		{"not a url %", "/home"},
+	}
+	for _, tc := range cases {
+		if got := desktopLogoutLandingPath(tc.in); got != tc.want {
+			t.Errorf("desktopLogoutLandingPath(%q)=%q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func auth0LogoutReturnTo(t *testing.T, loc string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(loc)
+	if err != nil {
+		t.Fatalf("parse logout Location: %v %q", err, loc)
+	}
+	rt := u.Query().Get("returnTo")
+	if rt == "" {
+		t.Fatalf("missing Auth0 returnTo in %q", loc)
+	}
+	inner, err := url.Parse(rt)
+	if err != nil {
+		t.Fatalf("parse Auth0 returnTo: %v %q", err, rt)
+	}
+	return inner
 }
 
 func TestAuthLogout_DesktopReturnTo_FromSessionSource(t *testing.T) {
