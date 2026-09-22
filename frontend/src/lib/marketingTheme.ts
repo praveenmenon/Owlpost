@@ -9,8 +9,19 @@ const MARKETING_EXACT = new Set(['/', '/home', '/features', '/contact', '/demo']
 
 const MARKETING_PREFIXES = ['/docs', '/privacy', '/terms', '/support', '/roadmap', '/download'];
 
+/**
+ * `/home` serves two different screens: the marketing landing page on the web,
+ * and the welcome/login screen inside the desktop app. The desktop one is an app
+ * surface, so it must keep the user's app theme and must not get the fixed
+ * `.home-atmosphere` overlay, which would paint over its content.
+ */
+function isDesktopAppShell(): boolean {
+  return typeof window !== 'undefined' && window.dh?.platform === 'desktop';
+}
+
 export function isMarketingPath(pathname: string): boolean {
   const p = pathname.replace(/\/$/, '') || '/';
+  if (p === '/home' && isDesktopAppShell()) return false;
   if (MARKETING_EXACT.has(p)) return true;
   return MARKETING_PREFIXES.some((prefix) => p === prefix || p.startsWith(`${prefix}/`));
 }
@@ -114,6 +125,7 @@ export function marketingThemeInitScript(): string {
   return `(function(){
     function isMarketingPath(pathname){
       var p=pathname.replace(/\\/$/,'')||'/';
+      if(p==='/home'&&window.dh&&window.dh.platform==='desktop') return false;
       if(['/','/home','/features','/contact','/demo'].indexOf(p)!==-1) return true;
       var prefixes=['/docs','/privacy','/terms','/support','/roadmap','/download'];
       for(var i=0;i<prefixes.length;i++){

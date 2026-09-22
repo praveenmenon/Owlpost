@@ -7,6 +7,7 @@
       (function(){
         function isMarketingPath(pathname){
           var p=pathname.replace(/\/$/,'')||'/';
+          if(p==='/home'&&window.dh&&window.dh.platform==='desktop') return false;
           if(['/','/home','/features','/contact','/demo'].indexOf(p)!==-1) return true;
           var prefixes=['/docs','/privacy','/terms','/support','/roadmap','/download'];
           for(var i=0;i<prefixes.length;i++){
