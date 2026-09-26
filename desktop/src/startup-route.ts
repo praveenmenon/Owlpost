@@ -35,25 +35,23 @@ export function resolveStartupPath(input: {
 /**
  * One-time upgrade of installs that predate `authMode`.
  *
- * Existing guest users already have an install-id on disk before this version
- * bootstraps the sidecar. A brand-new machine does not. We record that we
- * have made the decision so a later launch — after sidecar created an
- * install-id for a user who closed the welcome screen without skipping —
- * is not mistaken for an upgrade.
+ * An install-id is not a guest signal. Signed-in sessions create the same
+ * file through getDeviceUserKey() -> ensureGuestWorkspace(), so a prior
+ * install whose cloud cookie has expired must not be migrated to local —
+ * that would open the guest workspace forever instead of the sign-in screen.
+ * Leave the choice unset. A live session cookie still self-heals to cloud
+ * in the caller. markInitialized records that this decision was made, so a
+ * later install-id (created after the welcome screen) is not an upgrade.
  */
 export function migrateUnsetAuthMode(input: {
   authMode: DesktopAuthMode | undefined;
   alreadyInitialized: boolean;
-  hadPriorInstallId: boolean;
 }): {
   authMode: DesktopAuthMode | undefined;
   markInitialized: boolean;
 } {
   if (input.alreadyInitialized) {
     return { authMode: input.authMode, markInitialized: false };
-  }
-  if (!input.authMode && input.hadPriorInstallId) {
-    return { authMode: "local", markInitialized: true };
   }
   return { authMode: input.authMode, markInitialized: true };
 }

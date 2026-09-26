@@ -81,11 +81,15 @@ function App() {
         return;
       }
 
-      // Cold-start guest desktop: skip /me when no backend session cookie exists.
+      // Cold-start desktop with no backend cookie: skip /me. Only a deliberate
+      // local choice is the guest workspace. Cloud and unset users are sent to
+      // /home and never mount DesktopGuestApp, so leaving the flag set would
+      // make the next /app mount skip /me after they sign in.
       if (isDesktop && !opts?.forceCloudProbe) {
         const hasBackendSession = await (window as any).dh?.hasBackendSession?.();
         if (hasBackendSession === false) {
-          setGuestLocalMode(true);
+          const mode = await getAuthMode();
+          setGuestLocalMode(mode === 'local');
           setSession({ authenticated: false });
           return;
         }
@@ -124,6 +128,9 @@ function App() {
     if ((window as any).dh?.platform !== 'desktop') return;
     if (!session || session.authenticated) return;
     if (desktopAuthMode === undefined || desktopAuthMode === 'local') return;
+    // DesktopGuestApp never mounted on this path, so its cleanup cannot clear
+    // a flag set while probing for a cookie.
+    setGuestLocalMode(false);
     appNavigate('/home', { replace: true });
   }, [session, desktopAuthMode, appNavigate]);
 

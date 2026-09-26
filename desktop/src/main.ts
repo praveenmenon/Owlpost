@@ -111,7 +111,6 @@ import {
   recomputeGuestCollectionStats,
   recomputeAllGuestCollectionStats,
   listLocalCollections,
-  hasExistingInstallId,
   OWLPOST_DIR,
   type LocalCollectionFile,
 } from "./local-workspace.js";
@@ -593,7 +592,7 @@ type SessionChangePayload = { authenticated: boolean };
 const pendingSessionEvents: SessionChangePayload[] = [];
 let backendBaseCache: string | null = null;
 
-async function resolveInitialPath(hadPriorInstallId: boolean): Promise<string> {
+async function resolveInitialPath(): Promise<string> {
   let authMode: DesktopAuthMode | undefined;
   try {
     authMode = getStoredAuthMode();
@@ -602,7 +601,6 @@ async function resolveInitialPath(hadPriorInstallId: boolean): Promise<string> {
     const migrated = migrateUnsetAuthMode({
       authMode,
       alreadyInitialized: isAuthPromptInitialized(),
-      hadPriorInstallId,
     });
     if (migrated.authMode !== authMode) {
       setStoredAuthMode(migrated.authMode);
@@ -624,7 +622,6 @@ async function resolveInitialPath(hadPriorInstallId: boolean): Promise<string> {
       initialPath,
       hasSessionCookie,
       authMode: authMode ?? 'unset',
-      hadPriorInstallId,
     });
     return initialPath;
   } catch (err: any) {
@@ -2670,10 +2667,6 @@ app.whenReady().then(async () => {
   registerCoreDesktopIpcHandlers();
   registerUpdaterIpcHandlers();
 
-  // Snapshot before sidecar bootstrap: ensureGuestWorkspace creates install-id.json
-  // on a fresh machine, so a later check would treat first-run as an upgrade.
-  const hadPriorInstallId = hasExistingInstallId();
-
   const sidecarBase = await startSidecar();
   if (!sidecarBase) {
     log.warn("[STARTUP] Sidecar unavailable; guest-local API features degraded");
@@ -2681,7 +2674,7 @@ app.whenReady().then(async () => {
     await loadWorkspaceProtosIntoSidecar();
   }
 
-  initialAppPath = await resolveInitialPath(hadPriorInstallId);
+  initialAppPath = await resolveInitialPath();
   
   if (!ipcHandlersRegistered) {
     ipcMain.handle("dh:request", handleNodeRequest);
@@ -2739,7 +2732,7 @@ app.on("will-quit", () => {
 
 app.on("activate", async () => {
   if (BrowserWindow.getAllWindows().length === 0) {
-    const pathSuffix = await resolveInitialPath(hasExistingInstallId());
+    const pathSuffix = await resolveInitialPath();
     await createWindow(pathSuffix);
   }
 });

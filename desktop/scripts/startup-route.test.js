@@ -74,23 +74,11 @@ test("a dropped session never demotes a local-only user", () => {
   assert.equal(nextAuthMode(false, undefined), undefined);
 });
 
-test("upgrade with an existing install-id becomes a local-only user", () => {
+test("upgrade leaves an ambiguous install unset so sign-in can be offered", () => {
   assert.deepEqual(
     migrateUnsetAuthMode({
       authMode: undefined,
       alreadyInitialized: false,
-      hadPriorInstallId: true,
-    }),
-    { authMode: "local", markInitialized: true }
-  );
-});
-
-test("fresh install is not treated as a local-only user", () => {
-  assert.deepEqual(
-    migrateUnsetAuthMode({
-      authMode: undefined,
-      alreadyInitialized: false,
-      hadPriorInstallId: false,
     }),
     { authMode: undefined, markInitialized: true }
   );
@@ -101,7 +89,6 @@ test("a later launch after the welcome screen is not mistaken for an upgrade", (
     migrateUnsetAuthMode({
       authMode: undefined,
       alreadyInitialized: true,
-      hadPriorInstallId: true,
     }),
     { authMode: undefined, markInitialized: false }
   );
@@ -112,7 +99,6 @@ test("migration never overwrites an existing choice", () => {
     migrateUnsetAuthMode({
       authMode: "cloud",
       alreadyInitialized: false,
-      hadPriorInstallId: true,
     }),
     { authMode: "cloud", markInitialized: true }
   );
