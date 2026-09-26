@@ -16,6 +16,7 @@
     "dev:with-web": "concurrently -k \"npm --prefix ../frontend run dev\" \"wait-on tcp:3000 && cross-env VITE_DEV_SERVER_URL=http://localhost:3000 electron .\"",
     "build": "tsc -p tsconfig.json && node scripts/inject-env.js",
     "test:deep-link": "node scripts/deep-link.test.js",
+    "test:startup-route": "npm run build && node scripts/startup-route.test.js",
     "test:update-network-errors": "node scripts/update-network-errors.test.js",
     "test:update-retry-controller": "node scripts/update-retry-controller.test.js",
     "test:update-retry": "npm run build && npm run test:update-network-errors && npm run test:update-retry-controller",
@@ -35,7 +36,7 @@
     "@types/node": "^20.0.0",
     "concurrently": "^9.0.1",
     "cross-env": "^7.0.3",
-    "electron": "^39.8.8",
+    "electron": "^44.4.5",
     "electron-builder": "^26.7.0",
     "typescript": "^5.6.2",
     "wait-on": "^8.0.0"

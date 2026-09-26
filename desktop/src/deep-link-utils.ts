@@ -69,6 +69,17 @@ export function buildProtocolClientCheckArgs(
   return [scheme];
 }
 
+/** Sign-in / continue-as-guest screen (DesktopHome). */
+export const DESKTOP_LOGIN_PATH = "/home";
+
+/** Guest or signed-in workspace. */
+export const DESKTOP_WORKSPACE_PATH = "/app";
+
+/** Cold-start route: workspace if a backend session cookie exists, otherwise login. */
+export function initialDesktopPath(hasSessionCookie: boolean): string {
+  return hasSessionCookie ? DESKTOP_WORKSPACE_PATH : DESKTOP_LOGIN_PATH;
+}
+
 export function isDesktopLogoutUrl(navigationUrl: string): boolean {
   try {
     const u = new URL(navigationUrl);
@@ -78,7 +89,7 @@ export function isDesktopLogoutUrl(navigationUrl: string): boolean {
   }
 }
 
-/** Path suffix after desktop logout (default guest workspace). */
+/** Path suffix after desktop logout (default sign-in / welcome screen). */
 export function parseDesktopLogoutReturnTo(navigationUrl: string): string {
   try {
     const rt = new URL(navigationUrl).searchParams.get("returnTo");
@@ -88,5 +99,5 @@ export function parseDesktopLogoutReturnTo(navigationUrl: string): string {
   } catch {
     // use default
   }
-  return "/app";
+  return DESKTOP_LOGIN_PATH;
 }
