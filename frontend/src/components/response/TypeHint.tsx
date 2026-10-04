@@ -33,7 +33,7 @@ export const TypeHint: React.FC<TypeHintProps> = ({ protoField, protoType, class
   return (
     <span
       className={clsx(
-        'text-xs ml-3 px-1.5 py-0.5 rounded font-mono',
+        'text-xs ml-3 px-1.5 py-0.5 rounded-sm font-mono',
         isMessage && 'text-json-oneof bg-json-oneof/10',
         isEnum && 'text-info bg-info/10',
         isPrimitive && 'text-muted bg-card/50',

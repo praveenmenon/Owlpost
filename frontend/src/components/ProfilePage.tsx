@@ -46,7 +46,7 @@ export const ProfilePage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
+      <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center z-50">
         <div className="bg-card border border-border rounded-lg p-6 text-fg w-[520px]">
           <div className="flex items-center justify-center">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent"></div>
@@ -58,7 +58,7 @@ export const ProfilePage: React.FC = () => {
 
   if (!userInfo) {
     return (
-      <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
+      <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center z-50">
         <div className="bg-card border border-border rounded-lg p-6 text-fg w-[520px]">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-semibold">Profile</h2>
@@ -74,7 +74,7 @@ export const ProfilePage: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50"
+      className="fixed inset-0 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center z-50"
       onClick={() => navigate('/app')}
     >
       <div
@@ -118,7 +118,7 @@ export const ProfilePage: React.FC = () => {
                 <span>Last login: {userInfo.lastLogin}</span>
               </div>
 
-              <div className="text-xs text-muted font-mono bg-card p-2 rounded">
+              <div className="text-xs text-muted font-mono bg-card p-2 rounded-sm">
                 ID: {userInfo.sub}
               </div>
             </div>

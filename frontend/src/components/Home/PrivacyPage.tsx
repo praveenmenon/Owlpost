@@ -20,7 +20,7 @@ export const PrivacyPage: React.FC = () => {
         <div className="text-center mb-12 pb-8 border-b border-border">
           <h1 className="mkt-page-title mb-2">Privacy Policy</h1>
           <p className="text-base md:text-lg text-muted italic">How we protect and handle your personal information</p>
-          <div className="mt-6 inline-block px-5 py-3 text-sm font-mono text-accent bg-accent/10 border border-accent/20 rounded">
+          <div className="mt-6 inline-block px-5 py-3 text-sm font-mono text-accent bg-accent/10 border border-accent/20 rounded-sm">
             Effective Date: February 2, 2026
           </div>
         </div>

@@ -525,7 +525,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <div 
       data-settings-modal-backdrop 
-      className="fixed inset-0 bg-modal-backdrop-blur backdrop-blur-sm flex items-center justify-center z-[100]"
+      className="fixed inset-0 bg-modal-backdrop-blur backdrop-blur-xs flex items-center justify-center z-100"
       onClick={(e) => {
         if (allowBackdropClose && e.target === e.currentTarget) {
           onClose();
@@ -535,7 +535,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     >
       <div 
         data-settings-modal-inner 
-        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 h-[72vh] max-h-[92vh] flex flex-col overflow-hidden"
+        className="bg-(--modal-bg) border border-border text-fg rounded-lg shadow-(--modal-shadow) max-w-5xl w-full mx-4 h-[72vh] max-h-[92vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -672,8 +672,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="mb-3 h-20 rounded-md overflow-hidden border border-border bg-bg" data-theme="light">
                       <div className="h-4 bg-card border-b border-border" />
                       <div className="p-2">
-                        <div className="h-2 w-3/4 bg-border rounded mb-1" />
-                        <div className="h-2 w-1/2 bg-border/70 rounded" />
+                        <div className="h-2 w-3/4 bg-border rounded-sm mb-1" />
+                        <div className="h-2 w-1/2 bg-border/70 rounded-sm" />
                       </div>
                     </div>
                     <div className="flex items-center justify-between">
@@ -698,8 +698,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="mb-3 h-20 rounded-md overflow-hidden border border-border bg-bg" data-theme="dark">
                       <div className="h-4 bg-card border-b border-border" />
                       <div className="p-2">
-                        <div className="h-2 w-3/4 bg-border rounded mb-1" />
-                        <div className="h-2 w-1/2 bg-border/70 rounded" />
+                        <div className="h-2 w-3/4 bg-border rounded-sm mb-1" />
+                        <div className="h-2 w-1/2 bg-border/70 rounded-sm" />
                       </div>
                     </div>
                     <div className="flex items-center justify-between">
@@ -727,11 +727,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       <div className="mb-3 h-20 rounded-md overflow-hidden border border-border bg-bg" data-theme="sky-sand">
                         <div className="h-4 bg-card border-b border-border flex items-center px-2">
-                          <div className="h-2 w-10 rounded bg-accent/80" />
+                          <div className="h-2 w-10 rounded-sm bg-accent/80" />
                         </div>
                         <div className="p-2">
-                          <div className="h-2 w-3/4 bg-border rounded mb-1" />
-                          <div className="h-2 w-1/2 bg-border/70 rounded" />
+                          <div className="h-2 w-3/4 bg-border rounded-sm mb-1" />
+                          <div className="h-2 w-1/2 bg-border/70 rounded-sm" />
                         </div>
                       </div>
                       <div className="flex items-center justify-between">
@@ -755,11 +755,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       <div className="mb-3 h-20 rounded-md overflow-hidden border border-border bg-bg" data-theme="sky-ember">
                         <div className="h-4 bg-card border-b border-border flex items-center px-2">
-                          <div className="h-2 w-10 rounded bg-accent/80" />
+                          <div className="h-2 w-10 rounded-sm bg-accent/80" />
                         </div>
                         <div className="p-2">
-                          <div className="h-2 w-3/4 bg-border rounded mb-1" />
-                          <div className="h-2 w-1/2 bg-border/70 rounded" />
+                          <div className="h-2 w-3/4 bg-border rounded-sm mb-1" />
+                          <div className="h-2 w-1/2 bg-border/70 rounded-sm" />
                         </div>
                       </div>
                       <div className="flex items-center justify-between">

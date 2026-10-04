@@ -30,7 +30,7 @@ function ProtoIssueTooltipContent({
       {lines.length > 0 && (
         <ul className="mt-1 space-y-0.5 text-muted list-none p-0 m-0">
           {lines.map((line) => (
-            <li key={line} className="break-words">
+            <li key={line} className="wrap-break-word">
               {line}
             </li>
           ))}
@@ -75,7 +75,7 @@ export function ProtoDependencyWarning({
           type="button"
           onClick={onClick}
           className={cn(
-            'shrink-0 p-0.5 rounded hover:bg-warning/15 focus:outline-none focus:ring-2 focus:ring-warning/40',
+            'shrink-0 p-0.5 rounded-sm hover:bg-warning/15 focus:outline-hidden focus:ring-2 focus:ring-warning/40',
             className,
           )}
           aria-label={ariaLabel}

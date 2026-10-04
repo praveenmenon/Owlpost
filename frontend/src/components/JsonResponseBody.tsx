@@ -26,7 +26,7 @@ export const JsonResponseBody: React.FC<JsonResponseBodyProps> = ({ decoded, raw
           <AlertCircle className="h-3.5 w-3.5" />
           Response is not valid JSON. Showing raw output.
         </div>
-        <pre className="p-3 text-xs font-mono whitespace-pre-wrap break-words">{raw}</pre>
+        <pre className="p-3 text-xs font-mono whitespace-pre-wrap wrap-break-word">{raw}</pre>
       </div>
     );
   }

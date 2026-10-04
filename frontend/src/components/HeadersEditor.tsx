@@ -97,14 +97,14 @@ export const HeadersEditor: React.FC<HeadersEditorProps> = ({ headers, onChange,
               onChange={(val) => updateHeader(index, 'key', val)}
               suggestions={COMMON_HEADER_KEYS}
               placeholder="Header name (e.g., Authorization)"
-              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
               containerClassName="col-span-3 w-full"
             />
             <VariableAwareInput
               value={header.value}
               onChange={(e) => updateHeader(index, 'value', (e.target as HTMLInputElement).value)}
               placeholder="Header value (supports {{variables}})"
-              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
               containerClassName="col-span-8 w-full"
               variables={variables || {}}
             />
@@ -113,7 +113,7 @@ export const HeadersEditor: React.FC<HeadersEditorProps> = ({ headers, onChange,
                 type="button"
                 disabled={headers.length === 0}
                 onClick={() => removeHeader(index)}
-                className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded transition-colors disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted"
+                className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded-sm transition-colors disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-muted"
                 title="Remove header"
               >
                 <Trash2 className="h-4 w-4" />

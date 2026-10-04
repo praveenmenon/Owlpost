@@ -177,19 +177,19 @@ export const BodyEditor: React.FC<BodyEditorProps> = ({
                 value={field.path}
                 onChange={(e) => updateField(index, 'path', e.target.value)}
                 placeholder="Field path (e.g., user.email)"
-                className="flex-1 border border-border rounded-md px-3 py-2 text-sm font-mono bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                className="flex-1 border border-border rounded-md px-3 py-2 text-sm font-mono bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
               />
               <input
                 type="text"
                 value={field.value}
                 onChange={(e) => updateField(index, 'value', e.target.value)}
                 placeholder="Value (supports {{variables}})"
-                className="flex-1 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                className="flex-1 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
               />
               <button
                 type="button"
                 onClick={() => removeField(index)}
-                className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded transition-colors"
+                className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded-sm transition-colors"
                 title="Remove field"
               >
                 <Trash2 className="h-4 w-4" />

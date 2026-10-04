@@ -99,7 +99,7 @@ export function DesktopHome() {
     <div className="relative z-10 min-h-screen bg-bg text-fg flex flex-col">
       <header
         className={cn(
-          'dh-titlebar-drag border-b border-border bg-bg flex-shrink-0 h-[var(--header-h)]',
+          'dh-titlebar-drag border-b border-border bg-bg flex-shrink-0 h-(--header-h)',
           isMacDesktop ? 'pl-36' : 'pl-6',
           'pr-6'
         )}

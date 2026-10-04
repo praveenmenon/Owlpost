@@ -1,6 +1,370 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --spacing-panel: var(--space-md);
+  --spacing-stack: var(--space-md);
+  --spacing-row: var(--space-sm);
+  --spacing-grid: var(--space-md);
+  --spacing-tab-gap: var(--space-lg);
+
+  --color-bg: rgb(var(--bg));
+  --color-card: rgb(var(--card));
+  --color-popover: rgb(var(--popover));
+  --color-border: rgb(var(--border));
+  --color-ring: rgb(var(--ring));
+  --color-fg: rgb(var(--fg));
+  --color-muted: rgb(var(--muted));
+  --color-accent: rgb(var(--accent));
+  --color-accent-contrast: rgb(var(--accent-contrast));
+  --color-success: rgb(var(--success));
+  --color-success-fg: rgb(var(--success-fg));
+  --color-warning: rgb(var(--warning));
+  --color-warning-fg: rgb(var(--warning-fg));
+  --color-danger: rgb(var(--danger));
+  --color-danger-fg: rgb(var(--danger-fg));
+  --color-info: rgb(var(--info));
+  --color-info-fg: rgb(var(--info-fg));
+  --color-grpc: rgb(var(--grpc));
+  --color-grpc-fg: rgb(var(--grpc-fg));
+  --color-grpc-unary: rgb(var(--grpc-unary));
+  --color-grpc-unary-fg: rgb(var(--grpc-unary-fg));
+  --color-grpc-server-stream: rgb(var(--grpc-server-stream));
+  --color-grpc-server-stream-fg: rgb(var(--grpc-server-stream-fg));
+  --color-grpc-client-stream: rgb(var(--grpc-client-stream));
+  --color-grpc-client-stream-fg: rgb(var(--grpc-client-stream-fg));
+  --color-grpc-bidi: rgb(var(--grpc-bidi));
+  --color-grpc-bidi-fg: rgb(var(--grpc-bidi-fg));
+  --color-canny-embed-bg: rgb(var(--canny-embed-bg));
+  --color-json-key: rgb(var(--json-key));
+  --color-json-string: rgb(var(--json-string));
+  --color-json-number: rgb(var(--json-number));
+  --color-json-oneof: rgb(var(--json-oneof));
+  --color-json-oneof-bg: rgb(var(--json-oneof-bg));
+  --color-json-oneof-bg-from: rgb(var(--json-oneof-bg-from));
+  --color-json-oneof-bg-to: rgb(var(--json-oneof-bg-to));
+  --color-json-struct: rgb(var(--json-struct));
+  --color-json-brace: rgb(var(--json-brace));
+  --color-json-subtle: rgb(var(--json-subtle));
+  --color-json-filled-bg: rgb(var(--json-filled-bg));
+  --color-json-filled-border: rgb(var(--json-filled-border));
+  --color-json-input-bg: rgb(var(--json-input-bg));
+  --color-json-input-bg-focus: rgb(var(--json-input-bg-focus));
+  --color-json-input-border: rgb(var(--json-input-border));
+  --color-json-row-hover: rgb(var(--json-row-hover));
+  --color-minimap-string: rgb(var(--minimap-string));
+  --color-minimap-number: rgb(var(--minimap-number));
+  --color-minimap-bool: rgb(var(--minimap-bool));
+  --color-minimap-enum: rgb(var(--minimap-enum));
+  --color-minimap-deprecated: rgb(var(--minimap-deprecated));
+  --color-minimap-empty: rgb(var(--minimap-empty));
+  --color-minimap-structural: rgb(var(--minimap-structural));
+  --color-response-key: rgb(var(--response-key));
+  --color-response-string: rgb(var(--response-string));
+  --color-response-number: rgb(var(--response-number));
+  --color-response-boolean: rgb(var(--response-boolean));
+  --color-response-null: rgb(var(--response-null));
+  --color-response-punctuation: rgb(var(--response-punctuation));
+
+  --color-modal-bg: rgb(var(--modal-bg));
+  --color-modal-border: rgb(var(--modal-border));
+  --color-modal-text: rgb(var(--modal-text));
+  --color-modal-text-muted: rgb(var(--modal-text-muted));
+  --color-modal-card-bg: rgb(var(--modal-card-bg));
+  --color-modal-card-border: rgb(var(--modal-card-border));
+  --color-modal-card-selected: rgb(var(--modal-card-selected));
+  --color-modal-accent: rgb(var(--modal-accent));
+  --color-modal-accent-hover: rgb(var(--modal-accent-hover));
+  --color-modal-accent-subtle: rgb(var(--modal-accent-subtle));
+  --color-modal-success: rgb(var(--modal-success));
+  --color-modal-success-bg: rgb(var(--modal-success-bg));
+  --color-modal-success-text: rgb(var(--modal-success-text));
+  --color-modal-backdrop: var(--modal-backdrop);
+  --color-modal-backdrop-blur: var(--modal-backdrop-blur);
+  --color-modal-ring: rgb(var(--modal-ring));
+  --color-modal-shadow: var(--modal-shadow);
+  --color-modal-danger: rgb(var(--modal-danger));
+  --color-modal-danger-bg: rgb(var(--modal-danger-bg));
+  --color-modal-danger-text: rgb(var(--modal-danger-text));
+  --color-modal-warning: rgb(var(--modal-warning));
+  --color-modal-warning-bg: rgb(var(--modal-warning-bg));
+  --color-modal-warning-text: rgb(var(--modal-warning-text));
+
+  --font-mono: SF Mono, Monaco, Inconsolata, Roboto Mono, monospace;
+}
+
+/*
+  The default border color has changed to `currentcolor` in Tailwind CSS v4,
+  so we've added these compatibility styles to make sure everything still
+  looks the same as it did with Tailwind CSS v3.
+
+  If we ever want to remove these styles, we need to add an explicit border
+  color utility to any element that depends on these defaults.
+*/
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentcolor);
+  }
+}
+
+@utility dh-panel-padding {
+  @apply p-panel;
+}
+
+@utility dh-panel-padding-x {
+  @apply px-panel;
+}
+
+@utility dh-panel-title-bar {
+  @apply flex items-center justify-between dh-panel-padding-x py-row flex-shrink-0 overflow-hidden;
+  height: var(--panel-title-min-h);
+  min-height: var(--panel-title-min-h);
+}
+
+@utility dh-panel-toolbar {
+  @apply flex items-center dh-panel-padding-x py-row border-b border-border flex-shrink-0;
+  min-height: var(--panel-toolbar-min-h);
+}
+
+@utility dh-panel-toolbar-col {
+  @apply dh-panel-toolbar flex-col items-stretch justify-center gap-stack;
+}
+
+@utility dh-stack {
+  @apply space-y-stack;
+}
+
+@utility dh-row-gap {
+  @apply gap-row;
+}
+
+@utility dh-grid-gap {
+  @apply gap-grid;
+}
+
+@utility dh-tab-bar {
+  @apply border-b border-border px-panel pt-panel;
+}
+
+@utility dh-tab-item {
+  @apply pb-panel inline-flex items-center text-sm font-medium border-b-2;
+}
+
+@utility dh-modal-shell {
+  @apply bg-(--modal-bg) border border-border text-fg rounded-lg shadow-(--modal-shadow);
+  @apply max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] overflow-hidden;
+}
+
+@utility dh-modal-header {
+  @apply flex items-center justify-between p-6 border-b border-border flex-shrink-0;
+}
+
+@utility dh-modal-body {
+  @apply flex-1 min-h-0 overflow-y-auto custom-scrollbar p-6;
+}
+
+@utility dh-modal-footer {
+  @apply p-6 border-t border-border flex items-center justify-end gap-row flex-shrink-0;
+}
+
+@utility btn-primary {
+  @apply bg-accent text-accent-contrast hover:bg-accent/90 focus:ring-2 focus:ring-accent/50;
+}
+
+@utility btn-secondary {
+  @apply bg-card text-fg hover:bg-card/70 border border-border;
+}
+
+@utility input-field {
+  @apply w-full rounded-md px-3 py-2 bg-card border border-border text-fg placeholder:text-muted focus:outline-hidden focus:ring-2 focus:ring-accent/50 focus:border-accent;
+}
+
+@utility card {
+  @apply rounded-lg bg-card border border-border shadow-xs;
+}
+
+@utility va-input {
+  /* neutralize autofill/backgrounds across themes */
+  background-color: transparent !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  caret-color: rgb(var(--fg));
+  border-color: rgb(var(--border));
+}
+
+@utility dh-titlebar-drag {
+  /* Desktop titlebar integration (Electron): allow dragging window from header areas */
+  -webkit-app-region: drag;
+}
+
+@utility dh-titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+@utility no-scroll {
+  /* Prevent body scroll on main app */
+  &body {
+    overflow: hidden;
+  }
+}
+
+@utility custom-scrollbar {
+  /* Custom scrollbar styling */
+  &::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: rgb(var(--border));
+    border-radius: 3px;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--muted));
+  }
+}
+
+@utility scrollbar-none {
+  /* Hide scrollbar but keep scroll functionality */
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* IE/Edge */
+  &::-webkit-scrollbar {
+    display: none; /* Chrome, Safari, Opera */
+  }
+}
+
+@utility request-spacer {
+  /* Spacer that grows to push Response header to bottom when body is hidden */
+  flex: 1 1 auto;
+  min-height: calc(100vh - var(--request-spacer-offset));
+}
+
+@utility request-body-max-height {
+  /* Request body max height utility */
+  max-height: calc(100vh - var(--request-body-max-height-offset));
+}
+
+@utility response-min-height {
+  /* Response min height utility */
+  min-height: var(--response-min-height);
+}
+
+@utility portal-surface {
+  /* CodeMirror lint hover tooltips — app tokens (CM light tooltip + inherited fg breaks on dark) */
+  background-color: rgb(var(--card));
+  color: rgb(var(--fg));
+  border: 1px solid rgb(var(--border));
+}
+
+@utility cm-tooltip {
+  background-color: rgb(var(--card)) !important;
+  color: rgb(var(--fg)) !important;
+  border: 1px solid rgb(var(--border)) !important;
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.28);
+  max-width: min(28rem, 90vw);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+
+  & .cm-diagnostic {
+    color: rgb(var(--fg)) !important;
+    padding: 8px 10px 8px 12px;
+  }
+
+  & .cm-diagnostic-error {
+    border-left: 4px solid rgb(var(--danger)) !important;
+  }
+
+  & .cm-diagnostic-warning {
+    border-left: 4px solid rgb(var(--warning)) !important;
+  }
+
+  & .cm-diagnostic-info {
+    border-left: 4px solid rgb(var(--muted)) !important;
+  }
+
+  & .cm-diagnostic-hint {
+    border-left: 4px solid rgb(var(--muted)) !important;
+  }
+
+  & .cm-diagnosticSource {
+    color: rgb(var(--muted)) !important;
+  }
+
+  & .cm-tooltip-arrow:before {
+    border-top-color: rgb(var(--border)) !important;
+    border-bottom-color: rgb(var(--border)) !important;
+  }
+
+  & .cm-tooltip-arrow:after {
+    border-top-color: rgb(var(--card)) !important;
+    border-bottom-color: rgb(var(--card)) !important;
+  }
+}
+
+@utility cm-tooltip-lint {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+@utility cm-diagnostic {
+  .cm-tooltip & {
+    color: rgb(var(--fg)) !important;
+    padding: 8px 10px 8px 12px;
+  }
+}
+
+@utility cm-diagnostic-error {
+  .cm-tooltip & {
+    border-left: 4px solid rgb(var(--danger)) !important;
+  }
+}
+
+@utility cm-diagnostic-warning {
+  .cm-tooltip & {
+    border-left: 4px solid rgb(var(--warning)) !important;
+  }
+}
+
+@utility cm-diagnostic-info {
+  .cm-tooltip & {
+    border-left: 4px solid rgb(var(--muted)) !important;
+  }
+}
+
+@utility cm-diagnostic-hint {
+  .cm-tooltip & {
+    border-left: 4px solid rgb(var(--muted)) !important;
+  }
+}
+
+@utility cm-diagnosticSource {
+  .cm-tooltip & {
+    color: rgb(var(--muted)) !important;
+  }
+}
+
+@utility cm-tooltip-arrow {
+  .cm-tooltip &:before {
+    border-top-color: rgb(var(--border)) !important;
+    border-bottom-color: rgb(var(--border)) !important;
+  }
+
+  .cm-tooltip &:after {
+    border-top-color: rgb(var(--card)) !important;
+    border-bottom-color: rgb(var(--card)) !important;
+  }
+}
 
 @layer base {
   :root,
@@ -537,206 +901,13 @@
 }
 
 @layer components {
-  .dh-panel-padding {
-    @apply p-panel;
-  }
-
-  .dh-panel-padding-x {
-    @apply px-panel;
-  }
-
-  .dh-panel-title-bar {
-    @apply flex items-center justify-between dh-panel-padding-x py-row flex-shrink-0 overflow-hidden;
-    height: var(--panel-title-min-h);
-    min-height: var(--panel-title-min-h);
-  }
-
-  .dh-panel-toolbar {
-    @apply flex items-center dh-panel-padding-x py-row border-b border-border flex-shrink-0;
-    min-height: var(--panel-toolbar-min-h);
-  }
-
-  .dh-panel-toolbar-col {
-    @apply dh-panel-toolbar flex-col items-stretch justify-center gap-stack;
-  }
-
-  .dh-stack {
-    @apply space-y-stack;
-  }
-
-  .dh-row-gap {
-    @apply gap-row;
-  }
-
-  .dh-grid-gap {
-    @apply gap-grid;
-  }
-
-  .dh-tab-bar {
-    @apply border-b border-border px-panel pt-panel;
-  }
-
-  .dh-tab-item {
-    @apply pb-panel inline-flex items-center text-sm font-medium border-b-2;
-  }
-
-  .dh-modal-shell {
-    @apply bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)];
-    @apply max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] overflow-hidden;
-  }
-
-  .dh-modal-header {
-    @apply flex items-center justify-between p-6 border-b border-border flex-shrink-0;
-  }
-
-  .dh-modal-body {
-    @apply flex-1 min-h-0 overflow-y-auto custom-scrollbar p-6;
-  }
-
-  .dh-modal-footer {
-    @apply p-6 border-t border-border flex items-center justify-end gap-row flex-shrink-0;
-  }
-
-  .btn-primary {
-    @apply bg-accent text-accent-contrast hover:bg-accent/90 focus:ring-2 focus:ring-accent/50;
-  }
-  
-  .btn-secondary {
-    @apply bg-card text-fg hover:bg-card/70 border border-border;
-  }
-  
-  .input-field {
-    @apply w-full rounded-md px-3 py-2 bg-card border border-border text-fg placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent;
-  }
-  
-  .card {
-    @apply rounded-lg bg-card border border-border shadow-sm;
-  }
-
-  /* neutralize autofill/backgrounds across themes */
-  .va-input {
-    background-color: transparent !important;
-    color: transparent !important;
-    -webkit-text-fill-color: transparent !important;
-    caret-color: rgb(var(--fg));
-    border-color: rgb(var(--border));
-  }
-
   /* Root backgrounds */
   html, body, #root { @apply bg-bg; }
   body { @apply bg-transparent; }
-
-  /* Desktop titlebar integration (Electron): allow dragging window from header areas */
-  .dh-titlebar-drag { -webkit-app-region: drag; }
-  .dh-titlebar-no-drag { -webkit-app-region: no-drag; }
-  
-  /* Prevent body scroll on main app */
-  body.no-scroll {
-    overflow: hidden;
-  }
   
   /* Allow root to expand naturally with content */
   #root {
     min-height: 100vh;
-  }
-  
-  /* Custom scrollbar styling */
-  .custom-scrollbar::-webkit-scrollbar {
-    width: 6px;
-  }
-  
-  .custom-scrollbar::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  
-  .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: rgb(var(--border));
-    border-radius: 3px;
-  }
-  
-  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: rgb(var(--muted));
-  }
-
-  /* Hide scrollbar but keep scroll functionality */
-  .scrollbar-none {
-    scrollbar-width: none; /* Firefox */
-    -ms-overflow-style: none; /* IE/Edge */
-  }
-  .scrollbar-none::-webkit-scrollbar {
-    display: none; /* Chrome, Safari, Opera */
-  }
-  
-  /* Spacer that grows to push Response header to bottom when body is hidden */
-  .request-spacer {
-    flex: 1 1 auto;
-    min-height: calc(100vh - var(--request-spacer-offset));
-  }
-  
-  /* Request body max height utility */
-  .request-body-max-height {
-    max-height: calc(100vh - var(--request-body-max-height-offset));
-  }
-  
-  /* Response min height utility */
-  .response-min-height {
-    min-height: var(--response-min-height);
-  }
-
-  /* CodeMirror lint hover tooltips — app tokens (CM light tooltip + inherited fg breaks on dark) */
-  .portal-surface {
-    background-color: rgb(var(--card));
-    color: rgb(var(--fg));
-    border: 1px solid rgb(var(--border));
-  }
-
-  .cm-tooltip {
-    background-color: rgb(var(--card)) !important;
-    color: rgb(var(--fg)) !important;
-    border: 1px solid rgb(var(--border)) !important;
-    border-radius: 6px;
-    box-shadow: 0 6px 20px rgb(0 0 0 / 0.28);
-    max-width: min(28rem, 90vw);
-    font-size: 0.8125rem;
-    line-height: 1.45;
-  }
-
-  .cm-tooltip-lint {
-    padding: 0;
-    margin: 0;
-    list-style: none;
-  }
-
-  .cm-tooltip .cm-diagnostic {
-    color: rgb(var(--fg)) !important;
-    padding: 8px 10px 8px 12px;
-  }
-
-  .cm-tooltip .cm-diagnostic-error {
-    border-left: 4px solid rgb(var(--danger)) !important;
-  }
-
-  .cm-tooltip .cm-diagnostic-warning {
-    border-left: 4px solid rgb(var(--warning)) !important;
-  }
-
-  .cm-tooltip .cm-diagnostic-info,
-  .cm-tooltip .cm-diagnostic-hint {
-    border-left: 4px solid rgb(var(--muted)) !important;
-  }
-
-  .cm-tooltip .cm-diagnosticSource {
-    color: rgb(var(--muted)) !important;
-  }
-
-  .cm-tooltip .cm-tooltip-arrow:before {
-    border-top-color: rgb(var(--border)) !important;
-    border-bottom-color: rgb(var(--border)) !important;
-  }
-
-  .cm-tooltip .cm-tooltip-arrow:after {
-    border-top-color: rgb(var(--card)) !important;
-    border-bottom-color: rgb(var(--card)) !important;
   }
 
 }

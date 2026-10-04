@@ -13,7 +13,7 @@ export const Header: React.FC = () => {
   };
 
   return (
-    <nav className="mkt-header fixed top-0 left-0 right-0 z-[1000]">
+    <nav className="mkt-header fixed top-0 left-0 right-0 z-1000">
       <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between gap-4">
         <Link
           to="/"

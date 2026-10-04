@@ -74,7 +74,7 @@ export const StreamTimeline: React.FC<StreamTimelineProps> = ({
             <ul className="py-1 px-1">
               <div ref={topRef} />
               {entries.map((entry) => (
-                <li key={entry.id} className="flex items-start gap-2 py-1.5 px-1.5 rounded hover:bg-muted/30">
+                <li key={entry.id} className="flex items-start gap-2 py-1.5 px-1.5 rounded-sm hover:bg-muted/30">
                   {iconForType(entry.type)}
                   <div className="min-w-0 flex-1">
                     <span className="text-xs text-muted tabular-nums mr-2">

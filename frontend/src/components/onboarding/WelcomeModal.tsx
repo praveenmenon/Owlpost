@@ -28,7 +28,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ isOpen, onStart, onS
   };
 
   return (
-    <div className="fixed inset-0 z-[70] bg-backdrop-blur backdrop-blur-sm flex items-center justify-center px-4">
+    <div className="fixed inset-0 z-70 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center px-4">
       <div className="w-full max-w-lg rounded-xl border border-border bg-card shadow-lg p-8">
         <div className="flex flex-col items-center text-center">
           <div className="h-14 w-14 rounded-2xl bg-accent/10 border border-border flex items-center justify-center mb-4">
@@ -70,14 +70,14 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ isOpen, onStart, onS
             <button
               type="button"
               onClick={handleStart}
-              className="flex-1 inline-flex items-center justify-center rounded-md bg-accent text-accent-contrast px-panel py-2.5 text-sm font-medium hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
+              className="flex-1 inline-flex items-center justify-center rounded-md bg-accent text-accent-contrast px-panel py-2.5 text-sm font-medium hover:bg-accent/90 focus:outline-hidden focus:ring-2 focus:ring-accent/50"
             >
               Start Guided Tour →
             </button>
             <button
               type="button"
               onClick={handleSkip}
-              className="flex-1 inline-flex items-center justify-center rounded-md border border-border bg-bg px-panel py-2.5 text-sm font-medium text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50"
+              className="flex-1 inline-flex items-center justify-center rounded-md border border-border bg-bg px-panel py-2.5 text-sm font-medium text-fg hover:bg-accent/10 focus:outline-hidden focus:ring-2 focus:ring-accent/50"
             >
               Skip, I&apos;ll explore
             </button>

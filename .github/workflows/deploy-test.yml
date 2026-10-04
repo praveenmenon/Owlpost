@@ -36,7 +36,7 @@ concurrency:
 
 jobs:
   build-image:
-    if: ${{ !startsWith(github.ref, 'refs/tags/desktop-v') }}
+    if: ${{ vars.DEPLOY_VIA_OPS != 'true' && !startsWith(github.ref, 'refs/tags/desktop-v') }}
     name: Build & Push API image
     runs-on: ubuntu-latest
     environment: test
@@ -108,7 +108,7 @@ jobs:
       image: ${{ env.REGION }}-docker.pkg.dev/${{ env.PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
 
   deploy:
-    if: ${{ !startsWith(github.ref, 'refs/tags/desktop-v') }}
+    if: ${{ vars.DEPLOY_VIA_OPS != 'true' && !startsWith(github.ref, 'refs/tags/desktop-v') }}
     name: Deploy API + Frontend
     environment: test
     needs: build-image
@@ -320,7 +320,7 @@ jobs:
   # Build frontend once for all desktop builds (performance optimization)
   frontend-build-desktop:
     name: Build Frontend for Desktop
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
+    if: ${{ vars.DEPLOY_VIA_OPS != 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -399,7 +399,7 @@ jobs:
   # Manual desktop release - create release first, then build on all platforms
   desktop-release-setup:
     name: Setup Desktop Release
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
+    if: ${{ vars.DEPLOY_VIA_OPS != 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
     needs: [deploy, frontend-build-desktop]
     runs-on: ubuntu-latest
     permissions:
@@ -464,7 +464,7 @@ jobs:
 
   desktop-release:
     name: Build Desktop (${{ matrix.os }})
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
+    if: ${{ vars.DEPLOY_VIA_OPS != 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
     needs: desktop-release-setup
     environment: test
     runs-on: ${{ matrix.os }}
@@ -747,7 +747,7 @@ jobs:
   # Publish GitHub Release after all OS uploads complete
   desktop-release-publish:
     name: Publish GitHub Release (after all OS uploads)
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
+    if: ${{ vars.DEPLOY_VIA_OPS != 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop }}
     needs: [desktop-release, desktop-release-setup]
     runs-on: ubuntu-latest
     permissions:
@@ -784,7 +784,7 @@ jobs:
 
   desktop-release-cleanup:
     name: Cleanup failed desktop release (legacy draft)
-    if: failure() && github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop
+    if: vars.DEPLOY_VIA_OPS != 'true' && failure() && github.event_name == 'workflow_dispatch' && github.event.inputs.build_desktop
     needs: [desktop-release, desktop-release-setup]
     runs-on: ubuntu-latest
     permissions:

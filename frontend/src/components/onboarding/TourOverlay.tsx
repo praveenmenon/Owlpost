@@ -158,23 +158,23 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
   const effectiveNextDisabled = nextDisabled && !(step.isFinal && !hasTarget);
 
   return (
-    <div className="fixed inset-0 z-[70] pointer-events-none">
+    <div className="fixed inset-0 z-70 pointer-events-none">
       {/* Overlay panes (rectangular cutout) */}
       {!hasTarget || !rect ? (
-        <div className="fixed inset-0 pointer-events-auto bg-bg/70 backdrop-blur-sm" />
+        <div className="fixed inset-0 pointer-events-auto bg-bg/70 backdrop-blur-xs" />
       ) : (
         <>
-          <div className="fixed left-0 right-0 top-0 pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ height: `${cutTop}px` }} />
-          <div className="fixed left-0 pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ top: `${cutTop}px`, width: `${cutLeft}px`, height: `${Math.max(0, cutBottom - cutTop)}px` }} />
-          <div className="fixed pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ top: `${cutTop}px`, left: `${cutRight}px`, width: `${Math.max(0, viewport.w - cutRight)}px`, height: `${Math.max(0, cutBottom - cutTop)}px` }} />
-          <div className="fixed left-0 right-0 pointer-events-auto bg-bg/70 backdrop-blur-sm" style={{ top: `${cutBottom}px`, bottom: 0 }} />
+          <div className="fixed left-0 right-0 top-0 pointer-events-auto bg-bg/70 backdrop-blur-xs" style={{ height: `${cutTop}px` }} />
+          <div className="fixed left-0 pointer-events-auto bg-bg/70 backdrop-blur-xs" style={{ top: `${cutTop}px`, width: `${cutLeft}px`, height: `${Math.max(0, cutBottom - cutTop)}px` }} />
+          <div className="fixed pointer-events-auto bg-bg/70 backdrop-blur-xs" style={{ top: `${cutTop}px`, left: `${cutRight}px`, width: `${Math.max(0, viewport.w - cutRight)}px`, height: `${Math.max(0, cutBottom - cutTop)}px` }} />
+          <div className="fixed left-0 right-0 pointer-events-auto bg-bg/70 backdrop-blur-xs" style={{ top: `${cutBottom}px`, bottom: 0 }} />
         </>
       )}
 
       {/* Highlight ring */}
       {hasTarget && rect && (
         <div
-          className="fixed z-[71] pointer-events-none rounded-md border-2 border-accent ring-4 ring-accent/20 animate-pulse"
+          className="fixed z-71 pointer-events-none rounded-md border-2 border-accent ring-4 ring-accent/20 animate-pulse"
           style={{
             top: `${rect.top - cutoutPad}px`,
             left: `${rect.left - cutoutPad}px`,
@@ -186,7 +186,7 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
 
       {/* Tooltip */}
       <div
-        className="fixed z-[100] pointer-events-auto w-[340px] max-w-[90vw] rounded-xl border border-accent bg-card shadow-lg p-panel"
+        className="fixed z-100 pointer-events-auto w-[340px] max-w-[90vw] rounded-xl border border-accent bg-card shadow-lg p-panel"
         style={{ top: `${tipPos.top}px`, left: `${tipPos.left}px` }}
         role="dialog"
         aria-modal="true"
@@ -228,7 +228,7 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
               <button
                 type="button"
                 onClick={onBack}
-                className="px-3 py-1.5 rounded-md border border-border bg-bg text-sm text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50"
+                className="px-3 py-1.5 rounded-md border border-border bg-bg text-sm text-fg hover:bg-accent/10 focus:outline-hidden focus:ring-2 focus:ring-accent/50"
               >
                 {step.backLabel || '← Back'}
               </button>
@@ -238,7 +238,7 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
             type="button"
             onClick={onNext}
             disabled={effectiveNextDisabled}
-            className="px-3 py-1.5 rounded-md bg-accent text-accent-contrast text-sm font-medium hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-3 py-1.5 rounded-md bg-accent text-accent-contrast text-sm font-medium hover:bg-accent/90 focus:outline-hidden focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {step.nextLabel}
           </button>
@@ -248,7 +248,7 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
           {ONBOARDING_STEPS.map((s, idx) => (
             <div
               key={s.id}
-              className={idx === stepIndex ? 'h-1.5 w-6 rounded bg-accent' : 'h-1.5 w-1.5 rounded-full bg-border'}
+              className={idx === stepIndex ? 'h-1.5 w-6 rounded-sm bg-accent' : 'h-1.5 w-1.5 rounded-full bg-border'}
             />
           ))}
         </div>

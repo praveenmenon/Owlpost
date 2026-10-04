@@ -1,0 +1,51 @@
+name: Trigger owlpost-ops deploy
+
+on:
+  push:
+    branches: [dev, test, main]
+    tags:
+      - "desktop-v*"
+
+jobs:
+  dispatch:
+    if: vars.DEPLOY_VIA_OPS == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch owlpost-ops
+        env:
+          GH_TOKEN: ${{ secrets.OWLPOST_OPS_DISPATCH_TOKEN }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::OWLPOST_OPS_DISPATCH_TOKEN is not set"
+            exit 1
+          fi
+          if [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            echo "Ignoring release tag $REF"
+            exit 0
+          fi
+          dispatch() {
+            local event_type="$1"
+            local ref="$2"
+            echo "Dispatch $event_type ref=$ref sha=$SHA"
+            jq -n \
+              --arg event_type "$event_type" \
+              --arg ref "$ref" \
+              --arg sha "$SHA" \
+              '{event_type:$event_type, client_payload:{ref:$ref, sha:$sha, build_desktop:"false"}}' \
+              | gh api repos/praveenmenon/owlpost-ops/dispatches --method POST --input -
+          }
+          case "$GITHUB_REF" in
+            refs/heads/dev) dispatch deploy-dev "$SHA" ;;
+            refs/heads/test) dispatch deploy-test "$SHA" ;;
+            refs/heads/main) dispatch deploy-prod "$SHA" ;;
+            refs/tags/desktop-v*)
+              dispatch deploy-dev "$REF"
+              dispatch deploy-prod "$REF"
+              ;;
+            *)
+              echo "No deploy for $GITHUB_REF"
+              ;;
+          esac

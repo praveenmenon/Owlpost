@@ -32,7 +32,7 @@ export const CollectionEditModal: React.FC<Props> = ({ isOpen, onClose, isLoadin
   };
 
   return (
-    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
+    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center z-50">
       <div className="bg-card text-fg rounded-lg shadow-xl max-w-lg w-full mx-4">
         <div className="flex items-center justify-between p-6 border-b border-border">
           <h2 className="text-lg font-semibold text-fg">Edit Collection</h2>
@@ -48,7 +48,7 @@ export const CollectionEditModal: React.FC<Props> = ({ isOpen, onClose, isLoadin
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
                 required
               />
           </div>
@@ -58,7 +58,7 @@ export const CollectionEditModal: React.FC<Props> = ({ isOpen, onClose, isLoadin
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
               />
           </div>
 

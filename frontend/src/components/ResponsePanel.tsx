@@ -730,7 +730,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
       <div
         ref={ref}
         tabIndex={-1}
-        className="bg-bg text-fg flex flex-col min-h-[36px] relative z-10 outline-none focus:outline-none"
+        className="bg-bg text-fg flex flex-col min-h-[36px] relative z-10 outline-hidden focus:outline-hidden"
         onMouseDown={handlePanelMouseDown}
       >
         <div className="border-t border-border px-panel py-row bg-bg z-10 flex items-center justify-between">
@@ -771,7 +771,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
       <div
         ref={ref}
         tabIndex={-1}
-        className="bg-bg text-fg flex flex-col min-h-[36px] relative z-10 outline-none focus:outline-none"
+        className="bg-bg text-fg flex flex-col min-h-[36px] relative z-10 outline-hidden focus:outline-hidden"
         onMouseDown={handlePanelMouseDown}
       >
       <div className="border-t border-border px-panel py-row bg-bg z-10 flex items-center justify-between">
@@ -806,7 +806,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
     <div
       ref={ref}
       tabIndex={-1}
-      className={`bg-bg text-fg outline-none focus:outline-none ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}
+      className={`bg-bg text-fg outline-hidden focus:outline-hidden ${isFlexibleHeight ? 'h-full flex flex-col min-h-0' : 'h-full flex flex-col'} min-h-[36px]`}
       onMouseDown={handlePanelMouseDown}
     >
       {/* Header always visible (except compact saved-response mode) */}
@@ -820,7 +820,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
               <button
                 type="button"
                 onClick={() => void onCancelServerStream()}
-                className="px-2 py-1 rounded border border-border bg-card text-sm text-fg hover:bg-accent/10"
+                className="px-2 py-1 rounded-sm border border-border bg-card text-sm text-fg hover:bg-accent/10"
               >
                 Cancel Stream
               </button>
@@ -850,7 +850,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
           {/* Optional decode error banner */}
           {resp.decodeError && (
             <div className="border-b border-border dh-panel-padding">
-              <div className="text-xs text-warning-fg bg-warning/20 border border-warning/30 rounded p-2">
+              <div className="text-xs text-warning-fg bg-warning/20 border border-warning/30 rounded-sm p-2">
                 Could not decode using the selected message type. Showing raw body.
                 <div className="mt-1 font-mono break-all">{resp.decodeError}</div>
               </div>
@@ -921,7 +921,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                             value={serverStreamSearchQuery}
                             onChange={(e) => setServerStreamSearchQuery(e.target.value)}
                             placeholder="Search response..."
-                            className="w-52 min-w-[120px] max-w-[220px] pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                            className="w-52 min-w-[120px] max-w-[220px] pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded-sm focus:outline-hidden focus:ring-2 focus:ring-accent/50 focus:border-accent"
                           />
                         )}
                         <Tooltip content={responseSearchExpanded ? 'Close search' : `Search response (${shortcutMod}F)`}>
@@ -936,7 +936,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                               }
                             }}
                             className={clsx(
-                              'p-1.5 border rounded transition-colors flex-shrink-0',
+                              'p-1.5 border rounded-sm transition-colors flex-shrink-0',
                               responseSearchExpanded ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
                             )}
                             aria-label={responseSearchExpanded ? 'Close search' : 'Search response'}
@@ -951,7 +951,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                             type="button"
                             onClick={() => setServerStreamShowTypes((v) => !v)}
                             className={clsx(
-                              'p-1.5 border rounded transition-colors',
+                              'p-1.5 border rounded-sm transition-colors',
                               serverStreamShowTypes ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
                             )}
                             aria-label="Toggle types"
@@ -965,7 +965,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                           type="button"
                           onClick={() => setServerStreamFormatDates((v) => !v)}
                           className={clsx(
-                            'p-1.5 border rounded transition-colors',
+                            'p-1.5 border rounded-sm transition-colors',
                             serverStreamFormatDates ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
                           )}
                           aria-label="Format timestamps"
@@ -1016,7 +1016,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                 value={decodedToolbarActions.searchQuery}
                                 onChange={(e) => decodedToolbarActions.onSearchChange(e.target.value)}
                                 placeholder="Search response..."
-                                className="w-52 min-w-[120px] max-w-[220px] pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                                className="w-52 min-w-[120px] max-w-[220px] pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded-sm focus:outline-hidden focus:ring-2 focus:ring-accent/50 focus:border-accent"
                               />
                               {decodedToolbarActions.matchCount > 0 && (
                                 <>
@@ -1026,7 +1026,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                   <button
                                     type="button"
                                     onClick={decodedToolbarActions.onPrevMatch}
-                                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded flex-shrink-0"
+                                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded-sm flex-shrink-0"
                                     aria-label="Previous match"
                                   >
                                     <ChevronUp className="h-3.5 w-3.5" />
@@ -1034,7 +1034,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                   <button
                                     type="button"
                                     onClick={decodedToolbarActions.onNextMatch}
-                                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded flex-shrink-0"
+                                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded-sm flex-shrink-0"
                                     aria-label="Next match"
                                   >
                                     <ChevronDown className="h-3.5 w-3.5" />
@@ -1055,7 +1055,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                 }
                               }}
                               className={clsx(
-                                'p-1.5 border rounded transition-colors flex-shrink-0',
+                                'p-1.5 border rounded-sm transition-colors flex-shrink-0',
                                 responseSearchExpanded ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
                               )}
                               aria-label={responseSearchExpanded ? 'Close search' : 'Search response'}
@@ -1068,7 +1068,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                           <button
                             type="button"
                             onClick={decodedToolbarActions.onToggleExpandCollapse}
-                            className="p-1.5 text-muted hover:text-fg hover:bg-json-row-hover border border-border rounded transition-colors"
+                            className="p-1.5 text-muted hover:text-fg hover:bg-json-row-hover border border-border rounded-sm transition-colors"
                             aria-label={decodedToolbarActions.isAllExpanded ? 'Collapse all' : 'Expand all'}
                           >
                             {decodedToolbarActions.isAllExpanded ? (
@@ -1084,7 +1084,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                               type="button"
                               onClick={decodedToolbarActions.onToggleTypes}
                               className={clsx(
-                                'p-1.5 border rounded transition-colors',
+                                'p-1.5 border rounded-sm transition-colors',
                                 decodedToolbarActions.showTypes ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
                               )}
                               aria-label="Toggle types"
@@ -1098,7 +1098,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                             type="button"
                             onClick={decodedToolbarActions.onToggleFormatDates}
                             className={clsx(
-                              'p-1.5 border rounded transition-colors',
+                              'p-1.5 border rounded-sm transition-colors',
                               decodedToolbarActions.formatDates ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
                             )}
                             aria-label="Format timestamps"
@@ -1111,7 +1111,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                             type="button"
                             onClick={decodedToolbarActions.onCopy}
                             className={clsx(
-                              'p-1.5 border rounded transition-colors',
+                              'p-1.5 border rounded-sm transition-colors',
                               decodedToolbarActions.copied ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
                             )}
                             aria-label={decodedToolbarActions.copied ? 'Copied!' : 'Copy'}
@@ -1185,7 +1185,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                             type="button"
                             onClick={() => copyToClipboard(resp.raw!.startsWith('base64:') ? resp.raw!.slice(7) : resp.raw!, 'raw')}
                             className={clsx(
-                              'p-1.5 border rounded transition-colors',
+                              'p-1.5 border rounded-sm transition-colors',
                               copiedField === 'raw' ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
                             )}
                             aria-label={copiedField === 'raw' ? 'Copied!' : 'Copy'}
@@ -1346,7 +1346,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                     )}
                                   </button>
                                   <div className="flex items-center flex-shrink-0 ml-auto">
-                                    <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{entry.timestamp}</span>
+                                    <span className="text-muted text-xs tabular-nums w-18 text-right px-2 py-2">{entry.timestamp}</span>
                                     <Tooltip content={copiedField === `stream-${entry.index}` ? 'Copied!' : 'Copy body'}>
                                       <button
                                         type="button"
@@ -1354,7 +1354,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                           e.stopPropagation();
                                           copyToClipboard(entry.decoded, `stream-${entry.index}`);
                                         }}
-                                        className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded transition-colors flex-shrink-0"
+                                        className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded-sm transition-colors flex-shrink-0"
                                         aria-label="Copy body"
                                       >
                                         {copiedField === `stream-${entry.index}` ? (
@@ -1383,7 +1383,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                           collectionId={collectionId}
                                         />
                                       ) : (
-                                        <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                        <pre className="text-xs font-mono whitespace-pre-wrap wrap-break-word p-2 bg-card rounded-sm border border-border">
                                           {entry.decoded}
                                         </pre>
                                       )}
@@ -1514,7 +1514,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                     )}
                                   </button>
                                   <div className="flex items-center flex-shrink-0 ml-auto">
-                                    <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{entry.timestamp}</span>
+                                    <span className="text-muted text-xs tabular-nums w-18 text-right px-2 py-2">{entry.timestamp}</span>
                                     <span className="w-8 flex items-center justify-center flex-shrink-0">
                                       {!isLifecycle && (
                                         <Tooltip content={copiedField === `bidi-${entry.id}` ? 'Copied!' : 'Copy body'}>
@@ -1524,7 +1524,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                               e.stopPropagation();
                                               copyToClipboard(entry.content, `bidi-${entry.id}`);
                                             }}
-                                            className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded transition-colors"
+                                            className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded-sm transition-colors"
                                             aria-label="Copy body"
                                           >
                                             {copiedField === `bidi-${entry.id}` ? (
@@ -1542,12 +1542,12 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                   <div className="border-t border-border bg-muted/10">
                                     <div className="p-2 min-h-[60px]">
                                       {entry.kind === 'stream_opened' && (
-                                        <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border min-h-[60px]">
+                                        <pre className="text-xs font-mono whitespace-pre-wrap wrap-break-word p-2 bg-card rounded-sm border border-border min-h-[60px]">
                                           {entry.streamId != null ? `1  Stream ID: ${entry.streamId}` : '1  Stream opened'}
                                         </pre>
                                       )}
                                       {entry.kind === 'stream_ended' && (
-                                        <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border min-h-[60px]">
+                                        <pre className="text-xs font-mono whitespace-pre-wrap wrap-break-word p-2 bg-card rounded-sm border border-border min-h-[60px]">
                                           {entry.messagesSent != null ? `1  Messages sent: ${entry.messagesSent}` : '1  Stream ended'}
                                         </pre>
                                       )}
@@ -1565,7 +1565,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                           collectionId={collectionId}
                                         />
                                       ) : (
-                                        <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                        <pre className="text-xs font-mono whitespace-pre-wrap wrap-break-word p-2 bg-card rounded-sm border border-border">
                                           {entry.content}
                                         </pre>
                                       ))}
@@ -1660,7 +1660,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                     )}
                                   </button>
                                   <div className="flex items-center flex-shrink-0 ml-auto">
-                                    <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{timeStr}</span>
+                                    <span className="text-muted text-xs tabular-nums w-18 text-right px-2 py-2">{timeStr}</span>
                                     <span className="w-8 flex items-center justify-center flex-shrink-0">
                                       {isMessage && messageBodyStr && (
                                         <Tooltip content={copiedField === `client-decoded-${entry.id}` ? 'Copied!' : 'Copy body'}>
@@ -1670,7 +1670,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                               e.stopPropagation();
                                               copyToClipboard(messageBodyStr, `client-decoded-${entry.id}`);
                                             }}
-                                            className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded transition-colors"
+                                            className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded-sm transition-colors"
                                             aria-label="Copy body"
                                           >
                                             {copiedField === `client-decoded-${entry.id}` ? (
@@ -1724,13 +1724,13 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                                 collectionId={collectionId}
                                               />
                                             ) : (
-                                              <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                              <pre className="text-xs font-mono whitespace-pre-wrap wrap-break-word p-2 bg-card rounded-sm border border-border">
                                                 {bodyStr}
                                               </pre>
                                             );
                                           } catch {
                                             return (
-                                              <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                              <pre className="text-xs font-mono whitespace-pre-wrap wrap-break-word p-2 bg-card rounded-sm border border-border">
                                                 {messageBodyStr}
                                               </pre>
                                             );
@@ -1754,13 +1754,13 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                                 collectionId={collectionId}
                                               />
                                             ) : (
-                                              <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                              <pre className="text-xs font-mono whitespace-pre-wrap wrap-break-word p-2 bg-card rounded-sm border border-border">
                                                 {resp.decoded}
                                               </pre>
                                             );
                                           } catch {
                                             return (
-                                              <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border">
+                                              <pre className="text-xs font-mono whitespace-pre-wrap wrap-break-word p-2 bg-card rounded-sm border border-border">
                                                 {resp.decoded}
                                               </pre>
                                             );
@@ -1783,13 +1783,13 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                             </div>
                                             <div className="mt-2">
                                               <span className="text-xs text-muted">Full error</span>
-                                              <pre className="mt-1 text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border text-muted">
+                                              <pre className="mt-1 text-xs font-mono whitespace-pre-wrap wrap-break-word p-2 bg-card rounded-sm border border-border text-muted">
                                                 {entry.description}
                                               </pre>
                                             </div>
                                           </div>
                                         ) : (
-                                        <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-card rounded border border-border min-h-[60px]">
+                                        <pre className="text-xs font-mono whitespace-pre-wrap wrap-break-word p-2 bg-card rounded-sm border border-border min-h-[60px]">
                                           {entry.type === 'stream_opened' && (
                                             <>1  {entry.metadata?.streamId != null ? `Stream ID: ${String(entry.metadata.streamId)}` : 'Stream opened'}</>
                                           )}
@@ -1945,7 +1945,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                     ) : null)}
                                   </button>
                                   <div className="flex items-center flex-shrink-0 ml-auto">
-                                    <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{entry.timestamp}</span>
+                                    <span className="text-muted text-xs tabular-nums w-18 text-right px-2 py-2">{entry.timestamp}</span>
                                     <span className="w-8 flex items-center justify-center flex-shrink-0">
                                       {!isLifecycle && hasRaw && rawBase64 && (
                                         <Tooltip content={copiedField === `bidi-raw-${entry.id}` ? 'Copied!' : 'Copy raw proto'}>
@@ -1955,7 +1955,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                               e.stopPropagation();
                                               copyToClipboard(rawBase64, `bidi-raw-${entry.id}`);
                                             }}
-                                            className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded transition-colors"
+                                            className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded-sm transition-colors"
                                             aria-label="Copy raw proto"
                                           >
                                             {copiedField === `bidi-raw-${entry.id}` ? (
@@ -1971,7 +1971,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                 </div>
                                 {isExpanded && isLifecycle && (
                                   <div className="px-3 pb-3 pt-0 border-t border-border/50">
-                                    <pre className="text-xs font-mono whitespace-pre-wrap break-words p-2 bg-muted/30 rounded border border-border">
+                                    <pre className="text-xs font-mono whitespace-pre-wrap wrap-break-word p-2 bg-muted/30 rounded-sm border border-border">
                                       {entry.kind === 'stream_opened' && (entry.streamId != null ? `Stream ID: ${entry.streamId}` : 'Stream opened')}
                                       {entry.kind === 'stream_ended' && (entry.messagesSent != null ? `Messages sent: ${entry.messagesSent}` : 'Stream ended')}
                                     </pre>
@@ -1983,7 +1983,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                       {entry.kind === 'sent' ? 'Proto request (base64)' : 'Proto response (base64)'},{' '}
                                       {Math.floor((rawBase64.length * 3) / 4)} bytes
                                     </p>
-                                    <pre className="text-xs font-mono bg-muted/30 border border-border rounded p-3 overflow-x-auto whitespace-pre-wrap break-all">
+                                    <pre className="text-xs font-mono bg-muted/30 border border-border rounded-sm p-3 overflow-x-auto whitespace-pre-wrap break-all">
                                       {rawBase64}
                                     </pre>
                                   </div>
@@ -2036,7 +2036,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                   )}
                                 </button>
                                 <div className="flex items-center flex-shrink-0 ml-auto">
-                                  <span className="text-muted text-xs tabular-nums w-[4.5rem] text-right px-2 py-2">{entry.timestamp}</span>
+                                  <span className="text-muted text-xs tabular-nums w-18 text-right px-2 py-2">{entry.timestamp}</span>
                                   <span className="w-8 flex items-center justify-center flex-shrink-0">
                                     {hasRaw && entry.rawBase64 && (
                                       <Tooltip content={copiedField === `server-raw-${entry.index}` ? 'Copied!' : 'Copy raw proto'}>
@@ -2046,7 +2046,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                             e.stopPropagation();
                                             copyToClipboard(entry.rawBase64!, `server-raw-${entry.index}`);
                                           }}
-                                          className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded transition-colors"
+                                          className="p-1.5 text-muted hover:text-fg hover:bg-muted/30 rounded-sm transition-colors"
                                           aria-label="Copy raw proto"
                                         >
                                           {copiedField === `server-raw-${entry.index}` ? (
@@ -2065,7 +2065,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                                   <p className="text-xs text-muted mb-2">
                                     Raw protobuf (base64, {Math.floor((entry.rawBase64!.length * 3) / 4)} bytes)
                                   </p>
-                                  <pre className="text-xs font-mono bg-muted/30 border border-border rounded p-3 overflow-x-auto whitespace-pre-wrap break-all">
+                                  <pre className="text-xs font-mono bg-muted/30 border border-border rounded-sm p-3 overflow-x-auto whitespace-pre-wrap break-all">
                                     {entry.rawBase64}
                                   </pre>
                                 </div>
@@ -2087,7 +2087,7 @@ export const ResponsePanel = React.forwardRef<HTMLDivElement, ResponsePanelProps
                             <p className="text-xs text-muted mb-2">
                               Raw protobuf (base64, {Math.floor((resp.raw.length - 7) * 3 / 4)} bytes)
                             </p>
-                            <pre className="text-xs font-mono bg-muted/30 border border-border rounded p-3 overflow-x-auto whitespace-pre-wrap break-all">
+                            <pre className="text-xs font-mono bg-muted/30 border border-border rounded-sm p-3 overflow-x-auto whitespace-pre-wrap break-all">
                               {resp.raw.slice(7)}
                             </pre>
                           </>

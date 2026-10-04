@@ -22,7 +22,7 @@ export const CollapseButton: React.FC<CollapseButtonProps> = ({
         onClick();
       }}
       className={clsx(
-        'inline-flex items-center justify-center w-4 h-4 mr-1 rounded text-muted hover:text-fg hover:bg-json-row-hover transition-colors',
+        'inline-flex items-center justify-center w-4 h-4 mr-1 rounded-sm text-muted hover:text-fg hover:bg-json-row-hover transition-colors',
         className
       )}
       aria-label={isCollapsed ? 'Expand' : 'Collapse'}

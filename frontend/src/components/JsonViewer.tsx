@@ -92,7 +92,7 @@ export const JsonViewer: React.FC<JsonViewerProps> = ({ data, showLineNumbers = 
           {showLineNumbers && <LineNumber>{line}</LineNumber>}
           <div className="flex items-start font-mono text-xs text-fg">
             <IndentGuides depth={depth} />
-            <div className="flex-1 whitespace-pre-wrap break-words overflow-wrap-anywhere">{content}</div>
+            <div className="flex-1 whitespace-pre-wrap wrap-break-word overflow-wrap-anywhere">{content}</div>
           </div>
         </div>
       );

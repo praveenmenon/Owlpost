@@ -125,7 +125,7 @@ export const HeaderKeyInput: React.FC<HeaderKeyInputProps> = ({
       ref={menuRef}
       id={listboxId}
       role="listbox"
-      className="portal-surface fixed z-[200] overflow-auto rounded-md shadow-lg"
+      className="portal-surface fixed z-200 overflow-auto rounded-md shadow-lg"
       style={{
         top: menuPos.top,
         left: menuPos.left,

@@ -382,7 +382,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={() => onCollapse && onCollapse()}
-              className="p-1 mr-2 rounded hover:bg-accent/10 flex-shrink-0"
+              className="p-1 mr-2 rounded-sm hover:bg-accent/10 flex-shrink-0"
               title="Collapse sidebar"
             >
               <Archive className="h-5 w-5 text-muted" />
@@ -397,7 +397,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 setShowCreateCollection(true);
                 setIsFirstRunCollection(false);
               }}
-              className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring flex-shrink-0"
+              className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-hidden focus:ring-2 focus:ring-ring flex-shrink-0"
             >
               <Plus className="h-4 w-4" />
             </button>
@@ -414,7 +414,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   data-tour="new-collection-btn"
-                  className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
+                  className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-hidden focus:ring-2 focus:ring-accent/50"
                   onClick={() => {
                     try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
                     setShowCreateCollection(true);
@@ -444,7 +444,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       className={cn(
                         'group flex items-center justify-between rounded-md cursor-pointer transition-colors',
                         collectionIndex === 0
-                          ? 'px-row min-h-[var(--panel-toolbar-min-h)]'
+                          ? 'px-row min-h-(--panel-toolbar-min-h)'
                           : 'p-row',
                         isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10',
                       )}
@@ -476,7 +476,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               onCollectionSelect(collection);
                             }
                           }}
-                          className="p-1 hover:bg-accent/20 rounded transition-colors focus:bg-accent/10 flex-shrink-0"
+                          className="p-1 hover:bg-accent/20 rounded-sm transition-colors focus:bg-accent/10 flex-shrink-0"
                         >
                           {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                         </button>
@@ -515,7 +515,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             e.stopPropagation();
                             handleCreateRequest(collection.id);
                           }}
-                          className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
+                          className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-hidden focus:ring-2 focus:ring-ring"
                           title="Add Request"
                         >
                           <Plus className="h-4 w-4" />
@@ -526,7 +526,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                             openCollectionMenuAt(collection.id, Math.round(rect.right), Math.round(rect.bottom));
                           }}
-                          className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
+                          className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-hidden focus:ring-2 focus:ring-ring"
                           title="More"
                         >
                           <MoreHorizontal className="h-4 w-4" />
@@ -563,7 +563,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 'flex flex-col items-center justify-center gap-3 text-center',
                                 'text-sm text-muted transition-all duration-150',
                                 'hover:border-accent/50 hover:bg-accent/5 hover:text-fg hover:ring-2 hover:ring-accent/25 hover:ring-inset',
-                                'focus:outline-none focus:ring-2 focus:ring-accent/40 focus:ring-offset-2 focus:ring-offset-card'
+                                'focus:outline-hidden focus:ring-2 focus:ring-accent/40 focus:ring-offset-2 focus:ring-offset-card'
                               )}
                             >
                               <span className="font-medium">No requests yet</span>
@@ -621,7 +621,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                                       <span
                                         className={cn(
-                                          'inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide w-[50px] flex-shrink-0',
+                                          'inline-flex items-center justify-center px-2 py-0.5 rounded-sm text-[10px] font-semibold tracking-wide w-[50px] flex-shrink-0',
                                           getMethodPillClass('gRPC'),
                                         )}
                                       >
@@ -630,7 +630,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                       {rpc.httpMethod && (
                                         <span
                                           className={cn(
-                                            'inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[9px] font-semibold tracking-wide flex-shrink-0',
+                                            'inline-flex items-center justify-center px-1.5 py-0.5 rounded-sm text-[9px] font-semibold tracking-wide flex-shrink-0',
                                             getMethodPillClass(rpc.httpMethod),
                                           )}
                                         >
@@ -673,7 +673,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                                     <span
                                       className={cn(
-                                        'inline-flex items-center justify-center px-2 py-0.5 rounded text-[10px] font-semibold tracking-wide w-[50px] flex-shrink-0',
+                                        'inline-flex items-center justify-center px-2 py-0.5 rounded-sm text-[10px] font-semibold tracking-wide w-[50px] flex-shrink-0',
                                         getMethodPillClass(request.method),
                                       )}
                                     >
@@ -686,7 +686,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                       e.stopPropagation();
                                       handleRequestDelete(collection.id, request.id);
                                     }}
-                                    className="p-1 text-muted hover:text-danger hover:bg-danger/10 focus:bg-danger/10 rounded transition-colors opacity-0 group-hover:opacity-100 transition-opacity"
+                                    className="p-1 text-muted hover:text-danger hover:bg-danger/10 focus:bg-danger/10 rounded-sm transition-colors opacity-0 group-hover:opacity-100 transition-opacity"
                                     title="Delete Request"
                                   >
                                     <Trash2 className="h-3 w-3" />

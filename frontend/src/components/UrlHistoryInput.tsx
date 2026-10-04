@@ -237,7 +237,7 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
       ref={menuRef}
       id={listboxId}
       role="listbox"
-      className="portal-surface fixed z-[200] overflow-auto rounded-md shadow-lg"
+      className="portal-surface fixed z-200 overflow-auto rounded-md shadow-lg"
       style={{
         top: menuPos.top,
         left: menuPos.left,
@@ -267,7 +267,7 @@ export const UrlHistoryInput: React.FC<UrlHistoryInputProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <span
                   className={[
-                    'inline-flex items-center justify-center px-1.5 py-0.5 rounded text-[9px] font-semibold tracking-wide flex-shrink-0',
+                    'inline-flex items-center justify-center px-1.5 py-0.5 rounded-sm text-[9px] font-semibold tracking-wide flex-shrink-0',
                     getMethodPillClass(entry.method),
                   ].join(' ')}
                 >

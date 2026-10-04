@@ -49,7 +49,7 @@ export function createReleaseNotesMarkdownComponents(compact = false) {
         );
       }
       return (
-        <code className={`px-1 py-0.5 rounded bg-accent/10 font-mono ${inlineCode} text-fg`}>
+        <code className={`px-1 py-0.5 rounded-sm bg-accent/10 font-mono ${inlineCode} text-fg`}>
           {children}
         </code>
       );

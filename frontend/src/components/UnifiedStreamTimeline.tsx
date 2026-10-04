@@ -75,7 +75,7 @@ export const UnifiedStreamTimeline: React.FC<UnifiedStreamTimelineProps> = ({
             <ul className="py-1 px-1">
               <div ref={topRef} />
               {sorted.map((entry) => (
-                <li key={entry.id} className="flex items-start gap-2 py-1.5 px-1.5 rounded hover:bg-muted/30">
+                <li key={entry.id} className="flex items-start gap-2 py-1.5 px-1.5 rounded-sm hover:bg-muted/30">
                   {iconForType(entry.type)}
                   <div className="min-w-0 flex-1">
                     <span className="text-xs text-muted tabular-nums mr-2">
@@ -97,7 +97,7 @@ export const UnifiedStreamTimeline: React.FC<UnifiedStreamTimelineProps> = ({
                       if (decoded == null) return null;
                       const s = String(decoded);
                       return (
-                        <pre className="mt-1 text-xs font-mono bg-muted/30 rounded p-1.5 overflow-x-auto whitespace-pre-wrap break-words max-h-24 overflow-y-auto">
+                        <pre className="mt-1 text-xs font-mono bg-muted/30 rounded-sm p-1.5 overflow-x-auto whitespace-pre-wrap wrap-break-word max-h-24 overflow-y-auto">
                           {s.slice(0, 500)}
                           {s.length > 500 ? "…" : ""}
                         </pre>

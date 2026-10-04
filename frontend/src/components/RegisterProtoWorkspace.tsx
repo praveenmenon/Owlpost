@@ -603,7 +603,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
+    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center z-50">
       <div
         ref={modalContentRef}
         className="dh-modal-shell grid grid-cols-1 grid-rows-[auto_1fr]"
@@ -646,7 +646,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                     setScope('global');
                     setDepStatus(null);
                   }}
-                  className={`flex-1 min-w-0 px-3 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset ${
+                  className={`flex-1 min-w-0 px-3 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset ${
                     scope === 'global'
                       ? 'text-accent border-accent bg-accent/10'
                       : 'text-muted border-transparent hover:text-fg'
@@ -661,7 +661,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                   aria-controls="protobuf-registry-panel"
                   id="protobuf-tab-collections"
                   onClick={() => setScope('collection')}
-                  className={`flex-1 min-w-0 px-3 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset ${
+                  className={`flex-1 min-w-0 px-3 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset ${
                     scope === 'collection'
                       ? 'text-accent border-accent bg-accent/10'
                       : 'text-muted border-transparent hover:text-fg'
@@ -699,14 +699,14 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                   placeholder="Search files…"
                   value={searchTerm}
                   onChange={e => setSearchTerm(e.target.value)}
-                  className="px-2 py-1 text-sm border border-border rounded bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                  className="px-2 py-1 text-sm border border-border rounded-sm bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
                 />
                 {allowUploads && (
                   <>
                     <button
                       type="button"
                       onClick={openFilePicker}
-                      className="flex items-center space-x-2 px-3 py-1.5 bg-accent hover:bg-accent/90 text-accent-contrast rounded-md focus:outline-none focus:ring-2 focus:ring-accent/50"
+                      className="flex items-center space-x-2 px-3 py-1.5 bg-accent hover:bg-accent/90 text-accent-contrast rounded-md focus:outline-hidden focus:ring-2 focus:ring-accent/50"
                     >
                       <FileText className="h-4 w-4" />
                       <span className="text-sm">Add files</span>
@@ -714,7 +714,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={openDirectoryPicker}
-                      className="flex items-center space-x-2 px-3 py-1.5 border border-border text-fg rounded-md hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50"
+                      className="flex items-center space-x-2 px-3 py-1.5 border border-border text-fg rounded-md hover:bg-accent/10 focus:outline-hidden focus:ring-2 focus:ring-accent/50"
                     >
                       <FolderOpen className="h-4 w-4" />
                       <span className="text-sm">Add directory</span>
@@ -872,13 +872,13 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                   onChange={e => {
                     setSearchTerm(e.target.value);
                   }}
-                  className="px-2 py-1 text-sm border border-border rounded bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                  className="px-2 py-1 text-sm border border-border rounded-sm bg-card text-fg placeholder:text-muted focus:ring-2 focus:ring-accent/50 focus:border-accent"
                 />
                 {allowUploads && (
                   <button
                     type="button"
                     onClick={openFilePicker}
-                    className="flex items-center space-x-2 px-3 py-1.5 bg-accent hover:bg-accent/90 text-accent-contrast rounded-md focus:outline-none focus:ring-2 focus:ring-accent/50"
+                    className="flex items-center space-x-2 px-3 py-1.5 bg-accent hover:bg-accent/90 text-accent-contrast rounded-md focus:outline-hidden focus:ring-2 focus:ring-accent/50"
                   >
                     <FileText className="h-4 w-4" />
                     <span className="text-sm">Add files</span>
@@ -888,7 +888,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={openDirectoryPicker}
-                    className="flex items-center space-x-2 px-3 py-1.5 border border-border text-fg rounded-md hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50"
+                    className="flex items-center space-x-2 px-3 py-1.5 border border-border text-fg rounded-md hover:bg-accent/10 focus:outline-hidden focus:ring-2 focus:ring-accent/50"
                   >
                     <FolderOpen className="h-4 w-4" />
                     <span className="text-sm">Add directory</span>
@@ -961,7 +961,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
             {/* Table */}
             <div className="flex-1 overflow-auto p-4">
               {scope === 'collection' && selectedCollectionId && depStatus && depStatus.ok === false && registeredProtos.length > 0 && (
-                <div className="mb-3 p-3 border border-warning bg-warning/15 rounded text-warning-fg text-sm">
+                <div className="mb-3 p-3 border border-warning bg-warning/15 rounded-sm text-warning-fg text-sm">
                   <div className="font-medium">Dependency issues detected</div>
                   {depStatus.missing && depStatus.missing.length > 0 && (
                     <div className="mt-1 text-xs">
@@ -1054,7 +1054,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                               </td>
                               {scope === 'global' && (
                                 <td className="py-2 pr-4">
-                                  <span className="px-2 py-0.5 rounded bg-card text-fg text-xs">{p.version || '—'}</span>
+                                  <span className="px-2 py-0.5 rounded-sm bg-card text-fg text-xs">{p.version || '—'}</span>
                                 </td>
                               )}
                               <td className="py-2 pr-4 text-fg">{fromNow(p.updatedAt || p.updated_at)}</td>
@@ -1067,7 +1067,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                                   ) : (
                                     <button
                                       type="button"
-                                      className="text-xs px-2 py-1 border border-border rounded hover:bg-danger/10 text-danger"
+                                      className="text-xs px-2 py-1 border border-border rounded-sm hover:bg-danger/10 text-danger"
                                       onClick={async () => {
                                         if (scope === 'collection') {
                                           if (!selectedCollectionId) return;
@@ -1128,7 +1128,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                                     <span className="text-[11px] px-1.5 py-0.5 rounded-full border border-border text-muted">Global</span>
                                     {(g.version || globalProtoMetaByName[g.name]?.version) && (
                                       <span
-                                        className="text-[11px] px-1.5 py-0.5 rounded bg-card text-muted"
+                                        className="text-[11px] px-1.5 py-0.5 rounded-sm bg-card text-muted"
                                         title={g.version || globalProtoMetaByName[g.name]?.version || ''}
                                       >
                                         {shortVersion(g.version || globalProtoMetaByName[g.name]?.version)}
@@ -1171,7 +1171,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                   {activity.map(a => (
                     <li key={a.id} className="flex items-center justify-between">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded border border-border ${a.scope === 'global' ? 'text-accent' : 'text-success-fg'}`}>
+                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded-sm border border-border ${a.scope === 'global' ? 'text-accent' : 'text-success-fg'}`}>
                           {a.scope === 'global' ? 'Global' : `Collection${a.collectionName ? ` · ${a.collectionName}` : ''}`}
                         </span>
                         <span className={`truncate ${a.type === 'error' ? 'text-danger-fg' : a.type === 'success' ? 'text-success-fg' : 'text-muted'}`}>{a.message}</span>

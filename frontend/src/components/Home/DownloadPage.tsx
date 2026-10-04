@@ -181,7 +181,7 @@ export const DownloadPage: React.FC = () => {
               className="w-full rounded-2xl shadow-2xl border border-border"
             />
             {isDark ? (
-              <div className="absolute inset-0 rounded-2xl bg-gradient-to-t from-black/20 to-transparent" />
+              <div className="absolute inset-0 rounded-2xl bg-linear-to-t from-black/20 to-transparent" />
             ) : null}
           </div>
         </div>
@@ -213,7 +213,7 @@ export const DownloadPage: React.FC = () => {
                     
                     <button
                       onClick={() => handleDownload(download.id)}
-                      className="flex items-center gap-2 px-6 py-3 bg-accent text-accent-contrast rounded-lg hover:bg-accent/90 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+                      className="flex items-center gap-2 px-6 py-3 bg-accent text-accent-contrast rounded-lg hover:bg-accent/90 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
                     >
                       <Download className="h-4 w-4" />
                       Download
@@ -230,7 +230,7 @@ export const DownloadPage: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-2xl mx-auto">
               <Link
                 to="/download/mac"
-                className="p-6 rounded-2xl bg-card border border-border hover:border-accent/50 transition-all duration-200 hover:shadow-lg hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+                className="p-6 rounded-2xl bg-card border border-border hover:border-accent/50 transition-all duration-200 hover:shadow-lg hover:-translate-y-1 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
               >
                 <div className="text-center">
                   <div
@@ -257,7 +257,7 @@ export const DownloadPage: React.FC = () => {
 
               <Link
                 to="/download/windows"
-                className="p-6 rounded-2xl bg-card border border-border hover:border-accent/50 transition-all duration-200 hover:shadow-lg hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+                className="p-6 rounded-2xl bg-card border border-border hover:border-accent/50 transition-all duration-200 hover:shadow-lg hover:-translate-y-1 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
               >
                 <div className="text-center">
                   <div

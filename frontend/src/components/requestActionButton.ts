@@ -11,7 +11,7 @@ const appActionButtonBaseClass = [
 const requestAccentActionBaseClass = [
   'border border-transparent',
   'text-white bg-accent hover:bg-accent/90',
-  'focus:outline-none focus:ring-2 focus:ring-accent/50',
+  'focus:outline-hidden focus:ring-2 focus:ring-accent/50',
   'disabled:opacity-50 disabled:cursor-not-allowed',
 ].join(' ');
 
@@ -19,7 +19,7 @@ const requestAccentActionBaseClass = [
 export const appSecondaryButtonClass = [
   appActionButtonBaseClass,
   'border border-border text-fg bg-transparent hover:bg-accent/10',
-  'focus:outline-none focus:ring-2 focus:ring-ring',
+  'focus:outline-hidden focus:ring-2 focus:ring-ring',
   'disabled:opacity-50 disabled:cursor-not-allowed',
 ].join(' ');
 
@@ -30,7 +30,7 @@ export const appPrimaryButtonClass = [
 ].join(' ');
 
 /** Shared layout for Manage protos in the top bar. */
-export const REQUEST_ACTION_BUTTON_WIDTH_CLASS = 'w-[8.25rem]';
+export const REQUEST_ACTION_BUTTON_WIDTH_CLASS = 'w-33';
 
 export const requestPrimaryActionButtonClass = [
   appActionButtonBaseClass,
@@ -39,7 +39,7 @@ export const requestPrimaryActionButtonClass = [
 ].join(' ');
 
 /** Compact fixed width for Save, Send, and Start stream in the request header. */
-export const REQUEST_HEADER_ACTION_BUTTON_WIDTH_CLASS = 'w-[7rem]';
+export const REQUEST_HEADER_ACTION_BUTTON_WIDTH_CLASS = 'w-28';
 
 export const requestHeaderActionButtonLayoutClass = [
   appActionButtonBaseClass,
@@ -68,5 +68,5 @@ export const requestCancelInFlightButtonClass = [
   requestHeaderActionButtonLayoutClass,
   'border border-warning/40 text-warning-fg bg-warning/10',
   'hover:bg-warning/20 hover:border-warning/60',
-  'focus:outline-none focus:ring-2 focus:ring-warning/40',
+  'focus:outline-hidden focus:ring-2 focus:ring-warning/40',
 ].join(' ');

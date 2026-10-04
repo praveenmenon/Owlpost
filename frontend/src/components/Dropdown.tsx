@@ -391,7 +391,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
           className={clsx(
             'w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg',
               showClearButton && 'pr-9',
-            'focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent',
+            'focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent',
             disabled && 'opacity-50 cursor-not-allowed'
           )}
           disabled={disabled}
@@ -403,7 +403,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
             <button
               type="button"
               onClick={handleClear}
-              className="absolute right-8 top-1/2 -translate-y-1/2 p-1 hover:bg-accent/10 rounded transition-colors"
+              className="absolute right-8 top-1/2 -translate-y-1/2 p-1 hover:bg-accent/10 rounded-sm transition-colors"
               aria-label="Clear selection"
               tabIndex={-1}
             >
@@ -428,7 +428,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
           className={clsx(
             'w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg',
               showClearButton && 'pr-9',
-            'focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent',
+            'focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent',
               disabled && 'opacity-50 cursor-not-allowed',
               buttonClassName
           )}
@@ -442,7 +442,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
               <button
                 type="button"
                 onClick={handleClear}
-                className="pointer-events-auto p-1 hover:bg-accent/10 rounded transition-colors"
+                className="pointer-events-auto p-1 hover:bg-accent/10 rounded-sm transition-colors"
                 aria-label="Clear selection"
               >
                 <X className="h-4 w-4 text-muted hover:text-fg" />
@@ -463,7 +463,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
       {open && (
         usePortal && menuPos
           ? createPortal(
-              <div className="fixed z-[9999]" style={{ top: menuPos.top, left: menuPos.left, width: menuPos.width }}>
+              <div className="fixed z-9999" style={{ top: menuPos.top, left: menuPos.left, width: menuPos.width }}>
                 {MenuNode}
               </div>,
               document.body

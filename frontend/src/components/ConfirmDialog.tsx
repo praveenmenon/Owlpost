@@ -62,7 +62,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-xs"
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
@@ -105,7 +105,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
         <div className="flex justify-end gap-2">
           <button
             ref={cancelRef}
-            className="px-panel py-row rounded border text-sm text-fg hover:bg-accent/10"
+            className="px-panel py-row rounded-sm border text-sm text-fg hover:bg-accent/10"
             onClick={onCancel}
           >
             {cancelLabel}
@@ -113,7 +113,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           <button
             id={confirmButtonId}
             ref={confirmRef}
-            className={cn('px-panel py-row rounded text-sm font-medium', confirmClass)}
+            className={cn('px-panel py-row rounded-sm text-sm font-medium', confirmClass)}
             onClick={onConfirm}
           >
             {confirmLabel}

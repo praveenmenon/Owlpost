@@ -211,13 +211,13 @@ export function UpdateNotification() {
             <div className="flex items-center gap-2 ml-auto">
               <button
                 onClick={handleLater}
-                className="px-3 py-1.5 text-sm rounded text-muted hover:text-fg hover:bg-accent/10 transition-colors"
+                className="px-3 py-1.5 text-sm rounded-sm text-muted hover:text-fg hover:bg-accent/10 transition-colors"
               >
                 Later
               </button>
               <button
                 onClick={handleRestartAndInstall}
-                className="px-4 py-1.5 text-sm font-medium rounded bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+                className="px-4 py-1.5 text-sm font-medium rounded-sm bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
               >
                 Install Now
               </button>
@@ -234,13 +234,13 @@ export function UpdateNotification() {
             <div className="flex items-center gap-2 ml-auto">
               <button
                 onClick={handleCheckForUpdates}
-                className="px-3 py-1.5 text-sm rounded text-muted hover:text-fg hover:bg-accent/10 transition-colors"
+                className="px-3 py-1.5 text-sm rounded-sm text-muted hover:text-fg hover:bg-accent/10 transition-colors"
               >
                 Try Again
               </button>
               <button
                 onClick={handleDismissError}
-                className="px-4 py-1.5 text-sm font-medium rounded bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+                className="px-4 py-1.5 text-sm font-medium rounded-sm bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
               >
                 Dismiss
               </button>

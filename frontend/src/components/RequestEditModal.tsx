@@ -38,7 +38,7 @@ export const RequestEditModal: React.FC<RequestEditModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
+    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center z-50">
       <div className="bg-card text-fg rounded-lg shadow-xl max-w-md w-full mx-4">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-border">
@@ -57,7 +57,7 @@ export const RequestEditModal: React.FC<RequestEditModalProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="My Request"
-                              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
               required
             />
           </div>

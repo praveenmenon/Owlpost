@@ -253,7 +253,7 @@ function App() {
           <p className="text-muted">Sign in to continue</p>
           <button
             type="button"
-            className="px-4 py-2 rounded bg-accent text-accent-contrast focus-visible:ring-2 focus-visible:ring-accent/50"
+            className="px-4 py-2 rounded-sm bg-accent text-accent-contrast focus-visible:ring-2 focus-visible:ring-accent/50"
             onClick={() => loginViaBackend('/app')} // <-- changed
           >
             Log in with Auth0
@@ -953,13 +953,13 @@ function MainArea({
           onOpenProtoRegistry={() => handleOpenProtoRegistry()}
         />
         {showLocalDevNotice && (
-          <div className="fixed top-[var(--header-h)] left-0 right-0 z-40 flex items-center justify-center gap-3 px-4 py-2 bg-accent/15 border-b border-accent/30 text-sm text-fg">
+          <div className="fixed top-(--header-h) left-0 right-0 z-40 flex items-center justify-center gap-3 px-4 py-2 bg-accent/15 border-b border-accent/30 text-sm text-fg">
             <span>
               Local dev mode: this app uses your <strong>local database</strong> (localhost). Collections from owlpostapp.com are not shown here.
             </span>
             <button
               type="button"
-              className="shrink-0 p-1 rounded hover:bg-accent/20"
+              className="shrink-0 p-1 rounded-sm hover:bg-accent/20"
               aria-label="Dismiss"
               onClick={() => {
                 setLocalDevNoticeDismissed(true);
@@ -975,7 +975,7 @@ function MainArea({
         {showCloudNotice && (
           <div
             className={`fixed left-0 right-0 z-40 flex items-center justify-center gap-3 px-4 py-2 bg-accent/15 border-b border-accent/30 text-sm text-fg ${
-              showLocalDevNotice ? 'top-[calc(var(--header-h)+2.5rem)]' : 'top-[var(--header-h)]'
+              showLocalDevNotice ? 'top-[calc(var(--header-h)+2.5rem)]' : 'top-(--header-h)'
             }`}
           >
             <span>
@@ -983,7 +983,7 @@ function MainArea({
             </span>
             <button
               type="button"
-              className="shrink-0 p-1 rounded hover:bg-accent/20"
+              className="shrink-0 p-1 rounded-sm hover:bg-accent/20"
               aria-label="Dismiss"
               onClick={() => onDismissCloudSwitchBanner?.()}
             >
@@ -993,7 +993,7 @@ function MainArea({
         )}
       
       {/* Main row; reserve space for fixed footer to prevent overlap */}
-      <div className={`flex flex-1 min-h-0 pt-[var(--header-h)] pb-[var(--footer-h)] overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''} ${mainRowTopMargin}`}>
+      <div className={`flex flex-1 min-h-0 pt-(--header-h) pb-(--footer-h) overflow-hidden ${isResizing || isResizingVariables ? 'select-none cursor-col-resize' : ''} ${mainRowTopMargin}`}>
         <div
           className={`relative transition-[width] duration-150 h-full bg-card border-r border-border`}
           id="sidebar-width-wrapper"
@@ -1004,7 +1004,7 @@ function MainArea({
               <button
                 type="button"
                 onClick={() => setSidebarCollapsed(false)}
-                className="p-2 rounded hover:bg-accent/10"
+                className="p-2 rounded-sm hover:bg-accent/10"
                 title="Expand sidebar"
               >
                 <Archive className="h-5 w-5 text-muted" />
@@ -1031,7 +1031,7 @@ function MainArea({
         </div>
         {/* Full-height vertical divider with drag handle */}
         <div
-          className="relative w-[1px] bg-border hover:bg-accent transition-colors"
+          className="relative w-px bg-border hover:bg-accent transition-colors"
           onMouseDown={() => {
             setIsResizing(true);
             const onMove = (ev: MouseEvent) => {
@@ -1082,7 +1082,7 @@ function MainArea({
 
         {/* Variables Preview Right Sidebar Resize Handle */}
         <div
-          className="relative w-[1px] bg-border hover:bg-accent transition-colors"
+          className="relative w-px bg-border hover:bg-accent transition-colors"
           onMouseDown={() => {
             setIsResizingVariables(true);
             const onMove = (ev: MouseEvent) => {
@@ -1114,7 +1114,7 @@ function MainArea({
               <button
                 type="button"
                 onClick={() => setVariablesPanelCollapsed(false)}
-                className="p-2 rounded hover:bg-accent/10"
+                className="p-2 rounded-sm hover:bg-accent/10"
                 title="Expand variables panel"
               >
                 <span className="font-mono text-lg text-muted">{`{}`}</span>
@@ -1127,7 +1127,7 @@ function MainArea({
                 <button
                   type="button"
                   onClick={() => setVariablesPanelCollapsed(true)}
-                  className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring"
+                  className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-hidden focus:ring-2 focus:ring-ring"
                   title="Collapse variables panel"
                   aria-label="Collapse variables panel"
                 >
@@ -1162,8 +1162,8 @@ function MainArea({
       {/* Release Notes Modal - shown after auto-update */}
       <ReleaseNotesModal />
 
-      {/* Fixed footer at the viewport bottom; content reserves space via pb-[--footer-h] */}
-      <footer className="fixed bottom-0 left-0 right-0 h-[var(--footer-h)] flex items-center px-4 text-xs text-muted border-t border-border bg-card z-30">
+      {/* Fixed footer at the viewport bottom; content reserves space via pb-(--footer-h) */}
+      <footer className="fixed bottom-0 left-0 right-0 h-(--footer-h) flex items-center px-4 text-xs text-muted border-t border-border bg-card z-30">
         Owlpost — Ready
       </footer>
       
