@@ -334,6 +334,10 @@ html[data-marketing-theme='dark'] {
 .mkt-btn-primary:hover {
   background: var(--mkt-accent-deep);
 }
+.mkt-btn-primary:focus-visible {
+  outline: 2px solid var(--mkt-accent);
+  outline-offset: 2px;
+}
 
 .mkt-btn-ghost {
   background: transparent;
@@ -439,8 +443,13 @@ html[data-marketing-theme='sand'] .mkt-band-ghost:hover {
 .mkt-dl-card h3 {
   color: var(--mkt-page-text);
 }
-.mkt-dl-card .mkt-dl-meta {
+.mkt-dl-card .mkt-dl-meta,
+.mkt-dl-meta {
   color: var(--mkt-page-muted);
+}
+.mkt-dl-icon {
+  background: var(--blue-dim);
+  color: var(--blue);
 }
 .mkt-dl-badge {
   display: inline-block;

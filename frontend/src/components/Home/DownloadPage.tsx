@@ -202,18 +202,19 @@ export const DownloadPage: React.FC = () => {
                     className="flex items-center justify-between p-6 rounded-2xl bg-card border border-border hover:border-accent/50 transition-all duration-200"
                   >
                     <div className="flex items-center gap-4">
-                      <div className="h-12 w-12 rounded-lg bg-accent/10 text-accent flex items-center justify-center">
+                      <div className="mkt-dl-icon h-12 w-12 rounded-lg flex items-center justify-center">
                         <Icon className="h-6 w-6" />
                       </div>
                       <div>
                         <h3 className="font-semibold">{download.name}</h3>
-                        <p className="text-sm text-muted">{download.description}</p>
+                        <p className="mkt-dl-meta text-sm">{download.description}</p>
                       </div>
                     </div>
                     
                     <button
+                      type="button"
                       onClick={() => handleDownload(download.id)}
-                      className="flex items-center gap-2 px-6 py-3 bg-accent text-accent-contrast rounded-lg hover:bg-accent/90 transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50"
+                      className="mkt-btn-primary flex items-center gap-2 px-6 py-3 rounded-lg font-semibold transition-colors focus-visible:outline-none"
                     >
                       <Download className="h-4 w-4" />
                       Download
