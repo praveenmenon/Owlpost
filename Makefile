@@ -159,7 +159,7 @@ desktop: install-frontend-deps install-desktop-deps build-sidecar check-dev-conf
 # Google Analytics 4 Measurement IDs
 GA4_DEV_ID ?= # leaving empty for dev
 GA4_TEST_ID ?= # leaving empty for test (analytics prod-only)
-GA4_PROD_ID ?= G-DRZ476XS3N
+GA4_PROD_ID ?= # set GA4_PROD_ID in the environment for production builds
 
 # Building
 build: build-backend build-frontend
