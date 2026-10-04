@@ -10,204 +10,124 @@ import {
   RunResponse,
   ProtoRegisterRequest,
   MessageFieldsResponse,
+  MessageField,
   MessageSchemaMeta,
   ValidationResponse 
 } from './types';
-import { getApiBase } from './config';
+import { isGuestLocalMode, getSidecarBase } from './config';
+import { resolveWorkspaceBackend } from './workspaceBackend';
+import { persistLastResponse } from './lastResponseBridge';
+import { sidecarFetch, SidecarClientError } from './sidecarClient';
+import {
+  filesToProtoMap,
+  loadGuestSidecarProtosForCollection,
+  preferSidecarForDemoMocks,
+} from './guestSidecar';
+import {
+  attachProtoCodecCloudRequest,
+  decodeBodyRequest,
+  encodeBodyRequest,
+} from './protoCodec';
+import { resolveStreamOpenTransport, resolveUnaryTransport } from './resolveTransport';
 import { DEFAULT_REQUEST_TIMEOUT_SECONDS } from './constants';
-import { crossFetch } from '../platform/transport';
-import { trackAPIRequestExecution, trackRequestError, trackRateLimitExceeded, trackProtobufError } from '../analytics';
+import { demoGrpcRunUrl, resolveDemoGrpcRunUrl } from './sampleDemoGrpc';
+import { formatRequestError } from './requestErrorMessage';
+import { grpcStatusToHttp } from './grpc-status';
+import { substituteVariables } from './variables';
+import { trackProtobufError } from '../analytics';
+import { apiRequest, ApiError } from './apiRequest';
 
 
-class ApiError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
-    this.name = 'ApiError';
+async function sidecarRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const base = getSidecarBase();
+  if (!base) {
+    throw new ApiError(503, 'Local sidecar is not running');
   }
-}
-
-// Fallback list for inferring rate-limit kind when the backend response doesn't include `limit_kind`
-// (e.g., 429s from CDNs, proxies, or third-party services). For first-party 429s, we prefer
-// the backend's `limit_kind` field (see rate-limit handling in apiRequest). Keep this in sync
-// with backend/internal/httpapi/ratelimit.go if you need the fallback to be accurate.
-const EXPENSIVE_ENDPOINTS = [
-  '/api/run',
-  '/api/encode',
-  '/api/decode',
-  '/api/protobufs/register',
-  '/api/protobufs/register/upload',
-  '/api/protobufs/register/collection',
-  '/api/protobufs/validate',
-];
-
-// Fallback inference for unstructured 429 responses; prefer errorData.limit_kind when available.
-function inferRateLimitKind(endpoint: string): 'global' | 'auth' | 'expensive' {
-  // Strip query string and hash, then trailing slash
-  const pathNorm = endpoint.split(/[?#]/)[0].replace(/\/$/, '');
-  if (pathNorm.includes('/login') || pathNorm.includes('/callback') || pathNorm === '/me' || pathNorm.endsWith('/me')) {
-    return 'auth';
-  }
-  if (EXPENSIVE_ENDPOINTS.includes(pathNorm)) {
-    return 'expensive';
-  }
-  return 'global';
-}
-
-async function apiRequest<T = any>(
-  endpoint: string, 
-  options: RequestInit = {}
-): Promise<T> {
-  const base = getApiBase();
-  const url = `${base}${endpoint}`;
-  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
-  const headers: Record<string, any> = {
-    ...(isForm ? {} : { 'Content-Type': 'application/json' }),
-    ...(options.headers || {}),
-  };
-
-  // Fail fast if a request hangs (helps avoid infinite spinners)
-  const controller = new AbortController();
-  const timeoutMs = 15000;
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  const startTime = performance.now();
-  
   try {
-    const response = await crossFetch(url, {
-      ...options,
-      headers,
-      // Send cookies for session-based auth
-      credentials: 'include',
-      signal: controller.signal,
-    });
-
-    const duration = Math.round(performance.now() - startTime);
-
-    if (!response.ok) {
-      // Try to parse as JSON to check if it's a structured error response
-      let errorData: any = null;
-      const errorText = await response.text();
-      try {
-        errorData = JSON.parse(errorText);
-      } catch {
-        // Not JSON, treat as plain text error
+    return await sidecarFetch<T>(base, path, init);
+  } catch (err) {
+    if (err instanceof SidecarClientError) {
+      const apiErr = new ApiError(err.status, err.message);
+      if (err.isErrorResponse && err.decodedError) {
+        (apiErr as any).isErrorResponse = true;
+        (apiErr as any).decodedError = err.decodedError;
+        (apiErr as any).errorBodyBase64 = err.errorBodyBase64;
       }
-      
-      const errorType = response.status === 429 ? 'RATE_LIMIT' : 'HTTP_ERROR';
-      // Track failed API request
-      trackAPIRequestExecution(
-        options.method || 'GET',
-        endpoint,
-        false, // success = false
-        duration,
-        response.status,
-        errorType
-      );
-      
-      // Track detailed error information
-      trackRequestError(
-        options.method || 'GET',
-        url,
-        errorType,
-        `HTTP ${response.status}: ${errorText}`,
-        duration,
-        response.status
-      );
-      
-      // If this is a structured error response (from /api/encode with errorResponseType),
-      // attach it to the error so the caller can handle it
-      const apiError = new ApiError(response.status, errorText || `HTTP ${response.status}`);
-      if (errorData && errorData.isError && errorData.decoded) {
-        (apiError as any).isErrorResponse = true;
-        (apiError as any).decodedError = errorData.decoded;
-        (apiError as any).errorBodyBase64 = errorData.bodyBase64;
-      }
-      // Rate limit (429): user-friendly message, retry_after, and dedicated analytics.
-      // Handle both structured (JSON with limit_kind) and unstructured (CDN/proxy) 429 responses.
-      if (response.status === 429) {
-        let retryAfter: number | undefined;
-        // Prefer structured response, fall back to Retry-After header
-        if (errorData && typeof errorData.retry_after_seconds === 'number') {
-          retryAfter = errorData.retry_after_seconds;
-        } else {
-          const headerVal = response.headers.get('Retry-After');
-          if (headerVal) {
-            const parsed = parseInt(headerVal, 10);
-            if (!isNaN(parsed)) {
-              retryAfter = parsed;
-            }
-          }
-        }
-        (apiError as any).retryAfterSeconds = retryAfter;
-        const retryMsg = retryAfter != null && retryAfter > 0
-          ? `Too many requests; please try again in ${retryAfter} second${retryAfter === 1 ? '' : 's'}.`
-          : 'Too many requests; please try again later.';
-        apiError.message = retryMsg;
-        const limitKind = (errorData && typeof errorData.limit_kind === 'string' && errorData.limit_kind)
-          ? errorData.limit_kind
-          : inferRateLimitKind(endpoint);
-        trackRateLimitExceeded(
-          limitKind,
-          endpoint,
-          retryAfter,
-          options.method || 'GET'
-        );
-      }
-      throw apiError;
+      throw apiErr;
     }
-
-    // Track successful API request
-    trackAPIRequestExecution(
-      options.method || 'GET',
-      endpoint,
-      true, // success = true
-      duration,
-      response.status
-    );
-
-    if (response.status === 204) {
-      return {} as T;
-    }
-
-    return response.json();
-  } catch (error) {
-    const duration = Math.round(performance.now() - startTime);
-    
-    // Track failed API request (for network errors, timeouts, etc.)
-    if (error instanceof ApiError) {
-      // Already tracked above for HTTP errors
-    } else {
-      // Network errors, timeouts, etc.
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      let errorType = 'NETWORK_ERROR';
-      
-      if (errorMessage.includes('timeout') || errorMessage.includes('aborted')) {
-        errorType = 'TIMEOUT';
-      } else if (errorMessage.includes('network') || errorMessage.includes('fetch')) {
-        errorType = 'NETWORK_ERROR';
-      }
-      
-      trackAPIRequestExecution(
-        options.method || 'GET',
-        endpoint,
-        false, // success = false
-        duration,
-        undefined, // no status code for network errors
-        errorType
-      );
-      
-      trackRequestError(
-        options.method || 'GET',
-        url,
-        errorType,
-        errorMessage,
-        duration
-      );
-    }
-    
-    throw error;
-  } finally {
-    clearTimeout(timeout);
+    throw err;
   }
+}
+
+function messageTypesFromRegistryPayload(data: unknown): MessageType[] {
+  const fqns: string[] = Array.isArray(data)
+    ? data
+        .map((d: any) => (typeof d === 'string' ? d : (d?.fqName ?? d?.fqn ?? '')))
+        .filter((s: string) => !!s && typeof s === 'string')
+    : [];
+  return (fqns || []).map((fqn) => {
+    const parts = fqn.split('.');
+    const name = parts.pop() || '';
+    const pkg = parts.join('.');
+    return { fqName: fqn, package: pkg, name, description: '' } as MessageType;
+  });
+}
+
+async function listSidecarMessageTypes(): Promise<MessageType[]> {
+  const data = await sidecarRequest<unknown>('/v1/registry/messages');
+  return messageTypesFromRegistryPayload(data);
+}
+
+function mapLocalCollection(file: Record<string, any>): Collection & {
+  version?: number;
+  sampleSeedVersion?: number;
+  demoEndpointPending?: boolean;
+} {
+  const stats = file.stats
+    ? {
+        httpRequestCount: Number(file.stats.httpRequestCount ?? 0),
+        rpcMethodCount: Number(file.stats.rpcMethodCount ?? 0),
+        itemCount: Number(file.stats.itemCount ?? 0),
+        protosReady: Boolean(file.stats.protosReady ?? true),
+      }
+    : undefined;
+  const mapped: Collection & {
+    version?: number;
+    sampleSeedVersion?: number;
+    demoEndpointPending?: boolean;
+  } = {
+    id: String(file.id),
+    name: String(file.name),
+    description: file.description,
+    isSample: Boolean(file.isSample),
+    protoRoots: Array.isArray(file.protoRoots) ? file.protoRoots : [],
+    variables: file.variables,
+    requests: (file.requests || []) as Request[],
+    stats,
+    createdAt: String(file.createdAt || new Date().toISOString()),
+    updatedAt: String(file.updatedAt || new Date().toISOString()),
+  };
+  // Keep disk-only seed markers so guest map→save does not trigger reseed.
+  if (file.version !== undefined) mapped.version = Number(file.version);
+  if (file.sampleSeedVersion !== undefined) mapped.sampleSeedVersion = Number(file.sampleSeedVersion);
+  if (file.demoEndpointPending !== undefined) {
+    mapped.demoEndpointPending = Boolean(file.demoEndpointPending);
+  }
+  return mapped;
+}
+
+attachProtoCodecCloudRequest(apiRequest);
+
+
+/** Sidecar returns a bare field array; backend returns { fqn, fields }. */
+export function normalizeMessageFieldsResponse(
+  fqn: string,
+  data: MessageFieldsResponse | MessageField[],
+): MessageFieldsResponse {
+  if (Array.isArray(data)) {
+    return { fqn, fields: data };
+  }
+  return { fqn: data.fqn ?? fqn, fields: data.fields ?? [] };
 }
 
 // Protobuf Registry API
@@ -225,6 +145,21 @@ export const protoApi = {
   },
 
   registerFromFiles: async (files: File[]): Promise<void> => {
+    if (isGuestLocalMode()) {
+      const dh = (window as any).dh;
+      if (!dh?.writeGuestProtos) {
+        throw new ApiError(503, 'Guest proto registration is unavailable');
+      }
+      try {
+        const fileMap = await filesToProtoMap(files);
+        await dh.writeGuestProtos({ scope: 'global', files: fileMap });
+      } catch (error: any) {
+        trackProtobufError('registration', error?.message || 'File registration failed', 'global');
+        throw error;
+      }
+      return;
+    }
+
     const formData = new FormData();
     
     // Add files with just their filenames - backend will handle import resolution
@@ -252,35 +187,81 @@ export const protoApi = {
   },
 
   listMessages: async (): Promise<MessageType[]> => {
+    if (isGuestLocalMode()) {
+      return listSidecarMessageTypes();
+    }
     const data = await apiRequest<any>('/api/registry/messages');
-    const fqns: string[] = Array.isArray(data)
-      ? data
-          .map((d: any) => (typeof d === 'string' ? d : (d?.fqName ?? d?.fqn ?? '')))
-          .filter((s: string) => !!s && typeof s === 'string')
-      : [];
-    return (fqns || []).map((fqn) => {
-      const parts = fqn.split('.');
-      const name = parts.pop() || '';
-      const pkg = parts.join('.');
-      return { fqName: fqn, package: pkg, name, description: '' } as MessageType;
-    });
+    return messageTypesFromRegistryPayload(data);
   },
     
   /** Get message fields. Pass collectionId when resolving collection-scoped message types so the backend loads that collection's protos first. */
-  getMessageFields: (fqn: string, collectionId?: string | null): Promise<MessageFieldsResponse> => {
+  getMessageFields: async (fqn: string, collectionId?: string | null): Promise<MessageFieldsResponse> => {
+    if (isGuestLocalMode()) {
+      if (collectionId) {
+        await loadGuestSidecarProtosForCollection(collectionId);
+      }
+      const data = await sidecarRequest<MessageFieldsResponse | MessageField[]>(
+        `/v1/registry/messages/${encodeURIComponent(fqn)}/fields`,
+      );
+      return normalizeMessageFieldsResponse(fqn, data);
+    }
     const path = `/api/registry/messages/${encodeURIComponent(fqn)}/fields`;
     const url = collectionId ? `${path}?collectionId=${encodeURIComponent(collectionId)}` : path;
     return apiRequest(url);
   },
 
   /** Get message schema. Pass collectionId when resolving collection-scoped message types so the backend loads that collection's protos first. */
-  getMessageSchema: (fqn: string, collectionId?: string | null): Promise<MessageSchemaMeta> => {
+  getMessageSchema: async (fqn: string, collectionId?: string | null): Promise<MessageSchemaMeta> => {
+    if (isGuestLocalMode()) {
+      if (collectionId) {
+        await loadGuestSidecarProtosForCollection(collectionId);
+      }
+      return sidecarRequest(`/v1/registry/messages/${encodeURIComponent(fqn)}/schema`);
+    }
     const path = `/api/registry/messages/${encodeURIComponent(fqn)}/schema`;
     const url = collectionId ? `${path}?collectionId=${encodeURIComponent(collectionId)}` : path;
     return apiRequest(url);
   },
 
-  validateFiles: (files: File[], extra?: Record<string, string>): Promise<ValidationResponse> => {
+  validateFiles: async (files: File[], extra?: Record<string, string>): Promise<ValidationResponse> => {
+    if (isGuestLocalMode()) {
+      void extra;
+      const fileMap = await filesToProtoMap(files);
+      const fileNames = Object.keys(fileMap);
+      try {
+        await sidecarRequest<{ ok?: boolean }>('/v1/protos/validate', {
+          method: 'POST',
+          body: JSON.stringify({ files: fileMap }),
+        });
+        return {
+          isValid: true,
+          fileValidations: fileNames.map((fileName) => ({
+            fileName,
+            fileSize: fileMap[fileName]?.length ?? 0,
+            status: 'success' as const,
+            issues: [],
+          })),
+        };
+      } catch (err) {
+        let message = err instanceof ApiError ? err.message : String(err);
+        try {
+          const parsed = JSON.parse(message) as { error?: string };
+          if (parsed?.error) message = parsed.error;
+        } catch {
+          // keep raw message
+        }
+        return {
+          isValid: false,
+          fileValidations: fileNames.map((fileName) => ({
+            fileName,
+            fileSize: fileMap[fileName]?.length ?? 0,
+            status: 'error' as const,
+            issues: [{ type: 'error' as const, message }],
+          })),
+        };
+      }
+    }
+
     const formData = new FormData();
     const rels: string[] = [];
     files.forEach(file => {
@@ -305,74 +286,45 @@ export const protoApi = {
 
 // Collections API
 export const collectionsApi = {
-  list: (): Promise<Collection[]> =>
-    apiRequest('/api/collections'),
+  list: async (): Promise<Collection[]> => resolveWorkspaceBackend().listCollections(),
 
-  get: (id: string): Promise<Collection> =>
-    apiRequest(`/api/collections/${id}`),
+  get: async (id: string): Promise<Collection> => resolveWorkspaceBackend().getCollection(id),
 
-  create: (data: CreateCollectionRequest): Promise<Collection> =>
-    apiRequest('/api/collections', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+  create: async (data: CreateCollectionRequest): Promise<Collection> =>
+    resolveWorkspaceBackend().createCollection(data),
 
-  update: (id: string, data: Partial<Collection>): Promise<Collection> =>
-    apiRequest(`/api/collections/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    }),
+  update: async (id: string, data: Partial<Collection>): Promise<Collection> =>
+    resolveWorkspaceBackend().updateCollection(id, data),
 
-  delete: (id: string): Promise<void> =>
-    apiRequest(`/api/collections/${id}`, {
-      method: 'DELETE',
-    }),
+  delete: async (id: string): Promise<void> => resolveWorkspaceBackend().deleteCollection(id),
 };
 
 // Requests API
 export const requestsApi = {
   create: (collectionId: string, data: CreateRequestRequest): Promise<Request> =>
-    apiRequest(`/api/collections/${collectionId}/requests`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+    resolveWorkspaceBackend().createRequest(collectionId, data),
 
   get: (collectionId: string, requestId: string): Promise<Request> =>
     apiRequest(`/api/collections/${collectionId}/requests/${requestId}`),
 
   update: (collectionId: string, requestId: string, data: UpdateRequestRequest): Promise<Request> =>
-    apiRequest(`/api/collections/${collectionId}/requests/${requestId}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    }),
+    resolveWorkspaceBackend().updateRequest(collectionId, requestId, data),
 
   delete: (collectionId: string, requestId: string): Promise<void> =>
-    apiRequest(`/api/collections/${collectionId}/requests/${requestId}`, {
-      method: 'DELETE',
-    }),
+    resolveWorkspaceBackend().deleteRequest(collectionId, requestId),
 };
 
 // Environments API
 export const environmentsApi = {
-  list: (): Promise<Environment[]> =>
-    apiRequest('/api/environments'),
+  list: async (): Promise<Environment[]> => resolveWorkspaceBackend().listEnvironments(),
 
-  create: (data: Omit<Environment, 'name'> & { name: string }): Promise<Environment> =>
-    apiRequest('/api/environments', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
+  create: async (data: Omit<Environment, 'name'> & { name: string }): Promise<Environment> =>
+    resolveWorkspaceBackend().createEnvironment(data),
 
-  update: (name: string, data: Partial<Environment>): Promise<Environment> =>
-    apiRequest(`/api/environments/${name}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    }),
+  update: async (name: string, data: Partial<Environment>): Promise<Environment> =>
+    resolveWorkspaceBackend().updateEnvironment(name, data),
 
-  delete: (name: string): Promise<void> =>
-    apiRequest(`/api/environments/${name}`, {
-      method: 'DELETE',
-    }),
+  delete: async (name: string): Promise<void> => resolveWorkspaceBackend().deleteEnvironment(name),
 };
 
 // Request Runner API
@@ -380,15 +332,22 @@ function isDesktop(): boolean {
   return typeof window !== 'undefined' && !!window.dh && window.dh.platform === 'desktop';
 }
 
-/** Demo URLs are virtual mocks handled only by POST /api/run; no HTTP route exists for GET /api/demo/*. */
-function isDemoURL(urlStr: string): boolean {
+/** Demo URLs are virtual mocks handled in-process (backend /api/run or sidecar /v1/demo/run). */
+export function isDemoURL(urlStr: string): boolean {
   const trimmed = (urlStr || '').trim();
   if (!trimmed) return false;
+  if (/\/api\/demo\//i.test(trimmed)) return true;
   try {
-    const u = new URL(trimmed, 'http://x');
-    return /\/api\/demo\//i.test(u.pathname);
+    const u = trimmed.includes('://')
+      ? new URL(trimmed)
+      : trimmed.startsWith('/')
+        ? new URL(trimmed, 'http://x')
+        : new URL(`http://${trimmed}`);
+    if (/\/api\/demo\//i.test(u.pathname)) return true;
+    if (u.hostname.toLowerCase() === 'demo.local') return true;
+    return false;
   } catch {
-    return /\/api\/demo\//i.test(trimmed);
+    return false;
   }
 }
 
@@ -423,6 +382,69 @@ function buildObjectFromDotPaths(fields: { path: string; value: any }[]): any {
   return root;
 }
 
+function tryPrettyJson(input: string): { ok: true; pretty: string } | { ok: false; error: string } {
+  try {
+    return { ok: true, pretty: JSON.stringify(JSON.parse(input), null, 2) };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Invalid JSON response' };
+  }
+}
+
+/** Demo client-stream batch (e.g. BatchCreateUsers) via sidecar or cloud mock. */
+async function runDemoClientStreamBatch(
+  data: RunRequest,
+  resolvedBodyMessages: { path: string; value: any }[][],
+): Promise<RunResponse> {
+  const fullMethod = '/' + String(data.requestId || '').replace(/^rpc::/, '');
+  const networkStart = performance.now();
+  const payload = {
+    fullMethod,
+    messages: resolvedBodyMessages,
+    collectionId: data.collectionId,
+  };
+  const mock = preferSidecarForDemoMocks(data.collectionId)
+    ? await sidecarRequest<RunResponse>('/v1/demo/grpc/client-stream', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    : await apiRequest<RunResponse>('/api/demo/grpc/client-stream', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+  return {
+    ...mock,
+    networkDurationMs: mock.networkDurationMs ?? Math.round(performance.now() - networkStart),
+    grpcStatus: mock.grpcStatus ?? 0,
+  };
+}
+
+/** Fetch demo server-stream mock chunks (StreamUsers) via sidecar or cloud API. */
+export async function fetchDemoServerStreamChunks(opts: {
+  url: string;
+  requestId?: string;
+  protoMessage?: string;
+  fields: { path: string; value: any }[];
+  collectionId?: string;
+}): Promise<string[]> {
+  const payload = {
+    method: 'POST',
+    url: resolveDemoGrpcRunUrl(opts.url, opts.requestId),
+    protoMessage: opts.protoMessage,
+    body: opts.fields,
+    collectionId: opts.collectionId,
+  };
+  const data = preferSidecarForDemoMocks(opts.collectionId)
+    ? await sidecarRequest<{ chunks?: string[] }>('/v1/demo/grpc/server-stream', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    : await apiRequest<{ chunks?: string[] }>('/api/demo/grpc/server-stream', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+  return data.chunks || [];
+}
+
 /**
  * Desktop-only: execute a gRPC unary call via Electron's main process (@grpc/grpc-js).
  * Encoding and decoding still use the backend (/api/encode, /api/decode) because that's
@@ -454,19 +476,21 @@ async function runGrpcViaElectron(
 
   const methodType = (data as any).methodType || 'UNARY';
   const timeoutMs = (data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : DEFAULT_REQUEST_TIMEOUT_SECONDS) * 1000;
+  const collectionId = data.collectionId ? String(data.collectionId) : undefined;
 
   // 3a. Client streaming: encode each message and send as stream
   if (methodType === 'CLIENT_STREAMING' && resolvedBodyMessages && resolvedBodyMessages.length > 0 && data.protoMessage) {
+    if (isDemoURL(resolvedUrl)) {
+      return runDemoClientStreamBatch(data, resolvedBodyMessages);
+    }
     const encodeStart = performance.now();
     const requestBase64s: string[] = [];
     for (const fields of resolvedBodyMessages) {
-      const enc = await apiRequest<{ contentType: string; bodyBase64: string }>('/api/encode', {
-        method: 'POST',
-        body: JSON.stringify({
-          messageType: data.protoMessage,
-          fields,
-          errorResponseType: data.errorResponseType || undefined,
-        }),
+      const enc = await encodeBodyRequest({
+        messageType: data.protoMessage,
+        fields,
+        errorResponseType: data.errorResponseType || undefined,
+        collectionId,
       });
       if (enc.bodyBase64) requestBase64s.push(enc.bodyBase64);
     }
@@ -488,14 +512,12 @@ async function runGrpcViaElectron(
     if (grpcRes.responseBase64 && data.responseType) {
       const decodeStart = performance.now();
       const decType = isOk ? (data.responseType || '') : (data.errorResponseType || data.responseType || '');
-      const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
-        method: 'POST',
-        body: JSON.stringify({
-          responseType: decType,
-          errorResponseType: data.errorResponseType || '',
-          status: isOk ? 200 : 500,
-          bodyBase64: grpcRes.responseBase64,
-        }),
+      const dec = await decodeBodyRequest({
+        responseType: decType,
+        errorResponseType: data.errorResponseType || '',
+        status: isOk ? 200 : 500,
+        bodyBase64: grpcRes.responseBase64,
+        collectionId,
       });
       decodeDurationMs = Math.round(performance.now() - decodeStart);
       decoded = dec.decoded || '';
@@ -522,16 +544,9 @@ async function runGrpcViaElectron(
       const collectionId = String((data as any)?.collectionId || '');
       const requestId = String(data.requestId || '');
       const isRealRequestId = requestId && !requestId.startsWith('rpc::');
-      if (collectionId && isRealRequestId) {
-        const MAX_PERSIST_SIZE = 1 * 1024 * 1024;
-        let serialized = JSON.stringify(runRes);
-        if (serialized.length > MAX_PERSIST_SIZE) {
-          serialized = JSON.stringify({ ...runRes, raw: '[Response too large to persist]' });
-        }
-        await apiRequest(`/api/collections/${encodeURIComponent(collectionId)}/requests/${encodeURIComponent(requestId)}/last-response`, {
-          method: 'POST',
-          body: serialized,
-        });
+      if (collectionId && isRealRequestId && !isGuestLocalMode()) {
+        const ownerSub = String((data as any)?.ownerSub || '');
+        await persistLastResponse(ownerSub, collectionId, requestId, runRes as unknown as Record<string, unknown>);
       }
     } catch { /* best-effort */ }
     return runRes;
@@ -542,13 +557,11 @@ async function runGrpcViaElectron(
   let encodeDurationMs: number | undefined;
   if (data.protoMessage && resolvedFields.length > 0) {
     const encodeStart = performance.now();
-    const enc = await apiRequest<{ contentType: string; bodyBase64: string }>('/api/encode', {
-      method: 'POST',
-      body: JSON.stringify({
-        messageType: data.protoMessage,
-        fields: resolvedFields,
-        errorResponseType: data.errorResponseType || undefined,
-      }),
+    const enc = await encodeBodyRequest({
+      messageType: data.protoMessage,
+      fields: resolvedFields,
+      errorResponseType: data.errorResponseType || undefined,
+      collectionId,
     });
     encodeDurationMs = Math.round(performance.now() - encodeStart);
     requestBase64 = enc.bodyBase64 || '';
@@ -580,14 +593,12 @@ async function runGrpcViaElectron(
     const decodedMessages: string[] = [];
     for (const msgBase64 of grpcRes.streamResponsesBase64!) {
       try {
-        const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
-          method: 'POST',
-          body: JSON.stringify({
-            responseType: decType,
-            errorResponseType: data.errorResponseType || '',
-            status: isOk ? 200 : 500,
-            bodyBase64: msgBase64,
-          }),
+        const dec = await decodeBodyRequest({
+          responseType: decType,
+          errorResponseType: data.errorResponseType || '',
+          status: isOk ? 200 : 500,
+          bodyBase64: msgBase64,
+          collectionId,
         });
         if (dec.decoded) decodedMessages.push(dec.decoded);
         if (dec.decodeError && !decodeError) decodeError = dec.decodeError;
@@ -609,14 +620,12 @@ async function runGrpcViaElectron(
   } else if (grpcRes.responseBase64 && data.responseType) {
     const decodeStart = performance.now();
     const decType = isOk ? (data.responseType || '') : (data.errorResponseType || data.responseType || '');
-    const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
-      method: 'POST',
-      body: JSON.stringify({
-        responseType: decType,
-        errorResponseType: data.errorResponseType || '',
-        status: isOk ? 200 : 500,
-        bodyBase64: grpcRes.responseBase64,
-      }),
+    const dec = await decodeBodyRequest({
+      responseType: decType,
+      errorResponseType: data.errorResponseType || '',
+      status: isOk ? 200 : 500,
+      bodyBase64: grpcRes.responseBase64,
+      collectionId,
     });
     decodeDurationMs = Math.round(performance.now() - decodeStart);
     decoded = dec.decoded || '';
@@ -651,16 +660,9 @@ async function runGrpcViaElectron(
     const collectionId = String((data as any)?.collectionId || '');
     const requestId = String(data.requestId || '');
     const isRealRequestId = requestId && !requestId.startsWith('rpc::');
-    if (collectionId && isRealRequestId) {
-      const MAX_PERSIST_SIZE = 1 * 1024 * 1024;
-      let serialized = JSON.stringify(runRes);
-      if (serialized.length > MAX_PERSIST_SIZE) {
-        serialized = JSON.stringify({ ...runRes, raw: '[Response too large to persist]' });
-      }
-      await apiRequest(`/api/collections/${encodeURIComponent(collectionId)}/requests/${encodeURIComponent(requestId)}/last-response`, {
-        method: 'POST',
-        body: serialized,
-      });
+    if (collectionId && isRealRequestId && !isGuestLocalMode()) {
+      const ownerSub = String((data as any)?.ownerSub || '');
+      await persistLastResponse(ownerSub, collectionId, requestId, runRes as unknown as Record<string, unknown>);
     }
   } catch { /* best-effort */ }
 
@@ -674,6 +676,7 @@ export async function openClientStream(opts: {
   requestId: string;
   timeoutSeconds?: number;
   useTls?: boolean;
+  collectionId?: string;
 }): Promise<{ streamId: string }> {
   if (!window.dh?.grpcStreamOpen) throw new Error('grpcStreamOpen is not available (desktop only)');
   let rawUrl = opts.resolvedUrl.trim();
@@ -698,6 +701,8 @@ export async function openClientStream(opts: {
     timeoutMs,
     metadata: opts.resolvedHeaders,
     useTls,
+    collectionId: opts.collectionId,
+    demoMockViaSidecar: resolveStreamOpenTransport({ collectionId: opts.collectionId }).demoMockViaSidecar,
   });
 }
 
@@ -706,26 +711,26 @@ export async function sendStreamMessage(
   streamId: string,
   protoMessage: string,
   fields: { path: string; value: any }[],
-  errorResponseType?: string
+  errorResponseType?: string,
+  collectionId?: string
 ): Promise<{ ok: boolean; sentAt: number; error?: string }> {
   if (!window.dh?.grpcStreamSend) throw new Error('grpcStreamSend is not available (desktop only)');
-  const enc = await apiRequest<{ bodyBase64: string }>('/api/encode', {
-    method: 'POST',
-    body: JSON.stringify({
-      messageType: protoMessage,
-      fields,
-      errorResponseType: errorResponseType || undefined,
-    }),
+  const enc = await encodeBodyRequest({
+    messageType: protoMessage,
+    fields,
+    errorResponseType: errorResponseType || undefined,
+    collectionId,
   });
   const requestBase64 = enc.bodyBase64 || '';
-  return window.dh.grpcStreamSend({ streamId, requestBase64 });
+  return window.dh.grpcStreamSend({ streamId, requestBase64, demoFields: fields });
 }
 
 /** Desktop-only: end the client stream and decode the single response. */
 export async function endClientStream(
   streamId: string,
   responseType: string,
-  errorResponseType: string
+  errorResponseType: string,
+  collectionId?: string
 ): Promise<RunResponse> {
   if (!window.dh?.grpcStreamEnd) throw new Error('grpcStreamEnd is not available (desktop only)');
   const grpcRes = await window.dh.grpcStreamEnd({ streamId });
@@ -736,14 +741,12 @@ export async function endClientStream(
   if (grpcRes.responseBase64 && responseType) {
     const decodeStart = performance.now();
     const decType = isOk ? responseType : (errorResponseType || responseType);
-    const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
-      method: 'POST',
-      body: JSON.stringify({
-        responseType: decType,
-        errorResponseType: errorResponseType || '',
-        status: isOk ? 200 : 500,
-        bodyBase64: grpcRes.responseBase64,
-      }),
+    const dec = await decodeBodyRequest({
+      responseType: decType,
+      errorResponseType: errorResponseType || '',
+      status: isOk ? 200 : 500,
+      bodyBase64: grpcRes.responseBase64,
+      collectionId,
     });
     decodeDurationMs = Math.round(performance.now() - decodeStart);
     decoded = dec.decoded || '';
@@ -779,6 +782,7 @@ export async function startServerStream(opts: {
   fields: { path: string; value: any }[];
   errorResponseType?: string;
   timeoutSeconds?: number;
+  collectionId?: string;
 }): Promise<{ streamId: string }> {
   if (!window.dh?.grpcServerStreamStart) throw new Error('grpcServerStreamStart is not available (desktop only)');
   let rawUrl = opts.resolvedUrl.trim();
@@ -794,15 +798,25 @@ export async function startServerStream(opts: {
   if (!target) throw new Error('gRPC target is empty');
   const fullMethod = '/' + String(opts.requestId || '').replace(/^rpc::/, '');
   const timeoutMs = (opts.timeoutSeconds && opts.timeoutSeconds > 0 ? opts.timeoutSeconds : DEFAULT_REQUEST_TIMEOUT_SECONDS) * 1000;
-  const enc = await apiRequest<{ bodyBase64: string }>('/api/encode', {
-    method: 'POST',
-    body: JSON.stringify({
-      messageType: opts.protoMessage,
-      fields: opts.fields,
-      errorResponseType: opts.errorResponseType || undefined,
-    }),
+  const enc = await encodeBodyRequest({
+    messageType: opts.protoMessage,
+    fields: opts.fields,
+    errorResponseType: opts.errorResponseType || undefined,
+    collectionId: opts.collectionId,
   });
   const requestBase64 = enc.bodyBase64 || '';
+  const demoRun = isDemoURL(opts.resolvedUrl)
+    ? {
+        method: 'POST',
+        url: demoGrpcRunUrl(fullMethod.replace(/^\/+/, '')),
+        protoMessage: opts.protoMessage,
+        responseType: 'demo.v1.UserProfile',
+        body: opts.fields,
+        methodType: 'SERVER_STREAMING',
+        collectionId: opts.collectionId,
+        demoMockViaSidecar: resolveStreamOpenTransport({ collectionId: opts.collectionId }).demoMockViaSidecar,
+      }
+    : undefined;
   return window.dh.grpcServerStreamStart({
     target,
     fullMethod,
@@ -810,6 +824,7 @@ export async function startServerStream(opts: {
     timeoutMs,
     metadata: opts.resolvedHeaders,
     useTls,
+    demoRun,
   });
 }
 
@@ -826,6 +841,7 @@ export async function openBidiStream(opts: {
   requestId: string;
   timeoutSeconds?: number;
   useTls?: boolean;
+  collectionId?: string;
 }): Promise<{ streamId: string }> {
   if (!window.dh?.grpcBidiStreamOpen) throw new Error('grpcBidiStreamOpen is not available (desktop only)');
   let rawUrl = opts.resolvedUrl.trim();
@@ -850,6 +866,8 @@ export async function openBidiStream(opts: {
     timeoutMs,
     metadata: opts.resolvedHeaders,
     useTls,
+    collectionId: opts.collectionId,
+    demoMockViaSidecar: resolveStreamOpenTransport({ collectionId: opts.collectionId }).demoMockViaSidecar,
   });
 }
 
@@ -858,19 +876,18 @@ export async function sendBidiStreamMessage(
   streamId: string,
   protoMessage: string,
   fields: { path: string; value: any }[],
-  errorResponseType?: string
+  errorResponseType?: string,
+  collectionId?: string
 ): Promise<{ ok: boolean; sentAt: number; requestBase64?: string; error?: string }> {
   if (!window.dh?.grpcBidiStreamSend) throw new Error('grpcBidiStreamSend is not available (desktop only)');
-  const enc = await apiRequest<{ bodyBase64: string }>('/api/encode', {
-    method: 'POST',
-    body: JSON.stringify({
-      messageType: protoMessage,
-      fields,
-      errorResponseType: errorResponseType || undefined,
-    }),
+  const enc = await encodeBodyRequest({
+    messageType: protoMessage,
+    fields,
+    errorResponseType: errorResponseType || undefined,
+    collectionId,
   });
   const requestBase64 = enc.bodyBase64 || '';
-  const result = await window.dh.grpcBidiStreamSend({ streamId, requestBase64 });
+  const result = await window.dh.grpcBidiStreamSend({ streamId, requestBase64, demoFields: fields });
   return { ...result, requestBase64 };
 }
 
@@ -892,57 +909,27 @@ export async function decodeProtobufChunk(opts: {
   errorResponseType?: string;
   bodyBase64: string;
   status?: number;
+  collectionId?: string;
 }): Promise<{ decoded: string; decodeError?: string }> {
-  return apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
-    method: 'POST',
-    body: JSON.stringify({
-      responseType: opts.responseType,
-      errorResponseType: opts.errorResponseType || '',
-      status: opts.status ?? 200,
-      bodyBase64: opts.bodyBase64,
-    }),
+  return decodeBodyRequest({
+    responseType: opts.responseType,
+    errorResponseType: opts.errorResponseType || '',
+    status: opts.status ?? 200,
+    bodyBase64: opts.bodyBase64,
+    collectionId: opts.collectionId,
   });
-}
-
-/** Map gRPC status codes to HTTP-like status for the UI (all 17 codes). */
-function grpcStatusToHttp(code: number): number {
-  switch (code) {
-    case 0: return 200;   // OK
-    case 1: return 499;   // CANCELLED
-    case 2: return 500;   // UNKNOWN
-    case 3: case 9: return 400; // INVALID_ARGUMENT, FAILED_PRECONDITION
-    case 4: return 504;   // DEADLINE_EXCEEDED
-    case 5: return 404;   // NOT_FOUND
-    case 6: case 10: return 409; // ALREADY_EXISTS, ABORTED
-    case 7: return 403;   // PERMISSION_DENIED
-    case 8: return 429;   // RESOURCE_EXHAUSTED
-    case 11: return 400;  // OUT_OF_RANGE
-    case 12: return 501;  // UNIMPLEMENTED
-    case 13: return 500;  // INTERNAL
-    case 14: return 503;  // UNAVAILABLE
-    case 15: return 500;  // DATA_LOSS
-    case 16: return 401;  // UNAUTHENTICATED
-    default: return 500;
-  }
 }
 
 export const runnerApi = {
   run: async (data: RunRequest): Promise<RunResponse> => {
     // Resolve {{variable}} placeholders in URL, headers and body using provided variables
     const variables: Record<string, string> = { ...(data.variables || {}) };
-    const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const resolveText = (input: any): any => {
+    function resolveText(input: string): string;
+    function resolveText<T>(input: T): T;
+    function resolveText(input: unknown): unknown {
       if (typeof input !== 'string') return input;
-      let out = input;
-      try {
-        for (const [k, v] of Object.entries(variables)) {
-          out = out.replace(new RegExp(`\\{\\{\\s*${escapeRegExp(k)}\\s*\\}}`, 'g'), String(v ?? ''));
-        }
-      } catch {
-        // noop – fall back to original
-      }
-      return out;
-    };
+      return substituteVariables(input, variables);
+    }
     const resolvedUrl = resolveText(data.url || '');
     const resolvedHeaders: Record<string, string> = {};
     Object.entries(data.headers || {}).forEach(([k, v]) => {
@@ -952,6 +939,13 @@ export const runnerApi = {
       path,
       value: resolveText(value),
     }));
+    const normalizedMode =
+      data.httpBodyMode === 'json'
+        ? 'json'
+        : data.httpBodyMode === 'none'
+          ? 'none'
+          : 'protobuf';
+    const resolvedRawJsonBody = typeof data.rawJsonBody === 'string' ? resolveText(data.rawJsonBody) : '';
 
     const isRpcRequest = !!(data.requestId && String(data.requestId).startsWith('rpc::'));
     const isDesktopApp = isDesktop() && localExecEnabled();
@@ -961,23 +955,69 @@ export const runnerApi = {
       msg.map(({ path, value }) => ({ path, value: resolveText(value) }))
     );
 
-    // Desktop + RPC → use Electron's native gRPC path (fastest: no backend hop for the call)
-    if (isDesktopApp && isRpcRequest && window.dh?.grpcInvoke) {
+    const methodType = data.methodType || 'UNARY';
+    const isDemoUrl = isDemoURL(resolvedUrl);
+    const transport = resolveUnaryTransport({
+      resolvedUrl,
+      isRpcRequest,
+      methodType,
+      hasClientStreamMessages: resolvedBodyMessages.length > 0,
+      collectionId: data.collectionId,
+      isDesktopApp,
+      hasGrpcInvoke: !!window.dh?.grpcInvoke,
+      isDemoUrl,
+    });
+
+    const isDemoClientStreamBatch =
+      isDemoUrl &&
+      isRpcRequest &&
+      methodType === 'CLIENT_STREAMING' &&
+      resolvedBodyMessages.length > 0;
+
+    if (transport === 'desktop-grpc') {
       return runGrpcViaElectron(data, resolvedUrl, resolvedHeaders, resolvedFields, resolvedBodyMessages);
     }
 
-    const shouldLocal = isDesktopApp && !isDemoURL(resolvedUrl) && !isRpcRequest;
-    if (!shouldLocal) {
-      // Web version, local execution disabled, or web RPC — proxy through backend
+    if (transport === 'demo-sidecar' || transport === 'demo-cloud') {
+      if (isDemoClientStreamBatch) {
+        return runDemoClientStreamBatch(data, resolvedBodyMessages);
+      }
+      const demoPayload = {
+        method: data.method,
+        url: resolvedUrl,
+        protoMessage: data.protoMessage,
+        responseType: data.responseType,
+        errorResponseType: data.errorResponseType,
+        headers: resolvedHeaders,
+        body: normalizedMode === 'protobuf' ? resolvedFields : [],
+        httpBodyMode: normalizedMode === 'none' ? undefined : normalizedMode,
+        rawJsonBody: normalizedMode === 'json' ? resolvedRawJsonBody : undefined,
+        timeoutSeconds: data.timeoutSeconds,
+        collectionId: data.collectionId,
+        requestId: data.requestId,
+      };
+      if (transport === 'demo-sidecar') {
+        return sidecarRequest<RunResponse>('/v1/demo/run', {
+          method: 'POST',
+          body: JSON.stringify(demoPayload),
+        });
+      }
+      return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(demoPayload) });
+    }
+
+    if (transport === 'cloud-http') {
       const resolvedPayload: RunRequest = {
         ...data,
         url: resolvedUrl,
         headers: resolvedHeaders,
-        body: resolvedFields,
+        body: normalizedMode === 'protobuf' ? resolvedFields : [],
+        httpBodyMode: normalizedMode === 'none' ? undefined : normalizedMode,
+        rawJsonBody: normalizedMode === 'json' ? resolvedRawJsonBody : undefined,
       };
       return apiRequest('/api/run', { method: 'POST', body: JSON.stringify(resolvedPayload) });
     }
 
+    // transport === 'desktop-http'
     // Desktop local execution — all requests run from Electron via net.fetch (like Postman)
     const headers: Record<string, string> = { ...resolvedHeaders };
     let bodyBase64: string | undefined;
@@ -986,21 +1026,32 @@ export const runnerApi = {
     let decodeDurationMs: number | undefined;
 
     // Default Accept header when a protobuf response type is expected (matches backend runner)
-    if ((data.responseType || data.errorResponseType) && !headers['Accept'] && !headers['accept']) {
+    if (normalizedMode !== 'json' && (data.responseType || data.errorResponseType) && !headers['Accept'] && !headers['accept']) {
       headers['Accept'] = 'application/x-protobuf, application/octet-stream, */*';
     }
+    if (normalizedMode === 'json' && !headers['Accept'] && !headers['accept']) {
+      headers['Accept'] = 'application/json, */*';
+    }
 
-    if (data.protoMessage && (resolvedFields?.length || 0) > 0) {
-      // Ask backend to encode protobuf
+    if (normalizedMode === 'json') {
+      if (resolvedRawJsonBody && resolvedRawJsonBody.trim()) {
+        const parsed = tryPrettyJson(resolvedRawJsonBody);
+        if (!parsed.ok) throw new Error(`Invalid JSON body: ${parsed.error}`);
+        textBody = resolvedRawJsonBody;
+      } else {
+        textBody = '';
+      }
+      if (!headers['Content-Type'] && !headers['content-type']) {
+        headers['Content-Type'] = 'application/json';
+      }
+    } else if (normalizedMode !== 'none' && data.protoMessage && (resolvedFields?.length || 0) > 0) {
       try {
         const encodeStart = performance.now();
-        const enc = await apiRequest<{ contentType: string; bodyBase64: string; isError?: boolean; decoded?: string }>('/api/encode', {
-          method: 'POST',
-          body: JSON.stringify({ 
-            messageType: data.protoMessage, 
-            fields: resolvedFields || [],
-            errorResponseType: data.errorResponseType || undefined,
-          }),
+        const enc = await encodeBodyRequest({
+          messageType: data.protoMessage,
+          fields: resolvedFields || [],
+          errorResponseType: data.errorResponseType || undefined,
+          collectionId: data.collectionId ? String(data.collectionId) : undefined,
         });
         encodeDurationMs = Math.round(performance.now() - encodeStart);
         headers['Content-Type'] = enc.contentType || 'application/x-protobuf';
@@ -1019,8 +1070,10 @@ export const runnerApi = {
         // Otherwise, re-throw the error
         throw err;
       }
-    } else if ((resolvedFields?.length || 0) > 0) {
-      headers['Content-Type'] = headers['Content-Type'] || 'application/json';
+    } else if (normalizedMode !== 'none' && (resolvedFields?.length || 0) > 0) {
+      if (!headers['Content-Type'] && !headers['content-type']) {
+        headers['Content-Type'] = 'application/json';
+      }
       textBody = JSON.stringify(buildObjectFromDotPaths(resolvedFields));
     }
 
@@ -1035,14 +1088,20 @@ export const runnerApi = {
     // Pass per-request timeout (default 5 min, matching backend runner)
     const timeoutSec = data.timeoutSeconds && data.timeoutSeconds > 0 ? data.timeoutSeconds : DEFAULT_REQUEST_TIMEOUT_SECONDS;
     const networkStart = performance.now();
-    const res = await window.dh!.request({
-      url: resolvedUrl,
-      method: data.method,
-      headers,
-      body: textBody,
-      bodyBase64,
-      timeoutMs: timeoutSec * 1000,
-    });
+    let res: Awaited<ReturnType<NonNullable<typeof window.dh>['request']>>;
+    try {
+      res = await window.dh!.request({
+        url: resolvedUrl,
+        method: data.method,
+        headers,
+        body: textBody,
+        bodyBase64,
+        timeoutMs: timeoutSec * 1000,
+      });
+    } catch (err) {
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      throw new Error(formatRequestError(rawMessage, resolvedUrl));
+    }
     const networkDurationMs = Math.round(performance.now() - networkStart);
 
     const status = res.status ?? 0;
@@ -1053,27 +1112,55 @@ export const runnerApi = {
 
     let decoded = '';
     let decodeError = '';
-    if ((data.responseType || data.errorResponseType) && /application\/(x-protobuf|octet-stream)/i.test(String(contentType))) {
+    let responseFormat: 'json' | 'protobuf' | undefined;
+    if (normalizedMode === 'json' && /application\/(.+\+)?json/i.test(String(contentType))) {
+      responseFormat = 'json';
+      const pretty = tryPrettyJson(bodyText || '');
+      if (pretty.ok) {
+        decoded = pretty.pretty;
+      } else if (bodyText) {
+        decodeError = pretty.error;
+      }
+    } else if ((data.responseType || data.errorResponseType) && /application\/(x-protobuf|octet-stream)/i.test(String(contentType))) {
       const b64 = respBase64 || (typeof bodyText === 'string' ? btoa(unescape(encodeURIComponent(bodyText))) : '');
       const decodeStart = performance.now();
-      const dec = await apiRequest<{ decoded: string; decodeError?: string }>('/api/decode', {
-        method: 'POST',
-        body: JSON.stringify({
-          responseType: data.responseType || '',
-          errorResponseType: data.errorResponseType || '',
-          status,
-          bodyBase64: b64,
-        }),
+      const dec = await decodeBodyRequest({
+        responseType: data.responseType || '',
+        errorResponseType: data.errorResponseType || '',
+        status,
+        bodyBase64: b64,
+        collectionId: data.collectionId ? String(data.collectionId) : undefined,
       });
       decodeDurationMs = Math.round(performance.now() - decodeStart);
       decoded = dec.decoded || '';
       decodeError = dec.decodeError || '';
+      if (decoded || decodeError) responseFormat = 'protobuf';
+    } else if (/application\/(.+\+)?json/i.test(String(contentType)) && bodyText) {
+      responseFormat = 'json';
+      const pretty = tryPrettyJson(bodyText);
+      if (pretty.ok) {
+        decoded = pretty.pretty;
+      } else {
+        decodeError = pretty.error;
+      }
     }
 
     const raw = bodyText || (respBase64 ? `#binary(base64) ${respBase64.length}B` : '');
     const flatHeaders: Record<string, string> = {};
     Object.entries(respHeaders).forEach(([k, v]) => { flatHeaders[k] = Array.isArray(v) ? String(v[0]) : String(v as any); });
-    const runRes: RunResponse = { status, headers: flatHeaders, decoded: decoded || undefined, decodeError: decodeError || undefined, raw, networkDurationMs, encodeDurationMs, decodeDurationMs, requestHeaderBytes, requestBodyBytes };
+    const runRes: RunResponse = {
+      status,
+      headers: flatHeaders,
+      decoded: decoded || undefined,
+      decodeError: decodeError || undefined,
+      raw,
+      responseFormat,
+      networkDurationMs,
+      encodeDurationMs,
+      decodeDurationMs,
+      requestHeaderBytes,
+      requestBodyBytes,
+    };
 
     // Persist last response for saved requests only (backend expects real request UUID; skip for synthetic rpc:: ids).
     // Cap at 1MB to avoid bloating the database with oversized payloads.
@@ -1081,16 +1168,9 @@ export const runnerApi = {
       const collectionId = String((data as any)?.collectionId || '');
       const requestId = String((data as any)?.requestId || '');
       const isRealRequestId = requestId && !requestId.startsWith('rpc::');
-      if (collectionId && isRealRequestId) {
-        const MAX_PERSIST_SIZE = 1 * 1024 * 1024; // 1 MB
-        let serialized = JSON.stringify(runRes);
-        if (serialized.length > MAX_PERSIST_SIZE) {
-          serialized = JSON.stringify({ ...runRes, raw: '[Response too large to persist]' });
-        }
-        await apiRequest(`/api/collections/${encodeURIComponent(collectionId)}/requests/${encodeURIComponent(requestId)}/last-response`, {
-          method: 'POST',
-          body: serialized,
-        });
+      if (collectionId && isRealRequestId && !isGuestLocalMode()) {
+        const ownerSub = String((data as any)?.ownerSub || '');
+        await persistLastResponse(ownerSub, collectionId, requestId, runRes as unknown as Record<string, unknown>);
       }
     } catch {
       // Best-effort only; UI still shows response even if persistence fails.
@@ -1100,15 +1180,30 @@ export const runnerApi = {
   },
 };
 
-// Preferences API
+type PreferencesPayload = {
+  confirmDeleteRequest?: boolean;
+  activeEnvironment?: string;
+  onboardingDismissed?: boolean;
+  hasCompletedOnboarding?: boolean;
+};
+
+// Preferences API — cloud-backed for signed-in users; guest mode uses localStorage at call sites.
 export const preferencesApi = {
-  get: (): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean; hasCompletedOnboarding?: boolean }> =>
-    apiRequest('/api/preferences'),
-  update: (data: { confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean; hasCompletedOnboarding?: boolean }): Promise<{ confirmDeleteRequest?: boolean; activeEnvironment?: string; onboardingDismissed?: boolean; hasCompletedOnboarding?: boolean }> =>
-    apiRequest('/api/preferences', {
+  get: (): Promise<PreferencesPayload> => {
+    if (isGuestLocalMode()) {
+      return Promise.resolve({});
+    }
+    return apiRequest('/api/preferences');
+  },
+  update: (data: PreferencesPayload): Promise<PreferencesPayload> => {
+    if (isGuestLocalMode()) {
+      return Promise.resolve(data);
+    }
+    return apiRequest('/api/preferences', {
       method: 'PUT',
       body: JSON.stringify(data),
-    }),
+    });
+  },
 };
 
 // Transactional save-request API
@@ -1120,6 +1215,8 @@ export type SaveRequestPayload = {
     verb: string;
     url: string;
     grpcFullMethod?: string;
+    httpBodyMode?: 'json' | 'protobuf';
+    rawJsonBody?: string;
     headers: Record<string, any>;
     bodyModel: Record<string, any>;
     protoMessageFqmn?: string;
@@ -1134,11 +1231,74 @@ export type SaveRequestResponse = {
   request: Record<string, any>;
 };
 
-export const saveRequest = (payload: SaveRequestPayload): Promise<SaveRequestResponse> =>
-  apiRequest('/api/save-request', {
+/** Map save-request API payload to the on-disk guest Request shape (method, body[], headers[], etc.). */
+function guestRequestFromSavePayload(
+  reqPayload: SaveRequestPayload['request'],
+  requestId: string,
+  existing?: Request,
+): Record<string, unknown> {
+  const now = new Date().toISOString();
+  const headers = Object.entries(reqPayload.headers || {})
+    .filter(([key]) => key.trim())
+    .map(([key, value]) => ({ key: key.trim(), value: String(value ?? '') }));
+  const body = Object.entries(reqPayload.bodyModel || {})
+    .filter(([path]) => path)
+    .map(([path, value]) => ({ path, value }));
+  const timeoutSeconds =
+    reqPayload.timeoutMs != null && reqPayload.timeoutMs > 0
+      ? Math.round(reqPayload.timeoutMs / 1000)
+      : undefined;
+
+  return {
+    id: requestId,
+    name: reqPayload.name,
+    method: reqPayload.verb.toUpperCase(),
+    url: reqPayload.url,
+    ...(reqPayload.grpcFullMethod ? { grpcFullMethod: reqPayload.grpcFullMethod } : {}),
+    ...(reqPayload.httpBodyMode ? { httpBodyMode: reqPayload.httpBodyMode } : {}),
+    ...(reqPayload.rawJsonBody !== undefined ? { rawJsonBody: reqPayload.rawJsonBody } : {}),
+    headers,
+    body,
+    ...(reqPayload.protoMessageFqmn ? { protoMessage: reqPayload.protoMessageFqmn } : {}),
+    ...(reqPayload.responseMessageFqmn ? { responseType: reqPayload.responseMessageFqmn } : {}),
+    ...(reqPayload.errorResponseMessageFqmn ? { errorResponseType: reqPayload.errorResponseMessageFqmn } : {}),
+    ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+  };
+}
+
+export const saveRequest = async (payload: SaveRequestPayload): Promise<SaveRequestResponse> => {
+  if (isGuestLocalMode()) {
+    const collectionId = payload.collection.id;
+    if (!collectionId) {
+      throw new ApiError(400, 'collection.id is required');
+    }
+    const current = await resolveWorkspaceBackend().getCollection(collectionId);
+    const reqPayload = payload.request;
+    const requestId = reqPayload.id || `local-req-${Date.now()}`;
+    const existingReq = (current.requests || []).find((r) => r.id === requestId);
+    const newRequest = guestRequestFromSavePayload(reqPayload, requestId, existingReq);
+    const requests = [...(current.requests || [])];
+    const idx = requests.findIndex((r) => r.id === requestId);
+    if (idx >= 0) {
+      requests[idx] = { ...requests[idx], ...newRequest } as Request;
+    } else {
+      requests.push(newRequest as unknown as Request);
+    }
+    const saved = await (window as any).dh.saveGuestCollection({ ...current, requests });
+    const mapped = mapLocalCollection(saved);
+    const savedReq = (mapped.requests || []).find((r) => r.id === requestId);
+    return {
+      collection: { id: mapped.id },
+      request: (savedReq || newRequest) as Record<string, any>,
+    };
+  }
+  return apiRequest('/api/save-request', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+};
 
 // Collection-specific protobuf management
 export const collectionProtobufApi = {
@@ -1149,6 +1309,23 @@ export const collectionProtobufApi = {
     scope: 'global' | 'collection';
     collectionId?: string;
   }) => {
+    if (isGuestLocalMode()) {
+      const dh = (window as any).dh;
+      if (!dh?.writeGuestProtos) {
+        throw new ApiError(503, 'Guest proto registration is unavailable');
+      }
+      try {
+        await dh.writeGuestProtos({
+          scope: payload.scope,
+          collectionId: payload.collectionId,
+          files: { [payload.name]: payload.content },
+        });
+        return { ok: true };
+      } catch (error: any) {
+        trackProtobufError('registration', error?.message || 'Collection protobuf registration failed', payload.scope, payload.collectionId);
+        throw error;
+      }
+    }
     try {
       return await apiRequest('/api/protobufs/register/collection', {
         method: 'POST',
@@ -1162,6 +1339,15 @@ export const collectionProtobufApi = {
 
   // List global protobuf descriptors (supports cursor pagination)
   listGlobal: async (opts?: { cursor?: string; limit?: number; search?: string }) => {
+    if (isGuestLocalMode()) {
+      void opts;
+      const dh = (window as any).dh;
+      if (!dh?.listGuestProtos) {
+        return { global: [] };
+      }
+      const global = await dh.listGuestProtos({ scope: 'global' });
+      return { global };
+    }
     const q = new URLSearchParams();
     if (opts?.cursor) q.set('cursor', opts.cursor);
     if (opts?.limit) q.set('limit', String(opts.limit));
@@ -1172,6 +1358,20 @@ export const collectionProtobufApi = {
 
   // Delete a global protobuf (soft delete). If version provided, deletes only that version.
   deleteGlobal: async (name: string, version?: string) => {
+    if (isGuestLocalMode()) {
+      void version;
+      const dh = (window as any).dh;
+      if (!dh?.deleteGuestProto) {
+        throw new ApiError(503, 'Guest proto deletion is unavailable');
+      }
+      try {
+        await dh.deleteGuestProto({ scope: 'global', name });
+        return { ok: true };
+      } catch (error: any) {
+        trackProtobufError('deletion', error?.message || 'Global protobuf deletion failed', 'global');
+        throw error;
+      }
+    }
     const vq = version ? `?version=${encodeURIComponent(version)}` : '';
     try {
       return await apiRequest(`/api/protobufs/${encodeURIComponent(name)}${vq}`, { method: 'DELETE' });
@@ -1183,6 +1383,15 @@ export const collectionProtobufApi = {
 
   // List all protobuf descriptors for a collection (including global ones)
   listForCollection: async (collectionId: string, opts?: { cursor?: string; limit?: number; search?: string }) => {
+    if (isGuestLocalMode()) {
+      void opts;
+      const dh = (window as any).dh;
+      if (!dh?.listGuestProtos) {
+        return { collection: [] };
+      }
+      const collection = await dh.listGuestProtos({ scope: 'collection', collectionId });
+      return { collection };
+    }
     const q = new URLSearchParams();
     if (opts?.cursor) q.set('cursor', opts.cursor);
     if (opts?.limit) q.set('limit', String(opts.limit));
@@ -1196,16 +1405,49 @@ export const collectionProtobufApi = {
     apiRequest(`/api/collections/${collectionId}/protobufs/check`),
 
   // Get message types for a collection (parsed from protobuf content)
-  getMessageTypes: async (collectionId: string) =>
-    apiRequest(`/api/collections/${collectionId}/messages`),
+  getMessageTypes: async (collectionId: string) => {
+    if (isGuestLocalMode()) {
+      const dh = (window as any).dh;
+      if (dh?.loadSidecarProtosForCollection) {
+        const loaded = await dh.loadSidecarProtosForCollection(collectionId);
+        if (loaded?.fileCount === 0) return [];
+      } else {
+        await loadGuestSidecarProtosForCollection(collectionId);
+      }
+      const types = await listSidecarMessageTypes();
+      return types.map((t) => t.fqName);
+    }
+    return apiRequest(`/api/collections/${collectionId}/messages`);
+  },
 
   // Delete a collection-specific protobuf descriptor
-  delete: async (collectionId: string, protoId: string) =>
-    apiRequest(`/api/collections/${collectionId}/protobufs/${protoId}`, { method: 'DELETE' }),
+  delete: async (collectionId: string, protoId: string) => {
+    if (isGuestLocalMode()) {
+      const dh = (window as any).dh;
+      if (!dh?.deleteGuestProto) {
+        throw new ApiError(503, 'Guest proto deletion is unavailable');
+      }
+      await dh.deleteGuestProto({ scope: 'collection', collectionId, name: protoId });
+      return { ok: true };
+    }
+    return apiRequest(`/api/collections/${collectionId}/protobufs/${protoId}`, { method: 'DELETE' });
+  },
 
   // List RPC methods discovered from proto files in a collection
-  listRPCMethods: async (collectionId: string) =>
-    apiRequest<import('./types').RPCMethod[]>(`/api/collections/${collectionId}/rpc-methods`),
+  listRPCMethods: async (collectionId: string) => {
+    if (isGuestLocalMode()) {
+      if (!collectionId) return [];
+      const dh = (window as any).dh;
+      if (dh?.loadSidecarProtosForCollection) {
+        const loaded = await dh.loadSidecarProtosForCollection(collectionId);
+        if (loaded?.fileCount === 0) return [];
+      } else {
+        await loadGuestSidecarProtosForCollection(collectionId);
+      }
+      return sidecarRequest<import('./types').RPCMethod[]>('/v1/rpc-methods');
+    }
+    return apiRequest<import('./types').RPCMethod[]>(`/api/collections/${collectionId}/rpc-methods`);
+  },
 };
 
 // Canny SSO token
@@ -1216,4 +1458,4 @@ export const getCannySSOToken = async (): Promise<string> => {
   return response.token;
 };
 
-export { ApiError };
+export { ApiError } from './apiRequest';

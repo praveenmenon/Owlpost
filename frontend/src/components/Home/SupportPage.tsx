@@ -1,4 +1,5 @@
 import React, { Component, useEffect, type ReactNode } from 'react';
+import { SEO } from '../SEO';
 import { CannyPageLayout } from './CannyPageLayout';
 import { CannyFeedbackSection } from './CannyFeedbackSection';
 import { useCannyPage } from './useCannyPage';
@@ -17,7 +18,7 @@ class CannySectionErrorBoundary extends Component<
       return (
         <div className="rounded-lg border border-border bg-card p-6 text-center">
           <p className="text-sm text-muted mb-4">
-            Feedback board is temporarily unavailable. You can still browse the FAQ above or email support@owlpost.dev.
+            Feedback board is temporarily unavailable. You can still browse the FAQ above or email owlpostapp@gmail.com.
           </p>
         </div>
       );
@@ -53,6 +54,16 @@ const FAQ_ITEMS = [
   },
 ] as const;
 
+const FAQ_JSONLD = {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: FAQ_ITEMS.map((f) => ({
+    '@type': 'Question',
+    name: f.q,
+    acceptedAnswer: { '@type': 'Answer', text: f.a },
+  })),
+};
+
 /** Isolated so any throw in useCannyPage or Canny widget is caught by CannySectionErrorBoundary */
 function SupportCannySection(): React.ReactElement {
   const canny = useCannyPage('/support');
@@ -70,6 +81,12 @@ export const SupportPage: React.FC = () => {
 
   return (
     <CannyPageLayout headerDataAttr={{ 'data-support-header': '1' }}>
+      <SEO
+        title="Support & FAQ - Owlpost"
+        description="Troubleshooting tips and answers to common questions about Owlpost, the desktop Protobuf/gRPC API client."
+        path="/support"
+        structuredData={FAQ_JSONLD}
+      />
       <h1 className="text-3xl md:text-5xl font-bold mb-3">Support</h1>
       <p className="text-base md:text-lg text-muted mb-10">
         Quick answers, troubleshooting tips, and a fast path to report issues.

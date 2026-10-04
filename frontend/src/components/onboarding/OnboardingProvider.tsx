@@ -110,9 +110,12 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
   // Show welcome for truly new users only
   React.useEffect(() => {
     if (!prefsLoaded) return;
-    if (hasCompletedOnboarding) return;
+    if (hasCompletedOnboarding) {
+      setWelcomeOpen(false);
+      return;
+    }
     setWelcomeOpen(collectionsCount === 0);
-  }, [prefsLoaded, hasCompletedOnboarding, collectionsCount]);
+  }, [prefsLoaded, hasCompletedOnboarding, collectionsCount, userKey]);
 
   const persistTour = React.useCallback(
     (next: OnboardingPersisted) => {
@@ -313,7 +316,7 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
 
       {toast && (
         <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[80]">
-          <div className="pointer-events-auto rounded-md border border-border bg-card px-4 py-2 shadow-sm text-sm text-fg">
+          <div className="pointer-events-auto rounded-md border border-border bg-card px-panel py-row shadow-sm text-sm text-fg">
             {toast}
           </div>
         </div>

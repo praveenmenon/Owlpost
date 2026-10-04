@@ -8,17 +8,24 @@ import {
   useCreateCollection,
   useDeleteCollection,
   useDeleteRequest,
+  useDeleteEnvironment,
   useCreateEnvironment,
   useUpdateEnvironment,
-  useDeleteEnvironment,
   useUpdateCollection,
   useCollectionsRPCMethods
 } from '../lib/useData';
+import { loadEnvironmentForEditor } from '../lib/persistEnvironment';
+import { saveEnvironmentFromModal } from '../lib/saveEnvironmentFromModal';
+import { useQueryClient } from 'react-query';
+import { hasProtoCompileIssue } from '../lib/protoIssueUtils';
+import { getCollectionItemCount } from '../lib/collectionStats';
+import { ProtoDependencyWarning } from './ProtoDependencyWarning';
+import { PanelChrome } from './PanelChrome';
 import { EnvironmentModal } from './EnvironmentModal';
 import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
 import { preferencesApi } from '../lib/api';
-import { useScrollLock } from '../lib/useScrollLock';
+import { ConfirmDialog } from './ConfirmDialog';
 import { 
   trackCollectionSelection, 
   trackCollectionCreation, 
@@ -27,7 +34,8 @@ import {
   trackCollectionProtobufManagement,
   trackCollectionUsage,
   trackEnvironmentCreation,
-  trackActivationMilestone
+  trackActivationMilestone,
+  trackRequestCreation,
 } from '../analytics';
 
 // Inline SVG icons for RPC method types — same height as row content (match delete button ~20px) for consistent row spacing
@@ -82,6 +90,7 @@ const EXPANDED_COLLECTIONS_KEY = (userKey: string) => `expandedCollectionIds:${u
 
 interface SidebarProps {
   userKey: string;
+  ownerSub?: string;
   collections: Collection[];
   selectedCollection: Collection | null;
   selectedRequest: string | null;
@@ -95,6 +104,7 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({
   userKey,
+  ownerSub = '',
   collections,
   selectedCollection,
   selectedRequest,
@@ -136,22 +146,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const deleteCollection = useDeleteCollection();
   const deleteRequest = useDeleteRequest();
   const updateCollection = useUpdateCollection();
+  const deleteEnvironment = useDeleteEnvironment();
   const createEnvironment = useCreateEnvironment();
   const updateEnvironment = useUpdateEnvironment();
-  const deleteEnvironment = useDeleteEnvironment();
+  const queryClient = useQueryClient();
   const [showEnvModal, setShowEnvModal] = useState(false);
   const [editingEnv, setEditingEnv] = useState<Environment | null>(null);
+  const [hydratedEditingEnv, setHydratedEditingEnv] = useState<Environment | null>(null);
+
+  useEffect(() => {
+    if (!editingEnv) {
+      setHydratedEditingEnv(null);
+      return;
+    }
+    if (!ownerSub?.trim()) {
+      setHydratedEditingEnv(editingEnv);
+      return;
+    }
+    loadEnvironmentForEditor(ownerSub, editingEnv).then(setHydratedEditingEnv).catch(() => {
+      setHydratedEditingEnv(editingEnv);
+    });
+  }, [editingEnv, ownerSub]);
   const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
 
-  // Only fetch RPC methods for expanded or selected collections to avoid N requests on load.
-  // react-query's cache settings ensure previously fetched data can be reused, so
-  // collapsed collections retain their data.
-  const activeCollectionIds = useMemo(() => {
-    const ids = new Set(expandedCollections);
+  // Fetch RPC methods for selected + expanded collections only (avoid fan-out across all collections).
+  const rpcDiscoveryCollectionIds = useMemo(() => {
+    const ids = new Set<string>();
     if (selectedCollection?.id) ids.add(selectedCollection.id);
+    for (const id of expandedCollections) ids.add(id);
     return Array.from(ids);
-  }, [expandedCollections, selectedCollection?.id]);
-  const rpcMethodsByCollectionId = useCollectionsRPCMethods(activeCollectionIds);
+  }, [selectedCollection?.id, expandedCollections]);
+  const { methodsByCollectionId, protoIssuesByCollectionId } = useCollectionsRPCMethods(rpcDiscoveryCollectionIds);
 
   // Delete confirmation modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -172,8 +197,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     x: number;
     y: number;
   }>({ open: false, collectionId: '', rpc: null, x: 0, y: 0 });
-
-  useScrollLock(showDeleteModal || !!confirmDeleteCollection.open, 'SidebarConfirmModal');
 
   const pendingNames = React.useMemo(() => {
     if (!pendingDelete) return { collectionName: '', requestName: '' };
@@ -262,6 +285,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setExpandedCollections(prev => new Set([...Array.from(prev), collectionId]));
     onRequestSelect(collectionId, '');
     
+    trackRequestCreation(collectionId, 'unspecified', false, false, false, 'sidebar_plus');
+    trackActivationMilestone('first_request_created');
+
     // Track collection usage for creating request
     if (col) {
       trackCollectionUsage(
@@ -350,41 +376,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      <div className="w-full h-full bg-card flex flex-col text-fg transition-all duration-300 overflow-hidden">
-        {/* Header */}
-        <div className="p-4 pb-4 flex-shrink-0">
-          <div className="flex items-center justify-between mb-0 min-w-0">
-            <div className="flex items-center text-lg font-semibold text-fg min-w-0">
-              <button
-                type="button"
-                onClick={() => onCollapse && onCollapse()}
-                className="p-1 mr-2 rounded hover:bg-accent/10 flex-shrink-0"
-                title="Collapse sidebar"
-              >
-                <Archive className="h-5 w-5 text-muted" />
-              </button>
-              <span className="truncate">Collections</span>
-            </div>
-            <Tooltip content="Create a new collection" position="bottom">
-              <button
-                data-tour="new-collection-btn"
-                onClick={() => {
-                  try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
-                  setShowCreateCollection(true);
-                  setIsFirstRunCollection(false);
-                }}
-                className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring flex-shrink-0"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-            </Tooltip>
+      <PanelChrome className="w-full bg-card text-fg transition-all duration-300">
+        <PanelChrome.TitleBar>
+          <div className="flex items-center text-lg font-semibold text-fg min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => onCollapse && onCollapse()}
+              className="p-1 mr-2 rounded hover:bg-accent/10 flex-shrink-0"
+              title="Collapse sidebar"
+            >
+              <Archive className="h-5 w-5 text-muted" />
+            </button>
+            <span className="truncate">Collections</span>
           </div>
-        </div>
+          <Tooltip content="Create a new collection" position="bottom">
+            <button
+              data-tour="new-collection-btn"
+              onClick={() => {
+                try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
+                setShowCreateCollection(true);
+                setIsFirstRunCollection(false);
+              }}
+              className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring flex-shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+          </Tooltip>
+        </PanelChrome.TitleBar>
 
-        {/* Collections List */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar pb-4 min-w-0">
+        <PanelChrome.Body className="overflow-y-auto custom-scrollbar">
           {collections.length === 0 ? (
-            <div className="p-4 text-center text-muted">
+            <div className="dh-panel-padding text-center text-muted">
               <Folder className="h-12 w-12 mx-auto mb-2 text-muted" />
               <p className="text-sm">No collections yet</p>
               <p className="text-xs mb-3">Create your first collection to get started.</p>
@@ -410,8 +432,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </div>
           ) : (
-            <div className="p-2">
-              {collections.map((collection) => {
+            <div className="px-row pb-4 pt-0">
+              {collections.map((collection, collectionIndex) => {
                 const isExpanded = expandedCollections.has(collection.id);
                 const isSelected = selectedCollection?.id === collection.id;
 
@@ -419,9 +441,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div key={collection.id} className="mb-2">
                     {/* Collection Header */}
                     <div
-                      className={`group flex items-center justify-between p-2 rounded-md cursor-pointer transition-colors ${
-                        isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10'
-                      }`}
+                      className={cn(
+                        'group flex items-center justify-between rounded-md cursor-pointer transition-colors',
+                        collectionIndex === 0
+                          ? 'px-row min-h-[var(--panel-toolbar-min-h)]'
+                          : 'p-row',
+                        isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10',
+                      )}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -456,15 +482,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </button>
                         <Folder className="h-4 w-4 text-muted flex-shrink-0" />
                         <span className="text-sm font-medium truncate min-w-0">{collection.name}</span>
+                        {hasProtoCompileIssue(protoIssuesByCollectionId[collection.id]) && (
+                          <ProtoDependencyWarning
+                            check={protoIssuesByCollectionId[collection.id]!}
+                            interactive
+                            tooltipPosition="right"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenProtoRegistry?.(collection.id);
+                              trackCollectionProtobufManagement(collection.id, collection.name, 'open');
+                            }}
+                          />
+                        )}
                         {collection.isSample && (
                           <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-accent/10 text-accent border border-border">
                             Sample
                           </span>
                         )}
                         {(() => {
-                          const plainReqCount = (collection.requests || []).filter((r) => !(r as { grpcFullMethod?: string }).grpcFullMethod).length;
-                          const rpcCount = (rpcMethodsByCollectionId[collection.id] ?? []).length;
-                          const total = plainReqCount + rpcCount;
+                          const total = getCollectionItemCount(collection);
                           return total > 0 ? (
                             <span className="text-xs text-muted bg-card border border-border px-2 py-1 rounded-full flex-shrink-0">
                               {total}
@@ -501,7 +537,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {/* Requests + RPC Methods List */}
                     {isExpanded && (() => {
                       // Build unified display list: RPC methods first, then only plain HTTP requests (exclude gRPC-backed saved rows)
-                      const collectionRpc = rpcMethodsByCollectionId[collection.id] ?? [];
+                      const collectionRpc = methodsByCollectionId[collection.id] ?? [];
                       const plainRequests = (collection.requests || []).filter((r) => !(r as { grpcFullMethod?: string }).grpcFullMethod);
                       const items: SidebarItem[] = [
                         ...collectionRpc.map((rpc): SidebarItem => ({ kind: 'rpc', rpc })),
@@ -548,10 +584,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             if (item.kind === 'rpc') {
                               const rpc = item.rpc;
                               const syntheticId = `rpc::${rpc.fullMethod}`;
-                              const isActive = selectedRequest === syntheticId;
+                              const isActive = selectedCollection?.id === collection.id && selectedRequest === syntheticId;
                               return (
                                 <div
-                                  key={syntheticId}
+                                  key={`${collection.id}::${syntheticId}`}
                                   className={cn(
                                     'group flex items-stretch gap-2 rounded-md cursor-pointer transition-colors',
                                     isActive ? 'bg-accent/10 text-fg' : 'hover:bg-accent/10',
@@ -581,7 +617,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   </div>
 
                                   {/* Row content — same min-height as saved request row for consistent spacing */}
-                                  <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2 min-w-0 min-h-[32px]">
+                                  <div className="flex items-center justify-between gap-2 flex-1 py-row pr-2 min-w-0 min-h-[32px]">
                                     <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                                       <span
                                         className={cn(
@@ -633,7 +669,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 </div>
 
                                 {/* Row content — same min-height as RPC row for consistent spacing */}
-                                <div className="flex items-center justify-between gap-2 flex-1 py-1.5 pr-2 min-w-0 min-h-[32px]">
+                                <div className="flex items-center justify-between gap-2 flex-1 py-row pr-2 min-w-0 min-h-[32px]">
                                   <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                                     <span
                                       className={cn(
@@ -667,8 +703,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               })}
             </div>
           )}
-        </div>
-      </div>
+        </PanelChrome.Body>
+      </PanelChrome>
 
       {/* Collection context menu */}
       {collectionMenu.open && collectionMenu.collectionId && (() => {
@@ -820,31 +856,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <EnvironmentModal
         isOpen={showEnvModal}
         mode={editingEnv ? 'edit' : 'create'}
-        initial={editingEnv || undefined as any}
+        initial={hydratedEditingEnv ?? editingEnv ?? undefined}
         onClose={() => {
           setShowEnvModal(false);
           setEditingEnv(null);
         }}
         onSave={async (env) => {
-          if (editingEnv) {
-            if (env.name !== editingEnv.name) {
-              await deleteEnvironment.mutateAsync(editingEnv.name);
-              await createEnvironment.mutateAsync(env as any);
-            } else {
-              // Pass only fields that are meant to be updated to avoid server-side conflicts
-              await updateEnvironment.mutateAsync({ name: editingEnv.name, data: { variables: env.variables } });
-            }
-          } else {
-            await createEnvironment.mutateAsync(env as any);
-            // Track environment creation from first-run flow
+          await saveEnvironmentFromModal(ownerSub, env, editingEnv?.name ?? null, {
+            create: createEnvironment,
+            update: updateEnvironment,
+            delete: deleteEnvironment,
+          });
+          if (!editingEnv) {
             trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'first_run');
-            // Track activation milestone for first environment
             trackActivationMilestone('first_environment');
             onEnvironmentCreated?.(env.name);
           }
+          await queryClient.invalidateQueries('environments');
           setShowEnvModal(false);
           setEditingEnv(null);
-          // Emit event for checklist/progress
           try { window.dispatchEvent(new CustomEvent('dh:firstRun:environment:saved')); } catch {}
         }}
       />
@@ -867,97 +897,65 @@ export const Sidebar: React.FC<SidebarProps> = ({
         );
       })()}
 
-      {/* Delete Request Confirm Modal */}
-      {showDeleteModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') setShowDeleteModal(false);
-            if (e.key === 'Enter') {
-              const btn = document.getElementById('confirm-delete-btn') as HTMLButtonElement | null;
-              btn?.click();
+      <ConfirmDialog
+        open={showDeleteModal}
+        title="Delete request?"
+        description={`Are you sure you want to delete “${pendingNames.requestName}” from ${pendingNames.collectionName}?`}
+        confirmLabel="Delete"
+        variant="danger"
+        focusTarget="cancel"
+        onCancel={() => setShowDeleteModal(false)}
+        onConfirm={async () => {
+          try {
+            if (dontAskAgain) {
+              await preferencesApi.update({ confirmDeleteRequest: false });
+              setConfirmDeletePref(false);
             }
-          }}
-        >
-          <div className="bg-card rounded-lg shadow-lg w-[560px] p-5" role="dialog" aria-modal="true">
-            <h3 className="text-base font-semibold text-fg mb-3">Delete request?</h3>
-            <p className="text-sm text-muted mb-4">Are you sure you want to delete “{pendingNames.requestName}” from {pendingNames.collectionName}?</p>
-            <label className="flex items-center gap-2 mb-4 text-sm text-fg">
-              <input type="checkbox" checked={dontAskAgain} onChange={(e) => setDontAskAgain(e.target.checked)} />
-              Skip confirmation next time
-            </label>
-            <div className="flex justify-end gap-2">
-              <button
-                autoFocus
-                className="px-3 py-1.5 rounded border text-sm"
-                onClick={() => setShowDeleteModal(false)}
-              >
-                Cancel
-              </button>
-              <button
-                id="confirm-delete-btn"
-                className="px-3 py-1.5 rounded bg-danger text-danger-contrast text-sm"
-                onClick={async () => {
-                  try {
-                    if (dontAskAgain) {
-                      await preferencesApi.update({ confirmDeleteRequest: false });
-                      setConfirmDeletePref(false);
-                    }
-                    if (pendingDelete) {
-                      await confirmAndDeleteRequest(pendingDelete.collectionId, pendingDelete.requestId);
-                    }
-                  } finally {
-                    setShowDeleteModal(false);
-                    setPendingDelete(null);
-                  }
-                }}
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+            if (pendingDelete) {
+              await confirmAndDeleteRequest(pendingDelete.collectionId, pendingDelete.requestId);
+            }
+          } finally {
+            setShowDeleteModal(false);
+            setPendingDelete(null);
+          }
+        }}
+      >
+        <label className="flex items-center gap-2 text-sm text-fg">
+          <input type="checkbox" checked={dontAskAgain} onChange={(e) => setDontAskAgain(e.target.checked)} />
+          Skip confirmation next time
+        </label>
+      </ConfirmDialog>
 
-      {/* Delete Collection Confirm Modal */}
-      {confirmDeleteCollection.open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-backdrop-blur backdrop-blur-sm">
-          <div className="bg-card rounded-lg shadow-lg w-[560px] p-5" role="dialog" aria-modal="true">
-            <h3 className="text-base font-semibold text-fg mb-3">Delete collection?</h3>
-            <p className="text-sm text-muted mb-4">Are you sure you want to delete “{confirmDeleteCollection.name}”? This will also delete all requests within it.</p>
-            <div className="flex justify-end gap-2">
-              <button className="px-3 py-1.5 rounded border text-sm" onClick={() => setConfirmDeleteCollection({ open: false })}>Cancel</button>
-              <button
-                className="px-3 py-1.5 rounded bg-danger text-danger-contrast text-sm"
-                onClick={async () => {
-                  try {
-                    if (confirmDeleteCollection.collectionId) {
-                      // Track collection deletion before deletion
-                      const collection = collections.find(c => c.id === confirmDeleteCollection.collectionId);
-                      if (collection) {
-                        trackCollectionDeletion(
-                          collection.id,
-                          collection.name,
-                          collection.requests?.length || 0
-                        );
-                      }
-                      
-                      await deleteCollection.mutateAsync(confirmDeleteCollection.collectionId);
-                      if (selectedCollection?.id === confirmDeleteCollection.collectionId) {
-                        onCollectionSelect(null);
-                      }
-                    }
-                  } finally {
-                    setConfirmDeleteCollection({ open: false });
-                  }
-                }}
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={confirmDeleteCollection.open}
+        title="Delete collection?"
+        description={`Are you sure you want to delete “${confirmDeleteCollection.name}”? This will also delete all requests within it.`}
+        confirmLabel="Delete"
+        variant="danger"
+        focusTarget="cancel"
+        onCancel={() => setConfirmDeleteCollection({ open: false })}
+        onConfirm={async () => {
+          try {
+            if (confirmDeleteCollection.collectionId) {
+              const collection = collections.find(c => c.id === confirmDeleteCollection.collectionId);
+              if (collection) {
+                trackCollectionDeletion(
+                  collection.id,
+                  collection.name,
+                  collection.requests?.length || 0
+                );
+              }
+
+              await deleteCollection.mutateAsync(confirmDeleteCollection.collectionId);
+              if (selectedCollection?.id === confirmDeleteCollection.collectionId) {
+                onCollectionSelect(null);
+              }
+            }
+          } finally {
+            setConfirmDeleteCollection({ open: false });
+          }
+        }}
+      />
     </>
   );
 };

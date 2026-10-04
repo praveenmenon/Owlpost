@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { useScrollLock } from '../lib/useScrollLock';
+import { releaseNotesModalMarkdownComponents } from '../lib/releaseNotesMarkdownComponents';
 
 interface PendingReleaseNotes {
   schemaVersion: 2;
@@ -98,9 +99,9 @@ export const ReleaseNotesModal: React.FC = () => {
       />
       
       {/* Modal */}
-      <div className="relative z-10 w-full max-w-5xl mx-4 min-h-[60vh] max-h-[92vh] min-h-0 bg-card text-fg rounded-xl shadow-2xl border border-border overflow-hidden flex flex-col animate-in zoom-in-95 fade-in duration-200">
+      <div className="relative z-10 w-full max-w-5xl mx-4 min-h-[60vh] max-h-[92vh] bg-card text-fg rounded-xl shadow-2xl border border-border overflow-hidden flex flex-col animate-in zoom-in-95 fade-in duration-200">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-gradient-to-r from-accent/10 to-transparent">
+        <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-gradient-to-r from-accent/10 to-transparent flex-shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-lg bg-accent/15">
               <Sparkles className="h-5 w-5 text-accent" />
@@ -124,59 +125,14 @@ export const ReleaseNotesModal: React.FC = () => {
         </div>
 
         {/* Content */}
-        <div className="px-6 py-5 flex-1 min-h-0">
-          <h3 className="text-base font-medium text-fg mb-3">What's New</h3>
-          <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar text-sm">
+        <div className="px-6 py-5 flex flex-col flex-1 min-h-0 overflow-hidden">
+          <h3 className="text-base font-medium text-fg mb-3 flex-shrink-0">What's New</h3>
+          <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar text-sm pr-1">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               rehypePlugins={[rehypeSanitize]}
               skipHtml
-              components={{
-                h1: ({ children }) => <h1 className="text-base font-semibold text-fg mt-4 first:mt-0">{children}</h1>,
-                h2: ({ children }) => <h2 className="text-sm font-semibold text-fg mt-4 first:mt-0">{children}</h2>,
-                h3: ({ children }) => <h3 className="text-sm font-semibold text-fg mt-3 first:mt-0">{children}</h3>,
-                p: ({ children }) => <p className="text-muted leading-6 mt-2 first:mt-0">{children}</p>,
-                ul: ({ children }) => <ul className="mt-2 pl-5 list-disc text-muted space-y-1">{children}</ul>,
-                ol: ({ children }) => <ol className="mt-2 pl-5 list-decimal text-muted space-y-1">{children}</ol>,
-                li: ({ children }) => <li className="leading-6">{children}</li>,
-                a: ({ href, children }) => (
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-accent underline underline-offset-4 hover:text-accent/90"
-                  >
-                    {children}
-                  </a>
-                ),
-                code: ({ className, children }) => {
-                  const hasLang = typeof className === 'string' && className.startsWith('language-');
-                  if (hasLang) {
-                    return (
-                      <code className="block w-full overflow-x-auto rounded-md border border-border bg-bg px-3 py-2 font-mono text-xs text-fg">
-                        {children}
-                      </code>
-                    );
-                  }
-                  return (
-                    <code className="rounded bg-accent/10 px-1 py-0.5 font-mono text-xs text-fg">
-                      {children}
-                    </code>
-                  );
-                },
-                pre: ({ children }) => <pre className="mt-2">{children}</pre>,
-                blockquote: ({ children }) => (
-                  <blockquote className="mt-2 border-l-2 border-border pl-3 text-muted">{children}</blockquote>
-                ),
-                hr: () => <hr className="my-3 border-border" />,
-                table: ({ children }) => (
-                  <div className="mt-2 overflow-x-auto">
-                    <table className="w-full border-collapse text-muted">{children}</table>
-                  </div>
-                ),
-                th: ({ children }) => <th className="border-b border-border px-2 py-1 text-left text-fg">{children}</th>,
-                td: ({ children }) => <td className="border-b border-border px-2 py-1">{children}</td>,
-              }}
+              components={releaseNotesModalMarkdownComponents}
             >
               {markdown}
             </ReactMarkdown>
@@ -184,10 +140,10 @@ export const ReleaseNotesModal: React.FC = () => {
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-border bg-card/50">
+        <div className="px-6 py-4 border-t border-border bg-card/50 flex-shrink-0">
           <button
             onClick={handleClose}
-            className="w-full px-4 py-2.5 text-sm font-medium rounded-lg bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+            className="w-full px-panel py-2.5 text-sm font-medium rounded-lg bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
           >
             Got it, thanks!
           </button>

@@ -88,6 +88,7 @@ frontend/.env*
 frontend/dist/
 
 # Electron (desktop) builds
+desktop/out/
 desktop/dist/
 desktop/release/
 desktop/*.dmg
@@ -130,6 +131,11 @@ temp/
 # Cursor
 .cursor/
 
+# Local agent skills and internal docs (not shipped with the product)
+.agents/
+docs/
+skills-lock.json
+
 # OS generated files
 .DS_Store
 .DS_Store?
@@ -146,5 +152,9 @@ logs
 # Docker
 .dockerignore
 
+# Local marketing / ad assets (not part of the product repo)
+Advertisement/
+
 # Build outputs
 build/
+.worktrees/

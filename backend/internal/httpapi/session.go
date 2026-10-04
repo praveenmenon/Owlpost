@@ -4,6 +4,7 @@ package httpapi
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -17,31 +18,30 @@ import (
 // IMPORTANT: Firebase Hosting only forwards a cookie named "__session" to rewrites.
 const sessionCookieName = "__session"
 
-func BuildSessionStore() sessions.Store {
-	secret := strings.TrimSpace(os.Getenv("SESSION_SECRET"))
-	if secret == "" {
-		buf := make([]byte, 32)
-		_, _ = rand.Read(buf)
-		secret = "dev-" + hex.EncodeToString(buf)
-	}
-	store := cookie.NewStore([]byte(secret))
-
-	appURL := strings.ToLower(strings.TrimSpace(os.Getenv("APP_URL")))
-	isLocal := strings.HasPrefix(appURL, "http://localhost") ||
+func isLocalAppURL(appURL string) bool {
+	appURL = strings.ToLower(strings.TrimSpace(appURL))
+	return strings.HasPrefix(appURL, "http://localhost") ||
 		strings.HasPrefix(appURL, "http://127.") ||
 		strings.HasPrefix(appURL, "http://0.0.0.0")
+}
 
-	// Hosted: cross-site OAuth requires SameSite=None + Secure
+func normalizedSessionCookieDomain() string {
+	domain := strings.TrimSpace(os.Getenv("SESSION_COOKIE_DOMAIN"))
+	if strings.Contains(domain, "://") || strings.Contains(domain, "/") || domain == ".web.app" {
+		return ""
+	}
+	return domain
+}
+
+// sessionCookieOptions returns create-time cookie options from environment.
+func sessionCookieOptions() sessions.Options {
+	appURL := strings.ToLower(strings.TrimSpace(os.Getenv("APP_URL")))
+	isLocal := isLocalAppURL(appURL)
+
 	secure := !isLocal
 	sameSite := http.SameSiteNoneMode
 	if isLocal {
 		sameSite = http.SameSiteLaxMode
-	}
-
-	// Host-only cookie by default; ignore invalid domain values
-	domain := strings.TrimSpace(os.Getenv("SESSION_COOKIE_DOMAIN"))
-	if strings.Contains(domain, "://") || strings.Contains(domain, "/") || domain == ".web.app" {
-		domain = ""
 	}
 
 	opts := sessions.Options{
@@ -51,11 +51,103 @@ func BuildSessionStore() sessions.Store {
 		Secure:   secure,
 		SameSite: sameSite,
 	}
-	if domain != "" {
+	if domain := normalizedSessionCookieDomain(); domain != "" {
 		opts.Domain = domain
 	}
-	store.Options(opts)
+	return opts
+}
 
+// sessionCookieDeleteOptions mirrors create-time attributes with MaxAge=-1.
+func sessionCookieDeleteOptions() sessions.Options {
+	opts := sessionCookieOptions()
+	opts.MaxAge = -1
+	return opts
+}
+
+func sameSiteString(mode http.SameSite) string {
+	switch mode {
+	case http.SameSiteDefaultMode:
+		return "Lax"
+	case http.SameSiteLaxMode:
+		return "Lax"
+	case http.SameSiteStrictMode:
+		return "Strict"
+	case http.SameSiteNoneMode:
+		return "None"
+	default:
+		return "Lax"
+	}
+}
+
+// formatSessionCookieDelete builds a Set-Cookie header that expires the named cookie.
+func formatSessionCookieDelete(name string, opts sessions.Options, includeDomain bool) string {
+	path := opts.Path
+	if path == "" {
+		path = "/"
+	}
+	attrs := []string{
+		"Path=" + path,
+		"Expires=Thu, 01 Jan 1970 00:00:01 GMT",
+		"Max-Age=0",
+	}
+	if opts.HttpOnly {
+		attrs = append(attrs, "HttpOnly")
+	}
+	if opts.Secure {
+		attrs = append(attrs, "Secure")
+	}
+	attrs = append(attrs, "SameSite="+sameSiteString(opts.SameSite))
+	if includeDomain && strings.TrimSpace(opts.Domain) != "" {
+		attrs = append(attrs, "Domain="+strings.TrimSpace(opts.Domain))
+	}
+	return fmt.Sprintf("%s=; %s", name, strings.Join(attrs, "; "))
+}
+
+// clearSessionCookies destroys the session and emits Set-Cookie headers that match
+// both current and legacy cookie shapes (host-only vs domain-scoped).
+func clearSessionCookies(c *gin.Context) {
+	sess := sessions.Default(c)
+	sess.Clear()
+	sess.Options(sessionCookieDeleteOptions())
+	_ = sess.Save()
+
+	primary := sessionCookieDeleteOptions()
+
+	// Legacy host-only cookie (no Domain) for sessions created before SESSION_COOKIE_DOMAIN.
+	if strings.TrimSpace(primary.Domain) != "" {
+		legacy := primary
+		legacy.Domain = ""
+		c.Writer.Header().Add(
+			"Set-Cookie",
+			formatSessionCookieDelete(sessionCookieName, legacy, false),
+		)
+	}
+
+	// Local dev may also have host-only Lax cookies without Secure.
+	if isLocalAppURL(os.Getenv("APP_URL")) {
+		legacy := sessions.Options{
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+			Secure:   false,
+			SameSite: http.SameSiteLaxMode,
+		}
+		c.Writer.Header().Add(
+			"Set-Cookie",
+			formatSessionCookieDelete(sessionCookieName, legacy, false),
+		)
+	}
+}
+
+func BuildSessionStore() sessions.Store {
+	secret := strings.TrimSpace(os.Getenv("SESSION_SECRET"))
+	if secret == "" {
+		buf := make([]byte, 32)
+		_, _ = rand.Read(buf)
+		secret = "dev-" + hex.EncodeToString(buf)
+	}
+	store := cookie.NewStore([]byte(secret))
+	store.Options(sessionCookieOptions())
 	return store
 }
 

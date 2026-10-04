@@ -2,13 +2,16 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/proto"
@@ -28,6 +31,7 @@ type Service struct {
 	includePaths []string
 	schema       *SchemaService
 	repo         *Repository
+	protoStore   ProtobufStore
 	parsedCache  map[string]*protoregistry.Files
 	lastSHA      string
 }
@@ -47,6 +51,13 @@ func NewService() *Service {
 // WithRepository attaches a persistence repository to the registry service
 func (s *Service) WithRepository(repo *Repository) *Service {
 	s.repo = repo
+	s.protoStore = repo
+	return s
+}
+
+// WithProtobufStore attaches a ProtobufStore (for tests or alternate adapters).
+func (s *Service) WithProtobufStore(store ProtobufStore) *Service {
+	s.protoStore = store
 	return s
 }
 
@@ -684,9 +695,41 @@ func (s *Service) LoadFromDatabase(ctx context.Context, name string) error {
 	return nil
 }
 
+// NewEphemeralFromVirtualFS builds an isolated registry from proto file contents.
+// It does not mutate any process-wide registry instance.
+func NewEphemeralFromVirtualFS(fileContents map[string][]byte, logger zerolog.Logger) (*Service, error) {
+	s := NewService()
+	s.SetLogger(logger)
+	if len(fileContents) == 0 {
+		return s, nil
+	}
+	if err := s.RegisterFromVirtualFS(fileContents); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// MessageTypesFromFileContents compiles protos and returns all message FQNs without mutating a shared registry.
+func MessageTypesFromFileContents(fileContents map[string][]byte, logger zerolog.Logger) ([]string, error) {
+	s, err := NewEphemeralFromVirtualFS(fileContents, logger)
+	if err != nil {
+		return nil, err
+	}
+	return s.ListMessageTypes()
+}
+
+// TryCompileFileContents validates that proto files compile without mutating a shared registry.
+func TryCompileFileContents(fileContents map[string][]byte, logger zerolog.Logger) error {
+	if len(fileContents) == 0 {
+		return nil
+	}
+	_, err := NewEphemeralFromVirtualFS(fileContents, logger)
+	return err
+}
+
 // GetMessageTypesWithPrecedence returns message types with collection precedence
-func (s *Service) GetMessageTypesWithPrecedence(collectionID string) ([]string, error) {
-	collectionTypes, err := s.getCollectionMessageTypes(collectionID)
+func (s *Service) GetMessageTypesWithPrecedence(collectionID string, ownerID uuid.UUID) ([]string, error) {
+	collectionTypes, err := s.getCollectionMessageTypes(collectionID, ownerID)
 	if err != nil {
 		s.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to get collection message types")
 		collectionTypes = []string{}
@@ -696,7 +739,7 @@ func (s *Service) GetMessageTypesWithPrecedence(collectionID string) ([]string, 
 		return []string{}, nil
 	}
 
-	globalTypes, err := s.ListMessageTypes()
+	globalTypes, err := s.listOwnerGlobalMessageTypes(ownerID)
 	if err != nil {
 		s.logger.Warn().Err(err).Msg("Failed to get global message types")
 		globalTypes = []string{}
@@ -718,8 +761,30 @@ func (s *Service) GetMessageTypesWithPrecedence(collectionID string) ([]string, 
 	return result, nil
 }
 
+func (s *Service) listOwnerGlobalMessageTypes(ownerID uuid.UUID) ([]string, error) {
+	if s.repo == nil || ownerID == uuid.Nil {
+		return []string{}, nil
+	}
+	globals, err := s.repo.GetGlobalProtobufsForOwner(ownerID)
+	if err != nil {
+		return nil, err
+	}
+	if len(globals) == 0 {
+		return []string{}, nil
+	}
+	fileContents := make(map[string][]byte, len(globals))
+	for _, g := range globals {
+		key := filepath.ToSlash(g.Name)
+		if g.ImportPath != nil && strings.TrimSpace(*g.ImportPath) != "" {
+			key = filepath.ToSlash(strings.TrimSpace(*g.ImportPath))
+		}
+		fileContents[key] = []byte(g.Content)
+	}
+	return MessageTypesFromFileContents(fileContents, s.logger)
+}
+
 // getCollectionMessageTypes returns message types from collection-specific protobufs
-func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, error) {
+func (s *Service) getCollectionMessageTypes(collectionID string, ownerID uuid.UUID) ([]string, error) {
 	if s.repo == nil {
 		return []string{}, nil
 	}
@@ -732,7 +797,7 @@ func (s *Service) getCollectionMessageTypes(collectionID string) ([]string, erro
 		return []string{}, nil
 	}
 
-	globals, err := s.repo.GetGlobalProtobufs()
+	globals, err := s.repo.GetGlobalProtobufsForOwner(ownerID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get global protobufs: %w", err)
 	}
@@ -876,4 +941,107 @@ func (s *Service) LoadAnyAvailableRegistry(ctx context.Context) error {
 		return err
 	}
 	return s.LoadFromDatabase(ctx, rec.Name)
+}
+
+// HasProtobufStore reports whether owner-aware protobuf persistence is wired
+// (false when running without a DB / repository).
+func (s *Service) HasProtobufStore() bool {
+	return s != nil && s.protoStore != nil
+}
+
+func (s *Service) requireProtobufStore() error {
+	if s == nil || s.protoStore == nil {
+		return fmt.Errorf("protobuf store not configured")
+	}
+	return nil
+}
+
+func generateProtobufVersionString() string {
+	return "v" + time.Now().UTC().Format("20060102150405")
+}
+
+// ListGlobalProtobufs returns an owner-scoped page of active global protobufs.
+// Fetches limit+1 rows so HasMore / NextCursor* match the existing HTTP keyset behavior.
+func (s *Service) ListGlobalProtobufs(ctx context.Context, ownerID uuid.UUID, limit int, cursorName string, cursorUpdated time.Time) (*ListGlobalProtobufsResult, error) {
+	if err := s.requireProtobufStore(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.protoStore.ListGlobalProtobufs(ctx, ownerID, limit+1, cursorName, cursorUpdated)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list global protobufs: %w", err)
+	}
+	res := &ListGlobalProtobufsResult{Items: make([]ProtobufRecord, 0)}
+	if len(rows) > limit {
+		overflow := rows[limit]
+		res.Items = rows[:limit]
+		res.HasMore = true
+		res.NextCursorName = overflow.Name
+		res.NextCursorUpdated = overflow.UpdatedAt
+	} else {
+		res.Items = rows
+	}
+	return res, nil
+}
+
+// InsertGlobalProtobuf inserts a simple global protobuf row for an owner.
+func (s *Service) InsertGlobalProtobuf(ctx context.Context, ownerID uuid.UUID, name, content string) (int, error) {
+	if err := s.requireProtobufStore(); err != nil {
+		return 0, err
+	}
+	id, err := s.protoStore.InsertGlobalProtobuf(ctx, ownerID, name, content)
+	if err != nil {
+		return 0, fmt.Errorf("failed to insert global protobuf: %w", err)
+	}
+	return id, nil
+}
+
+// SoftDeleteGlobalProtobufs soft-deletes global protobufs for an owner (all versions or one).
+func (s *Service) SoftDeleteGlobalProtobufs(ctx context.Context, ownerID uuid.UUID, name string, version *string) error {
+	if err := s.requireProtobufStore(); err != nil {
+		return err
+	}
+	if err := s.protoStore.SoftDeleteGlobalProtobufs(ctx, ownerID, name, version); err != nil {
+		return fmt.Errorf("failed to soft-delete global protobufs: %w", err)
+	}
+	return nil
+}
+
+// PersistUploadedProtobuf runs the upload-path hash-dedupe / activate / insert loop for one file.
+// content and hash should already be canonicalized by the caller (matching the handler).
+func (s *Service) PersistUploadedProtobuf(ctx context.Context, ownerID uuid.UUID, name, content, hash string, importPath *string) error {
+	if err := s.requireProtobufStore(); err != nil {
+		return err
+	}
+
+	existing, err := s.protoStore.FindProtobufByNameHashOwner(ctx, ownerID, name, hash)
+	if err == nil && existing != nil {
+		if !existing.Active {
+			if err := s.protoStore.DeactivateProtobufsByNameOwner(ctx, ownerID, name); err != nil {
+				return fmt.Errorf("failed to deactivate existing protobufs: %w", err)
+			}
+			if err := s.protoStore.ActivateProtobufByID(ctx, existing.ID); err != nil {
+				return fmt.Errorf("failed to activate protobuf: %w", err)
+			}
+		} else {
+			if err := s.protoStore.TouchProtobufUpdatedAt(ctx, existing.ID); err != nil {
+				return fmt.Errorf("failed to update protobuf timestamp: %w", err)
+			}
+		}
+		return nil
+	}
+	if err != nil && !errors.Is(err, ErrProtobufNotFound) {
+		return fmt.Errorf("failed to look up existing protobuf: %w", err)
+	}
+
+	version := generateProtobufVersionString()
+	if err := s.protoStore.InsertOrUpsertUploadedProtobuf(ctx, ownerID, name, content, version, hash, importPath); err != nil {
+		return fmt.Errorf("failed to insert/update protobuf: %w", err)
+	}
+	if err := s.protoStore.DeactivateOtherProtobufVersions(ctx, ownerID, name, hash); err != nil {
+		return fmt.Errorf("failed to deactivate other versions: %w", err)
+	}
+	return nil
 }

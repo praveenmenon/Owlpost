@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 	"github.com/ulule/limiter/v3"
@@ -17,7 +18,8 @@ type Config struct {
 	Mode string
 
 	// Database configuration
-	DatabaseURL string
+	DatabaseURL         string
+	MigrationTimeout    time.Duration // bounded time for startup migrations; 0 = default
 
 	// Auth0 configuration
 	Auth0Domain       string
@@ -72,6 +74,7 @@ func Load() (*Config, error) {
 		Port:              getEnv("PORT", "8080"),
 		Mode:              getEnv("GIN_MODE", "debug"),
 		DatabaseURL:       getEnv("DATABASE_URL", ""),
+		MigrationTimeout:  migrationTimeoutFromEnv(),
 		Auth0Domain:       getEnv("AUTH0_DOMAIN", ""),
 		Auth0ClientID:     getEnv("AUTH0_CLIENT_ID", ""),
 		Auth0ClientSecret: getEnv("AUTH0_CLIENT_SECRET", ""),
@@ -240,4 +243,13 @@ func getIntEnv(key string, defaultValue int) int {
 		return defaultValue
 	}
 	return intValue
+}
+
+func migrationTimeoutFromEnv() time.Duration {
+	const defaultSeconds = 60
+	seconds := getIntEnv("MIGRATION_TIMEOUT_SECONDS", defaultSeconds)
+	if seconds <= 0 {
+		seconds = defaultSeconds
+	}
+	return time.Duration(seconds) * time.Second
 }

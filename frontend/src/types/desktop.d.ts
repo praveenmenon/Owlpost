@@ -6,6 +6,8 @@ declare global {
       platform: "desktop";
       os?: "darwin" | "win32" | "linux";
       apiBase?: string;
+      /** datahopper (packaged) or datahopper-dev (make desktop) — must match Auth0 redirect */
+      oauthCallbackScheme?: string;
       // Core request bridge
       request: (opts: {
         url: string;
@@ -35,6 +37,8 @@ declare global {
         networkDurationMs: number;
       }>;
 
+      cancelInFlightRequest: () => Promise<{ grpc: boolean; http: boolean }>;
+
       // Client streaming session (open stream, send messages one-by-one, end or cancel)
       grpcStreamOpen: (opts: {
         target: string;
@@ -42,8 +46,14 @@ declare global {
         timeoutMs?: number;
         metadata?: Record<string, string>;
         useTls?: boolean;
+        collectionId?: string;
+        demoMockViaSidecar?: boolean;
       }) => Promise<{ streamId: string }>;
-      grpcStreamSend: (opts: { streamId: string; requestBase64: string }) => Promise<{
+      grpcStreamSend: (opts: {
+        streamId: string;
+        requestBase64: string;
+        demoFields?: Array<{ path: string; value: unknown }>;
+      }) => Promise<{
         ok: boolean;
         sentAt: number;
         error?: string;
@@ -65,6 +75,13 @@ declare global {
         timeoutMs?: number;
         metadata?: Record<string, string>;
         useTls?: boolean;
+        demoRun?: {
+          url: string;
+          protoMessage?: string;
+          body?: Array<{ path: string; value: unknown }>;
+          collectionId?: string;
+          demoMockViaSidecar?: boolean;
+        };
       }) => Promise<{ streamId: string }>;
       grpcServerStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;
       onServerStreamChunk: (callback: (data: { streamId: string; chunkBase64: string; index: number }) => void) => () => void;
@@ -77,8 +94,14 @@ declare global {
         timeoutMs?: number;
         metadata?: Record<string, string>;
         useTls?: boolean;
+        collectionId?: string;
+        demoMockViaSidecar?: boolean;
       }) => Promise<{ streamId: string }>;
-      grpcBidiStreamSend: (opts: { streamId: string; requestBase64: string }) => Promise<{ ok: boolean; sentAt: number; error?: string }>;
+      grpcBidiStreamSend: (opts: {
+        streamId: string;
+        requestBase64: string;
+        demoFields?: Array<{ path: string; value: unknown }>;
+      }) => Promise<{ ok: boolean; sentAt: number; error?: string }>;
       grpcBidiStreamEnd: (opts: { streamId: string }) => Promise<{ ok: boolean }>;
       grpcBidiStreamCancel: (opts: { streamId: string }) => Promise<{ cancelled: boolean }>;
       onBidiStreamChunk: (callback: (data: { streamId: string; chunkBase64: string; index: number }) => void) => () => void;
@@ -86,9 +109,31 @@ declare global {
       onBidiStreamError: (callback: (data: { streamId: string; code: number; message: string }) => void) => () => void;
 
       // OAuth deep-link support
-      openAuthWindow: (url: string) => Promise<void>;
+      openAuthWindow: (url: string) => Promise<
+        | { ok: true }
+        | { ok: false; blocked: true }
+        | { ok: false; blocked: false }
+      >;
+      completeLogout?: (returnTo?: string) => Promise<{ ok: boolean }>;
       // Open external links in system browser (desktop only)
       openExternal?: (url: string) => Promise<boolean>;
+
+      /** MCP setup JSON for Settings copy-to-clipboard */
+      getMcpSetup?: () => Promise<{
+        sidecarPath: string | null;
+        sidecarAvailable: boolean;
+        owlPostHome: string;
+        clients: Array<{
+          id: 'cursor' | 'claude_desktop' | 'vscode' | 'claude_code' | 'codex' | 'kiro' | 'copilot_cli';
+          label: string;
+          configPath: string;
+          copyKind: 'json' | 'shell';
+          copyText: string;
+          mergeObjectKey: 'mcpServers' | 'servers' | null;
+          reloadHint: string;
+        }>;
+        errorMessage?: string;
+      }>;
 
       // Settings persistence (survives full app quit via main-process settings.json)
       saveThemePreference?: (theme: string) => Promise<boolean>;
@@ -101,6 +146,9 @@ declare global {
       saveSidebarWidth?: (width: number) => Promise<boolean>;
       getLocalExec?: () => Promise<boolean>;
       saveLocalExec?: (enabled: boolean) => Promise<boolean>;
+      getAuthMode?: () => Promise<'cloud' | 'local' | null>;
+      saveAuthMode?: (mode: 'cloud' | 'local' | null) => Promise<boolean>;
+      hasBackendSession?: () => Promise<boolean>;
 
       // Auto-update methods
       checkForUpdates: () => Promise<any>;

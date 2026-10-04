@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { CreateCollectionRequest } from '../lib/types';
 import { useScrollLock } from '../lib/useScrollLock';
+import { appPrimaryButtonClass, appSecondaryButtonClass } from './requestActionButton';
 
 interface CreateCollectionModalProps {
   isOpen: boolean;
@@ -108,14 +109,14 @@ export const CreateCollectionModal: React.FC<CreateCollectionModalProps> = ({
               type="button"
               onClick={handleClose}
               disabled={isLoading}
-              className="flex-1 px-4 py-2 border border-border rounded-md text-sm font-medium text-fg hover:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent disabled:opacity-50"
+              className={`flex-1 ${appSecondaryButtonClass}`}
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isLoading || !name.trim()}
-              className="flex-1 px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ring disabled:opacity-50 disabled:cursor-not-allowed"
+              className={`flex-1 ${appPrimaryButtonClass}`}
             >
               {isLoading ? 'Creating...' : 'Create Collection'}
             </button>

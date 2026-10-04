@@ -21,8 +21,10 @@ FROM gcr.io/distroless/static:nonroot
 # Cloud Run defaults to $PORT; set a sane default (your app should read PORT)
 ENV PORT=8080
 
-# Copy the binary from the builder
+# Copy the binary and SQL migrations (startup auto-migrate reads MIGRATIONS_DIR)
 COPY --from=builder /bin/app /app
+COPY --from=builder /src/db/migrations /db/migrations
+ENV MIGRATIONS_DIR=/db/migrations
 
 # Run as non-root (already default in this image)
 USER nonroot:nonroot

@@ -1,27 +1,33 @@
  import React, { useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from 'react-query'
+import { HelmetProvider } from 'react-helmet-async'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import App from './App.tsx'
 import './index.css'
-import { initThemeEarly, applyTheme, getStoredTheme, setTheme, type ThemeMode } from './lib/theme'
+import { initThemeEarly, migrateThemeToDesktopSettings, applyTheme, getStoredTheme, setTheme, type ThemeMode } from './lib/theme'
+import { isMarketingPath, initMarketingTheme } from './lib/marketingTheme'
 import { syncLocalExecFromDesktop } from './lib/config'
 import { Home } from './components/Home/Home'
+import { HomeWebRedirect } from './components/HomeWebRedirect'
 import { DesktopHome } from './components/DesktopHome'
 import { DemoPage } from './components/Home/DemoPage'
 import { DocsPage } from './components/Home/DocsPage'
 import { PrivacyPage } from './components/Home/PrivacyPage'
 import { TermsPage } from './components/Home/TermsPage'
 import { RoadmapPage } from './components/Home/RoadmapPage'
+import { FeaturesPage } from './components/Home/FeaturesPage'
 import { DownloadPage } from './components/Home/DownloadPage'
 import { SupportPage } from './components/Home/SupportPage'
 import { PageErrorBoundary } from './components/PageErrorBoundary'
 import { ContactPage } from './components/Home/ContactPage'
+import { MarketingThemeSync } from './components/Home/MarketingThemeSync'
 import LoginRedirect from './components/LoginRedirect'
+import { SEO } from './components/SEO'
 import { createRoot as createRootBadge } from "react-dom/client";
 import TransportBadge from "./components/TransportBadge";
 import { RouteChangeTracker } from './RouteChangeTracker';
-import { initializeGA4, trackFirstLaunch, trackEvent } from './analytics';
+import { initializeGA4, trackEvent, bootstrapWebsiteAnalytics } from './analytics';
 
 // Apply theme on startup (system-aware)
 initThemeEarly()
@@ -43,14 +49,18 @@ const RootRouter: React.FC = () => {
   const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
 
   useEffect(() => {
-    // Marketing pages (web) are always dark-themed, but we should NOT overwrite
-    // the user's stored desktop theme preference on app relaunch.
+    const onMarketing = isMarketingPath(window.location.pathname);
+
     if (!isDesktop) {
-      // Apply only (do not persist)
-      applyTheme('dark');
+      if (onMarketing) {
+        initMarketingTheme();
+      } else {
+        applyTheme(getStoredTheme() ?? 'dark');
+      }
+    } else if (onMarketing) {
+      initMarketingTheme();
     } else if (window.dh?.getThemePreference) {
-      // Desktop: sync theme from main process (source of truth across quit/relaunch)
-      // so the selected theme persists after full quit, not just window close.
+      void migrateThemeToDesktopSettings();
       window.dh.getThemePreference().then((mainTheme: string) => {
         const valid: string[] = ['light', 'dark', 'system', 'sky-sand', 'sky-ember'];
         if (mainTheme && valid.includes(mainTheme)) {
@@ -65,18 +75,11 @@ const RootRouter: React.FC = () => {
     // Initialize GA4 for both web and desktop (prod only — controlled by
     // measurement ID presence at build time, plus user opt-out check).
     initializeGA4();
+    if (!isDesktop) {
+      bootstrapWebsiteAnalytics();
+    }
 
-    // Track first launch (fires once per device via localStorage flag)
     if (isDesktop) {
-      const appVersion = window.dh?.getAppVersion?.();
-      if (appVersion && typeof appVersion.then === 'function') {
-        appVersion
-          .then((v: string) => trackFirstLaunch(v))
-          .catch((err: unknown) => {
-            console.error('Failed to get app version for first launch tracking', err);
-          });
-      }
-
       // Listen for analytics events pushed from Electron main process via IPC
       if (window.dh?.onTrackEvent) {
         window.dh.onTrackEvent((eventName: string, params: Record<string, any>) => {
@@ -95,9 +98,11 @@ const RootRouter: React.FC = () => {
   return (
     <BrowserRouter>
       <RouteChangeTracker />
+      <MarketingThemeSync />
       <Routes>
-        <Route path="/" element={<Navigate to="/home" replace />} />
-        <Route path="/home" element={isDesktop ? <DesktopHome /> : <Home />} />
+        <Route path="/" element={isDesktop ? <Navigate to="/home" replace /> : <Home />} />
+        <Route path="/home" element={isDesktop ? <><SEO title="Sign in - Owlpost" description="Sign in to Owlpost or continue locally without an account." path="/home" noindex /><DesktopHome /></> : <HomeWebRedirect />} />
+        <Route path="/features" element={<FeaturesPage />} />
         <Route path="/demo" element={<DemoPage />} />
         <Route path="/docs" element={<DocsPage />} />
         <Route path="/support" element={<PageErrorBoundary backLabel="Back to app" backPath="/app"><SupportPage /></PageErrorBoundary>} />
@@ -107,11 +112,11 @@ const RootRouter: React.FC = () => {
         <Route path="/roadmap" element={<RoadmapPage />} />
         <Route path="/download" element={<DownloadPage />} />
         <Route path="/download/:platform" element={<DownloadPage />} />
-        <Route path="/app" element={<App />} />
-        <Route path="/profile" element={<App />} />
-        <Route path="/login" element={<LoginRedirect />} />
+        <Route path="/app" element={<><SEO title="Owlpost App" description="Owlpost application." path="/app" noindex /><App /></>} />
+        <Route path="/profile" element={<><SEO title="Owlpost App" description="Owlpost application." path="/profile" noindex /><App /></>} />
+        <Route path="/login" element={<><SEO title="Owlpost App" description="Owlpost application." path="/login" noindex /><LoginRedirect /></>} />
         {/* Fallback to home for any unmatched routes */}
-        <Route path="*" element={<Navigate to="/home" replace />} />
+        <Route path="*" element={<Navigate to={isDesktop ? '/app' : '/'} replace />} />
       </Routes>
     </BrowserRouter>
   )
@@ -119,9 +124,11 @@ const RootRouter: React.FC = () => {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RootRouter />
-    </QueryClientProvider>
+    <HelmetProvider>
+      <QueryClientProvider client={queryClient}>
+        <RootRouter />
+      </QueryClientProvider>
+    </HelmetProvider>
   </React.StrictMode>,
 )
 

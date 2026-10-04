@@ -1,14 +1,55 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink, ChevronDown } from 'lucide-react';
+import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink, ChevronDown, Bot, Copy } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import { useScrollLock } from '../lib/useScrollLock';
 import { trackSettingsInteraction, trackThemeChange, trackUpdateCheck, isAnalyticsOptedOut, setAnalyticsOptOut, initializeGA4 } from '../analytics';
+import {
+  pendingUpdateMarkdownComponents,
+  releaseNotesMarkdownComponents,
+} from '../lib/releaseNotesMarkdownComponents';
 
 import { type ThemeMode, getStoredTheme, setTheme as persistTheme } from '../lib/theme';
-type SettingsTab = 'theme' | 'update' | 'about';
+type SettingsTab = 'theme' | 'update' | 'mcp' | 'about';
+
+type McpClientId =
+  | 'cursor'
+  | 'claude_desktop'
+  | 'vscode'
+  | 'claude_code'
+  | 'codex'
+  | 'kiro'
+  | 'copilot_cli';
+
+interface McpClientSetup {
+  id: McpClientId;
+  label: string;
+  configPath: string;
+  copyKind: 'json' | 'shell';
+  copyText: string;
+  mergeObjectKey: 'mcpServers' | 'servers' | null;
+  reloadHint: string;
+}
+
+const MCP_COPY_ANALYTICS: Record<McpClientId, Parameters<typeof trackSettingsInteraction>[0]> = {
+  cursor: 'mcp_copy_cursor',
+  claude_desktop: 'mcp_copy_claude',
+  vscode: 'mcp_copy_vscode',
+  claude_code: 'mcp_copy_claude_code',
+  codex: 'mcp_copy_codex',
+  kiro: 'mcp_copy_kiro',
+  copilot_cli: 'mcp_copy_copilot_cli',
+};
+
+interface McpSetupResult {
+  sidecarPath: string | null;
+  sidecarAvailable: boolean;
+  owlPostHome: string;
+  clients: McpClientSetup[];
+  errorMessage?: string;
+}
 
 interface UpdateInfo {
   version: string;
@@ -65,6 +106,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [pendingUpdate, setPendingUpdate] = useState<UpdateInfo | null>(null);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [updateCheckResult, setUpdateCheckResult] = useState<'none' | 'available' | 'error' | 'initializing' | null>(null);
+  const [updateErrorMessage, setUpdateErrorMessage] = useState<string | null>(null);
   const [autoDownloadEnabled, setAutoDownloadEnabled] = useState(true);
   const [appUrlBase, setAppUrlBase] = useState<string>('');
   const [allowBackdropClose, setAllowBackdropClose] = useState(false);
@@ -81,8 +123,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [releaseNotesByTag, setReleaseNotesByTag] = useState<Record<string, string>>({});
   const [releaseNotesLoadingTag, setReleaseNotesLoadingTag] = useState<string | null>(null);
   const checkForUpdatesTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingUpdateRef = useRef<UpdateInfo | null>(pendingUpdate);
+  pendingUpdateRef.current = pendingUpdate;
+  const mainRef = useRef<HTMLElement>(null);
 
   const [analyticsOptOut, setAnalyticsOptOutState] = useState<boolean>(() => isAnalyticsOptedOut());
+
+  const [mcpSetup, setMcpSetup] = useState<McpSetupResult | null>(null);
+  const [mcpLoading, setMcpLoading] = useState(false);
+  const [mcpPreviewTarget, setMcpPreviewTarget] = useState<McpClientId>('claude_desktop');
+  const [copiedMcpPreview, setCopiedMcpPreview] = useState(false);
 
   const handleAnalyticsOptOutChange = (optOut: boolean) => {
     setAnalyticsOptOutState(optOut);
@@ -96,6 +146,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   expandedTagRef.current = expandedTag;
 
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [activeTab]);
+
   // Track settings modal open/close
   useEffect(() => {
     if (isOpen) {
@@ -104,6 +158,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       trackSettingsInteraction('close');
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'mcp' || !window.dh?.getMcpSetup) {
+      return;
+    }
+    let cancelled = false;
+    setMcpLoading(true);
+    void window.dh.getMcpSetup()
+      .then((setup) => {
+        if (!cancelled) setMcpSetup(setup);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setMcpSetup({
+            sidecarPath: null,
+            sidecarAvailable: false,
+            owlPostHome: '',
+            clients: [],
+            errorMessage: 'Could not load MCP setup. Try restarting OwlPost.',
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setMcpLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeTab]);
 
   // Reset previous-releases state when modal closes; mark in-flight fetches as cancelled
   useEffect(() => {
@@ -209,7 +292,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
   }, [isOpen, activeTab, currentVersion, releases.length]);
 
-  // Listen for update events
+  // Always listen for update-downloaded so startup restore IPC is received while
+  // the modal is closed (listeners gated on isOpen would miss the event).
+  useEffect(() => {
+    if (!window.dh?.onUpdateDownloaded) return;
+
+    const handleUpdateDownloaded = (info: UpdateInfo) => {
+      if (checkForUpdatesTimeoutRef.current) {
+        clearTimeout(checkForUpdatesTimeoutRef.current);
+        checkForUpdatesTimeoutRef.current = null;
+      }
+      setPendingUpdate(info);
+      setUpdateCheckResult('available');
+      setUpdateErrorMessage(null);
+      setIsCheckingUpdate(false);
+    };
+
+    const unsubscribe = window.dh.onUpdateDownloaded(handleUpdateDownloaded);
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
+
+  // Listen for other update events while Settings is open
   useEffect(() => {
     if (!isOpen || !window.dh) return;
 
@@ -224,18 +329,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       clearCheckForUpdatesTimeout();
       setIsCheckingUpdate(true);
       setUpdateCheckResult(null);
-    };
-
-    const handleUpdateDownloaded = (info: UpdateInfo) => {
-      clearCheckForUpdatesTimeout();
-      setPendingUpdate(info);
-      setUpdateCheckResult('available');
-      setIsCheckingUpdate(false);
+      setUpdateErrorMessage(null);
     };
     
     const handleUpdateNotAvailable = () => {
       clearCheckForUpdatesTimeout();
+      // Don't claim "latest version" when Install Now is already available
+      if (pendingUpdateRef.current) {
+        setIsCheckingUpdate(false);
+        return;
+      }
       setUpdateCheckResult('none');
+      setUpdateErrorMessage(null);
       setIsCheckingUpdate(false);
     };
 
@@ -247,13 +352,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     
     const handleUpdateError = (error: string) => {
       clearCheckForUpdatesTimeout();
+      // Don't flip Settings to error when Install Now is already available
+      if (pendingUpdateRef.current) {
+        setIsCheckingUpdate(false);
+        return;
+      }
       console.error('Update error:', error);
       setUpdateCheckResult('error');
+      setUpdateErrorMessage(
+        error || "Couldn't check for updates. Check your connection and try again."
+      );
       setIsCheckingUpdate(false);
     };
     
     const unsubscribeUpdateChecking = window.dh.onUpdateChecking?.(handleUpdateChecking);
-    const unsubscribeUpdateDownloaded = window.dh.onUpdateDownloaded?.(handleUpdateDownloaded);
     const unsubscribeUpdateNotAvailable = window.dh.onUpdateNotAvailable?.(handleUpdateNotAvailable);
     const unsubscribeUpdateCheckQueued = window.dh.onUpdateCheckQueued?.(handleUpdateCheckQueued);
     const unsubscribeUpdateError = window.dh.onUpdateError?.(handleUpdateError);
@@ -261,7 +373,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return () => {
       clearCheckForUpdatesTimeout();
       unsubscribeUpdateChecking?.();
-      unsubscribeUpdateDownloaded?.();
       unsubscribeUpdateNotAvailable?.();
       unsubscribeUpdateCheckQueued?.();
       unsubscribeUpdateError?.();
@@ -279,6 +390,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     trackUpdateCheck('check');
     setIsCheckingUpdate(true);
     setUpdateCheckResult(null);
+    setUpdateErrorMessage(null);
     
     try {
       await window.dh.checkForUpdates();
@@ -291,6 +403,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } catch (e) {
       console.error('Failed to check for updates:', e);
       setUpdateCheckResult('error');
+      setUpdateErrorMessage("Couldn't check for updates. Check your connection and try again.");
       setIsCheckingUpdate(false);
     }
   };
@@ -313,6 +426,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       // fall back to window.open
     }
     window.open(url, '_blank', 'noreferrer');
+  };
+
+  const selectedMcpClient = mcpSetup?.clients.find((c) => c.id === mcpPreviewTarget)
+    ?? mcpSetup?.clients.find((c) => c.id === 'claude_desktop')
+    ?? mcpSetup?.clients[0];
+
+  const copyMcpConfig = async () => {
+    if (!selectedMcpClient?.copyText) return;
+    try {
+      await navigator.clipboard.writeText(selectedMcpClient.copyText);
+      setCopiedMcpPreview(true);
+      setTimeout(() => setCopiedMcpPreview(false), 2000);
+      trackSettingsInteraction(MCP_COPY_ANALYTICS[selectedMcpClient.id]);
+    } catch (err) {
+      console.error('Failed to copy MCP config:', err);
+    }
+  };
+
+  const openMcpDocs = () => {
+    const isDesktopApp = Boolean(window.dh?.platform === 'desktop');
+    if (isDesktopApp) {
+      onClose();
+      navigate('/docs#ai-agents-mcp');
+      return;
+    }
+    void openExternal(`${appUrlBase || 'https://owlpostapp.com'}/docs#ai-agents-mcp`);
   };
 
   // Load more previous releases
@@ -396,7 +535,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     >
       <div 
         data-settings-modal-inner 
-        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] flex flex-col overflow-hidden"
+        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 h-[72vh] max-h-[92vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -413,7 +552,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Content */}
         <div className="flex-1 min-h-0 grid grid-cols-12">
           {/* Sidebar */}
-          <aside className="col-span-3 border-r border-border">
+          <aside className="col-span-3 border-r border-border min-h-0">
             <nav className="p-2">
               <button
                 type="button"
@@ -450,6 +589,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </button>
               )}
+              {isDesktop && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('mcp');
+                    trackSettingsInteraction('tab_change', 'mcp');
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
+                    activeTab === 'mcp'
+                      ? 'bg-accent/10 text-accent border-l-2 border-accent'
+                      : 'text-fg hover:bg-accent/5'
+                  }`}
+                >
+                  <Bot className="h-4 w-4" />
+                  <span>AI agent</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -469,10 +625,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </aside>
 
           {/* Main Content */}
-          <main className="col-span-9 min-h-0 flex flex-col overflow-hidden">
+          <main ref={mainRef} className="col-span-9 min-h-0 overflow-y-auto custom-scrollbar p-6">
             {activeTab === 'theme' && (
-              <div className="flex-1 min-h-0 overflow-y-auto">
-                <div className="p-6 space-y-6">
+              <div className="space-y-6">
                 <div>
                   <h3 className="text-base font-medium text-fg mb-1">Appearance</h3>
                   <p className="text-sm text-muted mb-4">
@@ -646,14 +801,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </div>
-            </div>
             )}
 
             {activeTab === 'update' && isDesktop && (
-              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              <div className="p-6 flex flex-col min-h-0 space-y-6 flex-1">
+              <div className="space-y-6">
                 {/* Auto-download toggle */}
-                <div className="flex items-center justify-between pb-4 border-b border-border flex-shrink-0">
+                <div className="flex items-center justify-between pb-4 border-b border-border">
                   <div>
                     <h3 className="text-sm font-medium text-fg">Automatically download updates</h3>
                     <p className="text-xs text-muted mt-0.5">
@@ -677,7 +830,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 {/* Pending Update */}
                 {pendingUpdate && (
-                  <div className="p-4 rounded-lg border border-accent/30 bg-accent/5 flex-shrink-0">
+                  <div className="p-4 rounded-lg border border-accent/30 bg-accent/5">
                     <div className="flex items-start justify-between mb-3">
                       <div>
                         <div className="flex items-center gap-2">
@@ -693,7 +846,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={handleRestartAndInstall}
-                        className="px-4 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+                        className="px-panel py-row text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
                       >
                         Restart to Install Update
                       </button>
@@ -707,22 +860,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             remarkPlugins={[remarkGfm]}
                             rehypePlugins={[rehypeSanitize]}
                             skipHtml
-                            components={{
-                              h1: ({ children }) => <h1 className="text-base font-semibold text-fg mt-3 first:mt-0">{children}</h1>,
-                              h2: ({ children }) => <h2 className="text-sm font-semibold text-fg mt-3 first:mt-0">{children}</h2>,
-                              h3: ({ children }) => <h3 className="text-sm font-medium text-fg mt-2 first:mt-0">{children}</h3>,
-                              p: ({ children }) => <p className="text-sm text-muted leading-relaxed mt-1 first:mt-0">{children}</p>,
-                              ul: ({ children }) => <ul className="mt-1 pl-4 list-disc text-muted space-y-0.5">{children}</ul>,
-                              li: ({ children }) => <li className="text-sm leading-relaxed">{children}</li>,
-                              a: ({ href, children }) => (
-                                <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2 hover:text-accent/80">
-                                  {children}
-                                </a>
-                              ),
-                              code: ({ children }) => (
-                                <code className="px-1 py-0.5 rounded bg-accent/10 text-xs font-mono text-fg">{children}</code>
-                              ),
-                            }}
+                            components={pendingUpdateMarkdownComponents}
                           >
                             {pendingUpdate.releaseNotes}
                           </ReactMarkdown>
@@ -733,7 +871,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
 
                 {/* Current Version */}
-                <div className="space-y-3 flex-shrink-0">
+                <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-medium text-fg">Current Version</h3>
                     <button
@@ -764,7 +902,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {updateCheckResult === 'error' && (
                     <div className="flex items-center gap-2 text-sm text-danger-fg">
                       <AlertCircle className="h-4 w-4" />
-                      <span>Failed to check for updates</span>
+                      <span>
+                        {updateErrorMessage ||
+                          "Couldn't check for updates. Check your connection and try again."}
+                      </span>
                     </div>
                   )}
 
@@ -786,22 +927,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             remarkPlugins={[remarkGfm]}
                             rehypePlugins={[rehypeSanitize]}
                             skipHtml
-                            components={{
-                              h1: ({ children }) => <h1 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h1>,
-                              h2: ({ children }) => <h2 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h2>,
-                              h3: ({ children }) => <h3 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h3>,
-                              p: ({ children }) => <p className="text-sm text-muted leading-relaxed mt-1 first:mt-0">{children}</p>,
-                              ul: ({ children }) => <ul className="mt-1 pl-4 list-disc text-muted space-y-0.5">{children}</ul>,
-                              li: ({ children }) => <li className="text-sm leading-relaxed">{children}</li>,
-                              a: ({ href, children }) => (
-                                <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2 hover:text-accent/80">
-                                  {children}
-                                </a>
-                              ),
-                              code: ({ children }) => (
-                                <code className="px-1 py-0.5 rounded bg-accent/10 text-[11px] font-mono text-fg">{children}</code>
-                              ),
-                            }}
+                            components={releaseNotesMarkdownComponents}
                           >
                             {currentReleaseNotes}
                           </ReactMarkdown>
@@ -815,21 +941,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* Previous releases (desktop only) - only this section scrolls */}
+                {/* Previous releases (desktop only) */}
                 {window.dh?.getAppVersion && (
-                  <div className="space-y-3 flex flex-col flex-1 min-h-0">
-                    <h3 className="text-sm font-medium text-fg flex-shrink-0">Previous releases</h3>
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-medium text-fg">Previous releases</h3>
                     {releasesError && (
-                      <p className="text-xs text-danger-fg flex-shrink-0">{releasesError}</p>
+                      <p className="text-xs text-danger-fg">{releasesError}</p>
                     )}
                     {releasesLoading && releases.length === 0 && (
-                      <p className="text-xs text-muted flex-shrink-0">Loading releases…</p>
+                      <p className="text-xs text-muted">Loading releases…</p>
                     )}
                     {!releasesLoading && releases.length === 0 && !releasesError && (
-                      <p className="text-xs text-muted flex-shrink-0">No other releases for this channel.</p>
+                      <p className="text-xs text-muted">No other releases for this channel.</p>
                     )}
                     {releases.length > 0 && (
-                      <div className="rounded-lg border border-border bg-card divide-y divide-border min-h-0 flex-1 overflow-y-auto">
+                      <div className="rounded-lg border border-border bg-card divide-y divide-border">
                         {releases.map((r) => {
                           const isExpanded = expandedTag === r.tag;
                           const notes = releaseNotesByTag[r.tag];
@@ -872,22 +998,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                         remarkPlugins={[remarkGfm]}
                                         rehypePlugins={[rehypeSanitize]}
                                         skipHtml
-                                        components={{
-                                          h1: ({ children }) => <h1 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h1>,
-                                          h2: ({ children }) => <h2 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h2>,
-                                          h3: ({ children }) => <h3 className="text-sm font-semibold text-fg mt-2 first:mt-0">{children}</h3>,
-                                          p: ({ children }) => <p className="text-sm text-muted leading-relaxed mt-1 first:mt-0">{children}</p>,
-                                          ul: ({ children }) => <ul className="mt-1 pl-4 list-disc text-muted space-y-0.5">{children}</ul>,
-                                          li: ({ children }) => <li className="text-sm leading-relaxed">{children}</li>,
-                                          a: ({ href, children }) => (
-                                            <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2 hover:text-accent/80">
-                                              {children}
-                                            </a>
-                                          ),
-                                          code: ({ children }) => (
-                                            <code className="px-1 py-0.5 rounded bg-accent/10 text-[11px] font-mono text-fg">{children}</code>
-                                          ),
-                                        }}
+                                        components={releaseNotesMarkdownComponents}
                                       >
                                         {notes}
                                       </ReactMarkdown>
@@ -905,21 +1016,147 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="button"
                         onClick={handleLoadMoreReleases}
                         disabled={releasesLoading}
-                        className="text-sm text-accent hover:underline disabled:opacity-50 flex-shrink-0"
+                        className="text-sm text-accent hover:underline disabled:opacity-50"
                       >
                         {releasesLoading ? 'Loading…' : 'Load more'}
                       </button>
                     )}
                   </div>
                 )}
-
               </div>
+            )}
+
+            {activeTab === 'mcp' && isDesktop && (
+              <div className="space-y-6">
+                <div>
+                  <h3 className="text-base font-medium text-fg mb-1">Connect an AI agent (MCP)</h3>
+                  <p className="text-sm text-muted">
+                    Copy a ready-to-paste config or command for your AI agent. No API key needed — keep OwlPost
+                    open so the env bridge can supply environment values.
+                  </p>
+                </div>
+
+                {mcpLoading && (
+                  <div className="text-sm text-muted">Loading MCP setup…</div>
+                )}
+
+                {!mcpLoading && mcpSetup && !mcpSetup.sidecarAvailable && (
+                  <div className="flex gap-3 p-4 rounded-lg border border-warning/30 bg-warning/10 text-sm text-fg">
+                    <AlertCircle className="h-5 w-5 text-warning-fg flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-medium">Sidecar unavailable</p>
+                      <p className="text-muted mt-1">{mcpSetup.errorMessage}</p>
+                    </div>
+                  </div>
+                )}
+
+                {!mcpLoading && mcpSetup?.sidecarAvailable && selectedMcpClient && (
+                  <>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                      <label htmlFor="mcp-client-select" className="text-sm font-medium text-fg">
+                        Agent
+                      </label>
+                      <select
+                        id="mcp-client-select"
+                        value={mcpPreviewTarget}
+                        onChange={(e) => {
+                          setMcpPreviewTarget(e.target.value as McpClientId);
+                          setCopiedMcpPreview(false);
+                        }}
+                        className="flex-1 max-w-md text-sm rounded-md border border-border bg-card text-fg px-3 py-2"
+                      >
+                        {mcpSetup.clients.map((client) => (
+                          <option key={client.id} value={client.id}>
+                            {client.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <ol className="list-decimal list-inside space-y-2 text-sm text-muted">
+                      <li>
+                        {selectedMcpClient.copyKind === 'shell'
+                          ? 'Copy the command below.'
+                          : 'Copy the config below.'}
+                      </li>
+                      <li>
+                        {selectedMcpClient.copyKind === 'shell' ? (
+                          <>
+                            Run it in your terminal (writes to{' '}
+                            <span className="font-mono text-xs text-fg">{selectedMcpClient.configPath}</span>
+                            ).
+                          </>
+                        ) : (
+                          <>
+                            Paste into{' '}
+                            <span className="font-mono text-xs text-fg">{selectedMcpClient.configPath}</span>
+                            {' '}({selectedMcpClient.label}).
+                          </>
+                        )}
+                      </li>
+                      <li>{selectedMcpClient.reloadHint}.</li>
+                    </ol>
+
+                    <div>
+                      {selectedMcpClient.mergeObjectKey && (
+                        <div className="flex gap-3 p-3 rounded-lg border border-warning/30 bg-warning/10 text-sm text-fg mb-2">
+                          <AlertCircle className="h-4 w-4 text-warning-fg flex-shrink-0 mt-0.5" />
+                          <p>
+                            Already have other MCP servers? Merge the{' '}
+                            <span className="font-mono text-xs">owlpost</span> entry into your existing{' '}
+                            <span className="font-mono text-xs">{selectedMcpClient.mergeObjectKey}</span> object — don&apos;t replace the whole
+                            file.
+                          </p>
+                        </div>
+                      )}
+                      <div className="relative rounded-lg border border-border bg-card">
+                        <button
+                          type="button"
+                          onClick={() => void copyMcpConfig()}
+                          className="absolute top-2 right-2 z-10 p-1.5 rounded-md border border-border bg-bg/90 text-muted hover:text-fg hover:bg-accent/10 transition-colors"
+                          aria-label={selectedMcpClient.copyKind === 'shell' ? 'Copy MCP command' : 'Copy MCP config'}
+                          title={copiedMcpPreview ? 'Copied!' : selectedMcpClient.copyKind === 'shell' ? 'Copy command' : 'Copy config'}
+                        >
+                          {copiedMcpPreview ? (
+                            <Check className="h-3.5 w-3.5 text-success-fg" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <pre className="p-4 pr-10 text-xs text-fg overflow-x-auto max-h-64 overflow-y-auto whitespace-pre-wrap break-all">
+                          {selectedMcpClient.copyText}
+                        </pre>
+                      </div>
+                    </div>
+
+                    <div className="text-xs text-muted space-y-1">
+                      <p>
+                        Workspace: <span className="font-mono text-fg">{mcpSetup.owlPostHome}</span>
+                      </p>
+                      {mcpSetup.sidecarPath && (
+                        <p>
+                          Sidecar: <span className="font-mono text-fg break-all">{mcpSetup.sidecarPath}</span>
+                        </p>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                <div>
+                  <button
+                    type="button"
+                    onClick={openMcpDocs}
+                    className="inline-flex items-center gap-2 text-sm text-accent hover:underline"
+                  >
+                    MCP documentation
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             )}
 
             {activeTab === 'about' && (
-              <div className="flex-1 min-h-0 overflow-y-auto">
-                <div className="p-6 space-y-6">
+              <div className="space-y-6">
                 <div>
                   <h3 className="text-base font-medium text-fg mb-1">About Owlpost</h3>
                   <p className="text-sm text-muted mb-6">
@@ -946,7 +1183,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => openExternal(`${appUrlBase || 'https://owlpostapp.com'}/home`)}
+                        onClick={() => openExternal(`${appUrlBase || 'https://owlpostapp.com'}/`)}
                         className="flex items-center gap-2 px-3 py-2 rounded-lg border border-border hover:bg-accent/5 hover:border-accent/50 transition-colors group"
                       >
                         <span className="text-sm text-fg">Website</span>
@@ -1009,16 +1246,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="space-y-2">
                       <button
                         type="button"
-                        onClick={() => openExternal('mailto:support@owlpost.dev')}
+                        onClick={() => openExternal('mailto:owlpostapp@gmail.com')}
                         className="flex items-center gap-2 text-sm text-accent hover:underline"
                       >
-                        <span>support@owlpost.dev</span>
+                        <span>owlpostapp@gmail.com</span>
                       </button>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
             )}
           </main>
         </div>
@@ -1028,7 +1264,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+            className="px-panel py-row text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
           >
             Close
           </button>

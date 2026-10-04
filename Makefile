@@ -1,4 +1,4 @@
-.PHONY: help build clean test dev backend frontend desktop install-deps install-frontend-deps check audit audit-backend audit-frontend audit-desktop check-desktop-pack ci ci-strict check-backend-strict check-frontend-strict check-mod-tidy
+.PHONY: help build clean test dev backend frontend desktop db-migrate db-migrate-soft check-dev-config check-dev-config-soft ensure-dev-db wait-for-backend install-deps install-frontend-deps install-desktop-deps build-sidecar test-desktop check audit audit-backend audit-frontend audit-desktop check-desktop-pack ci ci-strict check-backend-strict check-frontend-strict check-mod-tidy
 
 # Default target
 help:
@@ -8,7 +8,8 @@ help:
 	@echo "  dev          - Start both backend and frontend in development mode"
 	@echo "  backend      - Start only the backend server"
 	@echo "  frontend     - Start only the frontend dev server"
-	@echo "  desktop      - Start backend, frontend, and desktop app locally"
+	@echo "  desktop      - Build sidecar + desktop, then start frontend, Electron, and optional cloud backend"
+	@echo "  db-migrate   - Check and apply pending PostgreSQL migrations (uses backend/etc/config/config.dev.env)"
 	@echo ""
 	@echo "Building:"
 	@echo "  build        - Build both backend binary and frontend assets"
@@ -22,14 +23,15 @@ help:
 	@echo "  test         - Run all tests (backend + frontend)"
 	@echo "  test-backend - Run backend tests"
 	@echo "  test-frontend - Run frontend tests"
+	@echo "  test-desktop  - Run desktop unit tests (workspace core, startup routing, auth)"
 	@echo ""
 	@echo "Quality:"
-	@echo "  check        - Run all pre-commit checks (typecheck, lint, build) - RECOMMENDED before push"
+	@echo "  check        - Run pre-push checks (backend, frontend, desktop typecheck) - fast"
 	@echo "  ci           - Full local gate: check + test + audit"
 	@echo "  ci-strict    - Deep validation: backend race tests + mod tidy, frontend lint/test/build, desktop pack, audits"
 	@echo "  check-frontend - TypeScript and ESLint checks for frontend"
 	@echo "  check-desktop - TypeScript check for desktop"
-	@echo "  check-desktop-pack - Verify desktop electron-builder pack (schema/deps); builds frontend+desktop if needed"
+	@echo "  check-desktop-pack - Full electron-builder pack (slow; run before desktop releases)"
 	@echo "  check-backend - Go vet and build check for backend"
 	@echo ""
 	@echo "Security:"
@@ -41,6 +43,7 @@ help:
 	@echo "Dependencies:"
 	@echo "  install-deps - Install Go dependencies"
 	@echo "  install-frontend-deps - Install frontend dependencies"
+	@echo "  install-desktop-deps  - Install desktop dependencies (if missing)"
 	@echo ""
 	@echo "Utilities:"
 	@echo "  clean        - Clean build artifacts"
@@ -61,16 +64,97 @@ frontend:
 	@echo "Starting Owlpost frontend..."
 	@cd frontend && npm run dev
 
-desktop:
-	@echo "Starting Owlpost backend, frontend, and desktop app..."
-	@echo "Backend will run on port 8080"
-	@echo "Frontend dev server will run on port 3000"
+db-migrate:
+	@echo "Checking database migrations..."
+	@cd backend && go run ./cmd/migrate
+
+check-dev-config:
+	@if [ ! -f backend/etc/config/config.dev.env ]; then \
+		echo "❌ Missing backend/etc/config/config.dev.env"; \
+		echo "   cp backend/etc/config/config.dev.env.template backend/etc/config/config.dev.env"; \
+		echo "   Then add your Auth0 credentials and SESSION_SECRET."; \
+		exit 1; \
+	fi
+
+wait-for-backend:
+	@echo "Waiting for backend on http://localhost:8080..."
+	@i=0; \
+	while [ $$i -lt 20 ]; do \
+		if curl -sf http://localhost:8080/health >/dev/null 2>&1; then \
+			echo "✓ Backend is ready"; \
+			exit 0; \
+		fi; \
+		i=$$((i + 1)); \
+		sleep 1; \
+	done; \
+	echo "❌ Backend did not start on http://localhost:8080"; \
+	echo "   Check backend/etc/config/config.dev.env (Auth0 + SESSION_SECRET)."; \
+	echo "   Run 'make backend' in another terminal to see startup errors."; \
+	exit 1
+
+check-dev-config-soft:
+	@if [ ! -f backend/etc/config/config.dev.env ]; then \
+		echo "ℹ️  backend/etc/config/config.dev.env not found — guest-local desktop only."; \
+		echo "   For sign-in against cloud API: cp backend/etc/config/config.dev.env.template backend/etc/config/config.dev.env"; \
+	fi
+
+ensure-dev-db:
+	@if [ ! -f backend/etc/config/config.dev.env ]; then exit 0; fi; \
+	if ! command -v docker >/dev/null 2>&1; then \
+		echo "⚠️  Docker not installed — skipping PostgreSQL (guest-local desktop still works)"; \
+		exit 0; \
+	fi; \
+	if ! docker info >/dev/null 2>&1; then \
+		echo "⚠️  Docker daemon not running — skipping PostgreSQL (start Docker Desktop for sign-in, or use guest-local mode)"; \
+		exit 0; \
+	fi; \
+	if docker compose ps --status running db 2>/dev/null | grep -q db; then exit 0; fi; \
+	if ! grep -Eq 'DATABASE_URL=postgres://.*@(localhost|127\.0\.0\.1)|DB_DSN=postgres://.*@(localhost|127\.0\.0\.1)' backend/etc/config/config.dev.env 2>/dev/null; then exit 0; fi; \
+	echo "Starting PostgreSQL (docker compose db)..."; \
+	if ! docker compose up -d db; then \
+		echo "⚠️  Could not start PostgreSQL — continuing without local DB (guest-local desktop still works)"; \
+		exit 0; \
+	fi; \
+	i=0; \
+	while [ $$i -lt 45 ]; do \
+		if docker compose exec -T db pg_isready -U datahopper -d datahopper >/dev/null 2>&1; then \
+			echo "✓ PostgreSQL is ready"; \
+			exit 0; \
+		fi; \
+		i=$$((i + 1)); \
+		sleep 1; \
+	done; \
+	echo "⚠️  PostgreSQL did not become ready in time; migrations/backend may fail"
+
+db-migrate-soft:
+	@if [ -f backend/etc/config/config.dev.env ]; then \
+		cd backend && go run ./cmd/migrate || echo "⚠️  Database migrations skipped (is PostgreSQL running?)"; \
+	fi
+
+# One-command desktop dev: sidecar + Electron + frontend; cloud backend when config.dev.env exists.
+desktop: install-frontend-deps install-desktop-deps build-sidecar check-dev-config-soft
+	@echo "Starting Owlpost desktop dev stack..."
+	@echo "  • Sidecar:    desktop/dist/sidecar/owlpost-sidecar (spawned by Electron)"
+	@echo "  • Frontend:   http://localhost:3000"
+	@echo "  • Guest data: ~/OwlPost/"
 	@echo ""
 	@echo "Building desktop TypeScript..."
 	@cd desktop && npm run build
 	@echo ""
-	@cd backend && go run ./cmd/api & \
-	cd desktop && npm run dev:with-web
+	@$(MAKE) -s ensure-dev-db
+	@$(MAKE) -s db-migrate-soft
+	@if [ -f backend/etc/config/config.dev.env ]; then \
+		echo "Starting cloud backend on :8080 (for sign-in)..."; \
+		(cd backend && exec go run ./cmd/api) & \
+		backend_pid=$$!; \
+		if ! $(MAKE) wait-for-backend; then \
+			echo "⚠️  Backend not available — stopping spawned backend and continuing in guest-local mode"; \
+			kill $$backend_pid 2>/dev/null || true; \
+			pkill -P $$backend_pid 2>/dev/null || true; \
+			wait $$backend_pid 2>/dev/null || true; \
+		fi; \
+	fi
+	@cd desktop && npm run dev:with-web
 
 # Google Analytics 4 Measurement IDs
 GA4_DEV_ID ?= # leaving empty for dev
@@ -85,6 +169,18 @@ build-backend:
 	@mkdir -p dist
 	@cd backend && go build -o ../dist/owlpost ./cmd/api
 	@echo "Backend binary built: dist/owlpost"
+
+build-sidecar:
+	@echo "Building Owlpost sidecar binaries..."
+	@mkdir -p desktop/dist/sidecar
+ifeq ($(OS),Windows_NT)
+	@cd backend && go build -o ../desktop/dist/sidecar/owlpost-sidecar.exe ./cmd/sidecar
+	@cd backend && go build -o ../desktop/dist/sidecar/hello-sidecar.exe ./cmd/hello-sidecar
+else
+	@cd backend && go build -o ../desktop/dist/sidecar/owlpost-sidecar ./cmd/sidecar
+	@cd backend && go build -o ../desktop/dist/sidecar/hello-sidecar ./cmd/hello-sidecar
+endif
+	@echo "Sidecar binaries built: desktop/dist/sidecar/"
 
 build-frontend:
 	@echo "Building Owlpost frontend..."
@@ -134,15 +230,22 @@ build-frontend-prod:
 	@echo "Frontend built: frontend/dist/"
 
 # Testing
-test: test-backend test-frontend
+test: test-backend test-frontend test-desktop
 
 test-backend:
 	@echo "Running backend tests..."
-	@cd backend && go test -v ./...
+	@cd backend && go test ./...
 
 test-frontend:
 	@echo "Running frontend tests..."
 	@cd frontend && npx vitest run
+
+test-desktop: install-desktop-deps
+	@echo "Running desktop tests..."
+	@cd desktop && npm run test:workspace
+	@cd desktop && node scripts/startup-route.test.js
+	@cd desktop && node scripts/auth-handoff.test.js
+	@cd desktop && node scripts/deep-link.test.js
 
 # Dependencies
 install-deps:
@@ -151,7 +254,13 @@ install-deps:
 
 install-frontend-deps:
 	@echo "Installing frontend dependencies..."
-	@cd frontend && npm install
+	@cd frontend && npm ci
+
+install-desktop-deps:
+	@if [ ! -d desktop/node_modules/@grpc/grpc-js ]; then \
+		echo "Installing desktop dependencies..."; \
+		cd desktop && npm install; \
+	fi
 
 # Utilities
 clean:
@@ -202,8 +311,8 @@ dev-backend:
 # Pre-commit / CI Checks - Run these before pushing to catch errors early
 # ============================================================================
 
-# Run all checks (mimics CI pipeline)
-check: check-backend check-frontend check-desktop check-desktop-pack
+# Run all checks (mimics CI pipeline; desktop pack is in ci-strict / check-desktop-pack)
+check: check-backend check-frontend check-desktop
 	@echo ""
 	@echo "✅ All checks passed! Safe to push."
 
@@ -237,9 +346,13 @@ check-desktop-pack:
 		echo "Building frontend for desktop pack check..."; \
 		$(MAKE) -s build-frontend; \
 	fi
-	@if [ ! -f desktop/dist/main.js ]; then \
+	@if [ ! -f desktop/out/main.js ]; then \
 		echo "Building desktop for pack check..."; \
 		cd desktop && npm run build; \
+	fi
+	@if [ ! -f desktop/dist/sidecar/owlpost-sidecar ] && [ ! -f desktop/dist/sidecar/owlpost-sidecar.exe ]; then \
+		echo "Building sidecar binaries for pack check..."; \
+		$(MAKE) -s build-sidecar; \
 	fi
 	@cd desktop && SKIP_SIGNING_ASSETS=1 CSC_IDENTITY_AUTO_DISCOVERY=false CSC_LINK= CSC_KEY_PASSWORD= APPLE_ID= APPLE_APP_SPECIFIC_PASSWORD= APPLE_TEAM_ID= DH_APPLE_ID= DH_APPLE_APP_SPECIFIC_PASSWORD= DH_APPLE_TEAM_ID= node scripts/run-electron-builder.js --dir --config.mac.identity=null && echo "✓ Desktop pack check passed"
 	@echo ""
@@ -344,9 +457,9 @@ audit-backend:
 	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 	@echo "🔒 Auditing backend (Go)..."
 	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-	@cd backend && GOTOOLCHAIN=go1.25.9 go vet ./...
+	@cd backend && GOTOOLCHAIN=go1.25.12 go vet ./...
 	@echo "✓ Go vet passed"
-	@cd backend && GOTOOLCHAIN=go1.25.9 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	@cd backend && GOTOOLCHAIN=go1.25.12 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 	@echo "✓ Backend audit passed"
 	@echo ""
 

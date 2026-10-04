@@ -23,6 +23,16 @@ import (
 
 const rpcRequestIDPrefix = "rpc::"
 
+func grpcConnectTimeoutSeconds(requestTimeoutSec int) int {
+	if requestTimeoutSec <= 0 {
+		requestTimeoutSec = DefaultRequestTimeoutSec
+	}
+	if requestTimeoutSec < DefaultGrpcConnectTimeoutSec {
+		return requestTimeoutSec
+	}
+	return DefaultGrpcConnectTimeoutSec
+}
+
 // runGrpc executes a gRPC call when RunReq.RequestId starts with "rpc::".
 // Supports unary and server-streaming based on RunReq.MethodType.
 func (s *Service) runGrpc(req *RunReq) (*RunRes, error) {
@@ -107,10 +117,21 @@ func (s *Service) runGrpc(req *RunReq) (*RunRes, error) {
 		transportCreds = insecure.NewCredentials()
 	}
 
+	connectTimeoutSec := grpcConnectTimeoutSeconds(timeout)
+	connectCtx, connectCancel := context.WithTimeout(runCtx, time.Duration(connectTimeoutSec)*time.Second)
+	defer connectCancel()
+
 	networkStart := time.Now()
-	conn, err := grpc.DialContext(runCtx, target, grpc.WithTransportCredentials(transportCreds))
+	conn, err := grpc.DialContext(
+		connectCtx,
+		target,
+		grpc.WithTransportCredentials(transportCreds),
+		grpc.WithBlock(),
+	)
 	if err != nil {
-		return nil, fmt.Errorf("gRPC dial failed: %w", err)
+		networkDurationMs := time.Since(networkStart).Milliseconds()
+		st := status.New(codes.Unavailable, fmt.Sprintf("gRPC dial failed: %v", err))
+		return grpcErrorRunRes(st, networkDurationMs, encodeDurationMs, requestBodyBytes), nil
 	}
 	defer conn.Close()
 
@@ -149,19 +170,7 @@ func (s *Service) runUnary(
 		if !ok {
 			return nil, fmt.Errorf("gRPC call failed: %w", err)
 		}
-		httpStatus := grpcCodeToHTTP(st.Code())
-		decodedErr := ""
-		if st.Message() != "" {
-			decodedErr = st.Message()
-		}
-		return &RunRes{
-			Status:            int(httpStatus),
-			Headers:           map[string]string{"Content-Type": "application/grpc"},
-			Decoded:           decodedErr,
-			NetworkDurationMs: networkDurationMs,
-			EncodeDurationMs:  encodeDurationMs,
-			RequestBodyBytes:  requestBodyBytes,
-		}, nil
+		return grpcErrorRunRes(st, networkDurationMs, encodeDurationMs, requestBodyBytes), nil
 	}
 
 	// Success: decode reply to JSON
@@ -186,6 +195,7 @@ func (s *Service) runUnary(
 	rawStr := "base64:" + base64.StdEncoding.EncodeToString(replyBytes)
 	return &RunRes{
 		Status:             200,
+		GrpcStatus:         int(codes.OK),
 		Headers:            map[string]string{"Content-Type": "application/grpc"},
 		Decoded:            decoded,
 		Raw:                rawStr,
@@ -196,6 +206,18 @@ func (s *Service) runUnary(
 		RequestBodyBytes:   requestBodyBytes,
 		RequestHeaderBytes: int64(len(methodName) + 32),
 	}, nil
+}
+
+func grpcErrorRunRes(st *status.Status, networkDurationMs, encodeDurationMs, requestBodyBytes int64) *RunRes {
+	return &RunRes{
+		Status:            int(grpcCodeToHTTP(st.Code())),
+		GrpcStatus:        int(st.Code()),
+		GrpcMessage:       st.Message(),
+		Headers:           map[string]string{"Content-Type": "application/grpc"},
+		NetworkDurationMs: networkDurationMs,
+		EncodeDurationMs:  encodeDurationMs,
+		RequestBodyBytes:  requestBodyBytes,
+	}
 }
 
 // runServerStreaming executes a server-streaming gRPC call.
@@ -224,14 +246,7 @@ func (s *Service) runServerStreaming(
 		if !ok {
 			return nil, fmt.Errorf("gRPC stream creation failed: %w", err)
 		}
-		return &RunRes{
-			Status:            grpcCodeToHTTP(st.Code()),
-			Headers:           map[string]string{"Content-Type": "application/grpc"},
-			Decoded:           st.Message(),
-			NetworkDurationMs: time.Since(networkStart).Milliseconds(),
-			EncodeDurationMs:  encodeDurationMs,
-			RequestBodyBytes:  requestBodyBytes,
-		}, nil
+		return grpcErrorRunRes(st, time.Since(networkStart).Milliseconds(), encodeDurationMs, requestBodyBytes), nil
 	}
 
 	// Send the request message
@@ -240,14 +255,7 @@ func (s *Service) runServerStreaming(
 		if !ok {
 			return nil, fmt.Errorf("gRPC send failed: %w", err)
 		}
-		return &RunRes{
-			Status:            grpcCodeToHTTP(st.Code()),
-			Headers:           map[string]string{"Content-Type": "application/grpc"},
-			Decoded:           st.Message(),
-			NetworkDurationMs: time.Since(networkStart).Milliseconds(),
-			EncodeDurationMs:  encodeDurationMs,
-			RequestBodyBytes:  requestBodyBytes,
-		}, nil
+		return grpcErrorRunRes(st, time.Since(networkStart).Milliseconds(), encodeDurationMs, requestBodyBytes), nil
 	}
 
 	// Close the send side (we only send one message for server-streaming)
@@ -256,14 +264,7 @@ func (s *Service) runServerStreaming(
 		if !ok {
 			return nil, fmt.Errorf("gRPC CloseSend failed: %w", err)
 		}
-		return &RunRes{
-			Status:            grpcCodeToHTTP(st.Code()),
-			Headers:           map[string]string{"Content-Type": "application/grpc"},
-			Decoded:           st.Message(),
-			NetworkDurationMs: time.Since(networkStart).Milliseconds(),
-			EncodeDurationMs:  encodeDurationMs,
-			RequestBodyBytes:  requestBodyBytes,
-		}, nil
+		return grpcErrorRunRes(st, time.Since(networkStart).Milliseconds(), encodeDurationMs, requestBodyBytes), nil
 	}
 
 	// Receive all streamed messages
@@ -289,6 +290,8 @@ func (s *Service) runServerStreaming(
 				combined, _ := json.MarshalIndent(decodedMessages, "", "  ")
 				return &RunRes{
 					Status:            grpcCodeToHTTP(st.Code()),
+					GrpcStatus:        int(st.Code()),
+					GrpcMessage:       st.Message(),
 					Headers:           map[string]string{"Content-Type": "application/grpc"},
 					Decoded:           string(combined),
 					DecodeError:       fmt.Sprintf("stream ended with error: %s", st.Message()),
@@ -299,14 +302,7 @@ func (s *Service) runServerStreaming(
 				}, nil
 			}
 
-			return &RunRes{
-				Status:            grpcCodeToHTTP(st.Code()),
-				Headers:           map[string]string{"Content-Type": "application/grpc"},
-				Decoded:           st.Message(),
-				NetworkDurationMs: networkDurationMs,
-				EncodeDurationMs:  encodeDurationMs,
-				RequestBodyBytes:  requestBodyBytes,
-			}, nil
+			return grpcErrorRunRes(st, networkDurationMs, encodeDurationMs, requestBodyBytes), nil
 		}
 
 		// Marshal reply to protobuf bytes, then decode to JSON
@@ -346,13 +342,14 @@ func (s *Service) runServerStreaming(
 	rawStr := "base64:" + base64.StdEncoding.EncodeToString(rawBytes)
 	return &RunRes{
 		Status:             200,
+		GrpcStatus:         int(codes.OK),
 		Headers:            map[string]string{"Content-Type": "application/grpc"},
 		Decoded:            combinedDecoded,
 		Raw:                rawStr,
 		NetworkDurationMs:  networkDurationMs,
 		EncodeDurationMs:   encodeDurationMs,
 		DecodeDurationMs:   decodeDurationMs,
-		RequestBodyBytes:   requestBodyBytes,
+		RequestBodyBytes:     requestBodyBytes,
 		RequestHeaderBytes: int64(len(methodName) + 32),
 	}, nil
 }
@@ -361,7 +358,9 @@ func grpcCodeToHTTP(c codes.Code) int {
 	switch c {
 	case codes.OK:
 		return 200
-	case codes.InvalidArgument, codes.FailedPrecondition:
+	case codes.Canceled:
+		return 499
+	case codes.InvalidArgument, codes.FailedPrecondition, codes.OutOfRange:
 		return 400
 	case codes.Unauthenticated:
 		return 401

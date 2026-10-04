@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, Save } from 'lucide-react';
 import { useScrollLock } from '../lib/useScrollLock';
+import { appPrimaryButtonClass, appSecondaryButtonClass } from './requestActionButton';
 
 interface Props {
   isOpen: boolean;
@@ -62,19 +63,15 @@ export const CollectionEditModal: React.FC<Props> = ({ isOpen, onClose, isLoadin
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 border border-border rounded-md text-sm text-fg hover:bg-accent/10"
-            >
+            <button type="button" onClick={onClose} className={appSecondaryButtonClass}>
               Cancel
             </button>
             <button
               type="submit"
               disabled={isLoading || !name.trim()}
-              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 disabled:opacity-50"
+              className={appPrimaryButtonClass}
             >
-              <Save className="h-4 w-4 mr-2" /> {isLoading ? 'Saving...' : 'Save'}
+              <Save className="h-4 w-4" /> {isLoading ? 'Saving...' : 'Save'}
             </button>
           </div>
         </form>

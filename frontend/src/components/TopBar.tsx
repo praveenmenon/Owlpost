@@ -1,12 +1,17 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Settings, Pencil, Trash2, User, HelpCircle, LogOut } from 'lucide-react';
+import { Settings, Pencil, Trash2, User, HelpCircle, LogOut, LogIn } from 'lucide-react';
 import { Environment } from '../lib/types';
 import { type ThemeMode, getStoredTheme, applyTheme } from '../lib/theme';
 import { EnvironmentModal } from './EnvironmentModal';
-import { useCreateEnvironment, useUpdateEnvironment, useDeleteEnvironment } from '../lib/useData';
-import { logoutViaBackend } from '../lib/auth';
+import { loadEnvironmentForEditor } from '../lib/persistEnvironment';
+import { saveEnvironmentFromModal } from '../lib/saveEnvironmentFromModal';
+import { useCreateEnvironment, useDeleteEnvironment, useUpdateEnvironment } from '../lib/useData';
+import { useQueryClient } from 'react-query';
+import { logoutViaBackend, loginViaBackend } from '../lib/auth';
+import { isGuestLocalMode } from '../lib/config';
 import { cn } from '../lib/cn';
+import { requestPrimaryActionButtonClass } from './requestActionButton';
 import { LOGO_SRC, LOGO_SRCSET } from '../lib/logo';
 import { 
   trackEnvironmentSelection,
@@ -24,6 +29,7 @@ interface UserProfile {
 }
 
 interface TopBarProps {
+  ownerSub?: string;
   environments: Environment[];
   activeEnvironment: string;
   onEnvironmentChange: (env: string) => void;
@@ -33,6 +39,7 @@ interface TopBarProps {
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
+  ownerSub = '',
   environments,
   activeEnvironment,
   onEnvironmentChange,
@@ -86,10 +93,25 @@ export const TopBar: React.FC<TopBarProps> = ({
     })();
   }, []);
 
-  // Environment mutations (wire TopBar modal to backend)
+  const deleteEnvironment = useDeleteEnvironment();
   const createEnvironment = useCreateEnvironment();
   const updateEnvironment = useUpdateEnvironment();
-  const deleteEnvironment = useDeleteEnvironment();
+  const queryClient = useQueryClient();
+  const [hydratedEditingEnvironment, setHydratedEditingEnvironment] = useState<Environment | null>(null);
+
+  useEffect(() => {
+    if (!editingEnvironment) {
+      setHydratedEditingEnvironment(null);
+      return;
+    }
+    if (!ownerSub?.trim()) {
+      setHydratedEditingEnvironment(editingEnvironment);
+      return;
+    }
+    loadEnvironmentForEditor(ownerSub, editingEnvironment).then(setHydratedEditingEnvironment).catch(() => {
+      setHydratedEditingEnvironment(editingEnvironment);
+    });
+  }, [editingEnvironment, ownerSub]);
 
   // Listen for menu commands from desktop app (macOS native menu)
   React.useEffect(() => {
@@ -304,9 +326,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               }}
               data-tour="register-protos-btn"
               data-dh-register-protos
-              className="inline-flex items-center gap-2 h-9 px-3 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors focus:outline-none focus:ring-2 focus:ring-ring"
+              title={hasProtos ? undefined : 'Register protos'}
+              className={requestPrimaryActionButtonClass}
             >
-              {hasProtos ? 'Manage protos' : 'Register protos'}
+              {hasProtos ? 'Manage protos' : 'Register'}
             </button>
 
             {/* Profile Menu */}
@@ -359,16 +382,29 @@ export const TopBar: React.FC<TopBarProps> = ({
                       <span>Help Center</span>
                     </button>
                     <div className="my-2 border-t border-border" />
-                    <button
-                      className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm text-danger-fg hover:bg-danger/15"
-                      onClick={async () => {
-                        trackLogout('topbar');
-                        await logoutViaBackend('/');
-                      }}
-                    >
-                      <LogOut className="h-4 w-4" />
-                      <span>Sign Out</span>
-                    </button>
+                    {isGuestLocalMode() ? (
+                      <button
+                        className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/10"
+                        onClick={() => {
+                          setShowProfileMenu(false);
+                          loginViaBackend('/app');
+                        }}
+                      >
+                        <LogIn className="h-4 w-4" />
+                        <span>Sign in</span>
+                      </button>
+                    ) : (
+                      <button
+                        className="w-full flex items-center gap-3 px-3 py-2 text-left text-sm text-danger-fg hover:bg-danger/15"
+                        onClick={async () => {
+                          trackLogout('topbar');
+                          await logoutViaBackend();
+                        }}
+                      >
+                        <LogOut className="h-4 w-4" />
+                        <span>Sign Out</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -380,7 +416,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <EnvironmentModal
         isOpen={showEnvModal}
         mode={editingEnvironment ? "edit" : "create"}
-        initial={editingEnvironment}
+        initial={hydratedEditingEnvironment ?? editingEnvironment}
         onClose={() => {
           setShowEnvModal(false);
           setEditingEnvironment(null);
@@ -389,29 +425,30 @@ export const TopBar: React.FC<TopBarProps> = ({
           try {
             if (editingEnvironment) {
               if (env.name !== editingEnvironment.name) {
-                // Track environment deletion and creation (rename)
                 trackEnvironmentDeletion(editingEnvironment.name, Object.keys(editingEnvironment.variables || {}).length);
-                await deleteEnvironment.mutateAsync(editingEnvironment.name);
-                await createEnvironment.mutateAsync(env as any);
-                trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'modal');
-                onEnvironmentChange(env.name);
               } else {
-                // Track environment edit
                 const changes = [];
                 if (JSON.stringify(editingEnvironment.variables) !== JSON.stringify(env.variables)) {
                   changes.push('variables');
                 }
                 trackEnvironmentEdit(env.name, changes, Object.keys(env.variables || {}).length);
-                await updateEnvironment.mutateAsync({ name: editingEnvironment.name, data: { variables: env.variables } });
               }
             } else {
-              // Track environment creation
               trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'modal');
-              await createEnvironment.mutateAsync(env as any);
-              onEnvironmentChange(env.name);
-              // Track activation milestone for first environment
-              trackActivationMilestone('first_environment');
             }
+            await saveEnvironmentFromModal(ownerSub, env, editingEnvironment?.name ?? null, {
+              create: createEnvironment,
+              update: updateEnvironment,
+              delete: deleteEnvironment,
+            });
+            if (!editingEnvironment) {
+              onEnvironmentChange(env.name);
+              trackActivationMilestone('first_environment');
+            } else if (env.name !== editingEnvironment.name) {
+              trackEnvironmentCreation(env.name, Object.keys(env.variables || {}).length, 'modal');
+              onEnvironmentChange(env.name);
+            }
+            await queryClient.invalidateQueries('environments');
             try { window.dispatchEvent(new CustomEvent('dh:firstRun:environment:saved')); } catch {}
           } finally {
             setShowEnvModal(false);

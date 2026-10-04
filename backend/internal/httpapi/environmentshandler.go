@@ -2,39 +2,34 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
-	"strings"
 
-	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 // Environments
 func (api *API) listEnvironments(c *gin.Context) {
 	if api.pool != nil {
 		ctx := c.Request.Context()
-		uid, ok := api.getUserID(c)
-		var rows pgx.Rows
-		var err error
-		if ok {
-			rows, err = api.pool.Query(ctx, `SELECT name, variables FROM environments WHERE owner_id=$1 ORDER BY name`, uid)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				rows, err = api.pool.Query(ctx, `SELECT name, variables FROM environments WHERE owner_sub=$1 ORDER BY name`, ownerSub)
-			} else {
-				rows, err = api.pool.Query(ctx, `SELECT name, variables FROM environments ORDER BY name`)
-			}
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
 		}
+		caps := api.environmentSchemaCaps(ctx)
+		ownerWhere := environmentOwnerWhereSQL()
+		listQuery := `SELECT name, variables FROM environments WHERE ` + ownerWhere + ` ORDER BY name`
+		if caps.hasSecretKeys && caps.hasVariableMeta {
+			listQuery = `SELECT name, variables, secret_keys, variable_meta FROM environments WHERE ` + ownerWhere + ` ORDER BY name`
+		} else if caps.hasSecretKeys {
+			listQuery = `SELECT name, variables, secret_keys FROM environments WHERE ` + ownerWhere + ` ORDER BY name`
+		} else if caps.hasVariableMeta {
+			listQuery = `SELECT name, variables, variable_meta FROM environments WHERE ` + ownerWhere + ` ORDER BY name`
+		}
+		rows, err := api.pool.Query(ctx, listQuery, user.UserID, user.Sub)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to query environments")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list environments"})
@@ -45,11 +40,32 @@ func (api *API) listEnvironments(c *gin.Context) {
 		for rows.Next() {
 			var name string
 			var varsJSON []byte
-			if err := rows.Scan(&name, &varsJSON); err == nil {
-				vars := map[string]string{}
-				_ = json.Unmarshal(varsJSON, &vars)
-				out = append(out, types.Environment{Name: name, Variables: vars})
+			var secretKeysJSON []byte
+			var variableMetaJSON []byte
+			var scanErr error
+			switch {
+			case caps.hasSecretKeys && caps.hasVariableMeta:
+				scanErr = rows.Scan(&name, &varsJSON, &secretKeysJSON, &variableMetaJSON)
+			case caps.hasSecretKeys:
+				scanErr = rows.Scan(&name, &varsJSON, &secretKeysJSON)
+			case caps.hasVariableMeta:
+				scanErr = rows.Scan(&name, &varsJSON, &variableMetaJSON)
+			default:
+				scanErr = rows.Scan(&name, &varsJSON)
 			}
+			if scanErr != nil {
+				continue
+			}
+			vars := map[string]string{}
+			_ = json.Unmarshal(varsJSON, &vars)
+			env := types.Environment{Name: name, Variables: vars}
+			if caps.hasSecretKeys {
+				env.SecretKeys = parseSecretKeysJSON(secretKeysJSON)
+			}
+			if caps.hasVariableMeta {
+				env.VariableMeta = parseVariableMetaJSON(variableMetaJSON)
+			}
+			out = append(out, env)
 		}
 		c.JSON(http.StatusOK, out)
 		return
@@ -65,6 +81,35 @@ func (api *API) listEnvironments(c *gin.Context) {
 	c.JSON(http.StatusOK, environments)
 }
 
+type environmentWritePayload struct {
+	vars               map[string]string
+	secretKeysJSON     []byte
+	updateSecretKeys   bool
+	variableMetaJSON   []byte
+	updateVariableMeta bool
+}
+
+func prepareEnvironmentWrite(env types.Environment, caps environmentSchemaCaps) environmentWritePayload {
+	if env.Variables == nil {
+		env.Variables = map[string]string{}
+	}
+	keys := normalizeSecretKeys(env.SecretKeys, env.Variables, env.VariableMeta)
+	payload := environmentWritePayload{
+		vars:           env.Variables,
+		secretKeysJSON: marshalSecretKeysJSON(keys),
+	}
+	if caps.hasSecretKeys && (env.SecretKeys != nil || len(env.VariableMeta) > 0) {
+		env.Variables = stripSecretValues(env.Variables, keys, env.VariableMeta)
+		payload.vars = env.Variables
+		payload.updateSecretKeys = true
+	}
+	if caps.hasVariableMeta && env.VariableMeta != nil {
+		payload.updateVariableMeta = true
+		payload.variableMetaJSON = marshalVariableMetaJSON(env.VariableMeta)
+	}
+	return payload
+}
+
 func (api *API) createEnvironment(c *gin.Context) {
 	var env types.Environment
 	if err := c.ShouldBindJSON(&env); err != nil {
@@ -74,33 +119,72 @@ func (api *API) createEnvironment(c *gin.Context) {
 
 	if api.pool != nil {
 		ctx := c.Request.Context()
-		if env.Variables == nil {
-			env.Variables = map[string]string{}
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
 		}
-		buf, _ := json.Marshal(env.Variables)
-		uid, has := api.getUserID(c)
+		caps := api.environmentSchemaCaps(ctx)
+		write := prepareEnvironmentWrite(env, caps)
+		varsBuf, _ := json.Marshal(write.vars)
 		var err error
-		if has {
-			_, err = api.pool.Exec(ctx, `INSERT INTO environments(name, variables, owner_id) VALUES ($1,$2,$3) ON CONFLICT (owner_id, name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf, uid)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
+		switch {
+		case caps.hasSecretKeys && caps.hasVariableMeta:
+			variableMetaJSON := write.variableMetaJSON
+			if len(variableMetaJSON) == 0 {
+				variableMetaJSON = []byte("{}")
 			}
-			if ownerSub != "" {
-				_, err = api.pool.Exec(ctx, `INSERT INTO environments(name, variables, owner_sub) VALUES ($1,$2,$3) ON CONFLICT (owner_sub, name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf, ownerSub)
-			} else {
-				_, err = api.pool.Exec(ctx, `INSERT INTO environments(name, variables) VALUES ($1,$2) ON CONFLICT (name) DO UPDATE SET variables=EXCLUDED.variables, updated_at=NOW()`, env.Name, buf)
+			_, err = api.pool.Exec(ctx,
+				`INSERT INTO environments(name, variables, secret_keys, variable_meta, owner_id, owner_sub) VALUES ($1,$2,$3,$4,$5,$6)
+				 ON CONFLICT (owner_id, name) DO UPDATE SET
+				   variables=EXCLUDED.variables,
+				   secret_keys=EXCLUDED.secret_keys,
+				   variable_meta=CASE WHEN $7 THEN EXCLUDED.variable_meta ELSE environments.variable_meta END,
+				   updated_at=NOW()`,
+				env.Name, varsBuf, write.secretKeysJSON, variableMetaJSON, user.UserID, user.Sub, write.updateVariableMeta)
+		case caps.hasSecretKeys:
+			_, err = api.pool.Exec(ctx,
+				`INSERT INTO environments(name, variables, secret_keys, owner_id, owner_sub) VALUES ($1,$2,$3,$4,$5)
+				 ON CONFLICT (owner_id, name) DO UPDATE SET
+				   variables=EXCLUDED.variables,
+				   secret_keys=EXCLUDED.secret_keys,
+				   updated_at=NOW()`,
+				env.Name, varsBuf, write.secretKeysJSON, user.UserID, user.Sub)
+		case caps.hasVariableMeta:
+			variableMetaJSON := write.variableMetaJSON
+			if len(variableMetaJSON) == 0 {
+				variableMetaJSON = []byte("{}")
 			}
+			_, err = api.pool.Exec(ctx,
+				`INSERT INTO environments(name, variables, variable_meta, owner_id, owner_sub) VALUES ($1,$2,$3,$4,$5)
+				 ON CONFLICT (owner_id, name) DO UPDATE SET
+				   variables=EXCLUDED.variables,
+				   variable_meta=CASE WHEN $6 THEN EXCLUDED.variable_meta ELSE environments.variable_meta END,
+				   updated_at=NOW()`,
+				env.Name, varsBuf, variableMetaJSON, user.UserID, user.Sub, write.updateVariableMeta)
+		default:
+			_, err = api.pool.Exec(ctx,
+				`INSERT INTO environments(name, variables, owner_id, owner_sub) VALUES ($1,$2,$3,$4)
+				 ON CONFLICT (owner_id, name) DO UPDATE SET
+				   variables=EXCLUDED.variables,
+				   updated_at=NOW()`,
+				env.Name, varsBuf, user.UserID, user.Sub)
 		}
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to upsert environment")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save environment"})
 			return
+		}
+		env.Variables = write.vars
+		if caps.hasSecretKeys {
+			env.SecretKeys = parseSecretKeysJSON(write.secretKeysJSON)
+		} else {
+			env.SecretKeys = nil
+		}
+		if caps.hasVariableMeta && write.updateVariableMeta {
+			env.VariableMeta = parseVariableMetaJSON(write.variableMetaJSON)
+		} else if !caps.hasVariableMeta {
+			env.VariableMeta = nil
 		}
 		c.JSON(http.StatusCreated, env)
 		return
@@ -126,38 +210,77 @@ func (api *API) updateEnvironment(c *gin.Context) {
 	env.Name = name
 	if api.pool != nil {
 		ctx := c.Request.Context()
-		if env.Variables == nil {
-			env.Variables = map[string]string{}
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
 		}
-		buf, _ := json.Marshal(env.Variables)
-		uid, has := api.getUserID(c)
-		var ct pgconn.CommandTag
+		caps := api.environmentSchemaCaps(ctx)
+		write := prepareEnvironmentWrite(env, caps)
+		varsBuf, _ := json.Marshal(write.vars)
+		var secretKeysJSON, variableMetaJSON []byte
 		var err error
-		if has {
-			ct, err = api.pool.Exec(ctx, `UPDATE environments SET variables=$3, updated_at=NOW() WHERE name=$1 AND owner_id=$2`, name, uid, buf)
-		} else {
-			var ownerSub string
-			if sp, ok := c.Get("session_profile"); ok {
-				if m, ok := sp.(map[string]any); ok {
-					if s, ok := m["sub"].(string); ok {
-						ownerSub = strings.TrimSpace(s)
-					}
-				}
-			}
-			if ownerSub != "" {
-				ct, err = api.pool.Exec(ctx, `UPDATE environments SET variables=$3, updated_at=NOW() WHERE name=$1 AND owner_sub=$2`, name, ownerSub, buf)
-			} else {
-				ct, err = api.pool.Exec(ctx, `UPDATE environments SET variables=$2, updated_at=NOW() WHERE name=$1`, name, buf)
+		switch {
+		case caps.hasSecretKeys && caps.hasVariableMeta:
+			err = api.pool.QueryRow(ctx,
+				`UPDATE environments SET
+				   variables=$3,
+				   secret_keys=CASE WHEN $6 THEN $4::jsonb ELSE secret_keys END,
+				   variable_meta=CASE WHEN $7 THEN $5::jsonb ELSE variable_meta END,
+				   updated_at=NOW()
+				 WHERE name=$1 AND (owner_id = $2 OR (owner_sub = $8 AND owner_sub <> ''))
+				 RETURNING secret_keys, variable_meta`,
+				name, user.UserID, varsBuf, write.secretKeysJSON, write.variableMetaJSON, write.updateSecretKeys, write.updateVariableMeta, user.Sub).
+				Scan(&secretKeysJSON, &variableMetaJSON)
+		case caps.hasSecretKeys:
+			err = api.pool.QueryRow(ctx,
+				`UPDATE environments SET
+				   variables=$3,
+				   secret_keys=CASE WHEN $5 THEN $4::jsonb ELSE secret_keys END,
+				   updated_at=NOW()
+				 WHERE name=$1 AND (owner_id = $2 OR (owner_sub = $6 AND owner_sub <> ''))
+				 RETURNING secret_keys`,
+				name, user.UserID, varsBuf, write.secretKeysJSON, write.updateSecretKeys, user.Sub).
+				Scan(&secretKeysJSON)
+		case caps.hasVariableMeta:
+			err = api.pool.QueryRow(ctx,
+				`UPDATE environments SET
+				   variables=$3,
+				   variable_meta=CASE WHEN $5 THEN $4::jsonb ELSE variable_meta END,
+				   updated_at=NOW()
+				 WHERE name=$1 AND (owner_id = $2 OR (owner_sub = $6 AND owner_sub <> ''))
+				 RETURNING variable_meta`,
+				name, user.UserID, varsBuf, write.variableMetaJSON, write.updateVariableMeta, user.Sub).
+				Scan(&variableMetaJSON)
+		default:
+			ct, execErr := api.pool.Exec(ctx,
+				`UPDATE environments SET variables=$3, updated_at=NOW()
+				 WHERE name=$1 AND (owner_id = $2 OR (owner_sub = $4 AND owner_sub <> ''))`,
+				name, user.UserID, varsBuf, user.Sub)
+			err = execErr
+			if err == nil && ct.RowsAffected() == 0 {
+				err = pgx.ErrNoRows
 			}
 		}
 		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Environment not found"})
+				return
+			}
 			api.logger.Error().Err(err).Msg("Failed to update environment")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update environment"})
 			return
 		}
-		if ct.RowsAffected() == 0 {
-			c.JSON(http.StatusNotFound, gin.H{"error": "Environment not found"})
-			return
+		env.Variables = write.vars
+		if caps.hasSecretKeys {
+			env.SecretKeys = parseSecretKeysJSON(secretKeysJSON)
+		} else {
+			env.SecretKeys = nil
+		}
+		if caps.hasVariableMeta {
+			env.VariableMeta = parseVariableMetaJSON(variableMetaJSON)
+		} else {
+			env.VariableMeta = nil
 		}
 		c.JSON(http.StatusOK, env)
 		return
@@ -175,7 +298,14 @@ func (api *API) deleteEnvironment(c *gin.Context) {
 	name := c.Param("name")
 	if api.pool != nil {
 		ctx := c.Request.Context()
-		ct, err := api.pool.Exec(ctx, `DELETE FROM environments WHERE name=$1`, name)
+		user, ok := api.authUserFromContext(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "not_authenticated"})
+			return
+		}
+		ct, err := api.pool.Exec(ctx,
+			`DELETE FROM environments WHERE name=$1 AND (owner_id = $2 OR (owner_sub = $3 AND owner_sub <> ''))`,
+			name, user.UserID, user.Sub)
 		if err != nil {
 			api.logger.Error().Err(err).Msg("Failed to delete environment")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete environment"})

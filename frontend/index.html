@@ -3,36 +3,73 @@
   <head>
     <meta charset="UTF-8" />
 
+    <script>
+      (function(){
+        function isMarketingPath(pathname){
+          var p=pathname.replace(/\/$/,'')||'/';
+          if(window.dh&&window.dh.platform==='desktop'&&(p==='/'||p==='/home')) return false;
+          if(['/','/home','/features','/contact','/demo'].indexOf(p)!==-1) return true;
+          var prefixes=['/docs','/privacy','/terms','/support','/roadmap','/download'];
+          for(var i=0;i<prefixes.length;i++){
+            var prefix=prefixes[i];
+            if(p===prefix||p.indexOf(prefix+'/')===0) return true;
+          }
+          return false;
+        }
+        if(!isMarketingPath(location.pathname)) return;
+        var host=location.hostname;
+        var isLocal=host==='localhost'||host==='127.0.0.1'||host==='[::1]';
+        var KEY='owlpost-theme',stored=null;
+        try { if(isLocal) stored=localStorage.getItem(KEY); } catch(e) {}
+        var mode='auto';
+        if(isLocal&&(stored==='sand'||stored==='dark')) mode=stored;
+        var prefersDark=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var t=mode==='sand'?'sand':mode==='dark'?'dark':(prefersDark?'dark':'sand');
+        document.documentElement.setAttribute('data-marketing-theme',t);
+        document.documentElement.setAttribute('data-marketing-theme-mode',mode);
+        document.documentElement.setAttribute('data-theme',t==='sand'?'sky-sand':'dark');
+        document.documentElement.classList.toggle('dark',t!=='sand');
+      })();
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
     <!-- Favicons (Owlpost logo; 32x32 as primary for tab icon) -->
-    <link rel="icon" type="image/png" sizes="32x32" href="/assets/datahopper_logo/owlpost_logo_32x32.png" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/assets/datahopper_logo/owlpost_logo_16x16.png" />
-    <link rel="icon" type="image/png" sizes="64x64" href="/assets/datahopper_logo/owlpost_logo_64x64.png" />
-    <link rel="icon" type="image/png" sizes="128x128" href="/assets/datahopper_logo/owlpost_logo_128x128.png" />
-    <link rel="icon" type="image/png" sizes="256x256" href="/assets/datahopper_logo/owlpost_logo_256x256.png" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/assets/datahopper_logo/owlpost_logo_512x512.png" />
-    <link rel="icon" type="image/png" sizes="1024x1024" href="/assets/datahopper_logo/owlpost_logo_1024x1024.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/assets/owlpost_logo/owlpost_logo_32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/assets/owlpost_logo/owlpost_logo_16x16.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/assets/owlpost_logo/owlpost_logo_64x64.png" />
+    <link rel="icon" type="image/png" sizes="128x128" href="/assets/owlpost_logo/owlpost_logo_128x128.png" />
+    <link rel="icon" type="image/png" sizes="256x256" href="/assets/owlpost_logo/owlpost_logo_256x256.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/assets/owlpost_logo/owlpost_logo_512x512.png" />
+    <link rel="icon" type="image/png" sizes="1024x1024" href="/assets/owlpost_logo/owlpost_logo_1024x1024.png" />
     
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     
     <!-- Primary Meta Tags -->
-    <title>Owlpost - Protobuf API Client</title>
-    <meta name="title" content="OwlPost - Protobuf API Client" />
+    <title>Owlpost - Protobuf &amp; gRPC API Client</title>
+    <meta name="title" content="Owlpost - Protobuf &amp; gRPC API Client" />
     <meta name="description" content="Desktop app for testing Protobuf/gRPC APIs. Upload .proto files, build requests visually, and test your APIs in minutes—not hours." />
     
      <!-- Open Graph / Facebook / WhatsApp / LinkedIn -->
      <meta property="og:type" content="website" />
+     <meta property="og:site_name" content="Owlpost" />
      <meta property="og:url" content="https://owlpostapp.com/" />
-     <meta property="og:title" content="OwlPost - Protobuf API Client" />
+     <meta property="og:title" content="Owlpost - Protobuf &amp; gRPC API Client" />
      <meta property="og:description" content="Desktop app for testing Protobuf/gRPC APIs. Upload .proto files, build requests visually, and test your APIs in minutes—not hours." />
      <meta property="og:image" content="https://owlpostapp.com/og-image.png" />
      <meta property="og:image:width" content="1200" />
      <meta property="og:image:height" content="630" />
-     <meta property="og:image:alt" content="OwlPost - Protobuf API Client" />
+     <meta property="og:image:alt" content="Owlpost - Protobuf &amp; gRPC API Client" />
 
       <!-- Twitter -->
     <meta property="twitter:card" content="summary_large_image" />
     <meta property="twitter:url" content="https://owlpostapp.com/" />
-    <meta property="twitter:title" content="OwlPost - Protobuf API Client" />
+    <meta property="twitter:title" content="Owlpost - Protobuf &amp; gRPC API Client" />
     <meta property="twitter:description" content="Desktop app for testing Protobuf/gRPC APIs. Upload .proto files, build requests visually, and test your APIs in minutes—not hours." />
     <meta property="twitter:image" content="https://owlpostapp.com/og-image.png" />
     
@@ -55,8 +92,26 @@
         window.gtag = gtag;
 
         gtag('js', new Date());
-        // SPA: we'll send page_view manually on route change
-        gtag('config', GA_ID, { send_page_view: false });
+        var isDesktop = window.dh && window.dh.platform === 'desktop';
+        var path = location.pathname || '/';
+        if (path === '/index.html' || path.indexOf('/index.html/') === 0) {
+          path = path.replace(/^\/index\.html/, '') || '/';
+        }
+        var pageLoc = isDesktop
+          ? ('https://desktop.owlpostapp.com' + path + (location.search || '') + (location.hash || ''))
+          : location.href;
+        var pathOnly = (path.split('?')[0] || '/').replace(/\/$/, '') || '/';
+        var isWebAppPath = pathOnly === '/app' || pathOnly === '/profile' || pathOnly === '/login';
+        var clientSurface = isDesktop ? 'desktop_app' : (isWebAppPath ? 'web_app' : 'website');
+        // SPA: we'll send page_view manually on route change.
+        // Desktop uses a virtual https hostname so GA4 does not drop app:// hits, and so
+        // Reports can split website vs desktop app by Hostname without custom dimensions.
+        gtag('config', GA_ID, { send_page_view: false, page_location: pageLoc });
+        gtag('set', {
+          platform: isDesktop ? 'desktop' : 'web',
+          client_surface: clientSurface,
+          page_location: pageLoc
+        });
       })();
     </script>
   </head>

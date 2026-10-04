@@ -1,7 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Plus, Trash2, Save } from 'lucide-react';
+import { X, Plus, Trash2, Save, Lock } from 'lucide-react';
 import { Environment } from '../lib/types';
+import { isSecretKey, resolveEnvironmentMeta, type VariableSecretMeta } from '../lib/secretVariables';
+import { appPrimaryButtonClass, appSecondaryButtonClass } from './requestActionButton';
 import { useScrollLock } from '../lib/useScrollLock';
+
+type EnvRow = {
+  key: string;
+  value: string;
+  isSecret: boolean;
+  secretManual: boolean;
+  revealSecret: boolean;
+};
 
 interface EnvironmentModalProps {
   isOpen: boolean;
@@ -9,6 +19,23 @@ interface EnvironmentModalProps {
   initial?: Environment | null;
   onClose: () => void;
   onSave: (env: Environment) => Promise<void> | void;
+}
+
+function buildRowsFromEnvironment(base: Environment): EnvRow[] {
+  const meta = resolveEnvironmentMeta({
+    variableMeta: base.variableMeta,
+    secretKeys: base.secretKeys,
+  });
+  return Object.entries(base.variables || {}).map(([key, value]) => {
+    const secret = isSecretKey(key, meta);
+    return {
+      key,
+      value: String(value ?? ''),
+      isSecret: secret,
+      secretManual: meta[key]?.isSecret !== undefined,
+      revealSecret: false,
+    };
+  });
 }
 
 export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
@@ -20,57 +47,104 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
 }) => {
   useScrollLock(isOpen, 'EnvironmentModal');
   const [name, setName] = useState('');
-  const [rows, setRows] = useState<Array<{ key: string; value: string }>>([]);
+  const [rows, setRows] = useState<EnvRow[]>([]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       const base = initial ?? { name: '', variables: {} };
       setName(base.name || '');
-      let entries = Object.entries(base.variables || {}).map(([k, v]) => ({ key: k, value: v as string }));
-      // Prefill from last suggestion if available (from Variables Preview ghost rows)
+      let entries = buildRowsFromEnvironment(base);
       try {
         const raw = localStorage.getItem('dh:lastEnvSuggestion');
-        if (raw && !base.name && (!entries || entries.length === 0 || (entries.length === 1 && !entries[0].key))) {
+        if (raw && !base.name && entries.length === 0) {
           const s = JSON.parse(raw);
           if (s && s.key) {
-            entries = [{ key: s.key, value: String(s.value ?? '') }];
+            const secret = isSecretKey(String(s.key), {});
+            entries = [{
+              key: String(s.key),
+              value: String(s.value ?? ''),
+              isSecret: secret,
+              secretManual: false,
+              revealSecret: false,
+            }];
           }
         }
       } catch {}
-      setRows(entries.length ? entries : [{ key: '', value: '' }]);
+      setRows(entries.length ? entries : [{ key: '', value: '', isSecret: false, secretManual: false, revealSecret: false }]);
     }
   }, [isOpen, initial]);
 
-  const addRow = () => setRows((r) => [...r, { key: '', value: '' }]);
+  const addRow = () => setRows((r) => [...r, { key: '', value: '', isSecret: false, secretManual: false, revealSecret: false }]);
+
   const updateRow = (i: number, field: 'key' | 'value', value: string) => {
     setRows((r) => {
       const copy = [...r];
-      copy[i] = { ...copy[i], [field]: value } as any;
+      const row = { ...copy[i], [field]: value } as EnvRow;
+      if (field === 'key' && !row.secretManual) {
+        row.isSecret = isSecretKey(value, {});
+      }
+      copy[i] = row;
       return copy;
     });
   };
+
+  const toggleSecret = (i: number) => {
+    setRows((r) => {
+      const copy = [...r];
+      const row = { ...copy[i] };
+      const nextSecret = !row.isSecret;
+      if (!nextSecret && row.value.trim()) {
+        return r;
+      }
+      row.isSecret = nextSecret;
+      row.secretManual = true;
+      copy[i] = row;
+      return copy;
+    });
+  };
+
+  const toggleReveal = (i: number) => {
+    setRows((r) => {
+      const copy = [...r];
+      copy[i] = { ...copy[i], revealSecret: !copy[i].revealSecret };
+      return copy;
+    });
+  };
+
   const removeRow = (i: number) => setRows((r) => r.filter((_, idx) => idx !== i));
 
-  const canSave = useMemo(() => {
-    // Name must be present; allow blank variable rows (we filter them on save)
-    return !!name.trim();
-  }, [name]);
+  const canSave = useMemo(() => !!name.trim(), [name]);
+
+  const handleClose = () => {
+    try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {}
+    onClose();
+  };
 
   const handleSave = async () => {
     if (!canSave) return;
     setSaving(true);
     const variables: Record<string, string> = {};
-    rows.forEach(({ key, value }) => {
+    const variableMeta: VariableSecretMeta = {};
+    rows.forEach(({ key, value, isSecret, secretManual }) => {
       const k = key.trim();
-      if (k) variables[k] = value ?? '';
+      if (!k) return;
+      variables[k] = value ?? '';
+      if (isSecret || secretManual) {
+        variableMeta[k] = { isSecret: isSecret };
+      }
     });
-    const payload: Environment = { name: name.trim(), variables };
+    const payload: Environment = {
+      name: name.trim(),
+      variables,
+      variableMeta,
+      secretKeys: Object.entries(variableMeta)
+        .filter(([, meta]) => meta.isSecret)
+        .map(([k]) => k),
+    };
     try {
       await Promise.resolve(onSave(payload));
       try { window.dispatchEvent(new CustomEvent('dh:firstRun:environment:saved')); } catch {}
-
-      // Close the modal after a successful save so the tour can resume.
       try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {}
       onClose();
     } finally {
@@ -82,20 +156,22 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto custom-scrollbar">
-        {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-border">
+      <div className="dh-modal-shell flex flex-col">
+        <div className="dh-modal-header">
           <h2 className="text-lg font-semibold text-fg">
-            {mode === 'create' ? 'Create Environment' : `Edit Environment`}
+            {mode === 'create' ? 'Create Environment' : 'Edit Environment'}
           </h2>
-          <button onClick={() => { try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {} onClose(); }} className="text-muted hover:text-fg">
+          <button
+            type="button"
+            onClick={handleClose}
+            className="text-muted hover:text-fg transition-colors"
+            aria-label="Close"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="p-5 space-y-4">
-          {/* Name */}
+        <div className="dh-modal-body dh-stack">
           <div>
             <label className="block text-sm font-medium text-fg mb-1">Name</label>
             <input
@@ -103,21 +179,24 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="local / staging / prod"
-              className={`w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent`}
+              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
             />
           </div>
 
-          {/* Variables */}
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="block text-sm font-medium text-fg">Variables</label>
               <button
+                type="button"
                 onClick={addRow}
                 className="inline-flex items-center text-xs text-accent hover:text-accent/90"
               >
                 <Plus className="h-3 w-3 mr-1" /> Add Variable
               </button>
             </div>
+            <p className="text-xs text-muted mb-2">
+              Secret values (keys ending in _KEY, _TOKEN, etc.) stay on this device only.
+            </p>
             <div className="space-y-2">
               {rows.map((row, idx) => (
                 <div key={idx} className="flex items-center gap-2">
@@ -125,17 +204,29 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
                     type="text"
                     value={row.key}
                     onChange={(e) => updateRow(idx, 'key', e.target.value)}
-                    placeholder="key (e.g., base_url)"
+                    placeholder="key (e.g., BASE_URL)"
                     className="w-1/3 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
                   />
                   <input
-                    type="text"
+                    type={row.isSecret && !row.revealSecret ? 'password' : 'text'}
                     value={row.value}
                     onChange={(e) => updateRow(idx, 'value', e.target.value)}
+                    onFocus={() => {
+                      if (row.isSecret && !row.revealSecret) toggleReveal(idx);
+                    }}
                     placeholder="value"
                     className="flex-1 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
                   />
                   <button
+                    type="button"
+                    onClick={() => toggleSecret(idx)}
+                    className={`p-2 rounded ${row.isSecret ? 'text-accent bg-accent/10' : 'text-muted hover:text-fg'}`}
+                    title={row.isSecret ? 'Secret (stored locally)' : 'Mark as secret'}
+                  >
+                    <Lock className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => removeRow(idx)}
                     className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded"
                     title="Remove"
@@ -148,25 +239,20 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="p-5 border-t border-border flex items-center justify-end gap-2">
-          <button
-            onClick={() => { try { window.dispatchEvent(new CustomEvent('dh:modal:environment:closed')); } catch {} onClose(); }}
-            className="px-4 py-2 border border-border rounded-md text-sm text-fg hover:bg-accent/10"
-          >
+        <div className="dh-modal-footer">
+          <button type="button" onClick={handleClose} className={appSecondaryButtonClass}>
             Cancel
           </button>
           <button
+            type="button"
             onClick={handleSave}
             disabled={!canSave || saving}
-            className="inline-flex items-center px-4 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 disabled:opacity-50"
+            className={appPrimaryButtonClass}
           >
-            <Save className="h-4 w-4 mr-2" /> {saving ? 'Saving...' : 'Save'}
+            <Save className="h-4 w-4" /> {saving ? 'Saving...' : 'Save'}
           </button>
         </div>
       </div>
     </div>
   );
 };
-
-

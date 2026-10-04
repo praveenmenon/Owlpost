@@ -66,7 +66,7 @@ VITE_AUTH0_CALLBACK_URL=http://localhost:8080/callback
   - Session status: `GET http://localhost:3000/me`
 
 - **Hosted (Firebase Hosting)**:
-  - **Prod**: `https://www.owlpostapp.com` (apex `owlpostapp.com` should redirect to `www`)
+  - **Prod**: marketing canonical host is apex `https://owlpostapp.com` (`www` redirects to apex). App/Auth0 base URL may still be `https://www.owlpostapp.com` until a dedicated auth pass.
     - Login: `GET https://www.owlpostapp.com/login`
     - Callback: `GET https://www.owlpostapp.com/callback`
     - Logout: `GET https://www.owlpostapp.com/logout`
@@ -295,8 +295,8 @@ make docker-run
 Firebase Hosting is configured with 3 sites (dev/test/prod) in `firebase.json`. Custom domains are attached in the Firebase Console:
 
 - **Prod site**: `dh-web-prod`
-  - `www.owlpostapp.com`
-  - `owlpostapp.com` → redirect to `www.owlpostapp.com`
+  - `owlpostapp.com` (marketing canonical)
+  - `www.owlpostapp.com` → redirect to `owlpostapp.com`
 - **Test site**: `dh-web-test`
   - `test.owlpostapp.com`
 - **Dev site**: `dh-web-dev`
@@ -376,7 +376,7 @@ Run migrations (from repo root):
 psql "postgres://datahopper:datahopper@localhost:5432/datahopper?sslmode=disable" -c "CREATE TABLE IF NOT EXISTS registries (\n  id BIGSERIAL PRIMARY KEY,\n  name TEXT NOT NULL UNIQUE,\n  descriptor_bytes BYTEA NOT NULL,\n  descriptor_sha256 TEXT NOT NULL,\n  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\nCREATE INDEX IF NOT EXISTS idx_registries_sha ON registries(descriptor_sha256);"
 ```
 
-Alternatively, see `migrations/0001_init.sql` and apply with your preferred tool.
+Alternatively, see `backend/db/migrations/` and apply with your preferred tool (or `make db-migrate`).
 
 ### Behavior
 

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   User,
   Shield,
@@ -17,7 +16,8 @@ import {
   CheckCircle,
   Info,
 } from 'lucide-react';
-import { logoutViaBackend } from '../lib/auth';
+import { loginViaBackend, logoutViaBackend, signupViaBackend } from '../lib/auth';
+import { isGuestLocalMode } from '../lib/config';
 import { useScrollLock } from '../lib/useScrollLock';
 import { trackProfileInteraction, trackPasswordChange, trackAccountDeletion, trackLogout } from '../analytics';
 
@@ -39,11 +39,14 @@ interface MeResponse {
   canChangePassword?: boolean;
 }
 
+const DEFAULT_OWLPOST_PATH = '~/OwlPost/';
+
 export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => {
-  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [meData, setMeData] = useState<MeResponse | null>(null);
   const [activeTab, setActiveTab] = useState<ProfileTab>('account');
+  const [owlPostDir, setOwlPostDir] = useState<string | null>(null);
+  const isDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop';
   
   // Change password state
   const [isChangingPassword, setIsChangingPassword] = useState(false);
@@ -112,6 +115,30 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
     };
   }, [isOpen]);
 
+  // Resolve local workspace path on desktop (guest + signed-in)
+  useEffect(() => {
+    if (!isOpen || !isDesktop) {
+      setOwlPostDir(null);
+      return;
+    }
+    const dh = window.dh as { ensureGuestWorkspace?: () => Promise<{ owlPostDir?: string }> } | undefined;
+    const ensureGuestWorkspace = dh?.ensureGuestWorkspace;
+    if (!ensureGuestWorkspace) return;
+    let cancelled = false;
+    void ensureGuestWorkspace()
+      .then((boot: { owlPostDir?: string }) => {
+        if (!cancelled && boot?.owlPostDir) {
+          setOwlPostDir(boot.owlPostDir);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setOwlPostDir(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, isDesktop]);
+
   // Password cooldown timer
   useEffect(() => {
     if (passwordCooldown <= 0) return;
@@ -131,6 +158,16 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
       emailVerified: user.email_verified ?? false,
     };
   }, [meData]);
+
+  const isGuestProfile = isGuestLocalMode() && !userInfo;
+
+  useEffect(() => {
+    if (isGuestProfile && activeTab === 'security') {
+      setActiveTab('account');
+    }
+  }, [isGuestProfile, activeTab]);
+
+  const localWorkspacePath = owlPostDir || DEFAULT_OWLPOST_PATH;
 
   // Reset picture load error when modal opens so we retry img load
   useEffect(() => {
@@ -301,17 +338,6 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
           <div className="flex-1 flex items-center justify-center py-10">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent"></div>
           </div>
-        ) : !userInfo ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-6 space-y-3">
-            <p className="text-sm text-muted">You are not signed in.</p>
-            <button
-              type="button"
-              className="px-3 py-2 rounded bg-accent text-accent-contrast focus-visible:ring-2 focus-visible:ring-accent/50"
-              onClick={() => navigate('/app')}
-            >
-              Back to app
-            </button>
-          </div>
         ) : (
           <div className="flex-1 min-h-0 grid grid-cols-12">
             {/* Sidebar */}
@@ -332,21 +358,23 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                   <User className="h-4 w-4" />
                   <span>Account</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveTab('security');
-                    trackProfileInteraction('tab_change', 'security');
-                  }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
-                    activeTab === 'security'
-                      ? 'bg-accent/10 text-accent border-l-2 border-accent'
-                      : 'text-fg hover:bg-accent/5'
-                  }`}
-                >
-                  <Shield className="h-4 w-4" />
-                  <span>Security</span>
-                </button>
+                {!isGuestProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('security');
+                      trackProfileInteraction('tab_change', 'security');
+                    }}
+                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
+                      activeTab === 'security'
+                        ? 'bg-accent/10 text-accent border-l-2 border-accent'
+                        : 'text-fg hover:bg-accent/5'
+                    }`}
+                  >
+                    <Shield className="h-4 w-4" />
+                    <span>Security</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -368,7 +396,54 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
             {/* Main Content */}
             <main className="col-span-9 overflow-y-auto p-6">
               {/* Account Tab */}
-              {activeTab === 'account' && (
+              {activeTab === 'account' && isGuestProfile && (
+                <div className="space-y-6">
+                  <div>
+                    <h3 className="text-base font-medium text-fg mb-1">Working locally</h3>
+                    <p className="text-sm text-muted">
+                      Your protos and collections stay on this device. Nothing is uploaded to the cloud
+                      unless you explicitly choose to sync in a future update.
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-lg border border-border bg-card space-y-4">
+                    <div className="flex items-start gap-3">
+                      <User className="w-5 h-5 text-accent mt-0.5 flex-shrink-0" />
+                      <div className="space-y-1">
+                        <h4 className="text-sm font-medium text-fg">Local-only mode</h4>
+                        <p className="text-xs text-muted">
+                          You can explore Owlpost, run requests, and register protos without an account.
+                          Your workspace files are stored on this machine.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-lg border border-border bg-accent/5 text-sm text-muted">
+                    Signing in switches to your cloud workspace. Your local work stays saved on this device
+                    at ~/OwlPost/ — you&apos;ll be able to sync it in a future update.
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => loginViaBackend('/app')}
+                      className="px-4 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 focus-visible:ring-2 focus-visible:ring-accent/50 transition-colors"
+                    >
+                      Sign in
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => signupViaBackend('/app')}
+                      className="px-4 py-2 text-sm font-medium rounded-md border border-border hover:bg-accent/5 focus-visible:ring-2 focus-visible:ring-accent/50 transition-colors"
+                    >
+                      Create account
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'account' && userInfo && (
                 <div className="space-y-6">
                   <div>
                     <h3 className="text-base font-medium text-fg mb-1">Account Information</h3>
@@ -427,7 +502,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
               )}
 
               {/* Security Tab */}
-              {activeTab === 'security' && (
+              {activeTab === 'security' && userInfo && (
                 <div className="space-y-6">
                   <div>
                     <h3 className="text-base font-medium text-fg mb-1">Security</h3>
@@ -459,7 +534,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                           type="button"
                           onClick={handleChangePassword}
                           disabled={isChangingPassword || passwordCooldown > 0}
-                          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                          className="inline-flex items-center gap-2 px-panel py-row text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                         >
                           {isChangingPassword ? (
                             <>
@@ -512,9 +587,48 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                 <div className="space-y-6">
                   <div>
                     <h3 className="text-base font-medium text-fg mb-1">Data & Privacy</h3>
-                    <p className="text-sm text-muted">Diagnostics and account actions.</p>
+                    <p className="text-sm text-muted">
+                      {isGuestProfile
+                        ? 'Where your local workspace is stored on this device.'
+                        : 'Diagnostics, local workspace location, and account actions.'}
+                    </p>
                   </div>
 
+                  {isDesktop && (
+                    <div className="p-4 rounded-lg border border-border bg-card">
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-medium text-fg">Local workspace path</h4>
+                          <p className="text-xs font-mono text-muted mt-2 break-all">{localWorkspacePath}</p>
+                          <p className="text-xs text-muted mt-2">
+                            {isGuestProfile
+                              ? 'Protos and collections for local-only mode are stored here.'
+                              : 'Local work from before sign-in remains here on disk.'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void copyToClipboard(localWorkspacePath, 'owlPostDir')}
+                          className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md border border-border hover:bg-accent/5 transition-colors flex-shrink-0"
+                        >
+                          {copiedField === 'owlPostDir' ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-success-fg" />
+                              Copied!
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy path
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {userInfo && (
+                    <>
                   {/* Copy System Info */}
                   <div className="p-4 rounded-lg border border-border bg-card">
                     <div className="flex items-start justify-between gap-4">
@@ -557,7 +671,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                         type="button"
                         onClick={() => {
                           trackLogout('profile');
-                          logoutViaBackend('/');
+                          logoutViaBackend();
                         }}
                         className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md border border-danger-fg/30 text-danger-fg hover:bg-danger/10 transition-colors"
                       >
@@ -586,6 +700,8 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                       </button>
                     </div>
                   </div>
+                    </>
+                  )}
                 </div>
               )}
             </main>
@@ -682,16 +798,18 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
           </div>
         )}
 
-        {/* Footer */}
+        {/* Footer — signed-in only */}
+        {userInfo && (
         <div className="px-6 py-4 border-t border-border flex-shrink-0 flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 transition-colors"
+            className="px-panel py-row text-sm font-medium rounded-md border border-border text-fg hover:bg-accent/5 transition-colors"
           >
             Close
           </button>
         </div>
+        )}
       </div>
     </div>
   );

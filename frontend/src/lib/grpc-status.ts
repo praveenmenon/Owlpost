@@ -43,22 +43,29 @@ export const GRPC_CODE_DESCRIPTION: Record<number, string> = {
   16: "In gRPC, 16 UNAUTHENTICATED means the request does not have valid authentication credentials.",
 };
 
-/** Returns the official gRPC status name for a numeric code, or "UNKNOWN" if out of range. */
+/** Returns the official gRPC status name for a numeric code. Out-of-range codes return empty string. */
 export function getGrpcStatusName(code: number): string {
   if (code in GRPC_CODE_TO_NAME) return GRPC_CODE_TO_NAME[code as keyof typeof GRPC_CODE_TO_NAME];
-  return "UNKNOWN";
+  return "(invalid gRPC code)";
 }
 
-/** Returns a display label like "0 OK" or "14 UNAVAILABLE". */
+/** True when code is a canonical gRPC status (0–16). */
+export function isCanonicalGrpcStatus(code: number): boolean {
+  return code in GRPC_CODE_TO_NAME;
+}
+
+/** Returns a display label like "0 OK", "14 UNAVAILABLE", or "17 (invalid gRPC code)". */
 export function getGrpcStatusLabel(code: number): string {
-  const name = getGrpcStatusName(code);
-  return `${code} ${name}`;
+  if (code in GRPC_CODE_TO_NAME) {
+    return `${code} ${GRPC_CODE_TO_NAME[code as keyof typeof GRPC_CODE_TO_NAME]}`;
+  }
+  return `${code} (invalid gRPC code)`;
 }
 
 /** Returns a short description of the gRPC status code for tooltips. */
 export function getGrpcStatusDescription(code: number): string {
   if (code in GRPC_CODE_DESCRIPTION) return GRPC_CODE_DESCRIPTION[code as keyof typeof GRPC_CODE_DESCRIPTION];
-  return "Unknown gRPC status code.";
+  return "Non-standard gRPC status code.";
 }
 
 /** Maps gRPC code to an HTTP-like status for coloring (success / 4xx / 5xx). */
@@ -86,3 +93,6 @@ export function grpcCodeToHttpLike(code: number): number {
   // 1 CANCELLED, 2 UNKNOWN
   return code === 1 ? 499 : 500;
 }
+
+/** Alias used by the run pipeline when mapping gRPC codes to HTTP-like status. */
+export const grpcStatusToHttp = grpcCodeToHttpLike;

@@ -1,9 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { cn } from '../lib/cn';
 
 interface TooltipProps {
   content: string;
   children: React.ReactElement;
   position?: 'top' | 'bottom' | 'left' | 'right';
+  /** Applied to the hover trigger wrapper (e.g. `w-full flex` for grid action buttons). */
+  triggerClassName?: string;
 }
 
 /** Shared positioning hook for tooltips */
@@ -13,10 +17,13 @@ function useTooltipPosition(
   tooltipRef: React.RefObject<HTMLDivElement>,
   position: 'top' | 'bottom' | 'left' | 'right'
 ) {
-  const [tooltipPosition, setTooltipPosition] = useState({ top: 0, left: 0 });
+  const [tooltipPosition, setTooltipPosition] = useState<{ top: number; left: number } | null>(null);
 
   useEffect(() => {
-    if (!isVisible || !triggerRef.current || !tooltipRef.current) return;
+    if (!isVisible) {
+      setTooltipPosition(null);
+      return;
+    }
 
     const updatePosition = () => {
       const trigger = triggerRef.current;
@@ -79,11 +86,31 @@ function useTooltipPosition(
   return tooltipPosition;
 }
 
-export const Tooltip: React.FC<TooltipProps> = ({ content, children, position = 'bottom' }) => {
+export const Tooltip: React.FC<TooltipProps> = ({
+  content,
+  children,
+  position = 'bottom',
+  triggerClassName,
+}) => {
   const [isVisible, setIsVisible] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const tooltipPosition = useTooltipPosition(isVisible, triggerRef, tooltipRef, position);
+
+  const tooltipNode = isVisible ? (
+    <div
+      ref={tooltipRef}
+      className="fixed z-[100] px-2 py-1 text-xs font-medium text-fg bg-card border border-border rounded-md shadow-lg pointer-events-none whitespace-nowrap portal-surface"
+      style={{
+        top: `${tooltipPosition?.top ?? 0}px`,
+        left: `${tooltipPosition?.left ?? 0}px`,
+        visibility: tooltipPosition ? 'visible' : 'hidden',
+      }}
+      role="tooltip"
+    >
+      {content}
+    </div>
+  ) : null;
 
   return (
     <>
@@ -91,23 +118,11 @@ export const Tooltip: React.FC<TooltipProps> = ({ content, children, position = 
         ref={triggerRef}
         onMouseEnter={() => setIsVisible(true)}
         onMouseLeave={() => setIsVisible(false)}
-        className="inline-flex"
+        className={cn('inline-flex', triggerClassName)}
       >
         {children}
       </div>
-      {isVisible && (
-        <div
-          ref={tooltipRef}
-          className="fixed z-[100] px-2 py-1 text-xs font-medium text-fg bg-card border border-border rounded-md shadow-lg pointer-events-none whitespace-nowrap"
-          style={{
-            top: `${tooltipPosition.top}px`,
-            left: `${tooltipPosition.left}px`,
-          }}
-          role="tooltip"
-        >
-          {content}
-        </div>
-      )}
+      {tooltipNode && createPortal(tooltipNode, document.body)}
     </>
   );
 };
@@ -119,13 +134,42 @@ interface RichTooltipProps {
   position?: 'top' | 'bottom' | 'left' | 'right';
   /** When true, use compact styling (no minWidth, small padding) for short content like shortcut hints */
   compact?: boolean;
+  /** Applied to the hover trigger wrapper (e.g. `w-full flex` for grid action buttons). */
+  triggerClassName?: string;
 }
 
-export const RichTooltip: React.FC<RichTooltipProps> = ({ content, children, position = 'bottom', compact = false }) => {
+export const RichTooltip: React.FC<RichTooltipProps> = ({
+  content,
+  children,
+  position = 'bottom',
+  compact = false,
+  triggerClassName,
+}) => {
   const [isVisible, setIsVisible] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const tooltipPosition = useTooltipPosition(isVisible, triggerRef, tooltipRef, position);
+
+  const tooltipNode = isVisible ? (
+    <div
+      ref={tooltipRef}
+      className={cn(
+        'fixed z-[100] text-xs font-medium text-fg bg-card border border-border shadow-lg pointer-events-none portal-surface',
+        compact
+          ? 'px-2 py-1 rounded-md whitespace-nowrap'
+          : 'p-3 rounded-lg',
+      )}
+      style={{
+        top: `${tooltipPosition?.top ?? 0}px`,
+        left: `${tooltipPosition?.left ?? 0}px`,
+        visibility: tooltipPosition ? 'visible' : 'hidden',
+        ...(compact ? {} : { minWidth: '220px' }),
+      }}
+      role="tooltip"
+    >
+      {content}
+    </div>
+  ) : null;
 
   return (
     <>
@@ -133,27 +177,11 @@ export const RichTooltip: React.FC<RichTooltipProps> = ({ content, children, pos
         ref={triggerRef}
         onMouseEnter={() => setIsVisible(true)}
         onMouseLeave={() => setIsVisible(false)}
-        className="inline-flex"
+        className={cn('inline-flex', triggerClassName)}
       >
         {children}
       </div>
-      {isVisible && (
-        <div
-          ref={tooltipRef}
-          className={compact
-            ? 'fixed z-[100] px-2 py-1 text-xs font-medium text-fg bg-card border border-border rounded-md shadow-lg pointer-events-none whitespace-nowrap'
-            : 'fixed z-[100] p-3 text-xs text-fg bg-card border border-border rounded-lg shadow-lg pointer-events-none'}
-          style={{
-            top: `${tooltipPosition.top}px`,
-            left: `${tooltipPosition.left}px`,
-            ...(compact ? {} : { minWidth: '220px' }),
-          }}
-          role="tooltip"
-        >
-          {content}
-        </div>
-      )}
+      {tooltipNode && createPortal(tooltipNode, document.body)}
     </>
   );
 };
-

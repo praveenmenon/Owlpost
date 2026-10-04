@@ -5,13 +5,16 @@ import (
 	"strings"
 )
 
-var varRegex = regexp.MustCompile(`\{\{([^}]+)\}\}`)
+var varRegex = regexp.MustCompile(`\{\{\s*([^}]+?)\s*\}\}`)
 
-// String replaces {{var}} placeholders in a string with values from the variables map
+// String replaces {{var}} placeholders in a string with values from the variables map.
+// Whitespace inside braces is ignored, matching MCP variable resolution.
 func String(s string, vars map[string]string) string {
 	return varRegex.ReplaceAllStringFunc(s, func(match string) string {
-		// Extract variable name from {{var}}
-		varName := strings.Trim(match, "{}")
+		varName := strings.TrimSpace(match[2 : len(match)-2])
+		if varName == "" {
+			return match
+		}
 		if value, exists := vars[varName]; exists {
 			return value
 		}

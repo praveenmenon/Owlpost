@@ -1,0 +1,211 @@
+/* Marketing pages — multi-color mesh + soft orbs (theme tokens from homeMarketingTheme.css) */
+
+.home-page {
+  position: relative;
+  background: transparent;
+  color: var(--mkt-page-text);
+}
+
+.home-page > :not(.home-atmosphere) {
+  position: relative;
+  z-index: 1;
+}
+
+.home-atmosphere {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.home-atmosphere__mesh {
+  position: absolute;
+  inset: 0;
+  background-color: var(--mkt-page-bg);
+  background-image:
+    radial-gradient(ellipse 110% 80% at 50% -18%, var(--mkt-mesh-hero) 0%, transparent 56%),
+    radial-gradient(ellipse 72% 58% at 94% 14%, var(--mkt-mesh-a) 0%, transparent 54%),
+    radial-gradient(ellipse 62% 52% at 6% 36%, var(--mkt-mesh-b) 0%, transparent 52%),
+    radial-gradient(ellipse 58% 50% at 78% 78%, var(--mkt-mesh-c) 0%, transparent 50%),
+    radial-gradient(ellipse 68% 48% at 18% 94%, var(--mkt-mesh-d) 0%, transparent 52%);
+}
+
+.home-atmosphere__grid {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(var(--mkt-grid-dot) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: linear-gradient(to bottom, #000 0%, #000 30%, rgba(0, 0, 0, 0.35) 72%, transparent 100%);
+  opacity: 0.14;
+}
+
+.home-atmosphere__orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(100px);
+  will-change: transform;
+  mix-blend-mode: normal;
+}
+
+.home-atmosphere__orb--hero {
+  width: min(62vw, 720px);
+  height: min(62vw, 720px);
+  top: -12%;
+  right: -8%;
+  background: radial-gradient(circle, var(--mkt-orb-a) 0%, var(--mkt-orb-b) 42%, transparent 72%);
+}
+
+.home-atmosphere__orb--mid {
+  width: min(54vw, 580px);
+  height: min(54vw, 580px);
+  top: 38%;
+  left: -14%;
+  background: radial-gradient(circle, var(--mkt-mesh-b) 0%, var(--mkt-orb-c) 48%, transparent 74%);
+}
+
+.home-atmosphere__orb--low {
+  width: min(48vw, 520px);
+  height: min(48vw, 520px);
+  bottom: 4%;
+  right: 6%;
+  background: radial-gradient(circle, var(--mkt-mesh-c) 0%, var(--mkt-orb-a) 38%, transparent 70%);
+}
+
+.home-atmosphere__orb--accent {
+  width: min(40vw, 440px);
+  height: min(40vw, 440px);
+  top: 18%;
+  left: 38%;
+  background: radial-gradient(circle, var(--mkt-mesh-a) 0%, transparent 68%);
+  opacity: 0.85;
+}
+
+.home-page__content {
+  position: relative;
+  z-index: 1;
+}
+
+.home-section {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+}
+
+.home-section > .home-section__inner,
+.home-section > div:first-child {
+  position: relative;
+  z-index: 1;
+}
+
+.home-section::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.home-section::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 8%;
+  right: 8%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--mkt-section-rule), transparent);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.home-section--no-rule::after {
+  display: none;
+}
+
+.home-section--hero::before {
+  background:
+    radial-gradient(ellipse 58% 48% at 82% 22%, var(--mkt-section-glow) 0%, transparent 66%),
+    radial-gradient(ellipse 44% 38% at 14% 72%, var(--mkt-mesh-b) 0%, transparent 68%);
+}
+
+.home-section--glow-right::before {
+  background: radial-gradient(ellipse 52% 58% at 94% 40%, var(--mkt-section-glow) 0%, transparent 66%);
+}
+
+.home-section--glow-left::before {
+  background: radial-gradient(ellipse 52% 58% at 6% 46%, var(--mkt-section-glow) 0%, transparent 66%);
+}
+
+.home-section--glow-center::before {
+  background: radial-gradient(ellipse 75% 44% at 50% 0%, var(--mkt-section-glow) 0%, transparent 70%);
+}
+
+.home-section--glow-download::before {
+  background: radial-gradient(ellipse 58% 52% at 50% 100%, var(--mkt-section-glow) 0%, transparent 68%);
+}
+
+.op-anim-scope .module {
+  position: relative;
+  isolation: isolate;
+}
+
+.op-anim-scope .module::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.op-anim-scope .module > .wrap {
+  position: relative;
+  z-index: 1;
+}
+
+#anim-proto::before {
+  background: radial-gradient(ellipse 52% 52% at 88% 32%, var(--mkt-section-glow) 0%, transparent 66%);
+}
+
+#anim-grpc::before {
+  background: radial-gradient(ellipse 50% 54% at 10% 42%, var(--mkt-section-glow) 0%, transparent 66%);
+}
+
+#anim-mcp::before {
+  background: radial-gradient(ellipse 58% 48% at 55% 18%, var(--mkt-section-glow) 0%, transparent 68%);
+}
+
+.op-anim-scope .module::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 8%;
+  right: 8%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--mkt-section-rule), transparent);
+  pointer-events: none;
+  z-index: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-atmosphere__orb--hero {
+    animation: homeOrbDrift 24s ease-in-out infinite alternate;
+  }
+  .home-atmosphere__orb--mid {
+    animation: homeOrbDrift 30s ease-in-out infinite alternate-reverse;
+  }
+  .home-atmosphere__orb--low {
+    animation: homeOrbDrift 26s ease-in-out infinite alternate;
+  }
+  .home-atmosphere__orb--accent {
+    animation: homeOrbDrift 20s ease-in-out infinite alternate-reverse;
+  }
+}
+
+@keyframes homeOrbDrift {
+  from {
+    transform: translate(0, 0) scale(1);
+  }
+  to {
+    transform: translate(2.5%, 3.5%) scale(1.05);
+  }
+}

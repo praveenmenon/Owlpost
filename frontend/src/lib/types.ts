@@ -14,12 +14,17 @@ export interface BodyField {
   value: any;
 }
 
+export type HttpBodyMode = 'none' | 'json' | 'protobuf';
+export type RequestTransport = 'http' | 'grpc';
+
 export interface Request {
   id: string;
   name: string;
   method: string;
   url: string;
   grpcFullMethod?: string; // Full gRPC method e.g. pkg.Service/Method; set for gRPC-backed saved requests
+  httpBodyMode?: HttpBodyMode;
+  rawJsonBody?: string;
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;
@@ -47,6 +52,30 @@ export interface RPCMethod {
   httpUri?: string;
 }
 
+export interface ProtoDependencyIssue {
+  File?: string;
+  Type?: string;
+  Message?: string;
+  Missing?: string;
+  Location?: string;
+  ConflictWith?: string;
+}
+
+export interface ProtoDependencyCheck {
+  ok: boolean;
+  error?: string;
+  missing?: string[];
+  issues?: ProtoDependencyIssue[];
+    referencedGlobals?: Array<{ name: string; importPath?: string; version?: string; updatedAt?: string; updated_at?: string }>;
+}
+
+export interface CollectionStats {
+  httpRequestCount: number;
+  rpcMethodCount: number;
+  itemCount: number;
+  protosReady: boolean;
+}
+
 export interface Collection {
   id: string;
   name: string;
@@ -56,6 +85,7 @@ export interface Collection {
   variables?: Record<string, string>;
   requests: Request[];
   rpcMethods?: RPCMethod[];
+  stats?: CollectionStats;
   createdAt: string;
   updatedAt: string;
 }
@@ -63,6 +93,8 @@ export interface Collection {
 export interface Environment {
   name: string;
   variables: Record<string, string>;
+  secretKeys?: string[];
+  variableMeta?: Record<string, { isSecret?: boolean }>;
 }
 
 // API request/response types
@@ -77,6 +109,8 @@ export interface CreateRequestRequest {
   name: string;
   method: string;
   url: string;
+  httpBodyMode?: HttpBodyMode;
+  rawJsonBody?: string;
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;
@@ -89,6 +123,8 @@ export interface UpdateRequestRequest {
   name?: string;
   method?: string;
   url?: string;
+  httpBodyMode?: HttpBodyMode | '';
+  rawJsonBody?: string;
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;
@@ -100,6 +136,8 @@ export interface UpdateRequestRequest {
 export interface RunRequest {
   method: string;
   url: string;
+  httpBodyMode?: HttpBodyMode;
+  rawJsonBody?: string;
   protoMessage?: string;
   responseType?: string;
   errorResponseType?: string;
@@ -109,11 +147,14 @@ export interface RunRequest {
   variables: Record<string, string>;
   collectionId?: string;
   requestId?: string;
+  ownerSub?: string;
   /** gRPC method type – used to select unary vs streaming call path */
   methodType?: 'UNARY' | 'SERVER_STREAMING' | 'CLIENT_STREAMING' | 'BIDI_STREAMING';
   /** For client streaming: array of request bodies (one per message). When set, used instead of body. */
   bodyMessages?: BodyField[][];
 }
+
+export type ResponseFormatTag = 'json' | 'protobuf';
 
 export interface RunResponse {
   status: number;
@@ -121,6 +162,8 @@ export interface RunResponse {
   decoded?: string;
   raw?: string;
   decodeError?: string;
+  /** How the response body was interpreted for display (HTTP runs). */
+  responseFormat?: ResponseFormatTag;
   networkDurationMs?: number;
   encodeDurationMs?: number;
   decodeDurationMs?: number;

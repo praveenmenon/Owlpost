@@ -86,7 +86,7 @@ export const ProfilePage: React.FC = () => {
           <button className="text-muted hover:text-fg" onClick={() => navigate('/app')} aria-label="Close">✕</button>
         </div>
 
-        <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="p-panel grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="space-y-4">
             <div className="flex items-center gap-3">
               {userInfo.picture ? (

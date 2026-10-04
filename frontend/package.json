@@ -17,10 +17,21 @@
   },
   "dependencies": {
     "@auth0/auth0-react": "^2.4.0",
+    "@codemirror/autocomplete": "^6.20.2",
+    "@codemirror/commands": "^6.10.3",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/language": "^6.12.3",
+    "@codemirror/lint": "^6.9.6",
+    "@codemirror/search": "^6.7.0",
+    "@codemirror/state": "^6.6.0",
+    "@codemirror/view": "^6.43.0",
+    "@hcaptcha/react-hcaptcha": "^2.0.2",
+    "@replit/codemirror-indentation-markers": "^6.5.3",
     "clsx": "^2.0.0",
     "lucide-react": "^0.263.1",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
+    "react-helmet-async": "^3.0.0",
     "react-markdown": "^10.1.0",
     "react-query": "^3.39.3",
     "react-router-dom": "^7.8.2",
@@ -35,7 +46,7 @@
     "@typescript-eslint/eslint-plugin": "^8.24.0",
     "@typescript-eslint/parser": "^8.24.0",
     "@vitejs/plugin-react": "^4.0.3",
-    "@vitest/ui": "^3.2.4",
+    "@vitest/ui": "^4.1.8",
     "autoprefixer": "^10.4.14",
     "cross-env": "^7.0.3",
     "eslint": "^8.45.0",
@@ -47,9 +58,10 @@
     "tailwindcss": "^3.3.3",
     "typescript": "^5.0.2",
     "vite": "^7.1.7",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.8"
   },
   "overrides": {
-    "minimatch": ">=10.2.1"
+    "minimatch": ">=10.2.1",
+    "esbuild": ">=0.28.1"
   }
 }

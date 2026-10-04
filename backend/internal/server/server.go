@@ -12,6 +12,8 @@ import (
 
 	"github.com/praveenmenon/Owlpost/backend/internal/config"
 	"github.com/praveenmenon/Owlpost/backend/internal/httpapi"
+	"github.com/praveenmenon/Owlpost/backend/internal/database/integration"
+	"github.com/praveenmenon/Owlpost/backend/internal/dbmigrate"
 	"github.com/praveenmenon/Owlpost/backend/internal/redisclient"
 	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
@@ -126,6 +128,14 @@ func (s *Server) initDatabase() (*pgxpool.Pool, error) {
 		return nil, err
 	}
 
+	migrationsDir := integration.DefaultMigrationsDir()
+	migrateCtx, migrateCancel := context.WithTimeout(s.ctx, s.config.MigrationTimeout)
+	defer migrateCancel()
+	if _, err := dbmigrate.RunMigrationsFromDirContext(migrateCtx, dsn, migrationsDir); err != nil {
+		pool.Close()
+		return nil, err
+	}
+
 	s.logger.Info().Msg("Connected to PostgreSQL")
 	return pool, nil
 }
@@ -188,8 +198,13 @@ func (s *Server) initServices(pool *pgxpool.Pool) *Services {
 		regSvc = regSvc.WithRepository(registry.NewRepository(pool))
 	}
 
-	// Initialize workspace service
-	wk := workspace.NewService(memStore)
+	// Initialize workspace service; collections go through Postgres when a
+	// pool is present, otherwise the memory adapter wrapping memStore.
+	var collectionsRepo workspace.CollectionsRepository
+	if pool != nil {
+		collectionsRepo = workspace.NewPostgresCollectionsRepository(pool, s.logger)
+	}
+	wk := workspace.NewService(memStore, collectionsRepo)
 
 	// Initialize runner service
 	run := runner.NewService(regSvc)

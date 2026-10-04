@@ -2,8 +2,11 @@ import React, { useEffect } from 'react';
 import { useParams, Link, Navigate } from 'react-router-dom';
 import { Download, Monitor, Cpu, HardDrive } from 'lucide-react';
 import { trackDownloadClick } from '../../analytics';
-import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
+import { SEO } from '../SEO';
 import { Footer } from './Footer';
+import { Header } from './Header';
+import { useMarketingTheme } from './useMarketingTheme';
+import './homeMarketingTheme.css';
 
 type LatestReleaseAsset = {
   id: number;
@@ -67,11 +70,12 @@ const downloads: PlatformDownloads = {
   ],
 };
 
-const AVAILABLE_PLATFORMS = ['mac'] as const;
+const AVAILABLE_PLATFORMS = ['mac', 'windows'] as const;
 
 export const DownloadPage: React.FC = () => {
   const { platform } = useParams<{ platform: string }>();
-  const isDesktop = Boolean((window as any).dh?.platform === 'desktop');
+  const { isDark } = useMarketingTheme();
+  const heroShot = isDark ? '/assets/app-hero-dark.png' : '/assets/app-hero-light.png';
 
   useEffect(() => {
     try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch { window.scrollTo(0, 0); }
@@ -149,26 +153,15 @@ export const DownloadPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#0a0a0b] text-fg">
-      <header className="border-b border-border bg-[#0a0a0b]">
-        <div className="mx-auto max-w-[1200px] px-8 py-4 flex items-center justify-between">
-          <Link
-            to={isDesktop ? '/app' : '/home'}
-            aria-label="Owlpost"
-            className="flex items-center font-bold text-xl text-fg no-underline"
-          >
-            <img
-              src={LOGO_SRC}
-              srcSet={LOGO_SRCSET}
-              sizes="48px"
-              alt=""
-              className="h-12 w-12"
-            />
-          </Link>
-        </div>
-      </header>
+    <div className="home-page min-h-screen">
+      <SEO
+        title={`Download Owlpost for ${platformTitle} - Free Protobuf/gRPC API Client`}
+        description={`Download Owlpost, the free desktop app for testing Protobuf and gRPC APIs, on ${platform ? platformTitle : 'macOS, Windows, and Linux'}.`}
+        path={platform ? `/download/${platform}` : '/download'}
+      />
+      <Header />
 
-      <main className="mx-auto max-w-[1200px] px-8 py-12">
+      <main className="mx-auto max-w-[1200px] px-8 py-12 pt-[112px]">
         <div className="text-center mb-12">
           <h1 className="text-3xl md:text-4xl font-bold mb-4">
             Download Owlpost for {platformTitle}
@@ -183,11 +176,13 @@ export const DownloadPage: React.FC = () => {
         <div className="mb-12">
           <div className="relative max-w-2xl mx-auto">
             <img
-              src="/assets/app-hero-dark.png"
+              src={heroShot}
               alt="Owlpost Desktop App"
               className="w-full rounded-2xl shadow-2xl border border-border"
             />
-            <div className="absolute inset-0 rounded-2xl bg-gradient-to-t from-black/20 to-transparent" />
+            {isDark ? (
+              <div className="absolute inset-0 rounded-2xl bg-gradient-to-t from-black/20 to-transparent" />
+            ) : null}
           </div>
         </div>
 
@@ -250,13 +245,40 @@ export const DownloadPage: React.FC = () => {
                   </div>
                   <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
                     <img
-                      src="/assets/datahopper_logo/mac/mac_brand.svg"
+                      src="/assets/owlpost_logo/mac/mac_brand.svg"
                       alt="macOS logo"
                       className="h-6 w-6"
                     />
                   </div>
                   <h3 className="font-semibold mb-2">macOS</h3>
                   <p className="text-sm text-muted">Apple Silicon & Intel</p>
+                </div>
+              </Link>
+
+              <Link
+                to="/download/windows"
+                className="p-6 rounded-2xl bg-card border border-border hover:border-accent/50 transition-all duration-200 hover:shadow-lg hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+              >
+                <div className="text-center">
+                  <div
+                    className="mb-3 inline-block rounded-md px-3 py-1.5 text-xs font-semibold"
+                    style={{
+                      background: 'rgba(16, 185, 129, 0.15)',
+                      color: '#10b981',
+                      border: '1px solid rgba(16, 185, 129, 0.3)',
+                    }}
+                  >
+                    ✓ Available Now
+                  </div>
+                  <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
+                    <img
+                      src="/assets/owlpost_logo/win/windows_brand.svg"
+                      alt="Windows logo"
+                      className="h-6 w-6"
+                    />
+                  </div>
+                  <h3 className="font-semibold mb-2">Windows</h3>
+                  <p className="text-sm text-muted">Windows 10/11</p>
                 </div>
               </Link>
 
@@ -273,39 +295,11 @@ export const DownloadPage: React.FC = () => {
                       border: '1px solid rgba(251, 191, 36, 0.3)',
                     }}
                   >
-                    Coming Q2 2026
+                    Coming Q3 2026
                   </div>
                   <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
                     <img
-                      src="/assets/datahopper_logo/win/windows_brand.svg"
-                      alt="Windows logo"
-                      className="h-6 w-6"
-                      style={{ filter: 'grayscale(1) brightness(0.7)' }}
-                    />
-                  </div>
-                  <h3 className="font-semibold mb-2">Windows</h3>
-                  <p className="text-sm text-muted">Windows 10/11</p>
-                </div>
-              </div>
-
-              <div
-                className="p-6 rounded-2xl bg-card border border-border transition-all duration-200 cursor-default"
-                style={{ opacity: 0.6 }}
-              >
-                <div className="text-center">
-                  <div
-                    className="mb-3 inline-block rounded-md px-3 py-1.5 text-xs font-semibold"
-                    style={{
-                      background: 'rgba(251, 191, 36, 0.15)',
-                      color: '#fbbf24',
-                      border: '1px solid rgba(251, 191, 36, 0.3)',
-                    }}
-                  >
-                    Coming Q2 2026
-                  </div>
-                  <div className="h-12 w-12 rounded-lg bg-accent/10 flex items-center justify-center mx-auto mb-3">
-                    <img
-                      src="/assets/datahopper_logo/linux/linux_brand.svg"
+                      src="/assets/owlpost_logo/linux/linux_brand.svg"
                       alt="Linux logo"
                       className="h-6 w-6"
                       style={{ filter: 'grayscale(1) brightness(0.7)' }}

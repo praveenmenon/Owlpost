@@ -1,11 +1,13 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Package, FileEdit, RefreshCw, Code, LogIn, Lock } from 'lucide-react';
 import { loginViaBackend, signupViaBackend } from '../lib/auth';
+import { setAuthMode } from '../lib/authMode';
 import { crossFetch } from '../platform/transport';
 import { getApiBase } from '../lib/config';
 import { LOGO_SRC, LOGO_SRCSET } from '../lib/logo';
 import { cn } from '../lib/cn';
+import { trackDesktopContinueAsGuest, trackDesktopLoginShown } from '../analytics';
 
 const features = [
   {
@@ -32,30 +34,69 @@ const features = [
 
 export function DesktopHome() {
   const navigate = useNavigate();
+  const [checkingSession, setCheckingSession] = useState(true);
 
+  // The main process normally only routes unauthenticated users here, but the
+  // window can be reused (deep links, manual navigation). Bounce an already
+  // signed-in user straight through rather than asking them to log in twice.
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      let redirected = false;
       try {
-        const base = getApiBase();
-        const resp = await crossFetch(`${base}/me`, { credentials: 'include' });
-        const data = await resp.json() as { authenticated: boolean };
+        const hasSession = await window.dh?.hasBackendSession?.();
         if (cancelled) return;
+        if (hasSession === false) return;
 
-        if (data?.authenticated) {
-          navigate('/app', { replace: true });
-        }
-      } catch (_err) {
+        const resp = await crossFetch(`${getApiBase()}/me`, { credentials: 'include' });
         if (cancelled) return;
+        if (resp.ok) {
+          const data = await resp.json() as { authenticated?: boolean };
+          if (data?.authenticated) {
+            redirected = true;
+            navigate('/app', { replace: true });
+            return;
+          }
+        }
+      } catch {
+        // Offline or unreachable API: stay on the welcome screen so the user
+        // can still choose to work locally.
+      } finally {
+        if (!cancelled && !redirected) setCheckingSession(false);
       }
     })();
     return () => { cancelled = true; };
   }, [navigate]);
 
+  useEffect(() => {
+    if (checkingSession) return;
+    trackDesktopLoginShown();
+  }, [checkingSession]);
+
+  const handleSkip = useCallback(async () => {
+    // Persist before navigating: /app reads this to decide whether the user has
+    // already answered, and would bounce back here if it were still unset.
+    trackDesktopContinueAsGuest();
+    await setAuthMode('local');
+    navigate('/app', { replace: true });
+  }, [navigate]);
+
   const isMacDesktop = typeof window !== 'undefined' && window.dh?.platform === 'desktop' && window.dh?.os === 'darwin';
 
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen bg-bg text-fg flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto"></div>
+          <p className="mt-4 text-muted">Loading…</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-bg text-fg flex flex-col">
+    // relative/z-10 keeps this app surface above any fixed ambient layer.
+    <div className="relative z-10 min-h-screen bg-bg text-fg flex flex-col">
       <header
         className={cn(
           'dh-titlebar-drag border-b border-border bg-bg flex-shrink-0 h-[var(--header-h)]',
@@ -102,7 +143,7 @@ export function DesktopHome() {
         </div>
 
         {/* Right Panel - Login Form */}
-        <div className="flex items-center justify-center bg-bg px-10 py-12 md:px-14 md:py-16">
+        <div className="flex items-center justify-center bg-bg px-10 py-12 md:px-14 md:py-16 overflow-y-auto">
           <div className="w-full max-w-[340px] text-center">
             {/* Logo Icon */}
             <img
@@ -114,13 +155,14 @@ export function DesktopHome() {
             />
 
             {/* Title & Subtitle */}
-            <h1 className="text-2xl font-bold mb-2">Welcome Back</h1>
-            <p className="text-[0.95rem] text-muted mb-9">
-              Sign in to continue to Owlpost
+            <h1 className="text-2xl font-bold mb-2">Welcome to Owlpost</h1>
+            <p className="text-[0.95rem] text-muted mb-6">
+              Sign in to sync collections in the cloud, or skip and work locally on this device.
             </p>
 
             {/* Login Button */}
             <button
+              type="button"
               onClick={() => loginViaBackend('/app')}
               className="w-full px-8 py-4 bg-accent text-accent-contrast rounded-lg text-base font-semibold flex items-center justify-center gap-2.5 hover:bg-accent/90 hover:-translate-y-0.5 hover:shadow-lg transition-all duration-200"
             >
@@ -132,6 +174,7 @@ export function DesktopHome() {
             <p className="text-sm text-muted mt-5">
               Don't have an account?{' '}
               <button
+                type="button"
                 onClick={() => signupViaBackend('/app')}
                 className="text-accent hover:underline font-medium"
               >
@@ -139,15 +182,25 @@ export function DesktopHome() {
               </button>
             </p>
 
-            {/* Divider */}
-            <div className="flex items-center gap-4 my-7">
+            <div className="flex items-center gap-4 my-6">
               <div className="flex-1 h-px bg-border" />
               <span className="text-xs text-muted">or</span>
               <div className="flex-1 h-px bg-border" />
             </div>
 
+            <button
+              type="button"
+              onClick={handleSkip}
+              className="w-full px-8 py-4 rounded-lg text-base font-semibold border-2 border-accent text-accent hover:bg-accent/10 transition-colors"
+            >
+              Skip for now
+            </button>
+            <p className="text-xs text-muted mt-3">
+              Work offline on this device. You can sign in any time from your profile menu.
+            </p>
+
             {/* Auth Note */}
-            <div className="flex items-center justify-center gap-2 text-xs text-muted">
+            <div className="flex items-center justify-center gap-2 text-xs text-muted mt-7">
               <Lock className="w-3.5 h-3.5" />
               Secure authentication via Auth0
             </div>
@@ -157,5 +210,3 @@ export function DesktopHome() {
     </div>
   );
 }
-
-

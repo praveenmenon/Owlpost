@@ -35,14 +35,17 @@ function loginInternal(returnTo: string, screenHint?: 'signup') {
   if (isDesktop) {
     const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
     // Use deep-link protocol for callback
-    const deepLinkReturn = 'datahopper://callback';
+    const scheme = String((window as any).dh?.oauthCallbackScheme || 'datahopper');
+    const deepLinkReturn = `${scheme}://callback`;
     const url = `${base}/login?returnTo=${encodeURIComponent(deepLinkReturn)}&source=desktop${screenHint ? `&screen_hint=${encodeURIComponent(screenHint)}` : ''}`;
-    
+
     if ((window as any).dh?.openAuthWindow) {
-      (window as any).dh.openAuthWindow(url).catch((err: any) => {
+      void (window as any).dh.openAuthWindow(url).then((result: { ok: boolean; blocked?: boolean }) => {
+        if (result && !result.ok) {
+          console.warn('[AUTH] System browser handoff failed; main process should have shown an error dialog');
+        }
+      }).catch((err: unknown) => {
         console.error('[AUTH] Failed to open auth window:', err);
-        // Fallback to direct navigation
-        window.location.href = url;
       });
       return;
     }
@@ -58,10 +61,11 @@ export function logoutViaBackend(returnTo = "/app") {
   const isDesktop = !!(window as any).dh && (window as any).dh.platform === 'desktop';
 
   if (isDesktop) {
-    // Desktop: call API directly and use an app:// returnTo so backend treats
-    // this as a desktop flow and clears Auth0 SSO before bouncing back.
+    // Desktop: signing out is explicit, so land on the welcome screen rather
+    // than dropping the user straight into the guest workspace.
     const base = String((window as any).dh?.apiBase || '').replace(/\/+$/, '');
-    const rt = `app://index.html${returnTo}`;
+    const landingPath = '/home';
+    const rt = `app://index.html${landingPath}`;
     const url = `${base}/logout?returnTo=${encodeURIComponent(rt)}&source=desktop`;
     window.location.href = url;
   } else {

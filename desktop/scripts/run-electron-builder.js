@@ -8,6 +8,7 @@
 
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const CERT_ENV = "APPLE_CERTIFICATE_BASE64";
@@ -131,11 +132,53 @@ const ensureFrontendBuildPresent = () => {
   }
 };
 
+const targetsWindows = (args) =>
+  process.platform === "win32" ||
+  args.some((arg) => arg === "--win" || arg.startsWith("--win=") || /^win/i.test(arg));
+
 const run = () => {
   ensureSigningAssets();
   ensureFrontendBuildPresent();
 
+  const compiledMain = path.join(__dirname, "..", "out", "main.js");
+  if (!fs.existsSync(compiledMain)) {
+    console.error(
+      [
+        "[package] ERROR: compiled main process output is missing.",
+        `Expected: ${compiledMain}`,
+        "",
+        "Build desktop first:",
+        "  npm --prefix desktop run build",
+      ].join("\n")
+    );
+    process.exit(1);
+  }
+
   const args = process.argv.slice(2);
+  // SKIP_SIGNING_ASSETS only skipped Apple cert prep; electron-builder 26 still
+  // attempts Azure Trusted Signing on Windows when azureSignOptions is set.
+  // CLI `--config.win.azureSignOptions=null` passes the string "null" (invalid);
+  // merge a JSON override file with a real null instead.
+  if (process.env[SKIP_ENV] === "1" && targetsWindows(args)) {
+    // Write a temp override so azureSignOptions is JSON null (not the CLI string "null").
+    // desktop/build/ is gitignored, so do not rely on a committed file here.
+    const unsignedWinConfig = path.join(
+      fs.mkdtempSync(path.join(os.tmpdir(), "eb-unsigned-win-")),
+      "electron-builder-unsigned-win.json"
+    );
+    fs.writeFileSync(
+      unsignedWinConfig,
+      JSON.stringify({
+        directories: { output: "release" },
+        win: { azureSignOptions: null, signAndEditExecutable: false },
+      })
+    );
+    registerCleanup(() => {
+      fs.rmSync(path.dirname(unsignedWinConfig), { recursive: true, force: true });
+    });
+    args.push("--config", unsignedWinConfig);
+    console.log("[signing] SKIP_SIGNING_ASSETS=1: skipping Azure Trusted Signing for Windows.");
+  }
   const binName = process.platform === "win32" ? "electron-builder.cmd" : "electron-builder";
   const localBin = path.join(__dirname, "..", "node_modules", ".bin", binName);
   const executable = fs.existsSync(localBin) ? localBin : binName;

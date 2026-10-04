@@ -4,8 +4,15 @@ import type { BodyField, MessageField, MessageSchemaMeta } from '../lib/types';
 import { cn } from '../lib/cn';
 import { AlertTriangle, Check, Search, X } from 'lucide-react';
 import { Dropdown } from './Dropdown';
-import { Tooltip } from './Tooltip';
+import { RequestBodyToolbarButton } from './requestBody/RequestBodyToolbarButton';
+import { useToolbarPortalTarget } from './requestBody/useToolbarPortalTarget';
+import { CollapseButton } from './response/CollapseButton';
+import { JSON_EDITOR_LINE_HEIGHT_CLASS, jsonEditorGutterClassName } from './response/jsonEditorLayout';
 import { protoApi } from '../lib/api';
+import { trackBodyEditorInteraction } from '../analytics';
+import { buildRealisticSampleBody, clearBodyValues } from '../lib/bodySampleFill';
+import { useConfirm } from './confirmDialogContext';
+import { confirmClearAll, confirmFillSample } from '../lib/requestBodyActions';
 import {
   bodySemanticallyEqual,
   buildJsonSkinLines,
@@ -109,6 +116,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   toolbarExtraRight,
   collectionId,
 }, ref) => {
+  const confirm = useConfirm();
   const [searchQuery, setSearchQuery] = useState('');
   const [requestSearchExpanded, setRequestSearchExpanded] = useState(false);
   const [filledOnly, setFilledOnly] = useState(false);
@@ -129,6 +137,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   const pendingMapKeyInputRef = useRef<HTMLInputElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const editorScrollRef = useRef<HTMLDivElement | null>(null);
+  const skipSeedingRef = useRef(false);
 
   useImperativeHandle(ref, () => ({
     focusSearch: () => {
@@ -282,6 +291,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
   // Seed body with 'false' for boolean fields that are displayed but unset (UI shows "false" selected when value is '')
   // so that what the user sees is what gets sent. Only when we have a proto schema. Must run after fullLines is defined.
   useEffect(() => {
+    if (skipSeedingRef.current) return;
     if (!schema?.fields?.length || !fullLines.length) return;
     try {
       const valueMap = getBodyValueMap(values);
@@ -305,6 +315,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
 
   // Seed body with first enum value for enum fields that are displayed but unset (proto3 default)
   useEffect(() => {
+    if (skipSeedingRef.current) return;
     if (!schema?.fields?.length || !fullLines.length || firstEnumByPath.size === 0) return;
     try {
       const valueMap = getBodyValueMap(values);
@@ -327,6 +338,12 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
       // avoid breaking the app if seeding fails
     }
   }, [schema, fullLines, values, onChange, firstEnumByPath]);
+
+  useEffect(() => {
+    if (skipSeedingRef.current) {
+      skipSeedingRef.current = false;
+    }
+  }, [values]);
 
   const displayLines = useMemo(() => {
     if (!focusPath) return fullLines;
@@ -994,7 +1011,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     onChange(removeBodyPrefixDeep(prefix));
   };
 
-  const handleOneofChange = (groupId: string, option: { key: string; path: string }, allOptions: Array<{ key: string; path: string }>) => {
+  const handleOneofChange = async (groupId: string, option: { key: string; path: string }, allOptions: Array<{ key: string; path: string }>) => {
     const prevKey = oneofSelections[groupId];
     if (!prevKey || prevKey === option.key) {
       setOneofSelections((m) => ({ ...m, [groupId]: option.key }));
@@ -1010,7 +1027,12 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
       return p === prevPath || p.startsWith(prevPath + '.') || p.startsWith(prevPath + '[');
     });
     if (hadAny) {
-      const ok = window.confirm(`Switching oneof will clear "${prevKey}". Continue?`);
+      const ok = await confirm({
+        title: 'Switch oneof branch?',
+        description: `Switching oneof will clear "${prevKey}".`,
+        confirmLabel: 'Continue',
+        variant: 'warning',
+      });
       if (!ok) return;
       onChange(removeBodyPrefixDeep(prevPath));
     }
@@ -1050,10 +1072,31 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
     );
   };
 
-  /* Toolbar: right-aligned — search (expandable) + Filled only, Types, Map */
+  const handleFillSampleClick = async () => {
+    await confirmFillSample(confirm, values, () => {
+      trackBodyEditorInteraction('fill_sample', values.length, !!protoMessage);
+      onChange(buildRealisticSampleBody(fields, schema, schemaCache, { currentBody: values }));
+    });
+  };
+
+  const handleClearAllClick = async () => {
+    await confirmClearAll(confirm, values, () => {
+      trackBodyEditorInteraction('clear_all', 0, !!protoMessage);
+      skipSeedingRef.current = true;
+      onChange(clearBodyValues());
+      setOneofSelections({});
+      setPendingMapKey(null);
+      setCollapsedPaths(new Set());
+      setFocusPath(null);
+      setFocused(null);
+      setFlashLineId(null);
+    });
+  };
+
+  /* Toolbar: right-aligned — search (expandable) + sample actions + view toggles */
   const toolbarContent = (
-    <div className="w-full h-full flex items-center justify-end">
-      <div className="flex items-center gap-1.5 pointer-events-auto pr-8">
+    <div className="flex flex-1 min-w-0 items-center justify-end">
+      <div className="flex items-center gap-1.5 pointer-events-auto flex-shrink-0">
         {/* Search: icon button; expands left to show input on click or Cmd+F */}
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {requestSearchExpanded && (
@@ -1067,80 +1110,81 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
               aria-label="Search request body"
             />
           )}
-          <Tooltip content={requestSearchExpanded ? 'Close search' : `Search request (${shortcutMod}F)`}>
-            <button
-              type="button"
-              onClick={() => setRequestSearchExpanded((v) => !v)}
-              className={cn(
-                'p-1.5 border rounded transition-colors flex-shrink-0',
-                requestSearchExpanded ? 'bg-accent/15 border-accent/30 text-accent' : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
-              )}
-              aria-label={requestSearchExpanded ? 'Close search' : 'Search request'}
-            >
-              <Search className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
+          <RequestBodyToolbarButton
+            tooltip={requestSearchExpanded ? 'Close search' : `Search request (${shortcutMod}F)`}
+            onClick={() => setRequestSearchExpanded((v) => !v)}
+            className={cn(
+              'p-1.5 flex-shrink-0',
+              requestSearchExpanded ? 'bg-accent/15 border-accent/30 text-accent' : 'hover:bg-json-row-hover'
+            )}
+            aria-label={requestSearchExpanded ? 'Close search' : 'Search request'}
+          >
+            <Search className="h-3.5 w-3.5" />
+          </RequestBodyToolbarButton>
         </div>
-        <Tooltip content="Filled only">
-          <button
-            type="button"
-            onClick={() => setFilledOnly((v) => !v)}
-            className={cn(
-              'text-xs rounded-md border px-2 py-1.5 transition-colors',
-              filledOnly ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
-            )}
-            aria-pressed={filledOnly}
-          >
-            Filled only
-          </button>
-        </Tooltip>
+        {protoMessage.trim() ? (
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <RequestBodyToolbarButton
+              tooltip="Fill with realistic sample values"
+              onClick={handleFillSampleClick}
+              aria-label="Fill sample"
+            >
+              Fill sample
+            </RequestBodyToolbarButton>
+            <RequestBodyToolbarButton
+              tooltip="Clear all request body fields"
+              onClick={handleClearAllClick}
+              variant="danger"
+              aria-label="Clear all"
+            >
+              Clear all
+            </RequestBodyToolbarButton>
+          </div>
+        ) : null}
+        <RequestBodyToolbarButton
+          tooltip="Filled only"
+          onClick={() => setFilledOnly((v) => !v)}
+          variant={filledOnly ? 'active' : 'default'}
+          aria-pressed={filledOnly}
+        >
+          Filled only
+        </RequestBodyToolbarButton>
 
-        <Tooltip content="Toggle types">
-          <button
-            type="button"
-            onClick={() => setShowTypes((v) => !v)}
-            className={cn(
-              'text-xs rounded-md border px-2 py-1.5 transition-colors',
-              showTypes ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
-            )}
-            aria-pressed={showTypes}
-          >
-            Types
-          </button>
-        </Tooltip>
+        <RequestBodyToolbarButton
+          tooltip="Toggle types"
+          onClick={() => setShowTypes((v) => !v)}
+          variant={showTypes ? 'active' : 'default'}
+          aria-pressed={showTypes}
+        >
+          Types
+        </RequestBodyToolbarButton>
 
-        <Tooltip content="Toggle minimap">
-          <button
-            type="button"
-            onClick={() => setShowMinimap((v) => !v)}
-            className={cn(
-              'text-xs rounded-md border px-2 py-1.5 transition-colors',
-              showMinimap ? 'bg-accent/10 border-accent/30 text-accent' : 'bg-bg/20 border-border text-muted hover:text-fg',
-            )}
-            aria-pressed={showMinimap}
-          >
-            Map
-          </button>
-        </Tooltip>
+        <RequestBodyToolbarButton
+          tooltip="Toggle minimap"
+          onClick={() => setShowMinimap((v) => !v)}
+          variant={showMinimap ? 'active' : 'default'}
+          aria-pressed={showMinimap}
+        >
+          Map
+        </RequestBodyToolbarButton>
         {toolbarExtraRight ? <div className="ml-5 flex-shrink-0">{toolbarExtraRight}</div> : null}
       </div>
     </div>
   );
 
-  const toolbarPortalTarget = toolbarPortalRef?.current;
-
-  const usePortal = !!toolbarPortalTarget;
+  const portalTarget = useToolbarPortalTarget(toolbarPortalRef);
+  const expectsPortal = !!toolbarPortalRef;
 
   return (
     <div className={cn(
       'overflow-hidden flex flex-col min-h-0 h-full',
-      !usePortal && 'rounded-md border border-border bg-card',
+      !expectsPortal && 'rounded-md border border-border bg-card',
     )}>
       {/* Toolbar: render via portal if target provided, otherwise inline */}
-      {toolbarPortalTarget ? (
-        createPortal(toolbarContent, toolbarPortalTarget)
-      ) : (
-        <div className="flex items-center gap-3 px-3 py-2 border-b border-border bg-card">
+      {portalTarget ? (
+        createPortal(toolbarContent, portalTarget)
+      ) : expectsPortal ? null : (
+        <div className="flex items-center gap-grid px-panel py-row border-b border-border bg-card">
           {toolbarContent}
         </div>
       )}
@@ -1163,7 +1207,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
               };
 
               const gutter = (
-                <div className="w-[60px] shrink-0 flex items-center justify-end gap-2 pr-3 text-xs select-none">
+                <div className={jsonEditorGutterClassName}>
                   {showLineNumber && <span className="text-json-subtle/70">{ln}</span>}
                 </div>
               );
@@ -1207,19 +1251,17 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                       lineElByIdRef.current.set(line.id, el);
                     }}
                     className={cn(
-                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      'flex items-center hover:bg-json-row-hover transition-colors',
+                      JSON_EDITOR_LINE_HEIGHT_CLASS,
                       flashLineId === line.id && 'bg-accent/10',
                     )}
                   >
-                    <div className="w-[60px] shrink-0 flex items-center justify-end gap-2 pr-3 text-xs select-none">
-                      <button
-                        type="button"
+                    <div className={jsonEditorGutterClassName}>
+                      <CollapseButton
+                        isCollapsed={line.collapsed}
                         onClick={() => handleToggleCollapsed(`${line.parentPath}.__oneof__.${line.oneofName}`)}
-                        className="w-5 h-5 rounded text-json-oneof/70 hover:text-json-oneof hover:bg-json-row-hover transition-colors"
-                        aria-label={line.collapsed ? 'Expand oneof' : 'Collapse oneof'}
-                      >
-                        {line.collapsed ? '▶' : '▼'}
-                      </button>
+                        className="mr-0 text-json-oneof/70 hover:text-json-oneof"
+                      />
                       <span className="text-json-subtle/70">{ln}</span>
                     </div>
                     {renderIndentGuides(line.depth, true, line.depth === 0)}
@@ -1255,7 +1297,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                           onChange={(val) => {
                             const next = line.options.find((o) => o.key === val);
                             if (!next) return;
-                            handleOneofChange(line.groupId, next, line.options);
+                            void handleOneofChange(line.groupId, next, line.options);
                           }}
                           placeholder="Select…"
                           className="w-full relative z-10"
@@ -1311,20 +1353,18 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                       lineElByIdRef.current.set(line.id, el);
                     }}
                     className={cn(
-                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors group',
+                      'flex items-center hover:bg-json-row-hover transition-colors group',
+                      JSON_EDITOR_LINE_HEIGHT_CLASS,
                       flashLineId === line.id && 'bg-accent/10',
                       isCollapsed && 'bg-bg/30',
                     )}
                   >
-                    <div className="w-[60px] shrink-0 flex items-center justify-end gap-1 pr-3 text-xs select-none">
-                      <button
-                        type="button"
+                    <div className={jsonEditorGutterClassName}>
+                      <CollapseButton
+                        isCollapsed={isCollapsed}
                         onClick={() => handleToggleCollapsed(line.path)}
-                        className="w-5 h-5 rounded text-json-subtle/70 hover:text-accent hover:bg-json-row-hover transition-colors"
-                        aria-label={isCollapsed ? 'Expand section' : 'Collapse section'}
-                      >
-                        {isCollapsed ? '▶' : '▼'}
-                      </button>
+                        className="mr-0 text-json-subtle/70 hover:text-accent"
+                      />
                       <span className="text-json-subtle/70">{ln}</span>
                     </div>
                     {renderIndentGuides(line.depth, line.oneof, line.depth === 0)}
@@ -1421,20 +1461,18 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                       lineElByIdRef.current.set(line.id, el);
                     }}
                     className={cn(
-                      'flex items-center min-h-10 hover:bg-json-row-hover transition-colors',
+                      'flex items-center hover:bg-json-row-hover transition-colors',
+                      JSON_EDITOR_LINE_HEIGHT_CLASS,
                       flashLineId === line.id && 'bg-accent/10',
                       isCollapsed && 'bg-bg/30',
                     )}
                   >
-                    <div className="w-[60px] shrink-0 flex items-center justify-end gap-1 pr-3 text-xs select-none">
-                      <button
-                        type="button"
+                    <div className={jsonEditorGutterClassName}>
+                      <CollapseButton
+                        isCollapsed={isCollapsed}
                         onClick={() => handleToggleCollapsed(line.path)}
-                        className="w-5 h-5 rounded text-json-subtle/70 hover:text-accent hover:bg-json-row-hover transition-colors"
-                        aria-label={isCollapsed ? 'Expand array' : 'Collapse array'}
-                      >
-                        {isCollapsed ? '▶' : '▼'}
-                      </button>
+                        className="mr-0 text-json-subtle/70 hover:text-accent"
+                      />
                       <span className="text-json-subtle/70">{ln}</span>
                     </div>
                     {renderIndentGuides(line.depth, line.oneof, line.depth === 0)}
@@ -2178,7 +2216,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
       </div>
 
       {/* Status bar */}
-      <div className="flex items-center justify-between px-3 py-1.5 border-t border-border bg-card text-xs gap-2">
+      <div className="flex items-center justify-between px-panel py-row border-t border-border bg-card text-xs gap-row">
         <div className="flex items-center gap-4 min-w-0">
           <div className="flex items-center gap-2 text-muted">
             <span className={cn('w-2 h-2 rounded-full', errorCount > 0 ? 'bg-danger-fg' : 'bg-success-fg')} />

@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /app
+Disallow: /profile
+Disallow: /login
+Disallow: /desktop-logout
+Disallow: /demo
+Disallow: /callback
+
+Sitemap: https://owlpostapp.com/sitemap.xml

@@ -1,10 +1,48 @@
-import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents, Menu, nativeTheme } from "electron";
-import { autoUpdater } from "electron-updater";
+import { app, BrowserWindow, ipcMain, protocol, net, session, shell, WebContents, Menu, nativeTheme, dialog, powerMonitor } from "electron";
+import { autoUpdater, type ProgressInfo, type UpdateDownloadedEvent, type UpdateInfo } from "electron-updater";
 import log from "electron-log";
 import path from "node:path";
 import fs from "node:fs";
+import { UpdateRetryController } from "./update-retry-controller.js";
+import {
+  buildPendingUpdateMarker,
+  decidePendingReleaseNotes,
+  normalizeReleaseNotes,
+  parsePendingUpdateMarker,
+  PENDING_UPDATE_MARKER_FILENAME,
+  type PendingUpdateMarkerV2,
+} from "./pending-update-disk.js";
+import {
+  cannedMessageForTier,
+  classifyUpdateNetworkError,
+  getMaxRetries,
+  getRetryDelayMs,
+  isManualUpdateCheckSource,
+  mergePendingUpdateCheckSource,
+  refundSupersededTransientRetry,
+  resetUpdateErrorEpisodeState,
+  resolveFlushedUpdateCheckSource,
+  shouldClearPendingDelayedCheckOnEpisodeReset,
+  shouldEndErrorEpisodeOnUpdateAvailable,
+  shouldIgnoreDuplicateUpdaterError,
+  UPDATER_ERROR_DEDUPE_MS,
+  type UpdateEpisodeResetReason,
+  type UpdateErrorTier,
+} from "./update-network-errors.js";
+import {
+  buildRestoredUpdateDownloadedPayload,
+  getCachedUpdateVersionFromUpdater,
+  parseReadyToInstallMarker,
+  pickPreferredCachedUpdateVersion,
+  releaseNotesForRestoredUpdate,
+  resolveStartupUpdateReadyAction,
+  shouldClearReadyToInstallMarkerBeforeQuitAndInstall,
+  shouldClearReadyToInstallOnStaleDownload,
+  type ReadyToInstallMarker,
+} from "./update-ready-state.js";
 import { handleNodeRequest } from "./node-request.js";
 import { handleGrpcInvoke } from "./grpc-request.js";
+import { cancelInFlightRequest } from "./in-flight-request.js";
 import {
   handleGrpcStreamOpen,
   handleGrpcStreamSend,
@@ -22,20 +60,91 @@ import {
   handleGrpcBidiStreamCancel,
 } from "./grpc-bidi-stream.js";
 import {
+  clearBackendSessionCookie,
   hasBackendSessionCookie,
   setBackendSessionCookie,
   syncBackendSetCookie
 } from "./session.js";
+import {
+  migrateUnsetAuthMode,
+  nextAuthMode,
+  resolveStartupPath,
+  type DesktopAuthMode,
+} from "./startup-route.js";
+import {
+  extractDeepLinkFromArgv,
+  getProtocolRegistrationArgs,
+  isDesktopLogoutUrl,
+  parseDesktopLogoutReturnTo,
+  getOAuthScheme,
+  isAnyOAuthDeepLink,
+  DESKTOP_LOGIN_PATH,
+  DESKTOP_WORKSPACE_PATH,
+} from "./deep-link-utils.js";
+import {
+  createAuthHandoff,
+  isAuthCallbackUrl,
+  type OpenAuthWindowResult,
+} from "./auth-handoff.js";
+import { getAppIcon, resolveAppIconPath } from "./appIcon.js";
+import { startSidecar, stopSidecar, getSidecarBaseUrl } from "./sidecar-spawn.js";
+import { loadWorkspaceProtosIntoSidecar } from "./sidecar-protos.js";
+import {
+  getEnvironmentSecrets,
+  saveEnvironmentSecrets,
+  mergeEnvironmentSecrets,
+  listEnvironmentSecretKeys,
+} from "./secrets-store.js";
+import {
+  getLastResponse,
+  saveLastResponse,
+  deleteLastResponse,
+} from "./last-response-store.js";
+import {
+  ensureGuestWorkspace,
+  saveLocalCollection,
+  copyProtoIntoCollectionWorkspace,
+  writeGuestProtosScoped,
+  listGuestProtosScoped,
+  deleteGuestProtoScoped,
+  loadSidecarProtosForCollection,
+  recomputeGuestCollectionStats,
+  recomputeAllGuestCollectionStats,
+  listLocalCollections,
+  OWLPOST_DIR,
+  type LocalCollectionFile,
+} from "./local-workspace.js";
+import { syncActiveEnvironmentForMCP } from "./mcp-env-bridge.js";
+import { getMcpSetup } from "./mcp-config.js";
+
+// Dev `electron .` uses the same product name as packaged builds, so userData and
+// single-instance locks collide with /Applications/Owlpost.app. Use an isolated profile.
+if (!app.isPackaged) {
+  app.setPath("userData", path.join(app.getPath("userData"), "electron-dev"));
+}
+
+// TS 5.9+ does not surface TypedEmitter `.on()` on AppUpdater's mixin base class.
+type AutoUpdaterWithEvents = typeof autoUpdater & {
+  on(event: "error", listener: (error: Error, message?: string) => void): void;
+  on(event: "checking-for-update", listener: () => void): void;
+  on(event: "update-available", listener: (info: UpdateInfo) => void): void;
+  on(event: "update-not-available", listener: (info: UpdateInfo) => void): void;
+  on(event: "download-progress", listener: (info: ProgressInfo) => void): void;
+  on(event: "update-downloaded", listener: (event: UpdateDownloadedEvent) => void): void;
+};
+const autoUpdaterEvents = autoUpdater as AutoUpdaterWithEvents;
 
 let win: BrowserWindow | null = null;
-let authWindow: BrowserWindow | null = null;
-let initialAppPath: string = '/';
+/** Signed-in / local-only sessions open the workspace; everyone else starts on the login screen. */
+let initialAppPath: string = DESKTOP_LOGIN_PATH;
 let ipcHandlersRegistered = false;
 let coreDesktopIpcHandlersRegistered = false;
 let updaterIpcHandlersRegistered = false;
 let autoUpdaterWired = false;
 let autoUpdaterReady = false;
 let pendingUpdateCheckRequested = false;
+/** Original source of the check queued before autoUpdater was ready (manual preferred). */
+let pendingUpdateCheckSource: string | null = null;
 
 // Debounce update checks to avoid duplicates when multiple close/quit events fire
 let lastUpdateCheckTimestamp = 0;
@@ -44,6 +153,174 @@ const UPDATE_CHECK_DEBOUNCE_MS = 30_000; // 30 seconds
 // Periodic update checks while the app is running (like Cursor/VS Code)
 const UPDATE_PERIODIC_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
 let periodicUpdateInterval: ReturnType<typeof setInterval> | null = null;
+
+// Silent retry / toast policy for sleep-wake and network flaps (see UPDATE_RETRY.md)
+const updateRetryController = new UpdateRetryController();
+let flapRetryCount = 0;
+let dnsRetryCount = 0;
+let updateErrorToastShown = false;
+let updateReadyToInstall = false;
+let pendingDelayedUpdateCheckTimer: ReturnType<typeof setTimeout> | null = null;
+/** Source of the pending delayed check; used to refund transient-retry budget if superseded. */
+let pendingDelayedUpdateCheckSource: string | null = null;
+/** Tier whose budget was consumed when scheduling a pending transient-retry. */
+let pendingTransientRetryTier: "flap" | "dns" | null = null;
+let powerMonitorUpdateChecksWired = false;
+let lastHandledUpdaterErrorAt = 0;
+const OS_RESUME_UPDATE_DELAY_MS = 3000;
+
+function clearPendingDelayedUpdateCheck(): void {
+  if (pendingDelayedUpdateCheckTimer) {
+    // Refund budget for an unfired silent retry; resume/unlock shares this timer.
+    const next = refundSupersededTransientRetry(
+      pendingDelayedUpdateCheckSource,
+      pendingTransientRetryTier,
+      flapRetryCount,
+      dnsRetryCount,
+    );
+    if (next.flapRetryCount !== flapRetryCount || next.dnsRetryCount !== dnsRetryCount) {
+      log.info("[UPDATE] Refunding transient-retry budget after superseded delayed check", {
+        pendingSource: pendingDelayedUpdateCheckSource,
+        pendingTier: pendingTransientRetryTier,
+        flapRetryCount: next.flapRetryCount,
+        dnsRetryCount: next.dnsRetryCount,
+      });
+    }
+    flapRetryCount = next.flapRetryCount;
+    dnsRetryCount = next.dnsRetryCount;
+    clearTimeout(pendingDelayedUpdateCheckTimer);
+    pendingDelayedUpdateCheckTimer = null;
+  }
+  pendingDelayedUpdateCheckSource = null;
+  pendingTransientRetryTier = null;
+}
+
+function resetUpdateErrorEpisode(reason: UpdateEpisodeResetReason = "manual-check"): void {
+  updateRetryController.resetEpisode();
+  const next = resetUpdateErrorEpisodeState();
+  flapRetryCount = next.flapRetryCount;
+  dnsRetryCount = next.dnsRetryCount;
+  updateErrorToastShown = next.updateErrorToastShown;
+  lastHandledUpdaterErrorAt = next.lastHandledUpdaterErrorAt;
+  if (shouldClearPendingDelayedCheckOnEpisodeReset(reason)) {
+    clearPendingDelayedUpdateCheck();
+  } else {
+    // Keep the scheduled check, but drop budget ownership — counters were reset.
+    pendingTransientRetryTier = null;
+  }
+}
+
+function scheduleDelayedUpdateCheck(
+  source: string,
+  delayMs: number,
+  bypassDebounce = false,
+  consumedRetryTier?: "flap" | "dns",
+): void {
+  clearPendingDelayedUpdateCheck();
+  pendingDelayedUpdateCheckSource = source;
+  pendingTransientRetryTier =
+    source === "transient-retry" && consumedRetryTier ? consumedRetryTier : null;
+  pendingDelayedUpdateCheckTimer = setTimeout(() => {
+    // Timer fired — do not refund; clear metadata without going through clearPending.
+    pendingDelayedUpdateCheckTimer = null;
+    pendingDelayedUpdateCheckSource = null;
+    pendingTransientRetryTier = null;
+    triggerUpdateCheckDebounced(source, bypassDebounce);
+  }, delayMs);
+  log.info(`[UPDATE] Scheduled delayed update check (${source}) in ${delayMs}ms`);
+}
+
+function emitUpdateErrorToast(tier: UpdateErrorTier, rawMessage: string): void {
+  if (updateReadyToInstall) {
+    log.info("[UPDATE] Suppressing update-error toast — update already ready to install", {
+      tier,
+      error: rawMessage.substring(0, 200),
+    });
+    return;
+  }
+  if (updateErrorToastShown) {
+    log.info("[UPDATE] Suppressing update-error toast — already shown this episode", {
+      tier,
+      error: rawMessage.substring(0, 200),
+    });
+    return;
+  }
+  updateErrorToastShown = true;
+  const canned = cannedMessageForTier(tier);
+  win?.webContents.send("update-error", canned);
+  win?.webContents.send("dh:track-event", "desktop_update_error", {
+    error_message: (rawMessage || "").substring(0, 200),
+    error_tier: tier,
+    app_version: app.getVersion(),
+    event_category: "Desktop",
+  });
+}
+
+function handleAutoUpdaterFailure(rawMessage: unknown, source: string): void {
+  const message = String(rawMessage || "Unknown update error");
+  const now = Date.now();
+  // Message-agnostic: the same failure often arrives via error event + promise.catch
+  // with slightly different strings; exact-match dedupe would double-count retries.
+  if (shouldIgnoreDuplicateUpdaterError(now, lastHandledUpdaterErrorAt, UPDATER_ERROR_DEDUPE_MS)) {
+    log.debug(`[UPDATE] Ignoring duplicate updater error within ${UPDATER_ERROR_DEDUPE_MS}ms`, {
+      source,
+      error: message.substring(0, 200),
+    });
+    return;
+  }
+  lastHandledUpdaterErrorAt = now;
+
+  // Prefer origin/dev episode counters so superseded-retry refund in
+  // clearPendingDelayedUpdateCheck stays authoritative. UpdateRetryController is
+  // still wired for resetEpisode + markReadyToInstall lifecycle.
+  const tier = classifyUpdateNetworkError(message);
+  log.error("[UPDATE] autoUpdater failure", { source, tier, error: message.substring(0, 300) });
+
+  if (updateReadyToInstall) {
+    log.info("[UPDATE] Update already ready to install — skipping retry/toast for failure", { source, tier });
+    return;
+  }
+
+  if (tier === "flap" || tier === "dns") {
+    const max = getMaxRetries(tier);
+    const current = tier === "flap" ? flapRetryCount : dnsRetryCount;
+    if (current < max) {
+      const delay = getRetryDelayMs(tier, current);
+      if (tier === "flap") flapRetryCount += 1;
+      else dnsRetryCount += 1;
+      log.info("[UPDATE] Silent retry for transient updater error", {
+        tier,
+        attempt: current + 1,
+        max,
+        delayMs: delay,
+        source,
+      });
+      scheduleDelayedUpdateCheck("transient-retry", delay, true, tier);
+      return;
+    }
+  }
+
+  emitUpdateErrorToast(tier, message);
+}
+
+function wirePowerMonitorUpdateChecks(): void {
+  if (powerMonitorUpdateChecksWired) return;
+  powerMonitorUpdateChecksWired = true;
+
+  powerMonitor.on("resume", () => {
+    log.info("[UPDATE] System resume — scheduling update check");
+    // Bypass debounce: a failed pre-sleep check may have just stamped lastUpdateCheckTimestamp.
+    // Replacing a pending transient-retry refunds that attempt's budget in clearPending.
+    scheduleDelayedUpdateCheck("os-resume", OS_RESUME_UPDATE_DELAY_MS, true);
+  });
+
+  if (process.platform === "darwin" || process.platform === "win32") {
+    powerMonitor.on("unlock-screen", () => {
+      log.info("[UPDATE] Screen unlock — scheduling update check");
+      scheduleDelayedUpdateCheck("os-unlock", OS_RESUME_UPDATE_DELAY_MS, true);
+    });
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Theme Settings Persistence (for smooth window startup without white flash)
@@ -58,6 +335,9 @@ interface DesktopSettings {
   sidebarCollapsed?: boolean;
   sidebarWidth?: number;
   localExec?: boolean;
+  authMode?: DesktopAuthMode;
+  /** True once we have decided whether to migrate a pre-authMode install. */
+  authPromptInitialized?: boolean;
 }
 
 const DEFAULT_SETTINGS: DesktopSettings = { theme: 'dark' };
@@ -167,6 +447,12 @@ function readDesktopSettingsFromDisk(): DesktopSettings {
       if (parsed && typeof parsed.localExec === 'boolean') {
         out.localExec = parsed.localExec;
       }
+      if (parsed && (parsed.authMode === 'cloud' || parsed.authMode === 'local')) {
+        out.authMode = parsed.authMode;
+      }
+      if (parsed && typeof parsed.authPromptInitialized === 'boolean') {
+        out.authPromptInitialized = parsed.authPromptInitialized;
+      }
       return out;
     }
   } catch (err) {
@@ -237,6 +523,30 @@ function writeDesktopSettings(settings: DesktopSettings): boolean {
   return true;
 }
 
+function getStoredAuthMode(): DesktopAuthMode | undefined {
+  return readDesktopSettings().authMode;
+}
+
+/** Pass `undefined` to forget the choice, which re-shows the welcome screen. */
+function setStoredAuthMode(mode: DesktopAuthMode | undefined): boolean {
+  const settings = readDesktopSettings();
+  if (settings.authMode === mode) return true;
+  settings.authMode = mode;
+  log.info('[SETTINGS] Auth mode set to:', mode ?? 'unset');
+  return writeDesktopSettings(settings);
+}
+
+function isAuthPromptInitialized(): boolean {
+  return readDesktopSettings().authPromptInitialized === true;
+}
+
+function markAuthPromptInitialized(): boolean {
+  const settings = readDesktopSettings();
+  if (settings.authPromptInitialized === true) return true;
+  settings.authPromptInitialized = true;
+  return writeDesktopSettings(settings);
+}
+
 function getBackgroundColorForTheme(): string {
   const settings = readDesktopSettings();
   const theme = settings.theme;
@@ -283,22 +593,46 @@ const pendingSessionEvents: SessionChangePayload[] = [];
 let backendBaseCache: string | null = null;
 
 async function resolveInitialPath(): Promise<string> {
+  let authMode: DesktopAuthMode | undefined;
   try {
+    authMode = getStoredAuthMode();
     const hasSessionCookie = await hasBackendSessionCookie();
-    const nextPath = hasSessionCookie ? '/app' : '/';
-    log.info('[STARTUP] initialAppPath selected:', nextPath);
-    if (!hasSessionCookie) {
-      emitRendererLog('warn', '[STARTUP] No session cookie present; user must log in');
-    } else {
-      emitRendererLog('info', '[STARTUP] Session detected, opening workspace');
+
+    const migrated = migrateUnsetAuthMode({
+      authMode,
+      alreadyInitialized: isAuthPromptInitialized(),
+    });
+    if (migrated.authMode !== authMode) {
+      setStoredAuthMode(migrated.authMode);
+      authMode = migrated.authMode;
     }
-    return nextPath;
+    if (migrated.markInitialized) {
+      markAuthPromptInitialized();
+    }
+
+    // Self-heal settings for users who signed in before authMode existed.
+    if (hasSessionCookie && authMode !== 'cloud') {
+      setStoredAuthMode('cloud');
+      authMode = 'cloud';
+    }
+
+    const initialPath = resolveStartupPath({ hasSessionCookie, authMode });
+    log.info('[STARTUP] initialAppPath selected:', initialPath);
+    emitRendererLog('info', '[STARTUP] Resolved initial path', {
+      initialPath,
+      hasSessionCookie,
+      authMode: authMode ?? 'unset',
+    });
+    return initialPath;
   } catch (err: any) {
     log.error('[STARTUP] Failed to resolve initial path:', err?.message);
-    emitRendererLog('error', '[STARTUP] Failed to resolve initial path; defaulting to home', {
-      error: err?.message
+    // Only a confirmed local-only choice justifies skipping the welcome screen.
+    const fallback = authMode === 'local' ? DESKTOP_WORKSPACE_PATH : DESKTOP_LOGIN_PATH;
+    emitRendererLog('error', '[STARTUP] Failed to resolve initial path', {
+      error: err?.message,
+      fallback,
     });
-    return '/';
+    return fallback;
   }
 }
 
@@ -357,6 +691,10 @@ function emitRendererLog(level: RendererLogLevel, message: string, data?: Record
 }
 
 function emitRendererSessionChanged(authenticated: boolean) {
+  // Remember how the user reached the workspace so the next launch can skip the
+  // welcome screen.
+  setStoredAuthMode(nextAuthMode(authenticated, getStoredAuthMode()));
+
   const target =
     (win && !win.isDestroyed() ? win : BrowserWindow.getAllWindows()[0]) || null;
 
@@ -451,79 +789,133 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-function normalizeReleaseNotes(releaseNotes: unknown): string {
-  if (!releaseNotes) {
-    return "";
-  }
-  if (typeof releaseNotes === "string") {
-    return releaseNotes;
-  }
-  if (Array.isArray(releaseNotes)) {
-    // electron-updater (GitHub provider) can send ReleaseNoteInfo[] (or strings)
-    return releaseNotes
-      .map((entry) => {
-        if (!entry) return "";
-        if (typeof entry === "string") return entry;
-        if (typeof entry === "object") {
-          const note = (entry as any).note;
-          if (typeof note === "string") return note;
-          const text = (entry as any).text;
-          if (typeof text === "string") return text;
-        }
-        try {
-          return JSON.stringify(entry);
-        } catch {
-          return String(entry);
-        }
-      })
-      .filter((s) => String(s).trim())
-      .join("\n");
-  }
+function pendingUpdateMarkerPath(): string {
+  return path.join(app.getPath("userData"), PENDING_UPDATE_MARKER_FILENAME);
+}
+
+function readyToInstallMarkerPath(): string {
+  return path.join(app.getPath("userData"), "ready-to-install-update.json");
+}
+
+function readReadyToInstallMarker(): ReadyToInstallMarker | null {
+  const markerPath = readyToInstallMarkerPath();
+  if (!fs.existsSync(markerPath)) return null;
   try {
-    return JSON.stringify(releaseNotes);
-  } catch {
-    return String(releaseNotes);
+    const raw = JSON.parse(fs.readFileSync(markerPath, "utf-8")) as unknown;
+    return parseReadyToInstallMarker(raw);
+  } catch (e) {
+    log.warn("[UPDATE] Failed to read ready-to-install marker", e);
+    return null;
   }
 }
 
-type PendingUpdateMarkerV2 = {
-  schemaVersion: 2;
-  /** Version running when user clicked "Install Now" */
-  previousVersion: string;
-  /** Version expected after relaunch */
-  targetVersion: string;
-  /** Normalized markdown */
-  releaseNotes: string;
-  /** When user clicked install */
-  createdAt: number;
-  /** Proof this came from in-app updater flow */
-  source: "auto-update";
-};
+function writeReadyToInstallMarker(info: { version: string; releaseNotes?: string }): void {
+  const marker: ReadyToInstallMarker = {
+    version: info.version,
+    releaseNotes: info.releaseNotes,
+    savedAt: Date.now(),
+  };
+  try {
+    fs.writeFileSync(readyToInstallMarkerPath(), JSON.stringify(marker, null, 2));
+  } catch (e) {
+    log.warn("[UPDATE] Failed to persist ready-to-install marker", e);
+  }
+}
 
-function isPendingUpdateMarkerV2(x: unknown): x is PendingUpdateMarkerV2 {
-  if (!x || typeof x !== "object") return false;
-  const o = x as any;
-  return (
-    o.schemaVersion === 2 &&
-    typeof o.previousVersion === "string" &&
-    typeof o.targetVersion === "string" &&
-    typeof o.releaseNotes === "string" &&
-    typeof o.createdAt === "number" &&
-    o.source === "auto-update"
+function clearReadyToInstallMarker(): void {
+  const markerPath = readyToInstallMarkerPath();
+  try {
+    if (fs.existsSync(markerPath)) {
+      fs.unlinkSync(markerPath);
+    }
+  } catch (e) {
+    log.warn("[UPDATE] Failed to clear ready-to-install marker", e);
+  }
+}
+
+/**
+ * Restore `updateReadyToInstall` after restart when a newer update was already
+ * downloaded, or clear stale cache/marker once that version is installed.
+ */
+function restoreUpdateReadyStateOnStartup(currentVersion: string): void {
+  const fromUpdater = getCachedUpdateVersionFromUpdater(autoUpdater as any);
+  const fromDisk = readReadyToInstallMarker();
+  const cachedVersion = pickPreferredCachedUpdateVersion(
+    fromUpdater,
+    fromDisk?.version,
+    compareVersions,
   );
+  const action = resolveStartupUpdateReadyAction(currentVersion, cachedVersion, compareVersions);
+
+  if (action === "restore" && cachedVersion) {
+    updateReadyToInstall = true;
+    updateRetryController.markReadyToInstall();
+    // Notes must match the preferred version — never reuse an older disk marker's notes.
+    const updaterNotes =
+      fromUpdater === cachedVersion
+        ? normalizeReleaseNotes((autoUpdater as any).updateInfo?.releaseNotes)
+        : undefined;
+    const releaseNotes = releaseNotesForRestoredUpdate(
+      cachedVersion,
+      fromDisk,
+      updaterNotes || undefined,
+    );
+    // Keep disk marker in sync so later cold starts still restore without a check.
+    if (!fromDisk || fromDisk.version !== cachedVersion) {
+      writeReadyToInstallMarker({
+        version: cachedVersion,
+        releaseNotes,
+      });
+    }
+    const source =
+      fromDisk?.version === cachedVersion
+        ? fromUpdater === cachedVersion
+          ? "both"
+          : "disk-marker"
+        : "autoUpdater";
+    log.info("[UPDATE] Restored updateReadyToInstall — pending update already downloaded", {
+      currentVersion,
+      pendingVersion: cachedVersion,
+      source,
+    });
+    // Mirror the live update-downloaded path so Install Now / Settings reflect the pending update.
+    // Send now and once more shortly after so subscriptions that attach post-loadURL still receive it.
+    const notifyPayload = buildRestoredUpdateDownloadedPayload(
+      cachedVersion,
+      releaseNotes,
+    );
+    const sendRestoredNotify = () => {
+      if (!updateReadyToInstall) return;
+      if (!win || win.isDestroyed()) return;
+      win.webContents.send("update-downloaded", notifyPayload);
+      log.info("[UPDATE] Sent update-downloaded for restored ready-to-install", {
+        version: notifyPayload.version,
+      });
+    };
+    sendRestoredNotify();
+    setTimeout(sendRestoredNotify, 1500);
+    return;
+  }
+
+  if (action === "clear-stale") {
+    log.info("[UPDATE] Clearing stale ready-to-install state — already on version", {
+      currentVersion,
+      cachedVersion,
+    });
+    clearReadyToInstallMarker();
+    try {
+      if ((autoUpdater as any).updateInfo) {
+        (autoUpdater as any).updateInfo = null;
+      }
+      if ((autoUpdater as any).updateInfoAndProvider) {
+        (autoUpdater as any).updateInfoAndProvider = null;
+      }
+    } catch (e) {
+      log.debug("[UPDATE] Could not clear autoUpdater cached update info", e);
+    }
+  }
 }
 
-type PendingUpdateMarkerV1 = {
-  version?: unknown;
-  releaseNotes?: unknown;
-  installedAt?: unknown;
-};
-
-function isPendingUpdateMarkerV1(x: unknown): x is Required<Pick<PendingUpdateMarkerV1, "version">> & PendingUpdateMarkerV1 {
-  if (!x || typeof x !== "object") return false;
-  const o = x as any;
-  return typeof o.version === "string" && String(o.version).trim().length > 0;
-}
 
 function readPendingUpdateMarker(pendingUpdatePath: string): PendingUpdateMarkerV2 | null {
   if (!fs.existsSync(pendingUpdatePath)) {
@@ -531,26 +923,10 @@ function readPendingUpdateMarker(pendingUpdatePath: string): PendingUpdateMarker
   }
   try {
     const raw = JSON.parse(fs.readFileSync(pendingUpdatePath, "utf-8")) as unknown;
-    if (isPendingUpdateMarkerV2(raw)) {
-      return raw;
+    const parsed = parsePendingUpdateMarker(raw);
+    if (parsed.ok) {
+      return parsed.marker;
     }
-    // Legacy schema (written by older builds): { version, releaseNotes?, installedAt? }
-    // We can safely migrate it to v2 format so upgrades from older versions still show the modal once.
-    if (isPendingUpdateMarkerV1(raw)) {
-      const o = raw as any;
-      const legacyInstalledAt =
-        typeof o.installedAt === "number" && Number.isFinite(o.installedAt) ? o.installedAt : Date.now();
-      return {
-        schemaVersion: 2,
-        previousVersion: "legacy",
-        targetVersion: String(o.version).trim(),
-        releaseNotes: normalizeReleaseNotes(o.releaseNotes),
-        createdAt: legacyInstalledAt,
-        source: "auto-update",
-      };
-    }
-
-    // Unknown/corrupt -> clear to avoid stale modals on future launches
     log.warn("[AUTO-UPDATE] Found corrupt pending update marker; clearing.", {});
     fs.unlinkSync(pendingUpdatePath);
     return null;
@@ -632,7 +1008,6 @@ function registerCoreDesktopIpcHandlers(): void {
     }
   });
 
-  // Open external links in the system browser (avoid Electron blank popup windows)
   ipcMain.handle("dh:open-external", async (_evt, url: string) => {
     try {
       const raw = String(url || "").trim();
@@ -731,50 +1106,97 @@ function registerCoreDesktopIpcHandlers(): void {
     return writeDesktopSettings(settings);
   });
 
+  // Welcome-screen choice: 'cloud' (signed in), 'local' (skipped), null (never asked)
+  ipcMain.handle("dh:get-auth-mode", () => getStoredAuthMode() ?? null);
+  ipcMain.handle("dh:save-auth-mode", (_evt, mode: unknown) => {
+    if (mode !== 'cloud' && mode !== 'local' && mode !== null && mode !== undefined) {
+      log.warn('[SETTINGS] Rejected invalid auth mode', { mode });
+      return false;
+    }
+    return setStoredAuthMode(mode ?? undefined);
+  });
+
+  ipcMain.handle("dh:secrets:get-environment", (_evt, ownerSub: unknown, envName: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string") return {};
+    return getEnvironmentSecrets(app.getPath("userData"), ownerSub, envName);
+  });
+  ipcMain.handle("dh:secrets:save-environment", (_evt, ownerSub: unknown, envName: unknown, variables: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string" || !variables || typeof variables !== "object") {
+      throw new Error("invalid secrets save payload");
+    }
+    saveEnvironmentSecrets(app.getPath("userData"), ownerSub, envName, variables as Record<string, string>);
+    return true;
+  });
+  ipcMain.handle("dh:secrets:merge-environment", (_evt, ownerSub: unknown, envName: unknown, incoming: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string" || !incoming || typeof incoming !== "object") {
+      throw new Error("invalid secrets merge payload");
+    }
+    return mergeEnvironmentSecrets(app.getPath("userData"), ownerSub, envName, incoming as Record<string, string>);
+  });
+  ipcMain.handle("dh:secrets:list-keys", (_evt, ownerSub: unknown, envName: unknown) => {
+    if (typeof ownerSub !== "string" || typeof envName !== "string") return [];
+    return listEnvironmentSecretKeys(app.getPath("userData"), ownerSub, envName);
+  });
+
+  ipcMain.handle("dh:sync-mcp-env-bridge", (_evt, payload: unknown) => {
+    if (!payload || typeof payload !== "object") {
+      throw new Error("invalid MCP env bridge payload");
+    }
+    const p = payload as {
+      ownerSub?: unknown;
+      activeEnvironment?: unknown;
+      variables?: unknown;
+    };
+    if (typeof p.ownerSub !== "string" || typeof p.activeEnvironment !== "string") {
+      throw new Error("ownerSub and activeEnvironment are required");
+    }
+    if (!p.variables || typeof p.variables !== "object") {
+      throw new Error("variables object is required");
+    }
+    syncActiveEnvironmentForMCP({
+      owlPostDir: OWLPOST_DIR,
+      userDataDir: app.getPath("userData"),
+      ownerSub: p.ownerSub,
+      activeEnvironment: p.activeEnvironment,
+      variables: p.variables as Record<string, string>,
+    });
+    return true;
+  });
+
+  ipcMain.handle("dh:get-mcp-setup", () => getMcpSetup());
+
+  ipcMain.handle("dh:last-response:get", (_evt, ownerSub: unknown, requestId: unknown) => {
+    if (typeof ownerSub !== "string" || typeof requestId !== "string") return null;
+    return getLastResponse(app.getPath("userData"), ownerSub, requestId);
+  });
+  ipcMain.handle("dh:last-response:save", (_evt, ownerSub: unknown, requestId: unknown, response: unknown) => {
+    if (typeof ownerSub !== "string" || typeof requestId !== "string" || !response || typeof response !== "object") {
+      throw new Error("invalid last-response save payload");
+    }
+    saveLastResponse(app.getPath("userData"), ownerSub, requestId, response as Record<string, unknown>);
+    return true;
+  });
+  ipcMain.handle("dh:last-response:delete", (_evt, ownerSub: unknown, requestId: unknown) => {
+    if (typeof ownerSub !== "string" || typeof requestId !== "string") return false;
+    deleteLastResponse(app.getPath("userData"), ownerSub, requestId);
+    return true;
+  });
+
   // Check for pending release notes (shown after auto-update restart)
   ipcMain.handle("get-pending-release-notes", () => {
     try {
-      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      const pendingUpdatePath = pendingUpdateMarkerPath();
       const marker = readPendingUpdateMarker(pendingUpdatePath);
       if (!marker) {
         return null;
       }
 
-      const currentVersion = app.getVersion();
-      const targetVersion = String(marker.targetVersion || "").trim();
-
-      // Version mismatch: never show stale modal; clear marker.
-      if (!targetVersion || currentVersion !== targetVersion) {
-        log.warn("[AUTO-UPDATE] Pending update marker targetVersion does not match running version; clearing.", {
-          currentVersion,
-          targetVersion,
-        });
-        try {
-          fs.unlinkSync(pendingUpdatePath);
-        } catch {}
-        return null;
-      }
-
-      // Fresh install / no-op safety: if previous == target, do not show.
-      if (marker.previousVersion === marker.targetVersion) {
-        log.warn("[AUTO-UPDATE] Pending update marker has no version transition; clearing.", {
-          currentVersion,
-        });
-        try {
-          fs.unlinkSync(pendingUpdatePath);
-        } catch {}
-        return null;
-      }
-
-      // Fresh install / stale file safety:
-      // Only show shortly after the updater-triggered relaunch, not days/weeks later.
-      // This prevents old markers from showing up after downloading a "fresh installer".
-      const maxAgeMs = 30 * 60 * 1000; // 30 minutes
-      const ageMs = Date.now() - marker.createdAt;
-      if (!(ageMs >= 0 && ageMs <= maxAgeMs)) {
-        log.warn("[AUTO-UPDATE] Pending update marker is too old; clearing.", {
-          targetVersion,
-          ageMs,
+      const decision = decidePendingReleaseNotes(marker, app.getVersion());
+      if (decision.action === "clear") {
+        log.warn("[AUTO-UPDATE] Pending update marker cleared by policy", {
+          reason: decision.reason,
+          currentVersion: app.getVersion(),
+          targetVersion: marker.targetVersion,
         });
         try {
           fs.unlinkSync(pendingUpdatePath);
@@ -783,13 +1205,13 @@ function registerCoreDesktopIpcHandlers(): void {
       }
 
       // One-shot consumption: return once, then delete so it won't show on future launches
-      // (prevents leftover modals after reinstalling the same version).
-      const payload = marker;
       try {
         fs.unlinkSync(pendingUpdatePath);
-        log.info("[AUTO-UPDATE] Consumed pending release notes marker", { targetVersion });
+        log.info("[AUTO-UPDATE] Consumed pending release notes marker", {
+          targetVersion: decision.marker.targetVersion,
+        });
       } catch {}
-      return payload;
+      return decision.marker;
     } catch (err: any) {
       log.error('[AUTO-UPDATE] Failed to read pending update info:', err?.message);
     }
@@ -799,7 +1221,7 @@ function registerCoreDesktopIpcHandlers(): void {
   // Clear pending release notes after modal is shown
   ipcMain.handle("clear-pending-release-notes", () => {
     try {
-      const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
+      const pendingUpdatePath = pendingUpdateMarkerPath();
       if (fs.existsSync(pendingUpdatePath)) {
         fs.unlinkSync(pendingUpdatePath);
         log.info('[AUTO-UPDATE] Cleared pending release notes');
@@ -809,6 +1231,112 @@ function registerCoreDesktopIpcHandlers(): void {
       log.error('[AUTO-UPDATE] Failed to clear pending update info:', err?.message);
     }
     return false;
+  });
+
+  ipcMain.handle("dh:get-sidecar-base", () => getSidecarBaseUrl());
+  ipcMain.handle("dh:has-backend-session", () => hasBackendSessionCookie());
+  ipcMain.handle("dh:reload-sidecar-protos", (_evt, collectionId?: unknown) => {
+    const id = typeof collectionId === "string" && collectionId.trim() ? collectionId.trim() : "sample";
+    return loadWorkspaceProtosIntoSidecar(id);
+  });
+  ipcMain.handle("dh:guest-workspace-bootstrap", async () => {
+    const boot = ensureGuestWorkspace();
+    await recomputeAllGuestCollectionStats().catch((err) => {
+      log.warn("[workspace] stats recompute on bootstrap failed", err);
+    });
+    return {
+      ...boot,
+      collections: listLocalCollections(),
+    };
+  });
+  ipcMain.handle("dh:guest-collection-save", (_evt, collection: LocalCollectionFile) => saveLocalCollection(collection));
+  ipcMain.handle("dh:guest-collections-list", () => listLocalCollections());
+  ipcMain.handle("dh:guest-proto-copy", async (_evt, sourcePath: string, collectionId?: unknown) => {
+    const colId = typeof collectionId === "string" && collectionId.trim() ? collectionId.trim() : "sample";
+    const name = copyProtoIntoCollectionWorkspace(sourcePath, colId);
+    await loadSidecarProtosForCollection(colId);
+    await recomputeGuestCollectionStats(colId);
+    return { name, collectionId: colId };
+  });
+  ipcMain.handle(
+    "dh:guest-proto-write",
+    async (
+      _evt,
+      payload: { scope?: string; collectionId?: string; files?: Record<string, string> },
+    ) => {
+      const scope = payload?.scope === "global" ? "global" : "collection";
+      const files = payload?.files || {};
+      const protos = writeGuestProtosScoped({
+        scope,
+        collectionId: payload?.collectionId,
+        files,
+      });
+      const collectionId =
+        scope === "collection" && payload?.collectionId?.trim()
+          ? payload.collectionId.trim()
+          : "sample";
+      if (scope === "collection") {
+        await loadSidecarProtosForCollection(collectionId);
+        await recomputeGuestCollectionStats(collectionId);
+      } else {
+        for (const col of listLocalCollections()) {
+          await recomputeGuestCollectionStats(col.id);
+        }
+      }
+      return { protos, scope, collectionId: payload?.collectionId };
+    },
+  );
+  ipcMain.handle(
+    "dh:guest-proto-list",
+    (_evt, payload: { scope?: string; collectionId?: string }) => {
+      const scope = payload?.scope === "global" ? "global" : "collection";
+      return listGuestProtosScoped({ scope, collectionId: payload?.collectionId });
+    },
+  );
+  ipcMain.handle(
+    "dh:guest-proto-delete",
+    async (_evt, payload: { scope?: string; collectionId?: string; name?: string }) => {
+      const scope = payload?.scope === "global" ? "global" : "collection";
+      if (!payload?.name?.trim()) {
+        throw new Error("proto name is required");
+      }
+      deleteGuestProtoScoped({
+        scope,
+        collectionId: payload?.collectionId,
+        name: payload.name,
+      });
+      try {
+        if (scope === "collection" && payload.collectionId?.trim()) {
+          await loadSidecarProtosForCollection(payload.collectionId);
+          await recomputeGuestCollectionStats(payload.collectionId);
+        } else if (scope === "global") {
+          for (const col of listLocalCollections()) {
+            await recomputeGuestCollectionStats(col.id);
+          }
+        }
+      } catch (err) {
+        log.warn("[workspace] sidecar reload after proto delete failed", {
+          scope,
+          collectionId: payload?.collectionId,
+          name: payload?.name,
+          err,
+        });
+      }
+      return { ok: true };
+    },
+  );
+  ipcMain.handle("dh:load-sidecar-protos-for-collection", async (_evt, collectionId: unknown) => {
+    if (typeof collectionId !== "string" || !collectionId.trim()) {
+      throw new Error("collectionId is required");
+    }
+    const merged = await loadSidecarProtosForCollection(collectionId.trim());
+    return { ok: true, fileCount: Object.keys(merged).length };
+  });
+  ipcMain.handle("dh:recompute-guest-collection-stats", async (_evt, collectionId: unknown) => {
+    if (typeof collectionId !== "string" || !collectionId.trim()) {
+      throw new Error("collectionId is required");
+    }
+    return recomputeGuestCollectionStats(collectionId.trim());
   });
 
   coreDesktopIpcHandlersRegistered = true;
@@ -837,15 +1365,12 @@ function registerUpdaterIpcHandlers(): void {
       // Get update info from argument or from autoUpdater cache
       const updateInfo = updateInfoArg || (autoUpdater as any).updateInfo;
       if (updateInfo) {
-        const pendingUpdatePath = path.join(app.getPath('userData'), 'pending-update.json');
-        const pendingData: PendingUpdateMarkerV2 = {
-          schemaVersion: 2,
+        const pendingUpdatePath = pendingUpdateMarkerPath();
+        const pendingData = buildPendingUpdateMarker({
           previousVersion: app.getVersion(),
           targetVersion: String(updateInfo.version || "").trim(),
-          releaseNotes: normalizeReleaseNotes(updateInfo.releaseNotes),
-          createdAt: Date.now(),
-          source: "auto-update",
-        };
+          releaseNotes: updateInfo.releaseNotes,
+        });
         fs.writeFileSync(pendingUpdatePath, JSON.stringify(pendingData, null, 2));
         log.info('[AUTO-UPDATE] Saved pending update info for post-restart modal', {
           previousVersion: pendingData.previousVersion,
@@ -854,6 +1379,12 @@ function registerUpdaterIpcHandlers(): void {
       }
     } catch (err: any) {
       log.error('[AUTO-UPDATE] Failed to save pending update info:', err?.message);
+    }
+    // Do not clear ready-to-install-update.json here. If quit/install aborts,
+    // the downloaded package can remain on disk while startup restore / Install
+    // Now would be lost. Startup clear-stale removes the marker after install.
+    if (shouldClearReadyToInstallMarkerBeforeQuitAndInstall()) {
+      clearReadyToInstallMarker();
     }
     autoUpdater.quitAndInstall();
   });
@@ -912,24 +1443,16 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       allowPrerelease: autoUpdater.allowPrerelease
     });
 
-    autoUpdater.on("error", (e) => {
-    log.error("autoUpdater error:", e);
-    // Send to renderer for user notification
-    win?.webContents.send("update-error", e.message);
-    // Track update error via analytics
-    win?.webContents.send("dh:track-event", "desktop_update_error", {
-      error_message: (e.message || '').substring(0, 200),
-      app_version: app.getVersion(),
-      event_category: 'Desktop',
+    autoUpdaterEvents.on("error", (e) => {
+      handleAutoUpdaterFailure(e?.message || String(e), "autoUpdater-error-event");
     });
-  });
 
-    autoUpdater.on("checking-for-update", () => {
+    autoUpdaterEvents.on("checking-for-update", () => {
     log.info("Checking for updates...");
     win?.webContents.send("checking-for-update");
   });
 
-    autoUpdater.on("update-available", (info) => {
+    autoUpdaterEvents.on("update-available", (info) => {
     const currentVersion = app.getVersion();
     const availableVersion = info.version;
     
@@ -937,11 +1460,13 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       current: currentVersion,
       available: availableVersion
     });
-    
-    // Verify that the available version is actually newer
+
+    // Verify that the available version is actually newer before ending the
+    // error episode. Resetting early would wipe retry counters and cancel a
+    // pending silent retry when the report is stale/equal.
     const versionComparison = compareVersions(availableVersion, currentVersion);
     
-    if (versionComparison <= 0) {
+    if (!shouldEndErrorEpisodeOnUpdateAvailable(versionComparison)) {
       log.warn("Available update is not newer than current version - canceling download", {
         current: currentVersion,
         available: availableVersion,
@@ -959,6 +1484,8 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       
       return;
     }
+
+    resetUpdateErrorEpisode("update-available");
     
     log.info("Available update is newer, allowing download");
     
@@ -969,17 +1496,18 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     });
   });
 
-    autoUpdater.on("update-not-available", () => {
+    autoUpdaterEvents.on("update-not-available", () => {
     log.info("Update not available");
+    resetUpdateErrorEpisode("update-not-available");
     win?.webContents.send("update-not-available");
   });
 
-    autoUpdater.on("download-progress", (progress) => {
+    autoUpdaterEvents.on("download-progress", (progress) => {
     log.info(`Download progress: ${progress.percent}%`);
     win?.webContents.send("download-progress", progress);
   });
 
-    autoUpdater.on("update-downloaded", (info) => {
+    autoUpdaterEvents.on("update-downloaded", (info) => {
     const currentVersion = app.getVersion();
     const downloadedVersion = info.version;
     
@@ -1010,6 +1538,30 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
       } catch (e) {
         log.warn("Could not clear update cache", e);
       }
+
+      // Do not wipe a newer pending ready-to-install marker. A stale/equal
+      // update-downloaded event must not delete Install Now across restart.
+      const pendingMarker = readReadyToInstallMarker();
+      if (
+        shouldClearReadyToInstallOnStaleDownload(
+          currentVersion,
+          downloadedVersion,
+          pendingMarker?.version,
+          compareVersions,
+        )
+      ) {
+        clearReadyToInstallMarker();
+        updateReadyToInstall = false;
+      } else {
+        // Keep Install Now in this session as well as across restart.
+        updateReadyToInstall = true;
+        updateRetryController.markReadyToInstall();
+        log.info("Preserving ready-to-install marker despite stale update-downloaded", {
+          current: currentVersion,
+          staleDownloaded: downloadedVersion,
+          pendingVersion: pendingMarker?.version,
+        });
+      }
       
       // Don't send update-downloaded event to renderer - not a real update
       return;
@@ -1018,6 +1570,14 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     log.info("Downloaded version is newer, notifying user", {
       current: currentVersion,
       downloaded: downloadedVersion
+    });
+
+    resetUpdateErrorEpisode("update-downloaded");
+    updateReadyToInstall = true;
+    updateRetryController.markReadyToInstall();
+    writeReadyToInstallMarker({
+      version: info.version,
+      releaseNotes: normalizeReleaseNotes(info.releaseNotes),
     });
     
     // Only show notification if it's actually a newer version
@@ -1035,33 +1595,27 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
     // NO automatic quitAndInstall() here - user controls when to install
   });
 
-    // Clear any stale update notifications on startup
-    // Check if there's a cached "update downloaded" state for the current version
-    const currentVersion = app.getVersion();
-    try {
-      const cachedUpdateInfo = (autoUpdater as any).updateInfo;
-      if (cachedUpdateInfo && cachedUpdateInfo.version === currentVersion) {
-        log.info("Clearing stale update notification - already on version", { currentVersion });
-        (autoUpdater as any).updateInfo = null;
-      }
-    } catch (e) {
-      // Ignore errors - updateInfo might not be accessible yet
-      log.debug("Could not check for stale updates on startup", e);
-    }
+    // Restore ready-to-install across restarts (or clear stale after install)
+    restoreUpdateReadyStateOnStartup(app.getVersion());
 
     autoUpdaterWired = true;
     autoUpdaterReady = true;
     log.info("[AUTO-UPDATE] Auto-updater is ready to serve renderer requests");
     if (pendingUpdateCheckRequested) {
       pendingUpdateCheckRequested = false;
-      log.info("[AUTO-UPDATE] Running update check queued before updater initialization");
-      triggerUpdateCheckDebounced("queued-before-ready", true);
+      const queuedSource = resolveFlushedUpdateCheckSource(pendingUpdateCheckSource);
+      pendingUpdateCheckSource = null;
+      log.info("[AUTO-UPDATE] Running update check queued before updater initialization", {
+        source: queuedSource,
+      });
+      triggerUpdateCheckDebounced(queuedSource, true);
     }
   }
 
   // Non-blocking automatic check after startup
   // Backend handles GitHub authentication; desktop app needs no token
   if (isAutoUpdateAllowedInCurrentRuntime()) {
+    wirePowerMonitorUpdateChecks();
     setTimeout(() => {
       log.info("Starting auto-update check...");
       triggerUpdateCheckDebounced("startup");
@@ -1091,6 +1645,7 @@ function wireAutoUpdate(channel: "dev" | "test" | "prod") {
 function triggerUpdateCheckDebounced(source: string, bypassDebounce = false, notifyRendererWhenQueued = false): void {
   if (!autoUpdaterReady) {
     pendingUpdateCheckRequested = true;
+    pendingUpdateCheckSource = mergePendingUpdateCheckSource(pendingUpdateCheckSource, source);
     if (notifyRendererWhenQueued) {
       win?.webContents.send("update-check-queued");
     }
@@ -1101,6 +1656,10 @@ function triggerUpdateCheckDebounced(source: string, bypassDebounce = false, not
   if (!isAutoUpdateAllowedInCurrentRuntime()) {
     log.info(`[UPDATE] Skipping update check (${source}) — development mode. Set DH_ALLOW_AUTO_UPDATE=1 to enable.`);
     return;
+  }
+
+  if (isManualUpdateCheckSource(source)) {
+    resetUpdateErrorEpisode("manual-check");
   }
   
   const now = Date.now();
@@ -1113,7 +1672,21 @@ function triggerUpdateCheckDebounced(source: string, bypassDebounce = false, not
   
   lastUpdateCheckTimestamp = now;
   log.info(`[UPDATE] Triggering update check (${source})`);
-  autoUpdater.checkForUpdates().catch(err => log.error(`[UPDATE] checkForUpdates failed (${source}):`, err));
+  autoUpdater
+    .checkForUpdates()
+    .then((result) => {
+      const downloadPromise = (result as { downloadPromise?: Promise<unknown> } | null)?.downloadPromise;
+      if (downloadPromise) {
+        downloadPromise.catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          handleAutoUpdaterFailure(msg, `downloadPromise:${source}`);
+        });
+      }
+    })
+    .catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      handleAutoUpdaterFailure(msg, `checkForUpdates:${source}`);
+    });
 }
 
 // --------------------------------------------------------
@@ -1238,6 +1811,13 @@ function setupApplicationMenu(): void {
     {
       label: "Help",
       submenu: [
+        ...(!isMac ? [{
+          label: "Check for Updates…",
+          click: () => {
+            log.info("[MENU] Check for Updates clicked");
+            triggerUpdateCheckDebounced("menu-check-for-updates", true);
+          }
+        }, { type: "separator" as const }] : []),
         {
           label: "Help Guide",
           click: () => {
@@ -1446,13 +2026,58 @@ async function completeAuthCallback(callbackUrl: string): Promise<{ nextLocation
   return { nextLocation: response.headers.get("location") || undefined };
 }
 
-async function openAuthWindow(loginUrl: string) {
+function normalizeDesktopOAuthLoginUrl(loginUrl: string): string {
+  const registeredScheme = getOAuthScheme(!!process.defaultApp);
+  try {
+    const u = new URL(loginUrl);
+    if (u.searchParams.get("source") !== "desktop") {
+      return loginUrl;
+    }
+    const normalizedReturnTo = `${registeredScheme}://callback`;
+    if (u.searchParams.get("returnTo") !== normalizedReturnTo) {
+      u.searchParams.set("returnTo", normalizedReturnTo);
+      return u.toString();
+    }
+  } catch {
+    /* keep original loginUrl */
+  }
+  return loginUrl;
+}
+
+async function openAuthWindow(loginUrl: string): Promise<OpenAuthWindowResult> {
   try {
     // Ensure URL is valid; fallback to backend /login if not
     new URL(loginUrl);
   } catch {
     const base = getBackendBase();
     loginUrl = `${base}/login?source=desktop`;
+  }
+
+  loginUrl = normalizeDesktopOAuthLoginUrl(loginUrl);
+
+  const backendBase = getBackendBase();
+  let healthStatus: number | null = null;
+  let healthError: string | null = null;
+  try {
+    const healthResp = await fetch(`${backendBase}/health`, { signal: AbortSignal.timeout(3000) });
+    healthStatus = healthResp.status;
+  } catch (err: any) {
+    healthError = err?.message || String(err);
+  }
+
+  if (healthStatus !== 200) {
+    const detail = healthError || `HTTP ${healthStatus ?? 'unreachable'}`;
+    log.error('[AUTH] Backend not reachable; refusing to open browser', { backendBase, detail });
+    emitRendererLog('error', '[AUTH] Backend not reachable', { backendBase, detail });
+    const isLocalDevApi = /localhost|127\.0\.0\.1/.test(backendBase);
+    const helpText = isLocalDevApi
+      ? 'This build is pointed at a local API. To sign in from source, run "make desktop" from the repo (starts the API on :8080). Downloaded builds should use the cloud API — reinstall from owlpostapp.com/download or rebuild with DESKTOP_API_URL set.\n\nTo use Owlpost without signing in, choose "Continue without account" on the welcome screen.'
+      : 'Check your internet connection and try again. If the problem persists, visit owlpostapp.com/support.';
+    dialog.showErrorBox(
+      'Backend not reachable',
+      `Owlpost could not reach the API at ${backendBase}.\n\n${helpText}\n\n(${detail})`
+    );
+    return { ok: false, blocked: true };
   }
   
   // Use system browser instead of embedded BrowserWindow
@@ -1476,11 +2101,15 @@ async function openAuthWindow(loginUrl: string) {
   } catch (err: any) {
     log.error('[AUTH] Failed to open system browser:', err?.message);
     emitRendererLog('error', '[AUTH] Failed to open system browser', { error: err?.message });
-    throw err;
+    dialog.showErrorBox(
+      'Could not open browser',
+      'Owlpost could not open your default browser for sign-in. Check that a default browser is configured and try again.'
+    );
+    return { ok: false, blocked: true };
   }
-  
-  // Note: Callback will be handled by app.on('open-url') listener
-  // which intercepts datahopper://callback?code=...&state=...
+
+  // Callback is handled by open-url (macOS) or second-instance/argv (Windows/Linux).
+  return { ok: true };
 }
 
 function getBackendBase(): string {
@@ -1495,6 +2124,14 @@ function getBackendBase(): string {
 }
 
 async function createWindow(pathSuffix: string = '/') {
+  if (win && !win.isDestroyed()) {
+    log.info('[WINDOW] Reusing existing window', { pathSuffix });
+    const targetUrl = getFrontendUrl(pathSuffix);
+    await win.loadURL(targetUrl);
+    focusMainWindow();
+    return;
+  }
+
   log.info("createWindow starting", {
     isPackaged: app.isPackaged,
     appPath: app.getAppPath(),
@@ -1511,12 +2148,20 @@ async function createWindow(pathSuffix: string = '/') {
 
   const isMac = process.platform === 'darwin';
   const isWinOrLinux = process.platform === 'win32' || process.platform === 'linux';
+  const windowIcon = getAppIcon();
+  const iconPath = resolveAppIconPath();
+  log.info("[WINDOW] App icon", {
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    iconPath: iconPath ?? "(not found)",
+    hasIcon: Boolean(windowIcon),
+  });
 
   win = new BrowserWindow({
     width: 1280,
     height: 800,
     title: "Owlpost",
-    icon: path.join(__dirname, "../../frontend/public/assets/datahopper_logo/owlpost_logo_256x256.png"),
+    ...(windowIcon ? { icon: windowIcon } : {}),
     // Prevent white flash: don't show until content is ready
     show: false,
     // Match user's theme preference as fallback color
@@ -1578,27 +2223,44 @@ async function createWindow(pathSuffix: string = '/') {
   // This prevents the WebView from trying to load datahopper:// URLs
   // and instead triggers the protocol handler
   win.webContents.on('will-navigate', (event, navigationUrl) => {
-    if (navigationUrl.startsWith('datahopper://')) {
+    if (isAnyOAuthDeepLink(navigationUrl)) {
       event.preventDefault();
-      log.info('[NAVIGATION] Intercepted datahopper:// navigation in WebView:', navigationUrl);
+      log.info('[NAVIGATION] Intercepted OAuth deep-link navigation in WebView:', navigationUrl);
       log.info('[NAVIGATION] Re-routing intercepted URL through app protocol handler');
       emitRendererLog('info', '[NAVIGATION] Intercepted deep-link inside WebView', { navigationUrl });
-      
-      // Manually trigger the open-url handler (same as system protocol activation)
-      app.emit('open-url', event, navigationUrl);
-    } else {
-      log.info('[NAVIGATION] will-navigate ->', navigationUrl);
-      emitRendererLog('info', '[NAVIGATION] will-navigate', { navigationUrl });
+      enqueueDeepLink(navigationUrl);
+      return;
+    }
+
+    if (isDesktopLogoutUrl(navigationUrl)) {
+      void handleDesktopLogoutNavigation(event, navigationUrl, "will-navigate");
+      return;
+    }
+
+    log.info('[NAVIGATION] will-navigate ->', navigationUrl);
+    emitRendererLog('info', '[NAVIGATION] will-navigate', { navigationUrl });
+  });
+
+  win.webContents.on('will-redirect', (event, navigationUrl) => {
+    if (isAnyOAuthDeepLink(navigationUrl)) {
+      event.preventDefault();
+      log.info('[NAVIGATION] Intercepted OAuth deep-link redirect in WebView:', navigationUrl);
+      emitRendererLog('info', '[NAVIGATION] Intercepted deep-link redirect inside WebView', { navigationUrl });
+      enqueueDeepLink(navigationUrl);
+      return;
+    }
+
+    if (isDesktopLogoutUrl(navigationUrl)) {
+      void handleDesktopLogoutNavigation(event, navigationUrl, "will-redirect");
+      return;
     }
   });
   
-  // macOS: Trigger update check when user closes the window (red button / Cmd+W)
-  // This fires BEFORE the window is destroyed, while app stays resident.
-  // We bypass debounce here since closing the window is a deliberate user action.
-  if (process.platform === "darwin") {
+  // Trigger update check when user closes the window (before destroy).
+  if (process.platform === "darwin" || process.platform === "win32") {
     win.on('close', () => {
-      log.info("[UPDATE] Main window closing on macOS — triggering update check");
-      triggerUpdateCheckDebounced("macos-window-close", true); // bypass debounce
+      log.info("[UPDATE] Main window closing — triggering update check", { platform: process.platform });
+      triggerUpdateCheckDebounced(`${process.platform}-window-close`, true);
     });
   }
   
@@ -1606,7 +2268,6 @@ async function createWindow(pathSuffix: string = '/') {
   win.on('closed', () => {
     rendererReady = false;
     pendingRendererLogs.length = 0;
-    pendingSessionEvents.length = 0;
     win = null;
   });
 
@@ -1795,110 +2456,178 @@ async function registerProtocolHandler() {
   });
 }
 
-// Handle deep-link activation (macOS: open-url event)
-app.on('open-url', async (event, url) => {
-  event.preventDefault();
-  log.info('[PROTOCOL] Received deep-link:', url);
-  emitRendererLog('info', '[PROTOCOL] Received deep-link', { url });
-  // Track deep-link received via analytics
-  win?.webContents.send("dh:track-event", "desktop_deep_link_received", {
-    link_type: url.startsWith('datahopper://callback') ? 'auth_callback' : 'other',
-    event_category: 'Desktop',
+let deepLinkQueue: string[] = [];
+let deepLinkDrainPromise: Promise<void> | null = null;
+
+const focusMainWindow = () => {
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+};
+
+async function ensureMainWindow(pathSuffix: string = DESKTOP_WORKSPACE_PATH): Promise<BrowserWindow> {
+  if (win && !win.isDestroyed()) {
+    focusMainWindow();
+    return win;
+  }
+  await createWindow(pathSuffix);
+  if (!win || win.isDestroyed()) {
+    throw new Error("Failed to create main window");
+  }
+  return win;
+}
+
+function registerDatahopperProtocol() {
+  const defaultApp = !!process.defaultApp;
+  const scheme = getOAuthScheme(defaultApp);
+  const reg = getProtocolRegistrationArgs(process.argv, process.execPath, defaultApp);
+
+  // Packaged builds always reclaim datahopper:// so dev Electron cannot steal OAuth callbacks.
+  if (!defaultApp) {
+    app.setAsDefaultProtocolClient(scheme);
+    log.info("[PROTOCOL] Registered packaged OAuth scheme", { scheme });
+    return;
+  }
+
+  const isRegistered =
+    reg.execPath && reg.args
+      ? app.isDefaultProtocolClient(scheme, reg.execPath, reg.args)
+      : app.isDefaultProtocolClient(scheme);
+  if (isRegistered) {
+    log.info("[PROTOCOL] OAuth scheme already registered", { scheme, defaultApp });
+    return;
+  }
+
+  if (reg.execPath && reg.args) {
+    app.setAsDefaultProtocolClient(scheme, reg.execPath, reg.args);
+  } else {
+    app.setAsDefaultProtocolClient(scheme);
+  }
+  log.info("[PROTOCOL] Registered OAuth scheme", { scheme, defaultApp });
+}
+
+function enqueueDeepLink(url: string) {
+  if (!deepLinkQueue.includes(url)) {
+    deepLinkQueue.push(url);
+  }
+  if (!app.isReady()) {
+    return;
+  }
+  void drainDeepLinkQueue();
+}
+
+async function drainDeepLinkQueue(): Promise<void> {
+  if (deepLinkDrainPromise) {
+    return deepLinkDrainPromise;
+  }
+
+  deepLinkDrainPromise = (async () => {
+    while (deepLinkQueue.length > 0) {
+      const url = deepLinkQueue.shift()!;
+      await handleDeepLink(url);
+    }
+  })().finally(() => {
+    deepLinkDrainPromise = null;
   });
-  
-  // Close auth window if it's still open
-  if (authWindow && !authWindow.isDestroyed()) {
-    authWindow.close();
-    authWindow = null;
-  }
-  
-  // Parse callback URL to extract Auth0 code/state
-  // Example: datahopper://callback or datahopper://callback?code=...&state=...
-  if (url.startsWith('datahopper://callback')) {
-    try {
-      // If the backend already authenticated the user and set the session cookie,
-      // it redirects to datahopper://callback (without query params).
-      // In this case, just show the main window - no need to hit /callback again.
-      const urlObj = new URL(url);
-      const hasCodeParam = urlObj.searchParams.has('code');
-      const sessionParam = urlObj.searchParams.get('session');
-      log.info('[PROTOCOL] Parsed deep-link params:', {
-        hasCodeParam,
-        hasSessionParam: Boolean(sessionParam),
-        rawQuery: urlObj.search
-      });
-      emitRendererLog('info', '[PROTOCOL] Parsed deep-link params', {
-        hasCodeParam,
-        hasSessionParam: Boolean(sessionParam),
-        rawQuery: urlObj.search
-      });
-      
-      // If session cookie was passed through deep-link, set it in Electron's session
-      // This is critical because the browser's cookie store doesn't transfer to Electron
-      if (sessionParam) {
-        try {
-          await setBackendSessionCookie(sessionParam);
-          emitRendererLog('info', '[PROTOCOL] ✅ Session cookie stored from deep-link');
-          emitRendererSessionChanged(true);
-        } catch (err: any) {
-          log.error('[PROTOCOL] ❌ Failed to set session cookie:', err?.message, err?.stack);
-          emitRendererLog('error', '[PROTOCOL] ❌ Failed to set session cookie', {
-            error: err?.message
-          });
-        }
-      } else {
-        log.warn('[PROTOCOL] Deep-link did not include session param; cookie sync will be skipped');
-        emitRendererLog('warn', '[PROTOCOL] Deep-link missing session param; cookie sync skipped');
-      }
-      
-      if (!hasCodeParam) {
-        // User is already authenticated (session passed via deep-link), just show the app
-        log.info('[PROTOCOL] Deep-link callback without code param - user already authenticated');
-        emitRendererLog('info', '[PROTOCOL] Deep-link without code param; assuming authenticated');
-        if (win && !win.isDestroyed()) {
-          const targetUrl = getFrontendUrl('/app');
-          log.info('[PROTOCOL] Navigating to app (no code)', { targetUrl });
-          await win.loadURL(targetUrl);
-          win.show();
-          win.focus();
-        }
-      } else {
-        // Complete Auth0 callback via net.fetch so we can capture cookies directly
-        const callbackUrl = url.replace('datahopper://callback', getBackendBase() + '/callback');
-        try {
-          const { nextLocation } = await completeAuthCallback(callbackUrl);
-          // Use getFrontendUrl to ensure dev server is used in dev mode
-          const target = getFrontendUrl('/app');
-          if (win && !win.isDestroyed()) {
-            await win.loadURL(target);
-            log.info('[PROTOCOL] Navigating to post-auth target', { target, originalNextLocation: nextLocation });
-            win.show();
-            win.focus();
-          }
-        } catch (err: any) {
-          log.error('[PROTOCOL] Failed to complete callback via net.fetch, falling back to window load', {
-            error: err?.message
-          });
-          if (win && !win.isDestroyed()) {
-            await win.loadURL(callbackUrl);
-            win.show();
-            win.focus();
-          }
-        }
-      }
-    } catch (err: any) {
-      log.error('[PROTOCOL] Failed to handle callback:', err?.message);
-    }
-  } else if (url.startsWith('datahopper://')) {
-    // Other deep-link routes (future extension)
-    log.info('[PROTOCOL] Other deep-link route:', url);
-    if (win && !win.isDestroyed()) {
-      win.show();
-      win.focus();
-    }
-  }
+
+  return deepLinkDrainPromise;
+}
+
+async function navigateMainWindow(pathSuffix: string): Promise<void> {
+  const mainWin = await ensureMainWindow(pathSuffix);
+  const targetUrl = getFrontendUrl(pathSuffix);
+  log.info("[PROTOCOL] Navigating main window", { targetUrl, pathSuffix });
+  await mainWin.loadURL(targetUrl);
+  focusMainWindow();
+}
+
+const authHandoff = createAuthHandoff({
+  defaultApp: !!process.defaultApp,
+  openAuthWindow,
+  setSessionCookie: setBackendSessionCookie,
+  completeAuthCallback,
+  getBackendBase,
+  clearBackendSessionCookie,
+  emitSessionChanged: emitRendererSessionChanged,
+  emitRendererLog,
+  navigateMainWindow,
+  loadCallbackFallback: async (callbackUrl: string) => {
+    const mainWin = await ensureMainWindow(DESKTOP_WORKSPACE_PATH);
+    await mainWin.loadURL(callbackUrl);
+    focusMainWindow();
+  },
+  log,
 });
 
+async function handleDesktopLogoutNavigation(
+  event: { preventDefault: () => void },
+  navigationUrl: string,
+  source: "will-navigate" | "will-redirect",
+): Promise<void> {
+  if (!isDesktopLogoutUrl(navigationUrl)) {
+    return;
+  }
+  event.preventDefault();
+  const returnTo = parseDesktopLogoutReturnTo(navigationUrl);
+  log.info(`[NAVIGATION] Intercepted desktop logout ${source}:`, navigationUrl);
+  emitRendererLog("info", `[NAVIGATION] Intercepted desktop logout ${source}`, { navigationUrl, returnTo });
+  void authHandoff.completeLogout(returnTo);
+}
+
+async function handleDeepLink(url: string): Promise<void> {
+  log.info("[PROTOCOL] Received deep-link:", url);
+  emitRendererLog("info", "[PROTOCOL] Received deep-link", { url });
+  const isAuthCallback = isAuthCallbackUrl(url, !!process.defaultApp);
+  win?.webContents.send("dh:track-event", "desktop_deep_link_received", {
+    link_type: isAuthCallback ? "auth_callback" : "other",
+    event_category: "Desktop",
+  });
+
+  if (await authHandoff.onProtocolUrl(url)) {
+    return;
+  }
+
+  if (isAnyOAuthDeepLink(url)) {
+    log.info("[PROTOCOL] Other deep-link route:", url);
+    await ensureMainWindow("/");
+    focusMainWindow();
+  }
+}
+
+// Windows/Linux: reuse the running instance when the browser opens datahopper://
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  log.warn(
+    "[APP] Another Owlpost instance is already running. Close Owlpost.app (or other Electron dev instances) and retry.",
+  );
+  app.quit();
+} else {
+  app.on("second-instance", (_event, commandLine) => {
+    log.info("[PROTOCOL] second-instance", { commandLine });
+    const url = extractDeepLinkFromArgv(commandLine);
+    if (url) {
+      enqueueDeepLink(url);
+    }
+    focusMainWindow();
+  });
+
+  if (process.platform === "win32" || process.platform === "linux") {
+    const url = extractDeepLinkFromArgv(process.argv);
+    if (url) {
+      enqueueDeepLink(url);
+    }
+  }
+}
+
+// Handle deep-link activation (macOS: open-url event)
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  enqueueDeepLink(url);
+});
+
+if (gotSingleInstanceLock) {
 app.whenReady().then(async () => {
   // Ensure userData directory is set for persistent storage
   const userDataPath = app.getPath('userData');
@@ -1911,12 +2640,7 @@ app.whenReady().then(async () => {
     log.warn('[SESSION] Storage path is empty; cookies may not persist to disk');
   }
   
-  // Register datahopper:// protocol for OAuth callbacks
-  // Must be called after app is ready
-  if (!app.isDefaultProtocolClient('datahopper')) {
-    app.setAsDefaultProtocolClient('datahopper');
-    log.info('[PROTOCOL] Registered datahopper:// protocol handler');
-  }
+  registerDatahopperProtocol();
   
   await registerProtocolHandler();
   
@@ -1943,11 +2667,19 @@ app.whenReady().then(async () => {
   registerCoreDesktopIpcHandlers();
   registerUpdaterIpcHandlers();
 
+  const sidecarBase = await startSidecar();
+  if (!sidecarBase) {
+    log.warn("[STARTUP] Sidecar unavailable; guest-local API features degraded");
+  } else {
+    await loadWorkspaceProtosIntoSidecar();
+  }
+
   initialAppPath = await resolveInitialPath();
   
   if (!ipcHandlersRegistered) {
     ipcMain.handle("dh:request", handleNodeRequest);
     ipcMain.handle("dh:grpc-invoke", handleGrpcInvoke);
+    ipcMain.handle("dh:cancel-in-flight-request", () => cancelInFlightRequest());
     ipcMain.handle("dh:grpc-stream-open", handleGrpcStreamOpen);
     ipcMain.handle("dh:grpc-stream-send", handleGrpcStreamSend);
     ipcMain.handle("dh:grpc-stream-end", handleGrpcStreamEnd);
@@ -1959,7 +2691,11 @@ app.whenReady().then(async () => {
     ipcMain.handle("dh:grpc-bidi-stream-end", handleGrpcBidiStreamEnd);
     ipcMain.handle("dh:grpc-bidi-stream-cancel", handleGrpcBidiStreamCancel);
     ipcMain.handle("dh:open-auth-window", (_event, loginUrl: string) => {
-      return openAuthWindow(loginUrl);
+      return authHandoff.beginLogin(loginUrl);
+    });
+    ipcMain.handle("dh:complete-logout", async (_event, returnTo?: string) => {
+      await authHandoff.completeLogout(returnTo);
+      return { ok: true };
     });
     ipcHandlersRegistered = true;
   }
@@ -1967,8 +2703,10 @@ app.whenReady().then(async () => {
   // Set up custom application menu (macOS)
   setupApplicationMenu();
   
-  createWindow(initialAppPath);
+  await createWindow(initialAppPath);
+  await drainDeepLinkQueue();
 });
+}
 
 /** Stop periodic update polling (idempotent). */
 function clearPeriodicUpdateInterval() {
@@ -1989,11 +2727,12 @@ app.on("window-all-closed", () => {
 app.on("will-quit", () => {
   clearPeriodicUpdateInterval();
   flushDesktopSettingsNow();
+  stopSidecar();
 });
 
 app.on("activate", async () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     const pathSuffix = await resolveInitialPath();
-    createWindow(pathSuffix);
+    await createWindow(pathSuffix);
   }
 });

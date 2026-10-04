@@ -2,6 +2,13 @@ import * as grpc from "@grpc/grpc-js";
 import type { WebContents } from "electron";
 import log from "electron-log";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "./constants";
+import {
+  cancelDemoServerStream,
+  isDemoGrpcTarget,
+  isDemoServerStream,
+  openDemoServerStream,
+  simulateDemoServerStream,
+} from "./demo-grpc-local.js";
 
 export interface ServerStreamStartOptions {
   target: string;
@@ -10,6 +17,13 @@ export interface ServerStreamStartOptions {
   timeoutMs?: number;
   metadata?: Record<string, string>;
   useTls?: boolean;
+  demoRun?: {
+    url: string;
+    protoMessage?: string;
+    body?: Array<{ path: string; value: unknown }>;
+    collectionId?: string;
+    demoMockViaSidecar?: boolean;
+  };
 }
 
 interface ServerStreamSession {
@@ -45,6 +59,31 @@ export async function handleGrpcServerStreamStart(
     throw new Error("grpc-server-stream-start: target and fullMethod are required");
   }
 
+  const webContents = event.sender;
+  const streamId = nextServerStreamId();
+
+  if (isDemoGrpcTarget(target) && opts.demoRun) {
+    log.info(`[grpc-server-stream] Demo stream ${streamId} for ${fullMethod}`);
+    openDemoServerStream(streamId);
+    void simulateDemoServerStream(webContents, streamId, {
+      url: opts.demoRun.url,
+      protoMessage: opts.demoRun.protoMessage || "",
+      body: opts.demoRun.body || [],
+      collectionId: opts.demoRun.collectionId,
+      demoMockViaSidecar: opts.demoRun.demoMockViaSidecar,
+    }).catch((err) => {
+      log.warn(`[grpc-server-stream] Demo stream error: ${streamId}`, err);
+      if (!webContents.isDestroyed()) {
+        webContents.send("dh:grpc-server-stream-error", {
+          streamId,
+          code: grpc.status.UNAVAILABLE,
+          message: err instanceof Error ? err.message : "Demo stream failed",
+        });
+      }
+    });
+    return { streamId };
+  }
+
   const timeoutMs = opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
   const deadline = new Date(Date.now() + timeoutMs);
   const creds = opts.useTls
@@ -58,9 +97,6 @@ export async function handleGrpcServerStreamStart(
     }
   }
   const requestBytes = Buffer.from(opts.requestBase64 || "", "base64");
-  const webContents = event.sender;
-
-  const streamId = nextServerStreamId();
   let index = 0;
 
   const stream = client.makeServerStreamRequest(
@@ -119,6 +155,12 @@ export async function handleGrpcServerStreamCancel(
   _event: unknown,
   opts: { streamId: string }
 ): Promise<{ cancelled: boolean }> {
+  if (isDemoServerStream(opts.streamId)) {
+    cancelDemoServerStream(opts.streamId);
+    log.info(`[grpc-server-stream] Cancelled demo ${opts.streamId}`);
+    return { cancelled: true };
+  }
+
   const session = serverStreamSessions.get(opts.streamId);
   if (!session) return { cancelled: false };
   try {

@@ -1,26 +1,41 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
+	"sync"
 
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/praveenmenon/Owlpost/backend/internal/config"
+	"github.com/praveenmenon/Owlpost/backend/internal/identity"
+	"github.com/praveenmenon/Owlpost/backend/internal/ownership"
 	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
+	"github.com/praveenmenon/Owlpost/backend/internal/sampleseed"
 	"github.com/praveenmenon/Owlpost/backend/internal/workspace"
-	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog"
 	"github.com/ulule/limiter/v3"
 )
 
 // API provides HTTP API endpoints for Owlpost
 type API struct {
-	registry  *registry.Service
-	workspace *workspace.Service
-	runner    *runner.Service
-	logger    zerolog.Logger
-	config    *config.Config
-	pool      *pgxpool.Pool
+	registry   *registry.Service
+	workspace  *workspace.Service
+	runner     *runner.Service
+	identity   *identity.Service
+	ownership  *ownership.Service
+	sampleSeed *sampleseed.Service
+	logger     zerolog.Logger
+	config     *config.Config
+	pool       *pgxpool.Pool
+
+	requestsJSONColsOnce sync.Once
+	requestsHasJSONCols  bool
+
+	envSchemaOnce sync.Once
+	envSchemaCaps environmentSchemaCaps
 }
 
 // RegisterRoutes sets up all the API routes.
@@ -38,15 +53,35 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		}
 	}
 
+	var identitySvc *identity.Service
+	var ownershipSvc *ownership.Service
+	var sampleSeedSvc *sampleseed.Service
+	if pool != nil {
+		identitySvc = identity.NewService(identity.NewPostgresRepository(pool, logger), logger)
+		ownershipSvc = ownership.NewService(ownership.NewPostgresRepository(pool, logger), logger)
+	}
+
 	// Create API instance
 	api := &API{
 		registry:  registry,
 		workspace: workspace,
 		runner:    runner,
+		identity:  identitySvc,
+		ownership: ownershipSvc,
 		logger:    logger,
 		config:    cfg,
 		pool:      pool,
 	}
+
+	if pool != nil {
+		sampleSeedSvc = sampleseed.NewService(
+			sampleseed.NewPostgresWriter(pool),
+			sampleseed.WithRPCStatsRecompute(func(ctx context.Context, ownerID uuid.UUID, collectionID string) {
+				api.recomputeCollectionRPCStatsBestEffort(ctx, ownerID, collectionID)
+			}),
+		)
+	}
+	api.sampleSeed = sampleSeedSvc
 
 	// Set loggers for services
 	registry.SetLogger(logger)
@@ -85,6 +120,7 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 		r.GET("/ready", api.healthReadiness)
 		apiGroup = r.Group("/api")
 	}
+	apiGroup.Use(api.requireAPISession())
 	{
 		// Protobuf registration
 		apiGroup.POST("/protobufs/register", api.registerProtos)
@@ -133,6 +169,9 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 
 		// Request execution
 		apiGroup.POST("/run", api.runRequest)
+		apiGroup.POST("/demo/grpc/client-stream", api.runDemoClientStream)
+		apiGroup.POST("/demo/grpc/server-stream", api.runDemoServerStream)
+		apiGroup.POST("/demo/grpc/bidi-chunk", api.runDemoBidiChunk)
 
 		// Encoding/Decoding helpers for desktop local execution (hybrid)
 		apiGroup.POST("/encode", api.encodeBody)
@@ -173,5 +212,6 @@ func RegisterRoutes(r *gin.Engine, registry *registry.Service, workspace *worksp
 	}
 
 	api.logger.Info().Msg("All API routes registered")
+	api.StartRPCStatsBackfill()
 	return nil
 }

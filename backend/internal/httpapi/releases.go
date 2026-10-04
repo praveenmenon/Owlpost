@@ -103,6 +103,91 @@ type ghAssetInfo struct {
 	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
+type manifestFileEntry struct {
+	url    string
+	sha512 string
+	size   int64
+}
+
+func parseManifestFileEntries(manifestStr string) []manifestFileEntry {
+	lines := strings.Split(manifestStr, "\n")
+	var entries []manifestFileEntry
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(line, "- url: ") {
+			continue
+		}
+		entry := manifestFileEntry{
+			url: strings.TrimSpace(strings.TrimPrefix(line, "- url: ")),
+		}
+		for j := i + 1; j < len(lines); j++ {
+			next := strings.TrimSpace(lines[j])
+			if strings.HasPrefix(next, "- url: ") {
+				break
+			}
+			if strings.HasPrefix(next, "sha512: ") {
+				entry.sha512 = strings.TrimSpace(strings.TrimPrefix(next, "sha512: "))
+			}
+			if strings.HasPrefix(next, "size: ") {
+				fmt.Sscanf(next, "size: %d", &entry.size)
+			}
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func selectManifestAsset(manifestFilename, manifestStr, version string) (url, sha512 string, size int64, basename string) {
+	entries := parseManifestFileEntries(manifestStr)
+
+	switch manifestFilename {
+	case "latest.yml":
+		for _, entry := range entries {
+			if strings.HasSuffix(strings.ToLower(entry.url), "-x64.exe") {
+				return entry.url, entry.sha512, entry.size, path.Base(entry.url)
+			}
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(strings.ToLower(entry.url), ".exe") {
+				return entry.url, entry.sha512, entry.size, path.Base(entry.url)
+			}
+		}
+		return "", "", 0, fmt.Sprintf("Owlpost-%s-x64.exe", version)
+	case "latest-linux.yml":
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.url, "-x64.AppImage") {
+				return entry.url, entry.sha512, entry.size, path.Base(entry.url)
+			}
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.url, ".AppImage") {
+				return entry.url, entry.sha512, entry.size, path.Base(entry.url)
+			}
+		}
+		return "", "", 0, fmt.Sprintf("Owlpost-%s-x64.AppImage", version)
+	default:
+		var selURL, selSha512 string
+		var selSize int64
+		for _, entry := range entries {
+			isZip := strings.Contains(entry.url, ".zip")
+			isArm64 := strings.Contains(entry.url, "arm64")
+			if isZip && isArm64 {
+				return entry.url, entry.sha512, entry.size, path.Base(entry.url)
+			}
+			if isZip && selURL == "" {
+				selURL, selSha512, selSize = entry.url, entry.sha512, entry.size
+			}
+			if !isZip && selURL == "" {
+				selURL, selSha512, selSize = entry.url, entry.sha512, entry.size
+			}
+		}
+		if selURL != "" {
+			return selURL, selSha512, selSize, path.Base(selURL)
+		}
+		return "", "", 0, fmt.Sprintf("Owlpost-%s-arm64.dmg", version)
+	}
+}
+
 // GET /api/releases/latest
 // Returns a trimmed view of the latest release for the website to build download links
 func (api *API) getLatestRelease(c *gin.Context) {
@@ -440,59 +525,8 @@ func (api *API) fetchManifestFromGitHub(channel, filename string) (string, error
 		}
 	}
 
-	// Walk files array entries to select preferred asset: zip arm64 > zip any > dmg arm64 > dmg any
-	var selURL, selSha512 string
-	var selSize int64
-	var candidateURL, candidateSha string
-	var candidateSize int64
-	var isZip, isArm64 bool
+	_, selSha512, selSize, downloadBasename := selectManifestAsset(filename, manifestStr, version)
 
-	for i := 0; i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
-		if strings.HasPrefix(line, "- url: ") {
-			url := strings.TrimSpace(strings.TrimPrefix(line, "- url: "))
-			candidateURL = url
-			isZip = strings.Contains(url, ".zip")
-			isArm64 = strings.Contains(url, "arm64")
-			candidateSha = ""
-			candidateSize = 0
-			// lookahead for sha512 and size until next url or end
-			for j := i + 1; j < len(lines); j++ {
-				next := strings.TrimSpace(lines[j])
-				if strings.HasPrefix(next, "- url: ") {
-					break
-				}
-				if strings.HasPrefix(next, "sha512: ") {
-					candidateSha = strings.TrimSpace(strings.TrimPrefix(next, "sha512: "))
-				}
-				if strings.HasPrefix(next, "size: ") {
-					var s int64
-					fmt.Sscanf(next, "size: %d", &s)
-					candidateSize = s
-				}
-			}
-			// choose by preference order
-			if isZip && isArm64 {
-				selURL, selSha512, selSize = candidateURL, candidateSha, candidateSize
-				break
-			}
-			if isZip && selURL == "" {
-				selURL, selSha512, selSize = candidateURL, candidateSha, candidateSize
-				// keep searching in case we find arm64 zip later
-			}
-			if !isZip && selURL == "" {
-				// temporary fallback to dmg; upgraded later if zip found
-				selURL, selSha512, selSize = candidateURL, candidateSha, candidateSize
-			}
-		}
-	}
-
-	// Construct simplified manifest for generic provider using selected asset
-	// If nothing was selected, fallback to dmg naming convention (shouldn't happen with valid manifest)
-	downloadBasename := path.Base(selURL)
-	if downloadBasename == "" {
-		downloadBasename = fmt.Sprintf("Owlpost-%s-arm64.dmg", version)
-	}
 	downloadPath := fmt.Sprintf("/api/desktop-updates/%s/download/%s", channel, downloadBasename)
 
 	simplifiedManifest := fmt.Sprintf("version: %s\n", version)

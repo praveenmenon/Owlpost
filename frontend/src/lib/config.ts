@@ -1,5 +1,44 @@
 let cachedBase: string | null = null;
 let cachedAppUrl: string | null = null;
+let cachedSidecarBase: string | null = null;
+let guestLocalModeEnabled = false;
+
+export function isGuestLocalMode(): boolean {
+  return guestLocalModeEnabled;
+}
+
+export function setGuestLocalMode(enabled: boolean): void {
+  guestLocalModeEnabled = enabled;
+}
+
+export function getSidecarBase(): string {
+  if (cachedSidecarBase !== null) return cachedSidecarBase;
+  const fromPreload = (window as any).dh?.sidecarBase;
+  if (fromPreload) {
+    cachedSidecarBase = String(fromPreload).replace(/\/+$/, '');
+    return cachedSidecarBase;
+  }
+  return '';
+}
+
+export async function refreshSidecarBase(): Promise<string> {
+  if ((window as any).dh?.getSidecarBase) {
+    const base = await (window as any).dh.getSidecarBase();
+    if (base) {
+      cachedSidecarBase = String(base).replace(/\/+$/, '');
+      return cachedSidecarBase;
+    }
+  }
+  return getSidecarBase();
+}
+
+/** @internal test helper */
+export function resetConfigCachesForTests(): void {
+  cachedBase = null;
+  cachedAppUrl = null;
+  cachedSidecarBase = null;
+  guestLocalModeEnabled = false;
+}
 
 export function getApiBase(): string {
   if (cachedBase !== null) return cachedBase;
@@ -121,4 +160,13 @@ export function getCannyBoardToken(type: 'bugs' | 'features' | 'contact'): strin
     console.warn(`Canny board token for ${type} is not configured. Set ${envKey} environment variable.`);
   }
   return token;
+}
+
+/** Web3Forms access key for the contact form (public in frontend bundle). */
+export function getWeb3FormsAccessKey(): string {
+  const key = String(import.meta.env.VITE_WEB3FORMS_ACCESS_KEY || '').trim();
+  if (!key) {
+    console.warn('Web3Forms access key is not configured. Set VITE_WEB3FORMS_ACCESS_KEY environment variable.');
+  }
+  return key;
 }
