@@ -8,7 +8,6 @@ on:
 
 jobs:
   dispatch:
-    if: vars.DEPLOY_VIA_OPS == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Dispatch owlpost-ops
