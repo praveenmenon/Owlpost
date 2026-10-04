@@ -93,7 +93,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
   const httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 
   return (
-    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
+    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center z-50">
       <div className="bg-card text-fg rounded-lg shadow-xl max-w-lg w-full mx-4 max-h-[90vh] overflow-y-auto custom-scrollbar">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-border">
@@ -122,7 +122,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Create User"
-              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
               required
             />
           </div>
@@ -160,7 +160,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="https://api.example.com/v1/users"
-                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
                 required
               />
             </div>
@@ -178,7 +178,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
                 value={protoMessage}
                 onChange={(e) => setProtoMessage(e.target.value)}
                 placeholder="user.v1.CreateUserRequest"
-                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
               />
               <p className="text-xs text-muted mt-1">
                 FQN of the request message type
@@ -194,7 +194,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
                 value={responseType}
                 onChange={(e) => setResponseType(e.target.value)}
                 placeholder="user.v1.CreateUserResponse"
-                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
               />
               <p className="text-xs text-muted mt-1">
                 FQN of the response message type
@@ -211,7 +211,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
               value={errorResponseType}
               onChange={(e) => setErrorResponseType(e.target.value)}
                               placeholder="payments.v1.ErrorResponse"
-                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
             />
             <p className="text-xs text-muted mt-1">
               FQN of the error response message type (used for non-2xx status)
@@ -230,7 +230,7 @@ export const CreateRequestModal: React.FC<CreateRequestModalProps> = ({
               onChange={(e) => setTimeoutSeconds(parseInt(e.target.value) || DEFAULT_REQUEST_TIMEOUT_SECONDS)}
               min="1"
               max={MAX_REQUEST_TIMEOUT_SECONDS}
-              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
             />
           </div>
 

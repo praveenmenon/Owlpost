@@ -60,7 +60,7 @@ export const ServerStreamResponseTimeline: React.FC<ServerStreamResponseTimeline
             <div className="text-xs text-muted tabular-nums mb-1">
               #{entry.index + 1} · {formatTime(entry.timestamp)}
             </div>
-            <pre className="text-xs font-mono bg-muted/30 rounded p-2 overflow-x-auto whitespace-pre-wrap break-words">
+            <pre className="text-xs font-mono bg-muted/30 rounded-sm p-2 overflow-x-auto whitespace-pre-wrap wrap-break-word">
               {entry.decoded}
             </pre>
           </div>

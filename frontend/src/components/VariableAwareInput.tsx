@@ -139,7 +139,7 @@ export const VariableAwareInput: React.FC<Props> = ({
   const popoverContent = open && (
     <div
       ref={popRef}
-      className="fixed w-[min(36rem,90vw)] rounded-md border border-border bg-card text-fg shadow-lg z-[100]"
+      className="fixed w-[min(36rem,90vw)] rounded-md border border-border bg-card text-fg shadow-lg z-100"
       style={
         popoverStyle
           ? { top: popoverStyle.top, left: popoverStyle.left, right: 'auto' }
@@ -153,7 +153,7 @@ export const VariableAwareInput: React.FC<Props> = ({
         {explainPath != null && (
           <div className="pb-2 mb-2 border-b border-border">
             <div className="text-xs uppercase tracking-wide text-muted">Path</div>
-            <div className="mt-1 font-mono text-xs bg-bg/80 text-fg px-2 py-1 rounded break-all">
+            <div className="mt-1 font-mono text-xs bg-bg/80 text-fg px-2 py-1 rounded-sm break-all">
               {explainPath}
             </div>
           </div>
@@ -182,7 +182,7 @@ export const VariableAwareInput: React.FC<Props> = ({
         )}
         <div className="pt-2 mt-2 border-t border-border">
           <div className="text-xs uppercase tracking-wide text-muted">Resolved preview</div>
-          <div className="mt-1 font-mono text-xs bg-bg/80 text-fg px-2 py-1 rounded break-all">
+          <div className="mt-1 font-mono text-xs bg-bg/80 text-fg px-2 py-1 rounded-sm break-all">
             {resolvedPreview}
           </div>
         </div>
@@ -228,7 +228,7 @@ export const VariableAwareInput: React.FC<Props> = ({
           relative z-10 w-full border border-border rounded-md
           px-3 py-2 pr-10 bg-transparent
           font-mono text-sm leading-none tracking-normal
-          focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent
+          focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent
           ${str.length > 0 ? 'text-transparent' : 'text-fg placeholder-muted'} caret-fg
           ${className}
         `}
@@ -244,7 +244,7 @@ export const VariableAwareInput: React.FC<Props> = ({
             <button
               type="button"
               onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }}
-              className="p-1 rounded hover:bg-accent/10"
+              className="p-1 rounded-sm hover:bg-accent/10"
               title="Explain variables"
             >
               <Eye className="h-4 w-4" />

@@ -94,14 +94,14 @@ export const ReleaseNotesModal: React.FC = () => {
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       {/* Backdrop */}
       <div 
-        className="absolute inset-0 bg-backdrop backdrop-blur-sm" 
+        className="absolute inset-0 bg-backdrop backdrop-blur-xs" 
         onClick={handleClose} 
       />
       
       {/* Modal */}
       <div className="relative z-10 w-full max-w-5xl mx-4 min-h-[60vh] max-h-[92vh] bg-card text-fg rounded-xl shadow-2xl border border-border overflow-hidden flex flex-col animate-in zoom-in-95 fade-in duration-200">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-gradient-to-r from-accent/10 to-transparent flex-shrink-0">
+        <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-linear-to-r from-accent/10 to-transparent flex-shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-lg bg-accent/15">
               <Sparkles className="h-5 w-5 text-accent" />

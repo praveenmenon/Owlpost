@@ -155,7 +155,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-50">
+    <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center z-50">
       <div className="dh-modal-shell flex flex-col">
         <div className="dh-modal-header">
           <h2 className="text-lg font-semibold text-fg">
@@ -179,7 +179,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="local / staging / prod"
-              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+              className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
             />
           </div>
 
@@ -205,7 +205,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
                     value={row.key}
                     onChange={(e) => updateRow(idx, 'key', e.target.value)}
                     placeholder="key (e.g., BASE_URL)"
-                    className="w-1/3 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                    className="w-1/3 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
                   />
                   <input
                     type={row.isSecret && !row.revealSecret ? 'password' : 'text'}
@@ -215,12 +215,12 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
                       if (row.isSecret && !row.revealSecret) toggleReveal(idx);
                     }}
                     placeholder="value"
-                    className="flex-1 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                    className="flex-1 border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
                   />
                   <button
                     type="button"
                     onClick={() => toggleSecret(idx)}
-                    className={`p-2 rounded ${row.isSecret ? 'text-accent bg-accent/10' : 'text-muted hover:text-fg'}`}
+                    className={`p-2 rounded-sm ${row.isSecret ? 'text-accent bg-accent/10' : 'text-muted hover:text-fg'}`}
                     title={row.isSecret ? 'Secret (stored locally)' : 'Mark as secret'}
                   >
                     <Lock className="h-4 w-4" />
@@ -228,7 +228,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
                   <button
                     type="button"
                     onClick={() => removeRow(idx)}
-                    className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded"
+                    className="p-2 text-muted hover:text-danger hover:bg-danger/10 rounded-sm"
                     title="Remove"
                   >
                     <Trash2 className="h-4 w-4" />

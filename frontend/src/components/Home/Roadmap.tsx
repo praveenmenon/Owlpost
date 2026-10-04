@@ -5,7 +5,7 @@ export const Roadmap: React.FC = () => {
     <section className="bg-bg text-fg">
       <div className="mx-auto max-w-7xl px-6 py-16 text-center">
         <div className="text-lg font-semibold">Coming soon: Collaboration, Import/Export, Shared Collections.</div>
-        <a href="https://github.com/praveenmenon/Owlpost/releases" target="_blank" rel="noreferrer" className="inline-block mt-4 px-panel py-row rounded border border-border hover:bg-accent/10">
+        <a href="https://github.com/praveenmenon/Owlpost/releases" target="_blank" rel="noreferrer" className="inline-block mt-4 px-panel py-row rounded-sm border border-border hover:bg-accent/10">
           Follow updates
         </a>
       </div>

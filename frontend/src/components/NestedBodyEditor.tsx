@@ -78,14 +78,14 @@ const FieldInput: React.FC<{
           value={seconds}
           onChange={(e) => onChange(JSON.stringify({ seconds: Number(e.target.value) || 0, nanos }))}
           placeholder="seconds"
-          className="w-28 border border-border rounded-md px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+          className="w-28 border border-border rounded-md px-2 py-1 text-sm focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
         />
         <input
           type="number"
           value={nanos}
           onChange={(e) => onChange(JSON.stringify({ seconds, nanos: Number(e.target.value) || 0 }))}
           placeholder="nanos"
-          className="w-24 border border-border rounded-md px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+          className="w-24 border border-border rounded-md px-2 py-1 text-sm focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
         />
       </div>
     );
@@ -124,7 +124,7 @@ const FieldInput: React.FC<{
         type="number"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+        className="w-full border border-border rounded-md px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
       />
     );
   }
@@ -135,7 +135,7 @@ const FieldInput: React.FC<{
         step="any"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+        className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
       />
     );
   }
@@ -146,7 +146,7 @@ const FieldInput: React.FC<{
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={field.message ? '{}' : ''}
-        className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+        className="w-full border border-border rounded-md px-3 py-2 text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
       />
   );
 };

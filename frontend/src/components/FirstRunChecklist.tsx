@@ -93,7 +93,7 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
       aria-live="polite"
       className="mx-4 my-3"
     >
-      <div className="rounded-2xl bg-card border border-border shadow-sm">
+      <div className="rounded-2xl bg-card border border-border shadow-xs">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-border">
           <div>
@@ -150,7 +150,7 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
                   <button
                     type="button"
                     onClick={onOpenCreateCollection}
-                    className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
+                    className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-hidden focus:ring-2 focus:ring-accent/50"
                   >
                     {collectionsDone ? 'Open collection' : 'New collection'}
                   </button>
@@ -174,7 +174,7 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
                   <button
                     type="button"
                     onClick={onOpenRegisterProtos}
-                    className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
+                    className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-hidden focus:ring-2 focus:ring-accent/50"
                   >
                     {protosDone ? 'Open registry' : 'Register protos'}
                   </button>
@@ -200,7 +200,7 @@ export const FirstRunChecklist: React.FC<FirstRunChecklistProps> = ({
                   <button
                     type="button"
                     onClick={onOpenCreateEnvironment}
-                    className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
+                    className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-hidden focus:ring-2 focus:ring-accent/50"
                   >
                     {environmentDone ? 'Manage environments' : 'New environment'}
                   </button>

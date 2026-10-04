@@ -15,7 +15,7 @@ export const DemoPage: React.FC = () => {
           This is a stub demo route. Replace with an embedded walkthrough or video.
         </p>
         <div className="card p-6">
-          <div className="w-full aspect-[16/9] rounded-lg border border-border grid place-items-center text-muted">
+          <div className="w-full aspect-video rounded-lg border border-border grid place-items-center text-muted">
             Demo Placeholder
           </div>
         </div>

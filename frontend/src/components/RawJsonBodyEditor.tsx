@@ -262,7 +262,7 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
                   }
                 }}
                 placeholder="Search request..."
-                className="min-w-[120px] max-w-[220px] w-52 pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+                className="min-w-[120px] max-w-[220px] w-52 pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded-sm focus:outline-hidden focus:ring-2 focus:ring-accent/50 focus:border-accent"
                 aria-label="Search request body"
               />
               {matchCount > 0 && (
@@ -273,7 +273,7 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
                   <button
                     type="button"
                     onClick={handlePrevMatch}
-                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded flex-shrink-0"
+                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded-sm flex-shrink-0"
                     aria-label="Previous match"
                     title="Previous match (Shift+Enter)"
                   >
@@ -282,7 +282,7 @@ export const RawJsonBodyEditor: React.FC<RawJsonBodyEditorProps> = ({
                   <button
                     type="button"
                     onClick={handleNextMatch}
-                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded flex-shrink-0"
+                    className="p-1 text-muted hover:text-fg hover:bg-json-row-hover rounded-sm flex-shrink-0"
                     aria-label="Next match"
                     title="Next match (Enter)"
                   >

@@ -100,7 +100,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const tooltipNode = isVisible ? (
     <div
       ref={tooltipRef}
-      className="fixed z-[100] px-2 py-1 text-xs font-medium text-fg bg-card border border-border rounded-md shadow-lg pointer-events-none whitespace-nowrap portal-surface"
+      className="fixed z-100 px-2 py-1 text-xs font-medium text-fg bg-card border border-border rounded-md shadow-lg pointer-events-none whitespace-nowrap portal-surface"
       style={{
         top: `${tooltipPosition?.top ?? 0}px`,
         left: `${tooltipPosition?.left ?? 0}px`,
@@ -154,7 +154,7 @@ export const RichTooltip: React.FC<RichTooltipProps> = ({
     <div
       ref={tooltipRef}
       className={cn(
-        'fixed z-[100] text-xs font-medium text-fg bg-card border border-border shadow-lg pointer-events-none portal-surface',
+        'fixed z-100 text-xs font-medium text-fg bg-card border border-border shadow-lg pointer-events-none portal-surface',
         compact
           ? 'px-2 py-1 rounded-md whitespace-nowrap'
           : 'p-3 rounded-lg',

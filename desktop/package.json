@@ -42,7 +42,7 @@
     "wait-on": "^8.0.0"
   },
   "dependencies": {
-    "@grpc/grpc-js": "^1.14.4",
+    "@grpc/grpc-js": "^1.14.5",
     "call-bind-apply-helpers": "^1.0.2",
     "electron-log": "^5.4.3",
     "electron-updater": "^6.6.2",
@@ -50,6 +50,7 @@
     "math-intrinsics": "^1.1.0"
   },
   "overrides": {
+    "http-cache-semantics": ">=4.3.0",
     "minimatch": ">=10.2.1",
     "tar": ">=7.5.8",
     "shell-quote": ">=1.8.4",

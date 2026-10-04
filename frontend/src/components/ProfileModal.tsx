@@ -314,12 +314,12 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
   return (
     <div
       data-profile-modal-backdrop
-      className="fixed inset-0 bg-backdrop-blur backdrop-blur-sm flex items-center justify-center z-[100]"
+      className="fixed inset-0 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center z-100"
       onClick={onClose}
       role="presentation"
     >
       <div
-        className="bg-[var(--modal-bg)] border border-border text-fg rounded-lg shadow-[var(--modal-shadow)] max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] flex flex-col overflow-hidden"
+        className="bg-(--modal-bg) border border-border text-fg rounded-lg shadow-(--modal-shadow) max-w-5xl w-full mx-4 min-h-[60vh] max-h-[92vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -473,7 +473,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                             <Mail className="w-4 h-4" />
                             <span>{userInfo.email}</span>
                             {userInfo.emailVerified && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs rounded bg-success/15 text-success-fg">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs rounded-sm bg-success/15 text-success-fg">
                                 <CheckCircle className="w-3 h-3" />
                                 Verified
                               </span>
@@ -711,12 +711,12 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
         {/* Delete account confirmation overlay */}
         {showDeleteAccountConfirm && (
           <div
-            className="fixed inset-0 z-[60] bg-backdrop-blur backdrop-blur-sm flex items-center justify-center px-4"
+            className="fixed inset-0 z-60 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center px-4"
             role="presentation"
             onClick={handleCloseDeleteAccount}
           >
             <div
-              className="w-full max-w-lg bg-card border border-border rounded-lg shadow-[var(--modal-shadow)] p-6 text-fg"
+              className="w-full max-w-lg bg-card border border-border rounded-lg shadow-(--modal-shadow) p-6 text-fg"
               role="dialog"
               aria-modal="true"
               aria-label="Delete account confirmation"
@@ -752,7 +752,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                     value={deleteConfirmText}
                     onChange={(e) => setDeleteConfirmText(e.target.value)}
                     placeholder="DELETE"
-                    className="w-full border border-border rounded-md px-3 py-2 text-sm bg-bg text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                    className="w-full border border-border rounded-md px-3 py-2 text-sm bg-bg text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
                     autoFocus
                     disabled={isDeletingAccount}
                   />

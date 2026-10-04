@@ -1765,7 +1765,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       disabled={!collection || !hasChanges || !url.trim()}
       className={clsx(
         requestActionBtnClass,
-        'border border-border text-muted bg-transparent hover:enabled:text-fg hover:enabled:bg-accent/10 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent disabled:opacity-50 disabled:cursor-not-allowed',
+        'border border-border text-muted bg-transparent hover:enabled:text-fg hover:enabled:bg-accent/10 focus:outline-hidden focus:ring-2 focus:ring-accent/50 focus:border-accent disabled:opacity-50 disabled:cursor-not-allowed',
       )}
     >
       {(hasChanges && !showSavedFeedback) ? (
@@ -1962,7 +1962,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                           }
                         }}
                         aria-label="Request name"
-                        className="col-start-1 row-start-1 min-w-[2ch] max-w-full bg-transparent rounded border border-accent/80 px-1.5 py-0.5 text-sm font-medium text-fg outline-none ring-0 shadow-none focus:border-accent"
+                        className="col-start-1 row-start-1 min-w-[2ch] max-w-full bg-transparent rounded-sm border border-accent/80 px-1.5 py-0.5 text-sm font-medium text-fg outline-hidden ring-0 shadow-none focus:border-accent"
                       />
                     </label>
                   ) : (
@@ -1970,7 +1970,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                       type="button"
                       onClick={() => setIsEditingRequestName(true)}
                       title={requestName || 'Untitled Request'}
-                      className="block w-full max-w-full truncate text-left bg-transparent border-0 px-0 py-0.5 text-sm font-medium text-fg hover:text-fg/90 cursor-text focus:outline-none focus-visible:underline focus-visible:underline-offset-2"
+                      className="block w-full max-w-full truncate text-left bg-transparent border-0 px-0 py-0.5 text-sm font-medium text-fg hover:text-fg/90 cursor-text focus:outline-hidden focus-visible:underline focus-visible:underline-offset-2"
                     >
                       {requestName.trim() || 'Untitled Request'}
                     </button>
@@ -2018,7 +2018,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   <span>{activeRpcMethod.serviceName}</span>
                   <ChevronRight className="h-3 w-3 flex-shrink-0" />
                   <span className="text-fg font-medium">{activeRpcMethod.methodName}</span>
-                  <span className={clsx('ml-2 px-1.5 py-0.5 rounded text-[10px] flex-shrink-0', getGrpcMethodTypeBadgeClass(activeRpcMethod.methodType || ''))}>
+                  <span className={clsx('ml-2 px-1.5 py-0.5 rounded-sm text-[10px] flex-shrink-0', getGrpcMethodTypeBadgeClass(activeRpcMethod.methodType || ''))}>
                     {activeRpcMethod.methodType.replace('_', ' ')}
                   </span>
                 </div>
@@ -2074,7 +2074,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  className="px-2 py-1 rounded border border-border bg-card text-fg hover:bg-accent/10"
+                  className="px-2 py-1 rounded-sm border border-border bg-card text-fg hover:bg-accent/10"
                   onClick={() => {
                     const snap = bodyBackupRef.current;
                     if (!snap) return;
@@ -2091,7 +2091,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="p-1 rounded hover:bg-warning/15"
+                  className="p-1 rounded-sm hover:bg-warning/15"
                   onClick={() => setShowBodyClearedNotice(false)}
                   aria-label="Dismiss"
                 >
@@ -2102,7 +2102,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           )}
           {!canSend && isUrlRestricted && (
             <div className="mt-1 text-xs">
-              <div className="text-danger-fg bg-danger/15 border border-danger/30 rounded px-2 py-1">
+              <div className="text-danger-fg bg-danger/15 border border-danger/30 rounded-sm px-2 py-1">
                 <div className="flex items-center flex-wrap gap-x-2">
                   <span>{urlRestriction?.reason}</span>
                   <button
@@ -2135,7 +2135,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           // When both sections are collapsed, don't use flex-1 to allow shrinking
           // Also don't use flex-1 when body is hidden (showRequestBody is false) to allow Response section to move up
           !responseCollapsed && !hasUserResized && canUseExpandedRequestLayout && 'flex-1',
-          !responseCollapsed && !canUseExpandedRequestLayout && 'flex-shrink'
+          !responseCollapsed && !canUseExpandedRequestLayout && 'shrink'
         )}
         style={
           responseCollapsed
@@ -2240,7 +2240,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         </div>
                       )}
                       {bodySendHint && (
-                        <span className="min-w-0 truncate text-xs text-muted flex-shrink">
+                        <span className="min-w-0 truncate text-xs text-muted shrink">
                           {bodySendHint}
                         </span>
                       )}
@@ -2400,7 +2400,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                                     type="button"
                                     onClick={() => bidiStream.sendMessage(0)}
                                     disabled={sending}
-                                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex-shrink-0"
+                                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-hidden focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex-shrink-0"
                                   >
                                     {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
                                     {sending ? 'Sending…' : 'Send'}
@@ -2460,7 +2460,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                                     type="button"
                                     onClick={() => clientStream.sendMessage(0)}
                                     disabled={sending}
-                                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex-shrink-0"
+                                    className="inline-flex items-center gap-1.5 px-3 py-2 border border-transparent rounded-md text-sm font-medium text-accent-contrast bg-accent hover:bg-accent/90 focus:outline-hidden focus:ring-2 focus:ring-accent/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex-shrink-0"
                                   >
                                     {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
                                     {sending ? 'Sending…' : 'Send'}
@@ -2548,7 +2548,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       {/* Vertical Resize Handle (hidden when response is collapsed or when Request Body is hidden) */}
       {!responseCollapsed && canUseExpandedRequestLayout && (
         <div
-          className="relative z-40 w-full h-[1px] cursor-row-resize group bg-border hover:bg-accent transition-colors"
+          className="relative z-40 w-full h-px cursor-row-resize group bg-border hover:bg-accent transition-colors"
           onMouseDown={(e) => {
             e.preventDefault();
             setIsResizingVertical(true);

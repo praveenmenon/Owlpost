@@ -35,7 +35,7 @@ export const CopyValueButton: React.FC<CopyValueButtonProps> = ({ value, classNa
       type="button"
       onClick={handleCopy}
       className={clsx(
-        'opacity-0 group-hover:opacity-100 transition-opacity ml-2 p-1 rounded hover:bg-accent/10 text-muted hover:text-fg',
+        'opacity-0 group-hover:opacity-100 transition-opacity ml-2 p-1 rounded-sm hover:bg-accent/10 text-muted hover:text-fg',
         className
       )}
       aria-label="Copy value"

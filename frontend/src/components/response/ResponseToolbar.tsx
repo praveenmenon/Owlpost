@@ -53,7 +53,7 @@ export const ResponseToolbar: React.FC<ResponseToolbarProps> = ({
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           placeholder="Search response..."
-          className="w-full pl-8 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+          className="w-full pl-8 pr-2 py-1.5 text-xs bg-card border border-border rounded-sm focus:outline-hidden focus:ring-2 focus:ring-accent/50 focus:border-accent"
         />
         {hasMatches && (
           <div className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-muted">
@@ -67,7 +67,7 @@ export const ResponseToolbar: React.FC<ResponseToolbarProps> = ({
           <button
             type="button"
             onClick={onPrevMatch}
-            className="p-1.5 text-muted hover:text-fg hover:bg-json-row-hover rounded transition-colors"
+            className="p-1.5 text-muted hover:text-fg hover:bg-json-row-hover rounded-sm transition-colors"
             aria-label="Previous match"
             title="Previous match (↑)"
           >
@@ -76,7 +76,7 @@ export const ResponseToolbar: React.FC<ResponseToolbarProps> = ({
           <button
             type="button"
             onClick={onNextMatch}
-            className="p-1.5 text-muted hover:text-fg hover:bg-json-row-hover rounded transition-colors"
+            className="p-1.5 text-muted hover:text-fg hover:bg-json-row-hover rounded-sm transition-colors"
             aria-label="Next match"
             title="Next match (↓)"
           >
@@ -91,7 +91,7 @@ export const ResponseToolbar: React.FC<ResponseToolbarProps> = ({
           <button
             type="button"
             onClick={onToggleExpandCollapse}
-            className="px-2 py-1.5 text-xs border border-border rounded text-muted hover:text-fg hover:bg-json-row-hover transition-colors flex items-center gap-1.5"
+            className="px-2 py-1.5 text-xs border border-border rounded-sm text-muted hover:text-fg hover:bg-json-row-hover transition-colors flex items-center gap-1.5"
             title={isAllExpanded ? 'Collapse all' : 'Expand all'}
           >
             {isAllExpanded ? (
@@ -111,7 +111,7 @@ export const ResponseToolbar: React.FC<ResponseToolbarProps> = ({
             type="button"
             onClick={onCopy}
             className={clsx(
-              'px-2 py-1.5 text-xs border rounded transition-colors flex items-center gap-1.5',
+              'px-2 py-1.5 text-xs border rounded-sm transition-colors flex items-center gap-1.5',
               copied
                 ? 'bg-accent/15 border-accent/30 text-accent'
                 : 'border-border text-muted hover:text-fg hover:bg-json-row-hover'
@@ -136,7 +136,7 @@ export const ResponseToolbar: React.FC<ResponseToolbarProps> = ({
               type="button"
               onClick={onToggleTypes}
               className={clsx(
-                'px-2 py-1.5 text-xs border rounded transition-colors flex items-center gap-1.5',
+                'px-2 py-1.5 text-xs border rounded-sm transition-colors flex items-center gap-1.5',
                 showTypes
                   ? 'bg-accent/15 border-accent/30 text-accent'
                   : 'bg-transparent border-border text-muted hover:text-fg hover:bg-json-row-hover'
@@ -152,7 +152,7 @@ export const ResponseToolbar: React.FC<ResponseToolbarProps> = ({
             type="button"
             onClick={onToggleFormatDates}
             className={clsx(
-              'px-2 py-1.5 text-xs border rounded transition-colors flex items-center gap-1.5',
+              'px-2 py-1.5 text-xs border rounded-sm transition-colors flex items-center gap-1.5',
               formatDates
                 ? 'bg-accent/15 border-accent/30 text-accent'
                 : 'bg-transparent border-border text-muted hover:text-fg hover:bg-json-row-hover'

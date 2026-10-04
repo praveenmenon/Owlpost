@@ -315,8 +315,8 @@ export const OnboardingProvider: React.FC<OnboardingProviderProps> = ({
       />
 
       {toast && (
-        <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[80]">
-          <div className="pointer-events-auto rounded-md border border-border bg-card px-panel py-row shadow-sm text-sm text-fg">
+        <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-80">
+          <div className="pointer-events-auto rounded-md border border-border bg-card px-panel py-row shadow-xs text-sm text-fg">
             {toast}
           </div>
         </div>

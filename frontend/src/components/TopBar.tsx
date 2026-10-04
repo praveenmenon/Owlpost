@@ -177,7 +177,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   }, []);
 
   const headerClassName = useMemo(() => cn(
-    "dh-titlebar-drag bg-card border-b border-border fixed top-0 left-0 right-0 z-50 text-fg h-[var(--header-h)]",
+    "dh-titlebar-drag bg-card border-b border-border fixed top-0 left-0 right-0 z-50 text-fg h-(--header-h)",
     "pr-6",
     // macOS traffic lights sit in the top-left; pad content to avoid overlap.
     // Important: do not include both pl-* classes at once; Tailwind CSS order can override unexpectedly.
@@ -236,7 +236,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                       setShowEnvDropdown(!showEnvDropdown);
                     }}
                     ref={envButtonRef}
-                    className="relative w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent"
+                    className="relative w-full border border-border rounded-md px-3 py-2 text-left text-sm bg-card text-fg focus:outline-hidden focus:ring-2 focus:ring-ring focus:border-transparent"
                   >
                     <span className={!activeEnvironment ? 'text-muted' : ''}>
                       {activeEnvironment || 'Select environment'}
@@ -258,7 +258,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           <span className="text-sm font-medium text-fg">Environments</span>
                           <button
                             type="button"
-                            className="px-2 py-1 text-sm rounded bg-accent text-accent-contrast hover:bg-accent/90"
+                            className="px-2 py-1 text-sm rounded-sm bg-accent text-accent-contrast hover:bg-accent/90"
                             onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShowEnvDropdown(false); try { window.dispatchEvent(new CustomEvent('dh:open:create-environment')); } catch {} setShowEnvModal(true); }}
                           >
                             New
@@ -286,7 +286,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                className="p-1 text-muted hover:text-accent hover:bg-accent/10 rounded"
+                                className="p-1 text-muted hover:text-accent hover:bg-accent/10 rounded-sm"
                                 onClick={(e) => {
                                   e.preventDefault();
                                   e.stopPropagation();
@@ -302,7 +302,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                               </button>
                               <button
                                 type="button"
-                                className="p-1 text-muted hover:text-danger hover:bg-danger/10 rounded"
+                                className="p-1 text-muted hover:text-danger hover:bg-danger/10 rounded-sm"
                                 onClick={(e) => { e.preventDefault(); e.stopPropagation(); alert(`Delete env '${env.name}' (wire to API)`); }}
                                 title="Delete environment"
                               >

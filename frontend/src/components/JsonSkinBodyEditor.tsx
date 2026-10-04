@@ -1106,7 +1106,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search request..."
-              className="min-w-[120px] max-w-[220px] w-52 pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent"
+              className="min-w-[120px] max-w-[220px] w-52 pl-2 pr-2 py-1.5 text-xs bg-card border border-border rounded-sm focus:outline-hidden focus:ring-2 focus:ring-accent/50 focus:border-accent"
               aria-label="Search request body"
             />
           )}
@@ -1290,7 +1290,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         <div className="absolute left-2 top-1/2 -translate-y-1/2 z-20 pointer-events-none text-json-oneof text-sm">
                           ◆
                         </div>
-                        <div className="absolute inset-0 rounded-md bg-gradient-to-r from-json-oneof-bg-from/10 to-json-oneof-bg-to/10 border border-json-oneof/30 pointer-events-none" />
+                        <div className="absolute inset-0 rounded-md bg-linear-to-r from-json-oneof-bg-from/10 to-json-oneof-bg-to/10 border border-json-oneof/30 pointer-events-none" />
                         <Dropdown
                           options={line.options.map((o) => ({ label: o.key, value: o.key }))}
                           value={line.selectedKey || ''}
@@ -1331,7 +1331,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                     </div>
                     {showTypes && (
                       <div className="shrink-0 pl-3 pr-3">
-                        <span className="text-xs px-1.5 py-0.5 rounded bg-json-oneof/20 text-json-oneof border border-json-oneof/30">
+                        <span className="text-xs px-1.5 py-0.5 rounded-sm bg-json-oneof/20 text-json-oneof border border-json-oneof/30">
                           oneof
                         </span>
                       </div>
@@ -1398,7 +1398,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         </>
                       )}
                       {isCollapsed && fillCount && fillCount.total > 0 && (
-                        <span className="text-xs px-1.5 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">
+                        <span className="text-xs px-1.5 py-0.5 rounded-sm bg-accent/10 text-accent border border-accent/20">
                           {fillCount.filled}/{fillCount.total}
                         </span>
                       )}
@@ -1408,7 +1408,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         <button
                           type="button"
                           onClick={() => handleRemoveMapEntry(mapEntry.mapBasePath, mapEntry.mapKey)}
-                          className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded px-2 py-1 transition-colors"
+                          className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded-sm px-2 py-1 transition-colors"
                           aria-label={`Remove map entry ${mapEntry.mapKey}`}
                         >
                           ×
@@ -1506,7 +1506,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         </>
                       )}
                       {isCollapsed && fillCount && fillCount.total > 0 && (
-                        <span className="text-xs px-1.5 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">
+                        <span className="text-xs px-1.5 py-0.5 rounded-sm bg-accent/10 text-accent border border-accent/20">
                           {fillCount.filled}/{fillCount.total}
                         </span>
                       )}
@@ -1618,7 +1618,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                             className={cn(
                               'w-[160px] max-w-[200px] rounded-md px-2.5 py-1 font-mono text-sm',
                               'bg-json-input-bg border border-json-input-border',
-                              'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent focus:bg-json-input-bg-focus',
+                              'focus:outline-hidden focus:ring-2 focus:ring-accent/50 focus:border-accent focus:bg-json-input-bg-focus',
                               'text-json-key',
                               pendingMapKey.error && 'border-danger/60 bg-danger/10',
                             )}
@@ -1628,7 +1628,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         <button
                           type="button"
                           onClick={() => handleConfirmMapKey(line.basePath, mapValueKind, mapKeyType)}
-                          className="p-1 rounded text-accent hover:bg-accent/10 transition-colors"
+                          className="p-1 rounded-sm text-accent hover:bg-accent/10 transition-colors"
                           aria-label="Confirm key"
                           title="Add entry"
                         >
@@ -1637,7 +1637,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         <button
                           type="button"
                           onClick={() => setPendingMapKey(null)}
-                          className="p-1 rounded text-json-subtle hover:text-fg hover:bg-json-row-hover transition-colors"
+                          className="p-1 rounded-sm text-json-subtle hover:text-fg hover:bg-json-row-hover transition-colors"
                           aria-label="Cancel"
                           title="Cancel"
                         >
@@ -1722,7 +1722,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                       <button
                         type="button"
                         onClick={() => handleRemoveArrayItem(line.basePath, line.index)}
-                        className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded px-2 py-1 transition-colors"
+                        className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded-sm px-2 py-1 transition-colors"
                         aria-label={`Remove item ${line.index}`}
                       >
                         ×
@@ -1809,7 +1809,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         className={cn(
                           'w-[200px] max-w-[280px] min-w-[120px] rounded-md px-3 py-1.5 font-mono text-sm',
                           'bg-json-input-bg border border-json-input-border hover:border-json-input-border',
-                          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent focus:bg-json-input-bg-focus',
+                          'focus:outline-hidden focus:ring-2 focus:ring-accent/50 focus:border-accent focus:bg-json-input-bg-focus',
                           inputTextColor,
                           hasValue && 'bg-json-filled-bg/8 border-json-filled-border/30',
                         )}
@@ -1821,7 +1821,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                       <button
                         type="button"
                         onClick={() => handleRemoveArrayItem(line.basePath, line.index)}
-                        className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded px-2 py-1 transition-colors"
+                        className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded-sm px-2 py-1 transition-colors"
                         aria-label={`Remove item ${line.index}`}
                       >
                         ×
@@ -1849,7 +1849,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                     <button
                       type="button"
                       onClick={() => handleRemoveMapEntry(mapEntry.mapBasePath, mapEntry.mapKey)}
-                      className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded px-2 py-1 transition-colors"
+                      className="opacity-0 group-hover:opacity-100 text-json-subtle/70 hover:text-danger-fg hover:bg-danger/10 rounded-sm px-2 py-1 transition-colors"
                       aria-label={`Remove map entry ${mapEntry.mapKey}`}
                     >
                       ×
@@ -1859,7 +1859,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
 
                 const deprecatedBadge = isDeprecated ? (
                   <span
-                    className="inline-flex items-center gap-1 rounded border border-warning/20 bg-warning/15 px-1.5 py-0.5 text-[9px] font-medium text-warning-fg leading-none"
+                    className="inline-flex items-center gap-1 rounded-sm border border-warning/20 bg-warning/15 px-1.5 py-0.5 text-[9px] font-medium text-warning-fg leading-none"
                     title="Deprecated"
                   >
                     <AlertTriangle className="h-2.5 w-2.5" aria-hidden="true" />
@@ -2131,7 +2131,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                         className={cn(
                           'w-[200px] max-w-[280px] min-w-[120px] rounded-md px-3 py-1.5 font-mono text-sm',
                           'bg-json-input-bg border border-json-input-border hover:border-json-input-border',
-                          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent focus:bg-json-input-bg-focus',
+                          'focus:outline-hidden focus:ring-2 focus:ring-accent/50 focus:border-accent focus:bg-json-input-bg-focus',
                           inputTextColor,
                           isDeprecated && 'opacity-60',
                           hasValue && 'bg-json-filled-bg/8 border-json-filled-border/30',
@@ -2164,7 +2164,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
           <div className="w-8 shrink-0 border-l border-border/50 bg-card flex flex-col min-h-0">
             <div ref={minimapContentRef} className="relative px-1 py-2 flex-1 min-h-0 overflow-hidden">
               <div
-                className="absolute left-0.5 right-0.5 rounded border border-accent/30 bg-accent/8 pointer-events-none z-10"
+                className="absolute left-0.5 right-0.5 rounded-sm border border-accent/30 bg-accent/8 pointer-events-none z-10"
                 style={{ top: minimapViewport.top + 8, height: minimapViewport.height }}
               />
               <div 
@@ -2200,7 +2200,7 @@ export const JsonSkinBodyEditor = React.forwardRef<JsonSkinBodyEditorHandle, Jso
                     onClick={() => handleMinimapJump(m.id)}
                     title={m.title || undefined}
                     className={cn(
-                      'w-full rounded-sm transition-transform shrink-0',
+                      'w-full rounded-xs transition-transform shrink-0',
                         m.collapsed ? 'h-1' : 'h-1',
                         bgColor,
                         m.fieldType !== 'structural' && 'hover:scale-y-125 hover:opacity-100',

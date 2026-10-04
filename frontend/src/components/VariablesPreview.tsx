@@ -78,7 +78,7 @@ function VariableRow({
         {long && (
           <button
             type="button"
-            className="shrink-0 px-2 py-0.5 rounded border border-border bg-card text-xs text-muted hover:text-fg hover:bg-accent/10"
+            className="shrink-0 px-2 py-0.5 rounded-sm border border-border bg-card text-xs text-muted hover:text-fg hover:bg-accent/10"
             onClick={onToggle}
             aria-expanded={expanded}
             aria-controls={id}
@@ -243,7 +243,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
       <div
         className={cn(
           'dh-panel-toolbar-col shrink-0',
-          !hasPrimaryVars && !environment && 'min-h-[var(--panel-toolbar-min-h)]',
+          !hasPrimaryVars && !environment && 'min-h-(--panel-toolbar-min-h)',
         )}
       >
         {!environment && (
@@ -254,7 +254,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
               <button
                 type="button"
                 onClick={() => onCreateEnvironment?.()}
-                className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-none focus:ring-2 focus:ring-accent/50"
+                className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-hidden focus:ring-2 focus:ring-accent/50"
               >
                 Create environment
               </button>
@@ -318,7 +318,7 @@ export const VariablesPreview: React.FC<VariablesPreviewProps> = ({
                   </div>
                 </div>
                 {hasUnresolvedVariables(resolvedUrl) && (
-                  <div className="flex items-center gap-1 text-xs text-warning-fg bg-warning/15 border border-warning/15 rounded px-2 py-1">
+                  <div className="flex items-center gap-1 text-xs text-warning-fg bg-warning/15 border border-warning/15 rounded-sm px-2 py-1">
                     <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                     <span>Contains unresolved variables</span>
                   </div>
