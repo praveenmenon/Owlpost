@@ -1,0 +1,9 @@
+title = "Owlpost"
+
+# Scan the current tree in CI (`gitleaks dir`). History is a separate check
+# before the repository is made public.
+
+[[allowlists]]
+description = "The hCaptcha site key is public. It is embedded in the contact form on purpose."
+regexTarget = "line"
+regexes = ['''WEB3FORMS_HCAPTCHA_SITE_KEY\s*=\s*'[0-9a-f-]+'''']
