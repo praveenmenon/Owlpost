@@ -77,9 +77,10 @@ jspm_packages/
 backend/.env
 backend/etc/config/config.dev.env
 
-# Backend compiled binary
+# Backend compiled binaries
 backend/api
 backend/main
+backend/cmd/api/api
 
 # Frontend envs
 frontend/.env*
@@ -148,9 +149,6 @@ Thumbs.db
 # Logs
 logs
 *.log
-
-# Docker
-.dockerignore
 
 # Local marketing / ad assets (not part of the product repo)
 Advertisement/

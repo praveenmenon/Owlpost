@@ -1,0 +1,26 @@
+# Context is the repo root (api/Dockerfile). The image only copies backend/.
+.git
+.github
+.cursor
+.agents
+.claude
+.superpowers
+**/.DS_Store
+
+frontend
+desktop
+docs
+Advertisement
+
+**/node_modules
+**/dist
+**/out
+**/coverage
+**/*.log
+
+backend/main
+backend/api
+backend/cmd/api/api
+
+**/.env
+**/.env.*

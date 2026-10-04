@@ -1,0 +1,7 @@
+# Context for backend/Dockerfile and docker compose.
+main
+api
+cmd/api/api
+*.exe
+.env
+.env.*
