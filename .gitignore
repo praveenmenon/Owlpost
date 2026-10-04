@@ -134,6 +134,9 @@ temp/
 
 # Local agent skills and internal docs (not shipped with the product)
 .agents/
+.claude/
+.superpowers/
+CONTEXT.md
 docs/
 skills-lock.json
 
