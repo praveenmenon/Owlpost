@@ -894,7 +894,7 @@ jobs:
   # Tag-driven desktop release
   desktop-release-tag:
     name: Desktop Release (tag – ${{ matrix.os }})
-    if: ${{ vars.DEPLOY_VIA_OPS != 'true' && startsWith(github.ref, 'refs/tags/desktop-v') || startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ vars.DEPLOY_VIA_OPS != 'true' && (startsWith(github.ref, 'refs/tags/desktop-v') || startsWith(github.ref, 'refs/tags/v')) }}
     environment: prod
     runs-on: ${{ matrix.os }}
     permissions:
@@ -1164,7 +1164,7 @@ jobs:
 
   desktop-release-tag-publish:
     name: Publish GitHub Release (tag – all platforms)
-    if: ${{ vars.DEPLOY_VIA_OPS != 'true' && startsWith(github.ref, 'refs/tags/desktop-v') || startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ vars.DEPLOY_VIA_OPS != 'true' && (startsWith(github.ref, 'refs/tags/desktop-v') || startsWith(github.ref, 'refs/tags/v')) }}
     needs: desktop-release-tag
     runs-on: ubuntu-latest
     permissions:
