@@ -156,6 +156,10 @@ logs
 # Local marketing / ad assets (not part of the product repo)
 Advertisement/
 
+# Private proto samples kept for local experiments. The committed stand-ins
+# live in test_protos/fixtures.
+test_protos/sample_proto_test_files/
+
 # Build outputs
 build/
 .worktrees/

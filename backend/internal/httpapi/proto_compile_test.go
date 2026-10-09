@@ -19,7 +19,7 @@ func testProtoCompileAPI(t *testing.T) *API {
 
 func readTestProtoFile(t *testing.T, name string) []byte {
 	t.Helper()
-	path := filepath.Join("..", "..", "..", "test_protos", "sample_proto_test_files", name)
+	path := filepath.Join("..", "..", "..", "test_protos", "fixtures", name)
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read test proto %s: %v", name, err)

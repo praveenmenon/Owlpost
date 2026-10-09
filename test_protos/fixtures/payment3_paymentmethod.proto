@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package payment3_paymentmethodpb;
+
+import "google/protobuf/timestamp.proto";
+import "common/common.proto";
+import "payment3_commonpb/payment3_common.proto";
+
+option go_package = "example.com/owlpost/testfixtures/payment3_paymentmethodpb";
+
+message CreateUpdatePaymentMethodRequest {
+  PaymentMethod paymentMethod = 1;
+}
+
+message PaymentMethod {
+  string paymentMethodID = 10;
+  bool includedInWallet = 20;
+  payment3_commonpb.Brand brand = 30;
+  PaymentMethodDetails details = 100;
+  ProcessorPaymentMethod processor = 200;
+  Owner owner = 300;
+  payment3_commonpb.DatabaseRecord db = 900;
+}
+
+message PaymentMethodDetails {
+  PaymentMethodType type = 100;
+  oneof details {
+    PayPalDetails paypal = 103;
+  }
+}
+
+enum PaymentMethodType {
+  Undefined_PaymentMethodType = 0;
+  PayPal = 1;
+}
+
+message PayPalDetails {
+  string email = 1;
+}
+
+message ProcessorPaymentMethod {
+  PaymentProcessor processor = 1;
+  oneof processorPaymentMethod {
+    StripePaymentMethod stripe = 101;
+    BraintreePaymentMethod braintree = 103;
+  }
+}
+
+enum PaymentProcessor {
+  Undefined_PaymentProcessor = 0;
+  Stripe = 1;
+  Braintree = 3;
+}
+
+message StripePaymentMethod {
+  google.protobuf.Timestamp cauDate = 5;
+}
+
+message BraintreePaymentMethod {
+  string nonce = 900;
+}
+
+message Owner {
+  OwnerIdentity ownerIdentity = 200;
+}
+
+message OwnerIdentity {
+  OwnerIdentityType type = 100;
+  oneof identity {
+    ContractIdentity contractIdentity = 101;
+  }
+}
+
+enum OwnerIdentityType {
+  Undefined_OwnerIdentityType = 0;
+  ContractIdentityType = 1;
+}
+
+message ContractIdentity {
+  string contractID = 1;
+}

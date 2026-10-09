@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package common;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "example.com/owlpost/testfixtures/common";
+
+extend google.protobuf.FieldOptions {
+  bool internal = 50200;
+}
