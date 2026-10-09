@@ -13,8 +13,8 @@ import (
 // readTestProto reads a proto file from the repository's test_protos directory.
 func readTestProto(t *testing.T, rel string) []byte {
 	t.Helper()
-	// Tests in this package run from backend/internal/runner, so go up 3 levels
-	base := filepath.Join("..", "..", "..", "test_protos", "sample_proto_test_files")
+	// Tests in this package run from backend/internal/runner, so go up 3 levels.
+	base := filepath.Join("..", "..", "..", "test_protos", "fixtures")
 	path := filepath.Join(base, rel)
 	b, err := os.ReadFile(path)
 	if err != nil {
