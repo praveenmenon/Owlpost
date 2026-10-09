@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package payment3_commonpb;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/owlpost/testfixtures/payment3_commonpb";
+
+enum Brand {
+  Undefined_Brand = 0;
+  HSA = 1;
+}
+
+message DatabaseRecord {
+  google.protobuf.Timestamp deletedAt = 1;
+  google.protobuf.Timestamp createdAt = 2;
+}
