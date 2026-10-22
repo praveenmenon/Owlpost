@@ -149,6 +149,13 @@ declare global {
       getAuthMode?: () => Promise<'cloud' | 'local' | null>;
       saveAuthMode?: (mode: 'cloud' | 'local' | null) => Promise<boolean>;
       hasBackendSession?: () => Promise<boolean>;
+      openProtoFolder?: () => Promise<string | null>;
+      deleteGuestCollection?: (collectionId: string) => Promise<{ ok: boolean }>;
+      writeGuestRequest?: (payload: { collectionId: string; request: Record<string, unknown> }) => Promise<{ ok: boolean }>;
+      deleteGuestRequest?: (payload: { collectionId: string; requestId: string }) => Promise<{ ok: boolean }>;
+      listGuestEnvironments?: () => Promise<Array<{ name: string; variables: Record<string, string>; secretKeys?: string[] }>>;
+      saveGuestEnvironment?: (env: { name: string; variables?: Record<string, string>; secretKeys?: string[] }) => Promise<unknown>;
+      deleteGuestEnvironment?: (name: string) => Promise<{ ok: boolean }>;
 
       // Auto-update methods
       checkForUpdates: () => Promise<any>;

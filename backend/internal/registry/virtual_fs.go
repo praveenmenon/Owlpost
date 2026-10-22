@@ -53,10 +53,30 @@ func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protorefle
 	sourceMap := make(map[string]string, len(fileContents))
 	var protoFiles []string
 	basenameToPath := make(map[string]string)
+	// The same file can arrive under two paths (e.g. a flat global upload
+	// "common.proto" plus a collection copy "proto/common/common.proto").
+	// Compiling both defines every symbol twice and protocompile fails, so
+	// keep only the first path for byte-identical files. Dropped paths and
+	// their basenames are recorded as aliases so imports written against
+	// either name still resolve to the canonical file.
+	seenContent := make(map[[sha256.Size]byte]string)
+	aliasToPath := make(map[string]string)
+	aliasByBasename := make(map[string]string)
 	for _, filename := range sortedNames {
 		if !strings.HasSuffix(filename, ".proto") {
 			continue
 		}
+		sum := sha256.Sum256(fileContents[filename])
+		if canonical, dup := seenContent[sum]; dup {
+			s.logger.Info().Str("file", filename).Str("canonical", canonical).Msg("Skipping byte-identical duplicate proto file")
+			aliasToPath[filename] = canonical
+			bn := filepath.Base(filename)
+			if _, exists := aliasByBasename[bn]; !exists {
+				aliasByBasename[bn] = canonical
+			}
+			continue
+		}
+		seenContent[sum] = filename
 		sourceMap[filename] = string(fileContents[filename])
 		protoFiles = append(protoFiles, filename)
 		bn := filepath.Base(filename)
@@ -72,11 +92,11 @@ func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protorefle
 	s.logger.Info().Int("fileCount", len(protoFiles)).Strs("files", protoFiles).Msg("Compiling proto files with protocompile")
 
 	for filename, src := range sourceMap {
-		sourceMap[filename] = rewriteImportPaths(src, basenameToPath)
+		sourceMap[filename] = rewriteImportPaths(src, sourceMap, basenameToPath, aliasToPath, aliasByBasename)
 	}
 
 	baseResolver := &protocompile.SourceResolver{
-		Accessor: basenameAwareAccessor(sourceMap, basenameToPath),
+		Accessor: basenameAwareAccessor(sourceMap, basenameToPath, aliasToPath, aliasByBasename),
 	}
 
 	compiler := protocompile.Compiler{
@@ -123,7 +143,14 @@ func (s *Service) registerFromVirtualFSLockedWithTargets(fileContents map[string
 // rewriteImportPaths rewrites import statements to use canonical paths that match
 // the keys in our source map, preventing duplicate-symbol errors when flat files
 // are imported via nested paths (e.g. "pkg/foo.proto" -> "foo.proto").
-func rewriteImportPaths(content string, basenameToPath map[string]string) string {
+//
+// An import whose exact path exists in the source map is never rewritten:
+// it already names a real file, and rewriting it to a same-basename file
+// elsewhere would silently bind the import to the wrong definitions.
+// Imports of byte-identical dropped duplicates resolve to the canonical
+// file via aliasToPath / aliasByBasename; any remaining import falls back
+// to deterministic (sorted-first) basename resolution.
+func rewriteImportPaths(content string, sourceMap, basenameToPath, aliasToPath, aliasByBasename map[string]string) string {
 	re := regexp.MustCompile(`import\s+(?:public\s+|weak\s+)?"([^"]+\.proto)";`)
 	return re.ReplaceAllStringFunc(content, func(match string) string {
 		sub := re.FindStringSubmatch(match)
@@ -134,24 +161,44 @@ func rewriteImportPaths(content string, basenameToPath map[string]string) string
 		if strings.HasPrefix(importPath, "google/") {
 			return match
 		}
+		if _, exact := sourceMap[importPath]; exact {
+			return match
+		}
+		if canonical, ok := aliasToPath[importPath]; ok {
+			return strings.Replace(match, importPath, canonical, 1)
+		}
 		bn := filepath.Base(importPath)
 		if actual, ok := basenameToPath[bn]; ok && actual != importPath {
 			return strings.Replace(match, importPath, actual, 1)
+		}
+		if canonical, ok := aliasByBasename[bn]; ok {
+			return strings.Replace(match, importPath, canonical, 1)
 		}
 		return match
 	})
 }
 
 // basenameAwareAccessor returns a file accessor that first tries exact path match,
-// then falls back to basename resolution for flat file uploads.
-func basenameAwareAccessor(sourceMap map[string]string, basenameToPath map[string]string) func(string) (io.ReadCloser, error) {
+// then dropped-duplicate aliases, then falls back to basename resolution for
+// flat file uploads.
+func basenameAwareAccessor(sourceMap, basenameToPath, aliasToPath, aliasByBasename map[string]string) func(string) (io.ReadCloser, error) {
 	return func(path string) (io.ReadCloser, error) {
 		if src, ok := sourceMap[path]; ok {
 			return io.NopCloser(strings.NewReader(src)), nil
 		}
+		if canonical, ok := aliasToPath[path]; ok {
+			if src, ok := sourceMap[canonical]; ok {
+				return io.NopCloser(strings.NewReader(src)), nil
+			}
+		}
 		bn := filepath.Base(path)
 		if fullPath, ok := basenameToPath[bn]; ok {
 			if src, ok := sourceMap[fullPath]; ok {
+				return io.NopCloser(strings.NewReader(src)), nil
+			}
+		}
+		if canonical, ok := aliasByBasename[bn]; ok {
+			if src, ok := sourceMap[canonical]; ok {
 				return io.NopCloser(strings.NewReader(src)), nil
 			}
 		}

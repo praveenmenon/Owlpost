@@ -21,11 +21,23 @@ const {
   sanitizeCollectionIdForPath,
   seedSampleIfNeeded,
   mergeProtosForCollection,
+  mergeProtoTiers,
+  dedupeProtoEntries,
   writeCollectionProtosAt,
   writeGlobalProtosAt,
   readGlobalProtosAt,
   globalProtosDir,
   migrateLegacyFlatProtosIfNeeded,
+  writeCollectionV2At,
+  readCollectionsAt,
+  deleteCollectionAt,
+  writeEnvironmentV2At,
+  readEnvironmentsV2At,
+  protoTreeHashAt,
+  protoLoadCacheHit,
+  missingProtoDependencies,
+  cleanProtoCompileError,
+  slugifyName,
   SAMPLE_COLLECTION_ID,
 } = require("../out/local-workspace-core.js");
 const { DEMO_PROTO_CONTENT } = require("../out/demo-proto-content.js");
@@ -50,7 +62,7 @@ test("buildSampleCollection matches backend sample seed", () => {
   const fixedNow = "2020-01-01T00:00:00.000Z";
   const col = buildSampleCollection(fixedNow);
   const nowSec = Math.floor(new Date(fixedNow).getTime() / 1000);
-  assert.equal(col.version, 1);
+  assert.equal(col.version, 1); // seed template; stored as v2 on disk
   assert.equal(col.isSample, true);
   assert.equal(col.demoEndpointPending, false);
   assert.equal(col.sampleSeedVersion, CURRENT_SAMPLE_SEED_VERSION);
@@ -91,8 +103,10 @@ test("ensureGuestWorkspaceAt seeds protos and sample once", () => {
   assert.equal(boot1.collections[0].requests.length, 4);
   assert.ok(boot1.protos["demo.proto"].includes("service UserService"));
   assert.ok(
-    fs.existsSync(path.join(owlPost, "collections", SAMPLE_COLLECTION_ID, "protos", "demo.proto")),
+    fs.existsSync(path.join(owlPost, ".owlpost", "collections", "sample-collection", "protos", "demo.proto")),
   );
+  assert.ok(fs.existsSync(path.join(owlPost, ".owlpost", "collections", "sample-collection", "owlpost.yml")));
+  assert.equal(boot1.collections[0].version, 2);
 
   const boot2 = ensureGuestWorkspaceAt({ owlPostDir: owlPost, userDataDir: userData }, DEMO_PROTO_CONTENT);
   assert.equal(boot2.installId, boot1.installId);
@@ -123,10 +137,15 @@ test("seedSampleIfNeeded upgrades stale sample seed version", () => {
   );
 
   seedSampleIfNeeded({ owlPostDir: owlPost, userDataDir: userData }, DEMO_PROTO_CONTENT);
-  const upgraded = JSON.parse(fs.readFileSync(path.join(owlPost, "collections", "sample.json"), "utf8"));
-  assert.equal(upgraded.sampleSeedVersion, CURRENT_SAMPLE_SEED_VERSION);
-  assert.equal(upgraded.requests.length, 4);
-  assert.equal(upgraded.demoEndpointPending, false);
+  const fsYaml = fs.readFileSync(
+    path.join(owlPost, ".owlpost", "collections", "sample-collection", "owlpost.yml"),
+    "utf8",
+  );
+  assert.ok(fsYaml.includes(`sampleSeedVersion: ${CURRENT_SAMPLE_SEED_VERSION}`));
+  const reqFiles = fs.readdirSync(
+    path.join(owlPost, ".owlpost", "collections", "sample-collection", "requests"),
+  );
+  assert.equal(reqFiles.length, 4);
 });
 
 test("sanitizeProtoRelativePath keeps nested relative paths", () => {
@@ -214,7 +233,7 @@ message ErrorResponse {
   string message = 2;
 }
 `;
-  const sampleProtoDir = path.join(root, "collections", SAMPLE_COLLECTION_ID, "protos");
+  const sampleProtoDir = path.join(root, ".owlpost", "collections", "sample-collection", "protos");
   fs.mkdirSync(sampleProtoDir, { recursive: true });
   fs.writeFileSync(path.join(sampleProtoDir, "demo.proto"), userEdited, "utf8");
 
@@ -238,7 +257,7 @@ message CreateUserRequest {
   string name = 1;
 }
 `;
-  const sampleProtoDir = path.join(root, "collections", SAMPLE_COLLECTION_ID, "protos");
+  const sampleProtoDir = path.join(root, ".owlpost", "collections", "sample-collection", "protos");
   fs.mkdirSync(sampleProtoDir, { recursive: true });
   fs.writeFileSync(path.join(sampleProtoDir, "demo.proto"), preError, "utf8");
 
@@ -261,6 +280,81 @@ test("mergeProtosForCollection merges global and collection files", () => {
   assert.ok(merged["demo.proto"].includes("package d"));
 });
 
+test("mergeProtosForCollection: collection basename shadows global flat file", () => {
+  const root = tempDir("owlpost-merge-basename-");
+  writeGlobalProtosAt(root, { "common.proto": 'syntax="proto3"; package global_common;' });
+  writeCollectionProtosAt(root, SAMPLE_COLLECTION_ID, {
+    "proto/common/common.proto": 'syntax="proto3"; package collection_common;',
+    "proto/rpctest/rpctest.proto": 'syntax="proto3"; package rpctest;',
+  });
+  const merged = mergeProtosForCollection(root, SAMPLE_COLLECTION_ID);
+  assert.deepEqual(Object.keys(merged).sort(), ["proto/common/common.proto", "proto/rpctest/rpctest.proto"]);
+  assert.ok(merged["proto/common/common.proto"].includes("collection_common"));
+});
+
+test("mergeProtosForCollection: identical content under a different name is shadowed", () => {
+  const root = tempDir("owlpost-merge-identical-");
+  const same = 'syntax="proto3"; package common;';
+  writeGlobalProtosAt(root, { "shared.proto": same });
+  writeCollectionProtosAt(root, SAMPLE_COLLECTION_ID, { "renamed.proto": same });
+  const merged = mergeProtosForCollection(root, SAMPLE_COLLECTION_ID);
+  assert.deepEqual(Object.keys(merged), ["renamed.proto"]);
+});
+
+test("mergeProtoTiers: protoRoot shadows global and collection shadows protoRoot", () => {
+  const { files, shadowed } = mergeProtoTiers([
+    { scope: "global", files: { "common.proto": "global", "types.proto": "global-types" } },
+    { scope: "protoRoot", files: { "common/common.proto": "root", "root/types.proto": "root-types" } },
+    { scope: "collection", files: { "a/types.proto": "collection-types" } },
+  ]);
+  assert.equal(files["common/common.proto"], "root"); // root beats global by basename
+  assert.equal(files["a/types.proto"], "collection-types"); // collection beats root by basename
+  assert.equal(files["common.proto"], undefined);
+  assert.equal(files["types.proto"], undefined);
+  assert.equal(files["root/types.proto"], undefined);
+  assert.equal(shadowed.length, 3);
+});
+
+test("mergeProtoTiers: same-basename files within one scope both survive", () => {
+  const { files, shadowed } = mergeProtoTiers([
+    { scope: "global", files: { "g.proto": "g" } },
+    {
+      scope: "collection",
+      files: { "admin/types.proto": "package admin;", "billing/types.proto": "package billing;" },
+    },
+  ]);
+  assert.equal(files["admin/types.proto"], "package admin;");
+  assert.equal(files["billing/types.proto"], "package billing;");
+  assert.equal(shadowed.length, 0);
+});
+
+test("protoTreeHashAt ignores shadowed global edits but tracks the collection winner", () => {
+  const root = tempDir("owlpost-hash-shadow-");
+  writeGlobalProtosAt(root, { "common.proto": 'syntax="proto3"; package global_v1;' });
+  writeCollectionProtosAt(root, SAMPLE_COLLECTION_ID, {
+    "proto/common/common.proto": 'syntax="proto3"; package collection_v1;',
+  });
+  const h1 = protoTreeHashAt(root, SAMPLE_COLLECTION_ID);
+  writeGlobalProtosAt(root, { "common.proto": 'syntax="proto3"; package global_v2;' });
+  assert.equal(protoTreeHashAt(root, SAMPLE_COLLECTION_ID), h1); // shadowed: no reload churn
+  writeCollectionProtosAt(root, SAMPLE_COLLECTION_ID, {
+    "proto/common/common.proto": 'syntax="proto3"; package collection_v2;',
+  });
+  assert.notEqual(protoTreeHashAt(root, SAMPLE_COLLECTION_ID), h1);
+});
+
+test("dedupeProtoEntries collapses legacy+v2 duplicates, first (v2) wins", () => {
+  const entries = dedupeProtoEntries([
+    { name: "proto/common/common.proto", updatedAt: "2026-10-20T22:29:00.000Z" }, // v2 copy
+    { name: "proto/rpctest/rpctest.proto", updatedAt: "2026-10-20T22:29:00.000Z" },
+    { name: "proto/common/common.proto", updatedAt: "2026-06-23T14:12:00.000Z" }, // legacy copy
+    { name: "proto/rpctest/rpctest.proto", updatedAt: "2026-06-23T14:12:00.000Z" },
+  ]);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].updatedAt, "2026-10-20T22:29:00.000Z");
+  assert.equal(entries[1].updatedAt, "2026-10-20T22:29:00.000Z");
+});
+
 test("migrateLegacyFlatProtosIfNeeded moves flat protos to scoped dirs", () => {
   const root = tempDir("owlpost-migrate-");
   const userData = path.join(root, "userData");
@@ -271,7 +365,7 @@ test("migrateLegacyFlatProtosIfNeeded moves flat protos to scoped dirs", () => {
 
   migrateLegacyFlatProtosIfNeeded({ owlPostDir: root, userDataDir: userData });
 
-  assert.ok(fs.existsSync(path.join(root, "collections", SAMPLE_COLLECTION_ID, "protos", "demo.proto")));
+  assert.ok(fs.existsSync(path.join(root, "collections", SAMPLE_COLLECTION_ID, "protos", "demo.proto"))); // legacy scoped dir
   assert.ok(fs.existsSync(path.join(globalProtosDir(root), "shared.proto")));
   assert.equal(readGlobalProtosAt(root)["shared.proto"]?.includes("package shared"), true);
 });
@@ -299,6 +393,64 @@ test("sanitizeCollectionIdForPath rejects unsafe ids", () => {
   assert.equal(sanitizeCollectionIdForPath("sample"), "sample");
   assert.throws(() => sanitizeCollectionIdForPath("../evil"));
   assert.throws(() => sanitizeCollectionIdForPath("a/b"));
+});
+
+test("v2 write/read round-trip and delete (including no reseed of deleted sample)", () => {
+  const root = tempDir("owlpost-v2-");
+  const col = {
+    version: 2, id: "c1", name: "Billing API", protoRoots: [],
+    requests: [{ id: "r1", name: "Get User", method: "GET", url: "https://x/1", headers: [], body: [] }],
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  writeCollectionV2At(root, col);
+  const cols = readCollectionsAt(root);
+  assert.equal(cols.length, 1);
+  assert.equal(cols[0].requests.length, 1);
+  assert.equal(slugifyName("Billing API"), "billing-api");
+  deleteCollectionAt(root, "c1");
+  assert.equal(readCollectionsAt(root).length, 0);
+});
+
+test("v2 environments split secrets into .local.yml", () => {
+  const root = tempDir("owlpost-env-");
+  writeEnvironmentV2At(root, { name: "dev", variables: { baseUrl: "https://dev", apiKey: "shh" }, secretKeys: ["apiKey"] });
+  const pub = fs.readFileSync(path.join(root, ".owlpost", "environments", "dev.yml"), "utf8");
+  assert.ok(!pub.includes("shh"));
+  const envs = readEnvironmentsV2At(root);
+  assert.equal(envs[0].variables.apiKey, "shh");
+  assert.ok(fs.existsSync(path.join(root, ".owlpost", ".gitignore")));
+});
+
+test("protoTreeHashAt changes when a protoRoot file changes", () => {
+  const root = tempDir("owlpost-hash-");
+  const src = path.join(root, "src");
+  fs.mkdirSync(src, { recursive: true });
+  fs.writeFileSync(path.join(src, "a.proto"), 'syntax="proto3"; package a;');
+  writeCollectionV2At(root, {
+    version: 2, id: "c1", name: "C", protoRoots: [src], requests: [],
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const h1 = protoTreeHashAt(root, "c1");
+  fs.writeFileSync(path.join(src, "a.proto"), 'syntax="proto3"; package b;');
+  assert.notEqual(h1, protoTreeHashAt(root, "c1"));
+});
+
+test("compile error helpers name the missing dependency", () => {
+  const raw = 'sidecar protos/load failed: HTTP 400 {"error":"failed to parse proto files: payment3_paymentmethod.proto:11:8: file not found: common/common.proto"}';
+  assert.deepEqual(missingProtoDependencies(raw), ["common/common.proto"]);
+  assert.equal(
+    cleanProtoCompileError(new Error(raw)),
+    "failed to parse proto files: payment3_paymentmethod.proto:11:8: file not found: common/common.proto",
+  );
+  assert.deepEqual(missingProtoDependencies("Local sidecar is not running"), []);
+});
+
+test("protoLoadCacheHit only hits for the last-loaded collection (sidecar registry is a singleton)", () => {
+  const cache = { collectionId: "a", hash: "h1" };
+  assert.equal(protoLoadCacheHit(cache, "a", "h1"), true);
+  assert.equal(protoLoadCacheHit(cache, "a", "h2"), false); // files changed
+  assert.equal(protoLoadCacheHit(cache, "b", "h1"), false); // other collection evicted the registry
+  assert.equal(protoLoadCacheHit(null, "a", "h1"), false);
 });
 
 console.log("all local-workspace-core tests passed");

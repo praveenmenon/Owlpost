@@ -14,6 +14,21 @@ import {
   ensureWorkspaceLayout,
   owlPostCollectionsDir,
   globalProtosDir,
+  v2GlobalProtosDir,
+  v2CollectionProtosDir,
+  slugifyName,
+  writeCollectionV2At,
+  deleteCollectionAt,
+  writeRequestV2At,
+  deleteRequestV2At,
+  readEnvironmentsV2At,
+  writeEnvironmentV2At,
+  deleteEnvironmentV2At,
+  protoTreeHashAt,
+  protoLoadCacheHit,
+  missingProtoDependencies,
+  cleanProtoCompileError,
+  findV2SlugForCollection,
   collectionProtosDir,
   readCollectionsAt,
   readGlobalProtosAt,
@@ -25,6 +40,7 @@ import {
   sanitizeCollectionIdForPath,
   sanitizeProtoRelativePath,
   listProtoEntriesInDir,
+  dedupeProtoEntries,
   SAMPLE_COLLECTION_FILENAME,
   SAMPLE_COLLECTION_ID,
   getOrCreateInstallIdAt,
@@ -36,7 +52,9 @@ export type {
   GuestWorkspaceBootstrap,
   GuestProtoScope,
   LocalCollectionStats,
+  LocalEnvironmentFile,
 } from "./local-workspace-core.js";
+import type { LocalEnvironmentFile } from "./local-workspace-core.js";
 
 export const OWLPOST_DIR = DEFAULT_OWLPOST_HOME;
 export const OWLPOST_COLLECTIONS_DIR = owlPostCollectionsDir(OWLPOST_DIR);
@@ -75,10 +93,8 @@ export function getLocalCollection(id: string): LocalCollectionFile | null {
 
 export function saveLocalCollection(collection: LocalCollectionFile): LocalCollectionFile {
   ensureWorkspaceLayout(workspaceLayout());
-  const fileName = collection.isSample ? SAMPLE_COLLECTION_FILENAME : `${collection.id}.json`;
-  const updated: LocalCollectionFile = {
+  const withStats: LocalCollectionFile = {
     ...collection,
-    version: 1,
     updatedAt: new Date().toISOString(),
     stats: buildLocalCollectionStats(
       collection,
@@ -86,8 +102,37 @@ export function saveLocalCollection(collection: LocalCollectionFile): LocalColle
       collection.stats?.protosReady ?? true,
     ),
   };
-  fs.writeFileSync(path.join(OWLPOST_COLLECTIONS_DIR, fileName), JSON.stringify(updated, null, 2), "utf8");
-  return updated;
+  return writeCollectionV2At(OWLPOST_DIR, withStats);
+}
+
+export function deleteLocalCollection(collectionId: string): void {
+  ensureWorkspaceLayout(workspaceLayout());
+  deleteCollectionAt(OWLPOST_DIR, collectionId);
+}
+
+export function writeLocalRequest(collectionId: string, request: Record<string, unknown>): void {
+  ensureWorkspaceLayout(workspaceLayout());
+  writeRequestV2At(OWLPOST_DIR, collectionId, request);
+}
+
+export function deleteLocalRequest(collectionId: string, requestId: string): void {
+  ensureWorkspaceLayout(workspaceLayout());
+  deleteRequestV2At(OWLPOST_DIR, collectionId, requestId);
+}
+
+export function listLocalEnvironments(): LocalEnvironmentFile[] {
+  ensureWorkspaceLayout(workspaceLayout());
+  return readEnvironmentsV2At(OWLPOST_DIR);
+}
+
+export function saveLocalEnvironment(env: LocalEnvironmentFile): LocalEnvironmentFile {
+  ensureWorkspaceLayout(workspaceLayout());
+  return writeEnvironmentV2At(OWLPOST_DIR, env);
+}
+
+export function deleteLocalEnvironment(name: string): void {
+  ensureWorkspaceLayout(workspaceLayout());
+  deleteEnvironmentV2At(OWLPOST_DIR, name);
 }
 
 export function writeGuestProtosScoped(input: {
@@ -111,12 +156,20 @@ export function listGuestProtosScoped(input: {
 }): Array<{ name: string; updatedAt?: string }> {
   ensureWorkspaceLayout(workspaceLayout());
   if (input.scope === "global") {
-    return listProtoEntriesInDir(globalProtosDir(OWLPOST_DIR));
+    // v2 entries first so a file present in both layouts is listed once,
+    // with the v2 copy (the one merging/compilation prefers) winning.
+    return dedupeProtoEntries([
+      ...listProtoEntriesInDir(v2GlobalProtosDir(OWLPOST_DIR)),
+      ...listProtoEntriesInDir(globalProtosDir(OWLPOST_DIR)),
+    ]);
   }
   if (!input.collectionId?.trim()) {
     throw new Error("collectionId is required for collection-scoped protos");
   }
-  return listProtoEntriesInDir(collectionProtosDir(OWLPOST_DIR, input.collectionId));
+  const slug = findV2SlugForCollection(OWLPOST_DIR, input.collectionId);
+  const entries = slug ? listProtoEntriesInDir(v2CollectionProtosDir(OWLPOST_DIR, slug)) : [];
+  entries.push(...listProtoEntriesInDir(collectionProtosDir(OWLPOST_DIR, input.collectionId)));
+  return dedupeProtoEntries(entries);
 }
 
 export function deleteGuestProtoScoped(input: {
@@ -126,24 +179,37 @@ export function deleteGuestProtoScoped(input: {
 }): void {
   ensureWorkspaceLayout(workspaceLayout());
   const safeName = sanitizeProtoRelativePath(input.name);
-  let baseDir: string;
+  let baseDirs: string[];
   if (input.scope === "global") {
-    baseDir = globalProtosDir(OWLPOST_DIR);
+    baseDirs = [globalProtosDir(OWLPOST_DIR), v2GlobalProtosDir(OWLPOST_DIR)];
   } else {
     if (!input.collectionId?.trim()) {
       throw new Error("collectionId is required for collection-scoped protos");
     }
-    baseDir = collectionProtosDir(OWLPOST_DIR, input.collectionId);
+    baseDirs = [collectionProtosDir(OWLPOST_DIR, input.collectionId)];
+    const slug = findV2SlugForCollection(OWLPOST_DIR, input.collectionId);
+    if (slug) baseDirs.push(v2CollectionProtosDir(OWLPOST_DIR, slug));
   }
-  const target = path.join(baseDir, safeName);
-  if (fs.existsSync(target)) {
-    fs.unlinkSync(target);
+  for (const baseDir of baseDirs) {
+    const target = path.join(baseDir, safeName);
+    if (fs.existsSync(target)) fs.unlinkSync(target);
   }
 }
+
+let lastLoadedProto: { collectionId: string; hash: string } | null = null;
 
 export async function loadSidecarProtosForCollection(collectionId: string): Promise<Record<string, string>> {
   const safeId = sanitizeCollectionIdForPath(collectionId);
   const merged = mergeProtosForCollection(OWLPOST_DIR, safeId);
+  // Hash-on-send: skip the reload only when this collection is the one
+  // currently loaded in the sidecar and its compile set is unchanged.
+  // The sidecar registry is a singleton, so another collection's load
+  // invalidates this cache entry.
+  const hash = protoTreeHashAt(OWLPOST_DIR, safeId);
+  const cacheHit = protoLoadCacheHit(lastLoadedProto, safeId, hash);
+  if (cacheHit) {
+    return merged;
+  }
   const base = getSidecarBaseUrl();
   if (!base) {
     throw new Error("Local sidecar is not running");
@@ -157,6 +223,7 @@ export async function loadSidecarProtosForCollection(collectionId: string): Prom
     const text = await res.text();
     throw new Error(`sidecar protos/load failed: HTTP ${res.status} ${text}`);
   }
+  lastLoadedProto = { collectionId: safeId, hash };
   return merged;
 }
 
@@ -213,11 +280,13 @@ export function copyProtoIntoCollectionWorkspace(sourcePath: string, collectionI
   if (!safeName.endsWith(".proto")) {
     throw new Error("only .proto files are supported");
   }
-  const dest = path.join(collectionProtosDir(OWLPOST_DIR, collectionId), safeName);
+  const slug = findV2SlugForCollection(OWLPOST_DIR, collectionId);
+  const dir = slug ? v2CollectionProtosDir(OWLPOST_DIR, slug) : collectionProtosDir(OWLPOST_DIR, collectionId);
+  const dest = path.join(dir, safeName);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(sourcePath, dest);
   return safeName;
 }
 
 // Re-export for tests
-export { installIdFilePath, SAMPLE_COLLECTION_ID };
+export { installIdFilePath, SAMPLE_COLLECTION_ID, missingProtoDependencies, cleanProtoCompileError };

@@ -3,6 +3,7 @@ package localworkspace_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/praveenmenon/Owlpost/backend/internal/localworkspace"
@@ -75,6 +76,87 @@ func TestMergeProtos_GlobalAndCollection(t *testing.T) {
 	}
 	if _, ok := merged["svc.proto"]; !ok {
 		t.Fatal("missing svc.proto")
+	}
+}
+
+func writeProtoFile(t *testing.T, home, rel, content string) {
+	t.Helper()
+	full := filepath.Join(home, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMergeProtos_CollectionShadowsGlobalByBasename(t *testing.T) {
+	home := t.TempDir()
+	// The reported failure shape: flat global common.proto plus the
+	// collection's proto/common/common.proto must not both reach the
+	// compiler; the collection copy wins.
+	writeProtoFile(t, home, ".owlpost/protos/global/common.proto", `syntax="proto3"; package global_common;`)
+	writeProtoFile(t, home, "collections/sample/protos/proto/common/common.proto", `syntax="proto3"; package collection_common;`)
+	writeProtoFile(t, home, "collections/sample/protos/proto/rpctest/rpctest.proto", `syntax="proto3"; package rpctest;`)
+
+	merged, err := localworkspace.MergeProtosForCollection(home, "sample")
+	if err != nil {
+		t.Fatalf("MergeProtosForCollection: %v", err)
+	}
+	if _, ok := merged["common.proto"]; ok {
+		t.Fatal("global common.proto should be shadowed by the collection copy")
+	}
+	if got := string(merged["proto/common/common.proto"]); got == "" || !strings.Contains(got, "collection_common") {
+		t.Fatalf("collection copy missing or wrong: %q", got)
+	}
+	if _, ok := merged["proto/rpctest/rpctest.proto"]; !ok {
+		t.Fatal("unrelated collection proto must survive")
+	}
+}
+
+func TestMergeProtos_CollectionShadowsGlobalByIdenticalContent(t *testing.T) {
+	home := t.TempDir()
+	same := `syntax="proto3"; package common;`
+	writeProtoFile(t, home, ".owlpost/protos/global/shared.proto", same)
+	writeProtoFile(t, home, "collections/sample/protos/renamed.proto", same)
+
+	merged, err := localworkspace.MergeProtosForCollection(home, "sample")
+	if err != nil {
+		t.Fatalf("MergeProtosForCollection: %v", err)
+	}
+	if _, ok := merged["shared.proto"]; ok {
+		t.Fatal("identical global file should be shadowed")
+	}
+	if _, ok := merged["renamed.proto"]; !ok {
+		t.Fatal("collection copy must survive")
+	}
+}
+
+func TestMergeProtos_ProtoRootAndCollectionTiers(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "protos-src")
+	writeProtoFile(t, home, ".owlpost/protos/global/common.proto", `syntax="proto3"; package global_common;`)
+	writeProtoFile(t, root, "common/common.proto", `syntax="proto3"; package root_common;`)
+	writeProtoFile(t, root, "only-root.proto", `syntax="proto3"; package root_only;`)
+
+	col := localworkspace.Collection{ID: "c1", Name: "C", ProtoRoots: []string{root}}
+	if _, err := localworkspace.WriteV2Collection(home, col); err != nil {
+		t.Fatal(err)
+	}
+	writeProtoFile(t, home, ".owlpost/collections/c/protos/only-root.proto", `syntax="proto3"; package collection_only;`)
+
+	merged, err := localworkspace.MergeProtosForCollection(home, "c1")
+	if err != nil {
+		t.Fatalf("MergeProtosForCollection: %v", err)
+	}
+	if _, ok := merged["common.proto"]; ok {
+		t.Fatal("global file should be shadowed by protoRoot basename")
+	}
+	if got := string(merged["common/common.proto"]); !strings.Contains(got, "root_common") {
+		t.Fatalf("protoRoot copy should win over global: %q", got)
+	}
+	if got := string(merged["only-root.proto"]); !strings.Contains(got, "collection_only") {
+		t.Fatalf("collection copy should win over protoRoot exact path: %q", got)
 	}
 }
 

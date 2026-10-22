@@ -802,21 +802,36 @@ func (s *Service) getCollectionMessageTypes(collectionID string, ownerID uuid.UU
 		return nil, fmt.Errorf("failed to get global protobufs: %w", err)
 	}
 
-	fileContents := make(map[string][]byte)
+	collectionFiles := make(map[string][]byte)
 	collectionPathSet := make(map[string]bool)
 	collectionBaseSet := make(map[string]bool)
 
 	for _, p := range collectionProtos {
 		key := filepath.ToSlash(p.Name)
-		fileContents[key] = []byte(p.Content)
+		collectionFiles[key] = []byte(p.Content)
 		collectionPathSet[key] = true
 		collectionBaseSet[filepath.Base(key)] = true
 	}
+	globalFiles := make(map[string][]byte, len(globals))
 	for _, g := range globals {
 		key := filepath.ToSlash(g.Name)
-		if _, exists := fileContents[key]; !exists {
-			fileContents[key] = []byte(g.Content)
+		if g.ImportPath != nil && strings.TrimSpace(*g.ImportPath) != "" {
+			key = filepath.ToSlash(strings.TrimSpace(*g.ImportPath))
 		}
+		globalFiles[key] = []byte(g.Content)
+	}
+	// Collection files shadow globals that are the same logical file
+	// (same path, basename, or identical content).
+	fileContents, shadowed := MergeProtoTiers([]ProtoFileTier{
+		{Scope: "global", Files: globalFiles},
+		{Scope: "collection", Files: collectionFiles},
+	})
+	for _, drop := range shadowed {
+		s.logger.Info().
+			Str("file", drop.Name).
+			Str("shadowedBy", drop.ShadowedBy).
+			Str("reason", drop.Reason).
+			Msg("Global proto shadowed by collection proto")
 	}
 
 	localFDs, err := s.compileVirtualFS(fileContents)

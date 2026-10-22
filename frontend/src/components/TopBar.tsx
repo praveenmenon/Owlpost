@@ -122,6 +122,9 @@ export const TopBar: React.FC<TopBarProps> = ({
         case 'open-settings':
           window.dispatchEvent(new CustomEvent('dh:open:settings'));
           break;
+        case 'open-proto-folder':
+          window.dispatchEvent(new CustomEvent('dh:open:proto-folder'));
+          break;
         case 'open-help-guide':
           // Could trigger help guide modal or navigate
           break;

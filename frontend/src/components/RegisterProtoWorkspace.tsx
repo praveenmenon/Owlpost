@@ -9,6 +9,7 @@ import { useScrollLock } from '../lib/useScrollLock';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ProtoDependencyWarning } from './ProtoDependencyWarning';
 import { matchProtoIssueToFile } from '../lib/protoIssueUtils';
+import { cleanProtoErrorMessage, missingDependencyBanner, missingProtoDependencies } from '../lib/protoCompileError';
 import { 
   trackProtobufRegistration, 
   trackProtobufValidation, 
@@ -454,8 +455,12 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
       }
 
       let registeredCount = 0;
+      let compileMissing: string[] = [];
+      let compileErrorMsg = '';
       if (scope === 'global') {
-        await protoApi.registerFromFiles(files);
+        const res = await protoApi.registerFromFiles(files);
+        compileMissing = res?.missing || [];
+        compileErrorMsg = res?.compileError || '';
         registeredCount = files.length;
       } else if (scope === 'collection' && selectedCollectionId) {
         // Allow files that only have dependency errors to register; block files with other errors (syntax, duplicates, etc.)
@@ -506,11 +511,13 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
             const nameForStorage = ((f as any)._relativePath as string) || f.name;
             fileMap[nameForStorage.replace(/\\/g, '/')] = content;
           }
-          await dh.writeGuestProtos({
+          const writeRes = await dh.writeGuestProtos({
             scope: 'collection',
             collectionId: selectedCollectionId,
             files: fileMap,
           });
+          compileMissing = writeRes?.missing || [];
+          compileErrorMsg = writeRes?.compileError || '';
           registeredCount = Object.keys(fileMap).length;
         } else {
           for (const f of toRegister) {
@@ -535,8 +542,15 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         trackActivationMilestone('first_proto');
       }
 
-      pushActivity('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
-      showBanner('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
+      if (compileMissing.length > 0) {
+        // Genuine, persistent error: name the missing import and what to do.
+        // timeoutMs 0 = stays until dismissed; files are saved on disk.
+        pushActivity('error', `Missing dependency: ${compileMissing.join(', ')}${compileErrorMsg ? ` — ${compileErrorMsg}` : ''}`);
+        showBanner('warning', missingDependencyBanner(compileMissing), 0);
+      } else {
+        pushActivity('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
+        showBanner('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
+      }
       setRunningMessage(null);
       // Ensure all dependent queries refresh so UI updates without a full reload
       queryClient.invalidateQueries('messageTypes');
@@ -549,9 +563,9 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         queryClient.invalidateQueries('globalProtosCount');
         queryClient.refetchQueries('globalProtosCount');
       }
-      // Global protos affect every collection's compile graph — refresh all sidebar RPC state.
-      await refreshCollectionRPCMethods(queryClient);
-      await refreshCollections(queryClient);
+      // Load into the sidecar FIRST, then refresh: RPC method queries read the
+      // sidecar registry, so refetching before the load returns the old set
+      // and the sidebar stays empty until some later invalidation.
       if (isGuestLocalMode()) {
         const reloadId =
           scope === 'collection' && selectedCollectionId
@@ -559,6 +573,9 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
             : currentCollectionId || selectedCollectionId || 'sample';
         await loadGuestSidecarProtosForCollection(reloadId).catch(() => {});
       }
+      // Global protos affect every collection's compile graph — refresh all sidebar RPC state.
+      await refreshCollectionRPCMethods(queryClient);
+      await refreshCollections(queryClient);
       try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:updated')); } catch {}
 
       if (scope === 'collection' && selectedCollectionId) {
@@ -587,9 +604,11 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         }
       }
     } catch (e: any) {
-      const errMsg = e?.message || String(e) || 'Registration failed';
+      const cleaned = cleanProtoErrorMessage(e?.message || String(e) || 'Registration failed');
+      const missing = missingProtoDependencies(cleaned);
+      const errMsg = missing.length > 0 ? missingDependencyBanner(missing) : cleaned;
       pushActivity('error', errMsg);
-      showBanner('error', errMsg);
+      showBanner(missing.length > 0 ? 'warning' : 'error', errMsg, missing.length > 0 ? 0 : 5000);
       setRunningMessage(null);
       
       // Track registration error
