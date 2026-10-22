@@ -26,14 +26,14 @@ func TestMergeCollectionAndGlobalProtos_CollectionWinsLogicalClashes(t *testing.
 	if _, ok := merged["common.proto"]; ok {
 		t.Fatal("global common.proto should be shadowed by basename")
 	}
-	if _, ok := merged["shared.proto"]; ok {
-		t.Fatal("identical global file should be shadowed by content")
+	if got := string(merged["shared.proto"]); got != "same-bytes" {
+		t.Fatalf("identical global file must survive for import resolution, got %q", got)
 	}
 	if got := string(merged["other.proto"]); got != "other" {
 		t.Fatalf("unrelated global file must survive, got %q", got)
 	}
-	if len(merged) != 4 {
-		t.Fatalf("expected 4 surviving files, got %d: %v", len(merged), merged)
+	if len(merged) != 5 {
+		t.Fatalf("expected 5 surviving files, got %d: %v", len(merged), merged)
 	}
 }
 

@@ -110,14 +110,27 @@ export function deleteLocalCollection(collectionId: string): void {
   deleteCollectionAt(OWLPOST_DIR, collectionId);
 }
 
+/**
+ * Per-request writes bypass saveLocalCollection, so refresh the stored
+ * metadata afterwards — otherwise the collection keeps a stale updatedAt
+ * and pre-change request stats. saveLocalCollection recomputes the HTTP
+ * count from the requests now on disk and preserves rpcMethodCount.
+ */
+function refreshCollectionMetadata(collectionId: string): void {
+  const col = getLocalCollection(collectionId);
+  if (col) saveLocalCollection(col);
+}
+
 export function writeLocalRequest(collectionId: string, request: Record<string, unknown>): void {
   ensureWorkspaceLayout(workspaceLayout());
   writeRequestV2At(OWLPOST_DIR, collectionId, request);
+  refreshCollectionMetadata(collectionId);
 }
 
 export function deleteLocalRequest(collectionId: string, requestId: string): void {
   ensureWorkspaceLayout(workspaceLayout());
   deleteRequestV2At(OWLPOST_DIR, collectionId, requestId);
+  refreshCollectionMetadata(collectionId);
 }
 
 export function listLocalEnvironments(): LocalEnvironmentFile[] {
@@ -227,6 +240,24 @@ export async function loadSidecarProtosForCollection(collectionId: string): Prom
   return merged;
 }
 
+/**
+ * Ephemeral compile check of an arbitrary file set (global uploads);
+ * throws with the sidecar error text on failure so callers can extract
+ * the missing dependency instead of collapsing to a generic stats flag.
+ */
+export async function validateGuestProtoFiles(files: Record<string, string>): Promise<void> {
+  const base = getSidecarBaseUrl();
+  if (!base || Object.keys(files).length === 0) return;
+  const res = await fetch(`${base.replace(/\/+$/, "")}/v1/protos/validate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ files }),
+  });
+  if (!res.ok) {
+    throw new Error(`sidecar protos/validate failed: HTTP ${res.status} ${await res.text()}`);
+  }
+}
+
 /** Count RPC methods via ephemeral compile — does not replace the live sidecar registry. */
 export async function countRpcMethodsFromProtoFiles(
   files: Record<string, string>,
@@ -289,4 +320,4 @@ export function copyProtoIntoCollectionWorkspace(sourcePath: string, collectionI
 }
 
 // Re-export for tests
-export { installIdFilePath, SAMPLE_COLLECTION_ID, missingProtoDependencies, cleanProtoCompileError };
+export { installIdFilePath, SAMPLE_COLLECTION_ID, missingProtoDependencies, cleanProtoCompileError, readGlobalProtosAt };

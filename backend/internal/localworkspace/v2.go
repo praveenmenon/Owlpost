@@ -54,17 +54,107 @@ func CollectionSlug(col Collection) string {
 	return Slugify(col.Name)
 }
 
+// v2DirOwnerID returns the collection id recorded in a v2 folder's
+// owlpost.yml, or "" when the folder has no readable metadata.
+func v2DirOwnerID(home, slug string) string {
+	raw, err := os.ReadFile(filepath.Join(v2CollectionDir(home, slug), "owlpost.yml"))
+	if err != nil {
+		return ""
+	}
+	var meta struct {
+		ID string `yaml:"id"`
+	}
+	if err := yaml.Unmarshal(raw, &meta); err != nil {
+		return ""
+	}
+	return meta.ID
+}
+
+// findV2SlugForID scans v2 folders for the one owned by a collection id.
+func findV2SlugForID(home, id string) string {
+	entries, err := os.ReadDir(v2CollectionsDir(home))
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if e.IsDir() && v2DirOwnerID(home, e.Name()) == id && id != "" {
+			return e.Name()
+		}
+	}
+	return ""
+}
+
+// resolveV2Slug picks the v2 folder for a collection without ever
+// claiming a folder owned by a different collection: an explicit slug or
+// the folder already owned by this id wins (so renames keep their
+// folder), then the name slug, then id-suffixed variants. Distinct
+// collections whose names slugify alike ("Billing API" / "Billing-API")
+// therefore get distinct folders instead of overwriting each other.
+func resolveV2Slug(home string, col Collection) string {
+	usable := func(slug string) bool {
+		if slug == "" {
+			return false
+		}
+		owner := v2DirOwnerID(home, slug)
+		return owner == "" || owner == col.ID
+	}
+	if col.Slug != "" && usable(col.Slug) {
+		return col.Slug
+	}
+	if owned := findV2SlugForID(home, col.ID); owned != "" {
+		return owned
+	}
+	base := Slugify(col.Name)
+	if usable(base) {
+		return base
+	}
+	suffix := col.ID
+	if len(suffix) > 8 {
+		suffix = suffix[:8]
+	}
+	suffix = Slugify(suffix)
+	if candidate := base + "-" + suffix; usable(candidate) {
+		return candidate
+	}
+	for i := 2; ; i++ {
+		candidate := fmt.Sprintf("%s-%d", base, i)
+		if usable(candidate) {
+			return candidate
+		}
+	}
+}
+
 func requestFileBase(req SavedRequest, used map[string]bool) string {
 	base := Slugify(req.Name)
-	if used[base] {
+	candidate := base
+	if used[candidate] {
 		suffix := req.ID
 		if len(suffix) > 8 {
 			suffix = suffix[:8]
 		}
-		base = base + "-" + suffix
+		candidate = base + "-" + suffix
+		for i := 2; used[candidate]; i++ {
+			candidate = fmt.Sprintf("%s-%s-%d", base, suffix, i)
+		}
 	}
-	used[base] = true
-	return base
+	used[candidate] = true
+	return candidate
+}
+
+// occupiedRequestBases returns the file basenames (without .yml) already
+// present in a requests directory.
+func occupiedRequestBases(reqDir string) map[string]bool {
+	used := make(map[string]bool)
+	entries, err := os.ReadDir(reqDir)
+	if err != nil {
+		return used
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".yml") {
+			used[strings.TrimSuffix(e.Name(), ".yml")] = true
+		}
+	}
+	return used
 }
 
 // ReadV2Collections reads folder-per-collection YAML trees under .owlpost/.
@@ -135,7 +225,7 @@ func readV2Collection(home, slug string) (Collection, error) {
 // .gitignore guard. It does not touch uploaded protos already on disk except
 // when col carries none (protos are managed by the proto write paths).
 func WriteV2Collection(home string, col Collection) (Collection, error) {
-	slug := CollectionSlug(col)
+	slug := resolveV2Slug(home, col)
 	col.Slug = slug
 	colDir := v2CollectionDir(home, slug)
 	reqDir := filepath.Join(colDir, "requests")
@@ -202,7 +292,9 @@ func WriteV2Request(home string, col Collection, req SavedRequest) error {
 	}
 	// Find the existing file for this request id so renames replace it.
 	removeRequestFileForID(reqDir, req.ID, "")
-	used := make(map[string]bool)
+	// Allocate the filename against the requests that remain, so a
+	// duplicate name disambiguates instead of overwriting a sibling.
+	used := occupiedRequestBases(reqDir)
 	base := requestFileBase(req, used)
 	raw, err := yaml.Marshal(req)
 	if err != nil {
@@ -213,7 +305,13 @@ func WriteV2Request(home string, col Collection, req SavedRequest) error {
 
 // DeleteV2Request removes one request file by request id.
 func DeleteV2Request(home string, col Collection, requestID string) error {
-	reqDir := filepath.Join(v2CollectionDir(home, CollectionSlug(col)), "requests")
+	slug := col.Slug
+	if full, err := GetCollection(home, col.ID); err == nil {
+		slug = CollectionSlug(*full)
+	} else if slug == "" {
+		slug = resolveV2Slug(home, col)
+	}
+	reqDir := filepath.Join(v2CollectionDir(home, slug), "requests")
 	return removeRequestFileForID(reqDir, requestID, "")
 }
 
@@ -310,12 +408,13 @@ func ConvertV1ToV2(home string) error {
 		if err != nil || have[col.ID] {
 			continue
 		}
-		if _, err := WriteV2Collection(home, col); err != nil {
+		stored, err := WriteV2Collection(home, col)
+		if err != nil {
 			continue // leave this one as v1; others still migrate
 		}
 		// Copy uploaded protos from collections/{id}/protos into the v2 tree.
 		if src, err := collectionProtosDir(home, col.ID); err == nil {
-			dst := filepath.Join(v2CollectionDir(home, CollectionSlug(col)), "protos")
+			dst := filepath.Join(v2CollectionDir(home, CollectionSlug(stored)), "protos")
 			_ = copyProtoTree(src, dst)
 		}
 		have[col.ID] = true
@@ -438,12 +537,12 @@ func WriteEnvironment(home string, env EnvironmentFile) error {
 	if err := os.WriteFile(filepath.Join(dir, safe+".yml"), raw, 0o644); err != nil {
 		return err
 	}
+	localPath := filepath.Join(dir, safe+".local.yml")
 	if len(local.Variables) > 0 {
 		rawLocal, err := yaml.Marshal(local)
 		if err != nil {
 			return err
 		}
-		localPath := filepath.Join(dir, safe+".local.yml")
 		if err := os.WriteFile(localPath, rawLocal, 0o600); err != nil {
 			return err
 		}
@@ -451,6 +550,10 @@ func WriteEnvironment(home string, env EnvironmentFile) error {
 		if err := os.Chmod(localPath, 0o600); err != nil {
 			return err
 		}
+	} else if err := os.Remove(localPath); err != nil && !os.IsNotExist(err) {
+		// No secrets remain: a stale .local.yml would resurrect deleted
+		// (or newly public) values on the next read.
+		return err
 	}
 	return ensureV2Gitignore(home)
 }
@@ -527,7 +630,7 @@ func mergedProtoFiles(home string, col *Collection) (map[string][]byte, error) {
 		// Collection copies: legacy {id}/protos merged under the v2 slug
 		// folder (v2 wins on exact-path repeats within the tier).
 		collection := make(map[string][]byte)
-		dirs := []string{filepath.Join(v2CollectionDir(home, CollectionSlug(*col)), "protos")}
+		dirs := []string{filepath.Join(v2CollectionDir(home, resolveV2Slug(home, *col)), "protos")}
 		if legacy, err := collectionProtosDir(home, col.ID); err == nil {
 			dirs = []string{legacy, dirs[0]}
 		}

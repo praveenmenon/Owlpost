@@ -1,7 +1,6 @@
 package registry
 
 import (
-	"crypto/sha256"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -27,10 +26,13 @@ type ShadowedProtoFile struct {
 
 // MergeProtoTiers merges proto files from priority tiers (low -> high).
 // A higher-tier file shadows a lower-tier file that is the same logical
-// file: the same relative path, the same basename, or byte-identical
-// content. Files within one tier never shadow each other, so distinct
-// files such as admin/types.proto and billing/types.proto in one scope
-// both survive. The returned map keys are slash-normalized.
+// file: the same relative path or the same basename. Byte-identical files
+// under different names are NOT shadowed here: dropping one would break
+// imports that name it, and the compiler already deduplicates identical
+// content while keeping both names importable. Files within one tier
+// never shadow each other, so distinct files such as admin/types.proto
+// and billing/types.proto in one scope both survive. The returned map
+// keys are slash-normalized.
 func MergeProtoTiers(tiers []ProtoFileTier) (map[string][]byte, []ShadowedProtoFile) {
 	kept := make(map[string][]byte)
 	type winner struct {
@@ -39,7 +41,6 @@ func MergeProtoTiers(tiers []ProtoFileTier) (map[string][]byte, []ShadowedProtoF
 	}
 	byPath := make(map[string]winner)
 	byBasename := make(map[string]winner)
-	byContent := make(map[[sha256.Size]byte]winner)
 	var shadowed []ShadowedProtoFile
 
 	for i := len(tiers) - 1; i >= 0; i-- {
@@ -53,7 +54,6 @@ func MergeProtoTiers(tiers []ProtoFileTier) (map[string][]byte, []ShadowedProtoF
 		type entry struct {
 			name    string
 			content []byte
-			sum     [sha256.Size]byte
 		}
 		var survivors []entry
 		for _, name := range names {
@@ -62,15 +62,12 @@ func MergeProtoTiers(tiers []ProtoFileTier) (map[string][]byte, []ShadowedProtoF
 				// Map keys may use backslashes on some callers; re-check.
 				content = tier.Files[strings.ReplaceAll(name, "/", "\\")]
 			}
-			sum := sha256.Sum256(content)
 			base := filepath.Base(name)
 			w, reason := winner{}, ""
 			if hit, ok := byPath[name]; ok {
 				w, reason = hit, "path"
 			} else if hit, ok := byBasename[base]; ok {
 				w, reason = hit, "basename"
-			} else if hit, ok := byContent[sum]; ok {
-				w, reason = hit, "content"
 			}
 			if reason != "" {
 				shadowed = append(shadowed, ShadowedProtoFile{
@@ -79,7 +76,7 @@ func MergeProtoTiers(tiers []ProtoFileTier) (map[string][]byte, []ShadowedProtoF
 				})
 				continue
 			}
-			survivors = append(survivors, entry{name: name, content: content, sum: sum})
+			survivors = append(survivors, entry{name: name, content: content})
 		}
 		// Register the whole tier only after filtering, so files in the
 		// same tier cannot shadow each other.
@@ -92,9 +89,6 @@ func MergeProtoTiers(tiers []ProtoFileTier) (map[string][]byte, []ShadowedProtoF
 			base := filepath.Base(e.name)
 			if _, ok := byBasename[base]; !ok {
 				byBasename[base] = w
-			}
-			if _, ok := byContent[e.sum]; !ok {
-				byContent[e.sum] = w
 			}
 		}
 	}

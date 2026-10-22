@@ -292,13 +292,16 @@ test("mergeProtosForCollection: collection basename shadows global flat file", (
   assert.ok(merged["proto/common/common.proto"].includes("collection_common"));
 });
 
-test("mergeProtosForCollection: identical content under a different name is shadowed", () => {
+test("mergeProtosForCollection: identical content under a different name survives for imports", () => {
   const root = tempDir("owlpost-merge-identical-");
+  // Files import targets by NAME: a global shared.proto identical to the
+  // collection's renamed.proto must stay importable; the compiler dedupes
+  // the identical symbols itself.
   const same = 'syntax="proto3"; package common;';
   writeGlobalProtosAt(root, { "shared.proto": same });
   writeCollectionProtosAt(root, SAMPLE_COLLECTION_ID, { "renamed.proto": same });
   const merged = mergeProtosForCollection(root, SAMPLE_COLLECTION_ID);
-  assert.deepEqual(Object.keys(merged), ["renamed.proto"]);
+  assert.deepEqual(Object.keys(merged).sort(), ["renamed.proto", "shared.proto"]);
 });
 
 test("mergeProtoTiers: protoRoot shadows global and collection shadows protoRoot", () => {
@@ -419,6 +422,83 @@ test("v2 environments split secrets into .local.yml", () => {
   const envs = readEnvironmentsV2At(root);
   assert.equal(envs[0].variables.apiKey, "shh");
   assert.ok(fs.existsSync(path.join(root, ".owlpost", ".gitignore")));
+});
+
+test("v2 collections whose names collide keep separate folders, rename keeps folder", () => {
+  const root = tempDir("owlpost-slug-");
+  const mk = (id, name) => ({
+    version: 2, id, name, protoRoots: [],
+    requests: [{ id: `req-${id}`, name: "Get User", method: "GET", url: "https://x/1", headers: [], body: [] }],
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  writeCollectionV2At(root, mk("c1", "Billing API"));
+  // "Billing-API" slugifies to the same folder name as "Billing API".
+  writeCollectionV2At(root, mk("c2", "Billing-API"));
+  const cols = readCollectionsAt(root);
+  assert.equal(cols.length, 2);
+  assert.deepEqual(cols.map((c) => c.name).sort(), ["Billing API", "Billing-API"]);
+
+  // Renaming without a slug must rewrite the folder it already owns.
+  const renamed = { ...mk("c1", "Renamed"), requests: cols.find((c) => c.id === "c1").requests };
+  writeCollectionV2At(root, renamed);
+  const after = readCollectionsAt(root);
+  assert.equal(after.length, 2);
+  assert.equal(after.filter((c) => c.id === "c1")[0].name, "Renamed");
+
+  // Two requests with the same name in one collection must not share a file.
+  const dup = {
+    version: 2, id: "c3", name: "Dup", protoRoots: [],
+    requests: [
+      { id: "r1", name: "Get User", method: "GET", url: "https://x/1", headers: [], body: [] },
+      { id: "r2", name: "Get User", method: "POST", url: "https://x/2", headers: [], body: [] },
+    ],
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  writeCollectionV2At(root, dup);
+  assert.equal(readCollectionsAt(root).find((c) => c.id === "c3").requests.length, 2);
+});
+
+test("v2 env: clearing the last secret removes the stale .local.yml", () => {
+  const root = tempDir("owlpost-env-clear-");
+  writeEnvironmentV2At(root, { name: "dev", variables: { apiKey: "shh" }, secretKeys: ["apiKey"] });
+  writeEnvironmentV2At(root, { name: "dev", variables: {}, secretKeys: [] });
+  assert.ok(!fs.existsSync(path.join(root, ".owlpost", "environments", "dev.local.yml")));
+  assert.deepEqual(readEnvironmentsV2At(root)[0].variables, {});
+});
+
+test("Go-written block scalars (yaml.v3 style) parse without dropping fields", () => {
+  const root = tempDir("owlpost-yaml-");
+  writeCollectionV2At(root, {
+    version: 2, id: "c1", name: "C", protoRoots: [],
+    requests: [{ id: "r1", name: "Unary Echo", method: "POST", url: "https://x/1", headers: [], body: [] }],
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  // Exactly what gopkg.in/yaml.v3 emits for a multiline rawJsonBody,
+  // followed by more fields (the Go sidecar/MCP may have written this).
+  const reqDir = path.join(root, ".owlpost", "collections", "c", "requests");
+  fs.writeFileSync(
+    path.join(reqDir, "unary-echo.yml"),
+    [
+      "id: r1",
+      "name: Unary Echo",
+      "method: POST",
+      "url: https://x/1",
+      "rawJsonBody: |",
+      "    {",
+      '      "echo": "hello"',
+      "    }",
+      "note: |-",
+      "    line1",
+      "    line2",
+      "grpcFullMethod: demo.v1.Svc/Echo",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  const req = readCollectionsAt(root).find((c) => c.id === "c1").requests.find((r) => r.id === "r1");
+  assert.equal(req.rawJsonBody, '{\n  "echo": "hello"\n}\n');
+  assert.equal(req.note, "line1\nline2");
+  assert.equal(req.grpcFullMethod, "demo.v1.Svc/Echo");
 });
 
 test("protoTreeHashAt changes when a protoRoot file changes", () => {

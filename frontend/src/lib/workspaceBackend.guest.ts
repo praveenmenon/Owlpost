@@ -1,5 +1,10 @@
 import { ApiError } from './apiRequest';
-import { readGuestEnvironments, writeGuestEnvironments } from './guestEnvironments';
+import {
+  clearGuestEnvironments,
+  guestEnvironmentsMigrated,
+  readGuestEnvironments,
+  writeGuestEnvironments,
+} from './guestEnvironments';
 import type {
   Collection,
   CreateCollectionRequest,
@@ -193,12 +198,17 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
       if (dh.listGuestEnvironments && dh.saveGuestEnvironment) {
         const fileEnvs = await dh.listGuestEnvironments();
         if (fileEnvs.length > 0) return fileEnvs;
-        // One-time migrate localStorage envs into env files.
+        // One-time migrate localStorage envs into env files. The
+        // completion marker (and clearing the legacy copy) keeps this
+        // from re-running — and resurrecting deleted envs — after the
+        // user deletes their last environment.
         const boot = await guestWorkspaceBootstrap();
+        if (guestEnvironmentsMigrated(boot.installId)) return [];
         const legacy = readGuestEnvironments(boot.installId);
         for (const env of legacy) {
           await dh.saveGuestEnvironment({ name: env.name, variables: env.variables, secretKeys: env.secretKeys });
         }
+        clearGuestEnvironments(boot.installId);
         return legacy;
       }
       const boot = await guestWorkspaceBootstrap();
@@ -248,8 +258,10 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
           name: nextName,
           variables: data.variables ?? envs[idx].variables ?? {},
         };
-        if (nextName !== name) await dh.deleteGuestEnvironment(name);
+        // Save the new name first: if the write fails (or the name is
+        // invalid), the original environment must survive the rename.
         await dh.saveGuestEnvironment({ name: updated.name, variables: updated.variables, secretKeys: updated.secretKeys });
+        if (nextName !== name) await dh.deleteGuestEnvironment(name);
         return updated;
       }
       const boot = await guestWorkspaceBootstrap();

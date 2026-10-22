@@ -580,6 +580,10 @@ function MainArea({
       await collectionsApi.update(selectedCollection.id, { protoRoots: roots });
       await refreshCollections(queryClient);
       void loadGuestSidecarProtosForCollection(selectedCollection.id).catch(() => {});
+      // The attached folder changes what the collection compiles to:
+      // refresh RPC discovery and message types, not just the list.
+      void refreshCollectionRPCMethods(queryClient);
+      void queryClient.invalidateQueries('messageTypes');
     };
     window.addEventListener('dh:open:proto-folder', handleOpenProtoFolder);
     return () => window.removeEventListener('dh:open:proto-folder', handleOpenProtoFolder);

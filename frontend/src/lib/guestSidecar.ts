@@ -78,7 +78,7 @@ export async function loadGuestSidecarProtosForCollectionNow(collectionId: strin
     await dh.loadSidecarProtosForCollection(collectionId);
     return;
   }
-  await reloadGuestSidecarProtos(undefined, collectionId);
+  await reloadGuestSidecarProtosNow(undefined, collectionId);
 }
 
 /** Load merged global+collection protos for a collection into the sidecar registry. */
@@ -89,8 +89,12 @@ export async function loadGuestSidecarProtosForCollection(collectionId: string):
   return enqueueGuestRegistryOp(() => loadGuestSidecarProtosForCollectionNow(collectionId));
 }
 
-/** Load workspace protos into the sidecar live registry (boot + post-register + sign-in). */
-export async function reloadGuestSidecarProtos(
+/**
+ * Load workspace protos into the sidecar live registry, without queueing.
+ * Callers already inside enqueueGuestRegistryOp must use this variant —
+ * enqueueing from inside a queued op deadlocks the chain.
+ */
+export async function reloadGuestSidecarProtosNow(
   protos?: Record<string, string>,
   collectionId?: string,
 ): Promise<void> {
@@ -126,4 +130,17 @@ export async function reloadGuestSidecarProtos(
   });
 
   dispatchProtosUpdated();
+}
+
+/**
+ * Load workspace protos into the sidecar live registry (boot +
+ * post-register + sign-in). Serialized through the guest registry queue
+ * like every other registry load, so it cannot replace the registry
+ * between another collection's queued load+read pair.
+ */
+export async function reloadGuestSidecarProtos(
+  protos?: Record<string, string>,
+  collectionId?: string,
+): Promise<void> {
+  return enqueueGuestRegistryOp(() => reloadGuestSidecarProtosNow(protos, collectionId));
 }

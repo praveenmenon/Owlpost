@@ -116,6 +116,8 @@ import {
   listGuestProtosScoped,
   deleteGuestProtoScoped,
   loadSidecarProtosForCollection,
+  validateGuestProtoFiles,
+  readGlobalProtosAt,
   recomputeGuestCollectionStats,
   recomputeAllGuestCollectionStats,
   listLocalCollections,
@@ -1341,6 +1343,16 @@ function registerCoreDesktopIpcHandlers(): void {
         }
         await recomputeGuestCollectionStats(collectionId);
       } else {
+        // Global uploads also need diagnostics: validate the global set
+        // on its own so an incomplete upload names the missing file
+        // instead of looking like it saved cleanly.
+        try {
+          await validateGuestProtoFiles(readGlobalProtosAt(OWLPOST_DIR));
+        } catch (err) {
+          compileError = cleanProtoCompileError(err);
+          missing = missingProtoDependencies(compileError);
+          log.warn("[workspace] global protos saved but compile incomplete", { missing });
+        }
         for (const col of listLocalCollections()) {
           await recomputeGuestCollectionStats(col.id);
         }

@@ -365,7 +365,7 @@ export interface ShadowedProtoFile {
   scope: string;
   shadowedBy: string;
   winnerScope: string;
-  reason: "path" | "basename" | "content";
+  reason: "path" | "basename";
 }
 
 function protoBasename(name: string): string {
@@ -376,7 +376,10 @@ function protoBasename(name: string): string {
 /**
  * Merge proto files from priority tiers (low -> high). A higher-tier file
  * shadows a lower-tier file that is the same logical file: same relative
- * path, same basename, or byte-identical content. Files within one tier
+ * path or same basename. Byte-identical files under different names are
+ * NOT shadowed here: dropping one would break imports that name it, and
+ * the compiler already deduplicates identical content while keeping
+ * both names importable. Files within one tier
  * never shadow each other, so e.g. admin/types.proto and
  * billing/types.proto in one scope both survive.
  */
@@ -387,25 +390,22 @@ export function mergeProtoTiers(tiers: ProtoFileTier[]): {
   const kept: Record<string, string> = {};
   const winnerByPath = new Map<string, { name: string; scope: string }>();
   const winnerByBasename = new Map<string, { name: string; scope: string }>();
-  const winnerByContent = new Map<string, { name: string; scope: string }>();
   const shadowed: ShadowedProtoFile[] = [];
 
   for (let i = tiers.length - 1; i >= 0; i--) {
     const tier = tiers[i];
     const survivors: Array<[string, string]> = [];
     for (const [name, content] of Object.entries(tier.files)) {
-      const hash = createHash("sha256").update(content).digest("hex");
       const byPath = winnerByPath.get(name);
       const byBase = winnerByBasename.get(protoBasename(name));
-      const byContent = winnerByContent.get(hash);
-      const winner = byPath || byBase || byContent;
+      const winner = byPath || byBase;
       if (winner) {
         shadowed.push({
           name,
           scope: tier.scope,
           shadowedBy: winner.name,
           winnerScope: winner.scope,
-          reason: byPath ? "path" : byBase ? "basename" : "content",
+          reason: byPath ? "path" : "basename",
         });
         continue;
       }
@@ -419,8 +419,6 @@ export function mergeProtoTiers(tiers: ProtoFileTier[]): {
       if (!winnerByPath.has(name)) winnerByPath.set(name, winner);
       const base = protoBasename(name);
       if (!winnerByBasename.has(base)) winnerByBasename.set(base, winner);
-      const hash = createHash("sha256").update(content).digest("hex");
-      if (!winnerByContent.has(hash)) winnerByContent.set(hash, winner);
     }
   }
 
@@ -485,6 +483,46 @@ function collectionSlug(col: Pick<LocalCollectionFile, "name" | "id"> & { slug?:
   return col.slug || slugifyName(col.name || col.id);
 }
 
+function v2DirOwnerIdAt(owlPostDir: string, slug: string): string {
+  try {
+    const meta = parseYaml(
+      fs.readFileSync(path.join(v2CollectionDir(owlPostDir, slug), "owlpost.yml"), "utf8"),
+    ) as Record<string, unknown>;
+    return typeof meta?.id === "string" ? meta.id : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Pick the v2 folder for a collection without ever claiming a folder
+ * owned by a different collection: an explicit slug or the folder
+ * already owned by this id wins (so renames keep their folder), then
+ * the name slug, then id-suffixed variants. Distinct collections whose
+ * names slugify alike ("Billing API" / "Billing-API") get distinct
+ * folders instead of overwriting each other.
+ */
+export function resolveCollectionSlugAt(
+  owlPostDir: string,
+  col: Pick<LocalCollectionFile, "name" | "id"> & { slug?: string },
+): string {
+  const usable = (slug: string): boolean => {
+    if (!slug) return false;
+    const owner = v2DirOwnerIdAt(owlPostDir, slug);
+    return owner === "" || owner === col.id;
+  };
+  if (col.slug && usable(col.slug)) return col.slug;
+  const owned = findV2SlugForCollection(owlPostDir, col.id);
+  if (owned) return owned;
+  const base = slugifyName(col.name || col.id);
+  if (usable(base)) return base;
+  const suffix = slugifyName(String(col.id || "").slice(0, 8));
+  if (usable(`${base}-${suffix}`)) return `${base}-${suffix}`;
+  for (let i = 2; ; i++) {
+    if (usable(`${base}-${i}`)) return `${base}-${i}`;
+  }
+}
+
 function v2Metadata(col: LocalCollectionFile): Record<string, unknown> {
   const meta: Record<string, unknown> = {
     id: col.id,
@@ -503,17 +541,22 @@ function v2Metadata(col: LocalCollectionFile): Record<string, unknown> {
 }
 
 function requestFileBase(req: Record<string, unknown>, used: Set<string>): string {
-  let base = slugifyName(String(req.name || req.id || "request"));
-  if (used.has(base)) {
-    base = `${base}-${String(req.id || "").slice(0, 8)}`;
+  const base = slugifyName(String(req.name || req.id || "request"));
+  let candidate = base;
+  if (used.has(candidate)) {
+    const suffix = String(req.id || "").slice(0, 8);
+    candidate = `${base}-${suffix}`;
+    for (let i = 2; used.has(candidate); i++) {
+      candidate = `${base}-${suffix}-${i}`;
+    }
   }
-  used.add(base);
-  return base;
+  used.add(candidate);
+  return candidate;
 }
 
 /** Write a collection as a v2 folder tree; returns the stored shape. */
 export function writeCollectionV2At(owlPostDir: string, col: LocalCollectionFile): LocalCollectionFile {
-  const slug = collectionSlug(col);
+  const slug = resolveCollectionSlugAt(owlPostDir, col);
   const colDir = v2CollectionDir(owlPostDir, slug);
   const reqDir = path.join(colDir, "requests");
   fs.mkdirSync(reqDir, { recursive: true });
@@ -592,7 +635,11 @@ export function writeRequestV2At(owlPostDir: string, collectionId: string, req: 
   const reqDir = path.join(v2CollectionDir(owlPostDir, collectionSlug(col)), "requests");
   fs.mkdirSync(reqDir, { recursive: true });
   deleteRequestFileForId(reqDir, String(req.id));
-  const used = new Set<string>();
+  // Allocate the filename against the requests that remain, so a
+  // duplicate name disambiguates instead of overwriting a sibling.
+  const used = new Set<string>(
+    fs.readdirSync(reqDir).filter((f) => f.endsWith(".yml")).map((f) => f.slice(0, -4)),
+  );
   fs.writeFileSync(path.join(reqDir, `${requestFileBase(req, used)}.yml`), emitYaml(req), "utf8");
 }
 
@@ -722,8 +769,8 @@ export function writeEnvironmentV2At(owlPostDir: string, env: LocalEnvironmentFi
   }
   const pub: LocalEnvironmentFile = { name: env.name, variables: pubVars, secretKeys: [...secretSet], variableMeta: env.variableMeta };
   fs.writeFileSync(path.join(dir, `${envFileName(env.name)}.yml`), emitYaml(pub), "utf8");
+  const localPath = path.join(dir, `${envFileName(env.name)}.local.yml`);
   if (Object.keys(localVars).length > 0) {
-    const localPath = path.join(dir, `${envFileName(env.name)}.local.yml`);
     fs.writeFileSync(localPath, emitYaml({ name: env.name, variables: localVars }), { encoding: "utf8", mode: 0o600 });
     // writeFile mode only applies on creation; tighten existing files too.
     try {
@@ -731,6 +778,10 @@ export function writeEnvironmentV2At(owlPostDir: string, env: LocalEnvironmentFi
     } catch {
       // chmod is unsupported on some platforms; the file stays in the private home dir.
     }
+  } else if (fs.existsSync(localPath)) {
+    // No secrets remain: a stale .local.yml would resurrect deleted
+    // (or newly public) values on the next read.
+    fs.unlinkSync(localPath);
   }
   ensureV2Gitignore(owlPostDir);
   return { ...env, secretKeys: [...secretSet] };

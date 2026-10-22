@@ -1,7 +1,8 @@
 /**
  * Minimal YAML subset used for Owlpost v2 files.
  * Emits block YAML with JSON-quoted strings; parses that output plus plain
- * YAML written by the Go writer (maps, lists, scalars, flow JSON).
+ * YAML written by the Go writer (maps, lists, scalars, flow JSON, and the
+ * block scalars yaml.v3 emits for multiline strings).
  */
 
 export function emitYaml(value: unknown): string {
@@ -93,6 +94,10 @@ function parseBlock(lines: string[], start: number, indent: number): [unknown, n
         const [v, ni] = parseBlock(lines, i, indent + 2);
         arr.push(v);
         i = ni;
+      } else if (parseBlockScalarHeader(rest)) {
+        const [text, ni] = consumeBlockScalar(lines, i + 1, indent, parseBlockScalarHeader(rest)!);
+        arr.push(text);
+        i = ni;
       } else {
         arr.push(parseScalar(rest));
         i++;
@@ -109,7 +114,12 @@ function parseBlock(lines: string[], start: number, indent: number): [unknown, n
       continue;
     }
     const [key, rest] = kv;
-    if (rest !== "") {
+    const blockScalar = parseBlockScalarHeader(rest);
+    if (blockScalar) {
+      const [text, ni] = consumeBlockScalar(lines, i + 1, indent, blockScalar);
+      obj[key] = text;
+      i = ni;
+    } else if (rest !== "") {
       obj[key] = parseScalar(rest);
       i++;
     } else if (i + 1 < lines.length && indentOf(lines[i + 1]) > indent) {
@@ -126,6 +136,47 @@ function parseBlock(lines: string[], start: number, indent: number): [unknown, n
     }
   }
   return [obj, i];
+}
+
+/**
+ * Go's yaml.v3 writes multiline strings as block scalars (`key: |` /
+ * `key: |-`) with the body indented under the key. Handle literal `|` and
+ * folded `>` with clip/strip/keep chomping so those files parse instead
+ * of truncating at the marker. (Blank lines inside a block are already
+ * dropped by parseYaml's line filter, so keep-chomping collapses to a
+ * single trailing newline — acceptable for the JSON bodies stored here.)
+ */
+interface BlockScalarHeader {
+  folded: boolean;
+  chomping: "clip" | "strip" | "keep";
+}
+
+function parseBlockScalarHeader(rest: string): BlockScalarHeader | null {
+  const m = rest.trim().match(/^([|>])([+-]?)(?:[1-9])?\s*(?:#.*)?$/);
+  if (!m) return null;
+  return {
+    folded: m[1] === ">",
+    chomping: m[2] === "-" ? "strip" : m[2] === "+" ? "keep" : "clip",
+  };
+}
+
+function consumeBlockScalar(
+  lines: string[],
+  start: number,
+  parentIndent: number,
+  header: BlockScalarHeader,
+): [string, number] {
+  const body: string[] = [];
+  let i = start;
+  let bodyIndent = -1;
+  while (i < lines.length && indentOf(lines[i]) > parentIndent) {
+    if (bodyIndent < 0) bodyIndent = indentOf(lines[i]);
+    body.push(lines[i].slice(bodyIndent));
+    i++;
+  }
+  let text = header.folded ? body.join(" ") : body.join("\n");
+  if (header.chomping !== "strip" && body.length > 0) text += "\n";
+  return [text, i];
 }
 
 function isKeyValue(s: string): boolean {

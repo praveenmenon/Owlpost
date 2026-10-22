@@ -114,7 +114,7 @@ func TestMergeProtos_CollectionShadowsGlobalByBasename(t *testing.T) {
 	}
 }
 
-func TestMergeProtos_CollectionShadowsGlobalByIdenticalContent(t *testing.T) {
+func TestMergeProtos_IdenticalContentSurvivesForImportResolution(t *testing.T) {
 	home := t.TempDir()
 	same := `syntax="proto3"; package common;`
 	writeProtoFile(t, home, ".owlpost/protos/global/shared.proto", same)
@@ -124,8 +124,10 @@ func TestMergeProtos_CollectionShadowsGlobalByIdenticalContent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MergeProtosForCollection: %v", err)
 	}
-	if _, ok := merged["shared.proto"]; ok {
-		t.Fatal("identical global file should be shadowed")
+	// Byte-identical files are kept at merge level (the compiler
+	// deduplicates them) so imports naming either file still resolve.
+	if _, ok := merged["shared.proto"]; !ok {
+		t.Fatal("identical global file must survive")
 	}
 	if _, ok := merged["renamed.proto"]; !ok {
 		t.Fatal("collection copy must survive")

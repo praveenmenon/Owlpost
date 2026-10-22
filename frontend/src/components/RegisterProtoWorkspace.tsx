@@ -193,12 +193,30 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
     setActivity(prev => [{ id: ++activityIdRef.current, ts: Date.now(), type, message, scope, collectionName }, ...prev].slice(0, 300));
   };
 
+  const bannerTimerRef = React.useRef<number | null>(null);
   const showBanner = (type: 'success' | 'error' | 'warning' | 'info', message: string, timeoutMs = 5000) => {
+    // A replaced banner must cancel the previous banner's auto-dismiss:
+    // otherwise an earlier timed banner (e.g. the 8s dependency warning)
+    // clears a later persistent (timeoutMs 0) missing-dependency warning.
+    if (bannerTimerRef.current !== null) {
+      window.clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
     setBanner({ type, message });
     if (timeoutMs > 0) {
-      window.setTimeout(() => setBanner(null), timeoutMs);
+      bannerTimerRef.current = window.setTimeout(() => {
+        bannerTimerRef.current = null;
+        setBanner(null);
+      }, timeoutMs);
     }
   };
+
+  React.useEffect(
+    () => () => {
+      if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current);
+    },
+    [],
+  );
 
   const fromNow = (iso?: string | number) => {
     if (!iso) return '-';
@@ -547,6 +565,11 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
         // timeoutMs 0 = stays until dismissed; files are saved on disk.
         pushActivity('error', `Missing dependency: ${compileMissing.join(', ')}${compileErrorMsg ? ` — ${compileErrorMsg}` : ''}`);
         showBanner('warning', missingDependencyBanner(compileMissing), 0);
+      } else if (compileErrorMsg) {
+        // Compilation failed for a reason with no parseable missing file
+        // (duplicate symbol, unresolved type, …): never report success.
+        pushActivity('error', `Proto compile failed: ${compileErrorMsg}`);
+        showBanner('warning', `Files saved, but proto compilation failed: ${compileErrorMsg}`, 0);
       } else {
         pushActivity('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
         showBanner('success', `Registered ${registeredCount} file${registeredCount !== 1 ? 's' : ''}`);
