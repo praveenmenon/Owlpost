@@ -1,0 +1,7 @@
+id: req-1
+name: Get User
+method: GET
+url: "{{baseUrl}}/users/1"
+headers: []
+body: []
+timeoutSeconds: 30

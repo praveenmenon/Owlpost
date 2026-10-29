@@ -9,7 +9,7 @@ import { useCollections, useEnvironments, useMessageTypes, useCollectionProtobuf
 import { mergeEnvironmentVariables, resolveEnvironmentMeta } from './lib/secretVariables';
 import { getLocalEnvironmentSecrets } from './lib/environmentSecrets';
 import { useSyncMcpEnvBridge } from './lib/useSyncMcpEnvBridge';
-import { preferencesApi } from './lib/api';
+import { preferencesApi, collectionsApi } from './lib/api';
 import { getApiBase, setGuestLocalMode, refreshSidecarBase, isGuestLocalMode } from './lib/config';
 import { reloadGuestSidecarProtos, loadGuestSidecarProtosForCollection, getDeviceUserKey } from './lib/guestSidecar';
 import { Collection, Environment } from './lib/types';
@@ -565,6 +565,29 @@ function MainArea({
     window.addEventListener('dh:open:settings', handleOpenSettings);
     return () => window.removeEventListener('dh:open:settings', handleOpenSettings);
   }, []);
+
+  // File → Open Proto Folder: attach the folder as protoRoots on the selected
+  // collection (stored in ~/OwlPost). Nothing is written into that folder.
+  useEffect(() => {
+    const handleOpenProtoFolder = async () => {
+      const open = window.dh?.openProtoFolder;
+      // Local paths must never reach the cloud API: only attach proto folders
+      // in guest/local mode, where they are stored on disk in ~/OwlPost.
+      if (!open || !selectedCollection?.id || !isGuestLocalMode()) return;
+      const folder = await open();
+      if (!folder) return;
+      const roots = Array.from(new Set([...(selectedCollection.protoRoots || []), folder]));
+      await collectionsApi.update(selectedCollection.id, { protoRoots: roots });
+      await refreshCollections(queryClient);
+      void loadGuestSidecarProtosForCollection(selectedCollection.id).catch(() => {});
+      // The attached folder changes what the collection compiles to:
+      // refresh RPC discovery and message types, not just the list.
+      void refreshCollectionRPCMethods(queryClient);
+      void queryClient.invalidateQueries('messageTypes');
+    };
+    window.addEventListener('dh:open:proto-folder', handleOpenProtoFolder);
+    return () => window.removeEventListener('dh:open:proto-folder', handleOpenProtoFolder);
+  }, [selectedCollection?.id, selectedCollection?.protoRoots, queryClient]);
 
   // Refresh sidebar RPC methods when protos change elsewhere (e.g. onboarding, registry uploads).
   useEffect(() => {

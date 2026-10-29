@@ -75,7 +75,7 @@ func (api *API) loadProtosForOwnerCollection(ctx context.Context, ownerID uuid.U
 		return nil, ErrCollectionNotFound
 	}
 
-	fileContents := make(map[string][]byte)
+	collectionFiles := make(map[string][]byte)
 	rows, err := api.pool.Query(ctx, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID)
 	if err != nil {
 		return nil, err
@@ -84,10 +84,11 @@ func (api *API) loadProtosForOwnerCollection(ctx context.Context, ownerID uuid.U
 	for rows.Next() {
 		var name, content string
 		if scanErr := rows.Scan(&name, &content); scanErr == nil {
-			fileContents[filepath.ToSlash(name)] = []byte(content)
+			collectionFiles[filepath.ToSlash(name)] = []byte(content)
 		}
 	}
 
+	globalFiles := make(map[string][]byte)
 	gRows, err := api.pool.Query(ctx,
 		`SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1`,
 		ownerID,
@@ -100,17 +101,11 @@ func (api *API) loadProtosForOwnerCollection(ctx context.Context, ownerID uuid.U
 		var name, content string
 		var importPath *string
 		if scanErr := gRows.Scan(&name, &content, &importPath); scanErr == nil {
-			key := filepath.ToSlash(name)
-			if importPath != nil && strings.TrimSpace(*importPath) != "" {
-				key = filepath.ToSlash(strings.TrimSpace(*importPath))
-			}
-			if _, exists := fileContents[key]; !exists {
-				fileContents[key] = []byte(content)
-			}
+			globalFiles[globalProtoKey(name, importPath)] = []byte(content)
 		}
 	}
 
-	return fileContents, nil
+	return mergeCollectionAndGlobalProtos(collectionFiles, globalFiles, api.logger), nil
 }
 
 func (api *API) countRPCMethodsForProtos(fileContents map[string][]byte) (int, bool, error) {

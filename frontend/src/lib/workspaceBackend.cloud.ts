@@ -2,6 +2,15 @@ import { apiRequest } from './apiRequest';
 import type { Collection, Environment, Request } from './types';
 import type { WorkspaceBackend } from './workspaceBackend';
 
+/** Local filesystem paths (e.g. File → Open protoRoots) must never be sent to the cloud API. */
+function stripLocalProtoRoots<T extends { protoRoots?: string[] }>(data: T): T {
+  if (!data.protoRoots) return data;
+  const isLocalPath = (p: string) => p.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('~');
+  if (!data.protoRoots.some(isLocalPath)) return data;
+  const { protoRoots: _removed, ...rest } = data;
+  return rest as T;
+}
+
 export function createCloudWorkspaceBackend(): WorkspaceBackend {
   return {
     kind: 'cloud',
@@ -10,12 +19,12 @@ export function createCloudWorkspaceBackend(): WorkspaceBackend {
     createCollection: (data) =>
       apiRequest<Collection>('/api/collections', {
         method: 'POST',
-        body: JSON.stringify(data),
+        body: JSON.stringify(stripLocalProtoRoots(data)),
       }),
     updateCollection: (id, data) =>
       apiRequest<Collection>(`/api/collections/${id}`, {
         method: 'PUT',
-        body: JSON.stringify(data),
+        body: JSON.stringify(stripLocalProtoRoots(data)),
       }),
     deleteCollection: (id) =>
       apiRequest<void>(`/api/collections/${id}`, {

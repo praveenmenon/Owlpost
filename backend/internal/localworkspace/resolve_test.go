@@ -7,6 +7,35 @@ import (
 	"github.com/praveenmenon/Owlpost/backend/internal/localworkspace"
 )
 
+func TestResolveOrAsk_MergesLocalEnvSecrets(t *testing.T) {
+	home := t.TempDir()
+	if err := localworkspace.WriteEnvironment(home, localworkspace.EnvironmentFile{
+		Name:       "dev",
+		Variables:  map[string]string{"baseUrl": "https://example.com", "apiKey": "shh"},
+		SecretKeys: []string{"apiKey"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	col := &localworkspace.Collection{ID: "c1"}
+	req := &localworkspace.SavedRequest{
+		ID:  "r1",
+		URL: "{{baseUrl}}/x",
+		Headers: []localworkspace.HeaderKV{
+			{Key: "Authorization", Value: "Bearer {{apiKey}}"},
+		},
+	}
+	res := localworkspace.ResolveOrAsk(col, req, localworkspace.EnvConfig{
+		Home:      home,
+		ActiveEnv: "dev",
+	})
+	if len(res.RequiredInputs) != 0 {
+		t.Fatalf("expected secrets from .local.yml to resolve placeholders, got %#v", res.RequiredInputs)
+	}
+	if res.DiskResolved["apiKey"] != "shh" || res.DiskResolved["baseUrl"] != "https://example.com" {
+		t.Fatalf("disk resolved: %#v", res.DiskResolved)
+	}
+}
+
 func TestResolveOrAsk_AllDiskResolved(t *testing.T) {
 	col := &localworkspace.Collection{
 		ID:        "c1",

@@ -103,11 +103,21 @@ import {
 import {
   ensureGuestWorkspace,
   saveLocalCollection,
+  missingProtoDependencies,
+  cleanProtoCompileError,
+  deleteLocalCollection,
+  writeLocalRequest,
+  deleteLocalRequest,
+  listLocalEnvironments,
+  saveLocalEnvironment,
+  deleteLocalEnvironment,
   copyProtoIntoCollectionWorkspace,
   writeGuestProtosScoped,
   listGuestProtosScoped,
   deleteGuestProtoScoped,
   loadSidecarProtosForCollection,
+  validateGuestProtoFiles,
+  readGlobalProtosAt,
   recomputeGuestCollectionStats,
   recomputeAllGuestCollectionStats,
   listLocalCollections,
@@ -1251,12 +1261,55 @@ function registerCoreDesktopIpcHandlers(): void {
   });
   ipcMain.handle("dh:guest-collection-save", (_evt, collection: LocalCollectionFile) => saveLocalCollection(collection));
   ipcMain.handle("dh:guest-collections-list", () => listLocalCollections());
+  ipcMain.handle("dh:guest-collection-delete", (_evt, collectionId: unknown) => {
+    if (typeof collectionId !== "string" || !collectionId.trim()) throw new Error("collectionId is required");
+    deleteLocalCollection(collectionId.trim());
+    return { ok: true };
+  });
+  ipcMain.handle("dh:guest-request-write", (_evt, payload: { collectionId?: string; request?: Record<string, unknown> }) => {
+    if (!payload?.collectionId || !payload.request) throw new Error("collectionId and request are required");
+    writeLocalRequest(payload.collectionId, payload.request);
+    return { ok: true };
+  });
+  ipcMain.handle("dh:guest-request-delete", (_evt, payload: { collectionId?: string; requestId?: string }) => {
+    if (!payload?.collectionId || !payload.requestId) throw new Error("collectionId and requestId are required");
+    deleteLocalRequest(payload.collectionId, payload.requestId);
+    return { ok: true };
+  });
+  ipcMain.handle("dh:guest-environments-list", () => listLocalEnvironments());
+  ipcMain.handle("dh:guest-environment-save", (_evt, env: { name: string; variables?: Record<string, string>; secretKeys?: string[] }) => {
+    if (!env?.name) throw new Error("environment name is required");
+    return saveLocalEnvironment({ name: env.name, variables: env.variables || {}, secretKeys: env.secretKeys });
+  });
+  ipcMain.handle("dh:guest-environment-delete", (_evt, name: unknown) => {
+    if (typeof name !== "string" || !name.trim()) throw new Error("environment name is required");
+    deleteLocalEnvironment(name.trim());
+    return { ok: true };
+  });
+  // File → Open Proto Folder: returns a path only. Never writes into that folder;
+  // the renderer stores it as protoRoots on the selected collection in ~/OwlPost.
+  ipcMain.handle("dh:open-proto-folder", async () => {
+    const result = await dialog.showOpenDialog({ properties: ["openDirectory"] });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths[0];
+  });
   ipcMain.handle("dh:guest-proto-copy", async (_evt, sourcePath: string, collectionId?: unknown) => {
     const colId = typeof collectionId === "string" && collectionId.trim() ? collectionId.trim() : "sample";
     const name = copyProtoIntoCollectionWorkspace(sourcePath, colId);
-    await loadSidecarProtosForCollection(colId);
+    // Files are saved even when the compile set is incomplete (missing import).
+    // Report that as data, not a thrown IPC error, so the UI can name the
+    // missing dependency instead of showing a raw sidecar failure.
+    let compileError: string | undefined;
+    let missing: string[] = [];
+    try {
+      await loadSidecarProtosForCollection(colId);
+    } catch (err) {
+      compileError = cleanProtoCompileError(err);
+      missing = missingProtoDependencies(compileError);
+      log.warn("[workspace] protos saved but compile incomplete", { collectionId: colId, missing });
+    }
     await recomputeGuestCollectionStats(colId);
-    return { name, collectionId: colId };
+    return { name, collectionId: colId, compileError, missing };
   });
   ipcMain.handle(
     "dh:guest-proto-write",
@@ -1275,15 +1328,36 @@ function registerCoreDesktopIpcHandlers(): void {
         scope === "collection" && payload?.collectionId?.trim()
           ? payload.collectionId.trim()
           : "sample";
+      // Files are saved even when the compile set is incomplete (missing
+      // import). Report that as data, not a thrown IPC error, so the UI can
+      // name the missing dependency instead of a raw sidecar failure.
+      let compileError: string | undefined;
+      let missing: string[] = [];
       if (scope === "collection") {
-        await loadSidecarProtosForCollection(collectionId);
+        try {
+          await loadSidecarProtosForCollection(collectionId);
+        } catch (err) {
+          compileError = cleanProtoCompileError(err);
+          missing = missingProtoDependencies(compileError);
+          log.warn("[workspace] protos saved but compile incomplete", { collectionId, missing });
+        }
         await recomputeGuestCollectionStats(collectionId);
       } else {
+        // Global uploads also need diagnostics: validate the global set
+        // on its own so an incomplete upload names the missing file
+        // instead of looking like it saved cleanly.
+        try {
+          await validateGuestProtoFiles(readGlobalProtosAt(OWLPOST_DIR));
+        } catch (err) {
+          compileError = cleanProtoCompileError(err);
+          missing = missingProtoDependencies(compileError);
+          log.warn("[workspace] global protos saved but compile incomplete", { missing });
+        }
         for (const col of listLocalCollections()) {
           await recomputeGuestCollectionStats(col.id);
         }
       }
-      return { protos, scope, collectionId: payload?.collectionId };
+      return { protos, scope, collectionId: payload?.collectionId, compileError, missing };
     },
   );
   ipcMain.handle(
@@ -1748,6 +1822,14 @@ function setupApplicationMenu(): void {
     {
       label: "File",
       submenu: [
+        {
+          label: "Open Proto Folder…",
+          click: () => {
+            log.info("[MENU] Open Proto Folder clicked");
+            sendMenuCommand("open-proto-folder");
+          }
+        },
+        { type: "separator" as const },
         isMac ? { role: "close" as const } : { role: "quit" as const }
       ]
     },

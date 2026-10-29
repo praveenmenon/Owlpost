@@ -308,6 +308,115 @@ func TestRegisterFromVirtualFS_DuplicateRegistration(t *testing.T) {
 	}
 }
 
+func TestRegisterFromVirtualFS_IdenticalFileUnderTwoPaths(t *testing.T) {
+	service := NewService()
+
+	common := "syntax = \"proto3\";\npackage common;\nmessage HealthCheckDetail { string status = 1; }\n"
+	files := map[string][]byte{
+		// Flat global upload plus the same file inside a collection tree:
+		// compiling both would define common.HealthCheckDetail twice.
+		"common.proto":                []byte(common),
+		"proto/common/common.proto":   []byte(common),
+		"proto/rpctest/rpctest.proto": []byte("syntax = \"proto3\";\npackage rpctest;\nimport \"common/common.proto\";\nservice RpcTestService { rpc Check(common.HealthCheckDetail) returns (common.HealthCheckDetail); }\n"),
+	}
+
+	if err := service.RegisterFromVirtualFS(files); err != nil {
+		t.Fatalf("RegisterFromVirtualFS failed for byte-identical duplicate paths: %v", err)
+	}
+
+	methods, err := service.ListRPCMethods()
+	if err != nil {
+		t.Fatalf("ListRPCMethods failed: %v", err)
+	}
+	if len(methods) != 1 {
+		t.Fatalf("Expected 1 RPC method, got %d", len(methods))
+	}
+}
+
+func TestRegisterFromVirtualFS_IdenticalContentDifferentBasenames(t *testing.T) {
+	service := NewService()
+
+	common := "syntax = \"proto3\";\npackage common;\nmessage Shared { string status = 1; }\n"
+	files := map[string][]byte{
+		// Sorted-first canonical is alpha.proto; zeta.proto is dropped as a
+		// byte-identical duplicate. Imports naming zeta.proto (the dropped
+		// basename) must still resolve through the alias.
+		"alpha.proto": []byte(common),
+		"zeta.proto":  []byte(common),
+		"svc.proto":   []byte("syntax = \"proto3\";\npackage svc;\nimport \"zeta.proto\";\nservice Svc { rpc Get(common.Shared) returns (common.Shared); }\n"),
+	}
+
+	if err := service.RegisterFromVirtualFS(files); err != nil {
+		t.Fatalf("RegisterFromVirtualFS failed for identical content under different basenames: %v", err)
+	}
+	methods, err := service.ListRPCMethods()
+	if err != nil {
+		t.Fatalf("ListRPCMethods failed: %v", err)
+	}
+	if len(methods) != 1 {
+		t.Fatalf("Expected 1 RPC method, got %d", len(methods))
+	}
+}
+
+func TestRegisterFromVirtualFS_SameBasenameDifferentContentExactImports(t *testing.T) {
+	service := NewService()
+
+	files := map[string][]byte{
+		"a/types.proto": []byte("syntax = \"proto3\";\npackage a;\nmessage AType { string x = 1; }\n"),
+		"b/types.proto": []byte("syntax = \"proto3\";\npackage b;\nmessage BType { string y = 1; }\n"),
+		// Explicit exact-path imports must bind to their own files, never
+		// be rewritten to the sorted-first same-basename file.
+		"svc.proto": []byte("syntax = \"proto3\";\npackage svc;\nimport \"a/types.proto\";\nimport \"b/types.proto\";\nservice Svc { rpc GetA(a.AType) returns (a.AType); rpc GetB(b.BType) returns (b.BType); }\n"),
+	}
+
+	if err := service.RegisterFromVirtualFS(files); err != nil {
+		t.Fatalf("RegisterFromVirtualFS failed for same-basename files: %v", err)
+	}
+	methods, err := service.ListRPCMethods()
+	if err != nil {
+		t.Fatalf("ListRPCMethods failed: %v", err)
+	}
+	if len(methods) != 2 {
+		t.Fatalf("Expected 2 RPC methods, got %d", len(methods))
+	}
+	types, err := service.ListMessageTypes()
+	if err != nil {
+		t.Fatalf("ListMessageTypes failed: %v", err)
+	}
+	var sawA, sawB bool
+	for _, tp := range types {
+		if tp == "a.AType" {
+			sawA = true
+		}
+		if tp == "b.BType" {
+			sawB = true
+		}
+	}
+	if !sawA || !sawB {
+		t.Fatalf("expected both a.AType and b.BType, got %v", types)
+	}
+}
+
+func TestRegisterFromVirtualFS_DuplicateSymbolDifferentContentFails(t *testing.T) {
+	service := NewService()
+
+	// Same package+symbol, differing content, different paths/basename:
+	// not a "same logical file" clash, so compilation must fail loudly
+	// instead of silently picking one copy.
+	files := map[string][]byte{
+		"one.proto": []byte("syntax = \"proto3\";\npackage common;\nmessage HealthCheckDetail { string status = 1; }\n"),
+		"two.proto": []byte("syntax = \"proto3\";\npackage common;\nmessage HealthCheckDetail { string status = 1; string extra = 2; }\n"),
+	}
+
+	err := service.RegisterFromVirtualFS(files)
+	if err == nil {
+		t.Fatal("Expected duplicate-symbol error for non-identical colliding files")
+	}
+	if !strings.Contains(err.Error(), "HealthCheckDetail") {
+		t.Fatalf("error should name the duplicate symbol, got: %v", err)
+	}
+}
+
 func TestRegisterFromVirtualFS_PackagelessProto(t *testing.T) {
 	service := NewService()
 	err := service.RegisterFromVirtualFS(map[string][]byte{
@@ -562,6 +671,28 @@ message Main { dep.Dep d = 1; }
 			t.Errorf("Include-path-only proto 'unused.Unused' should not appear in ListMessageTypes")
 		}
 	}
+}
+
+func TestRegisterDirectory_PreferTargetOverIdenticalInclude(t *testing.T) {
+	// Reviewer scenario: directory's only file is byte-identical to an
+	// include-path file whose name sorts first. Without prefer-target
+	// canonicalization, the include path wins and targetFDs is empty
+	// ("no user proto files found").
+	service := NewService()
+	mainDir := t.TempDir()
+	includeDir := t.TempDir()
+	identical := `syntax = "proto3"; package common; message Shared { string status = 1; }`
+	writeProto(t, includeDir, "alpha.proto", identical)
+	writeProto(t, mainDir, "zeta.proto", identical)
+
+	if err := service.RegisterRoot(mainDir, []string{includeDir}); err != nil {
+		t.Fatalf("RegisterRoot with identical include should prefer the target: %v", err)
+	}
+	types, err := service.ListMessageTypes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, types, "common.Shared")
 }
 
 func TestListRPCMethods_CustomOptions(t *testing.T) {

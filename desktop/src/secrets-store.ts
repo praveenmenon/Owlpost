@@ -10,7 +10,9 @@ function hashOwnerSub(ownerSub: string): string {
 function sanitizeEnvName(envName: string): string {
   const trimmed = String(envName || "").trim();
   if (!trimmed) throw new Error("environment name is required");
-  if (trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("..")) {
+  // Mirror localworkspace: ".local" is reserved for the v2 secret companion
+  // filename (`{name}.local.yml`), so reject it as an environment name too.
+  if (trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("..") || trimmed.endsWith(".local")) {
     throw new Error("invalid environment name");
   }
   return trimmed;

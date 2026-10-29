@@ -239,18 +239,19 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 	var depErr string
 	var missing []string
 
-	fileContents := map[string][]byte{}
+	collectionFiles := map[string][]byte{}
 	// Remaining collection files
 	if rows, qerr := api.pool.Query(c, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); qerr == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var name, content string
 			if scanErr := rows.Scan(&name, &content); scanErr == nil {
-				fileContents[name] = []byte(content)
+				collectionFiles[filepath.ToSlash(name)] = []byte(content)
 			}
 		}
 	}
 	// Global files (prefer import_path as key) — scoped to authenticated user
+	globalFiles := map[string][]byte{}
 	user, _ := api.authUserFromContext(c)
 	if grows, gerr := api.pool.Query(c, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1`, user.UserID); gerr == nil {
 		defer grows.Close()
@@ -258,16 +259,11 @@ func (api *API) deleteCollectionProtobuf(c *gin.Context) {
 			var name, content string
 			var importPath *string
 			if scanErr := grows.Scan(&name, &content, &importPath); scanErr == nil {
-				key := name
-				if importPath != nil && strings.TrimSpace(*importPath) != "" {
-					key = filepath.ToSlash(strings.TrimSpace(*importPath))
-				}
-				if _, exists := fileContents[key]; !exists {
-					fileContents[key] = []byte(content)
-				}
+				globalFiles[globalProtoKey(name, importPath)] = []byte(content)
 			}
 		}
 	}
+	fileContents := mergeCollectionAndGlobalProtos(collectionFiles, globalFiles, api.logger)
 
 	if err := registry.TryCompileFileContents(fileContents, api.logger); err != nil {
 		depOK = false

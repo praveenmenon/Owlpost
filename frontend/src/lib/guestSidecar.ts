@@ -1,5 +1,6 @@
 import { getSidecarBase, refreshSidecarBase, isGuestLocalMode } from './config';
 import { sidecarFetch } from './sidecarClient';
+import { enqueueGuestRegistryOp } from './guestRegistryQueue';
 
 /** Stable install-ID key for device-local UI state (§1.5). */
 let cachedDeviceUserKey: string | null = null;
@@ -65,19 +66,35 @@ export async function ensureGuestSidecarProtosBeforeCodec(collectionId: unknown)
   await loadGuestSidecarProtosForCollection(id);
 }
 
-/** Load merged global+collection protos for a collection into the sidecar registry. */
-export async function loadGuestSidecarProtosForCollection(collectionId: string): Promise<void> {
+/**
+ * Load merged global+collection protos for a collection into the sidecar
+ * registry, without queueing. Callers that perform a load+read pair must
+ * run this inside enqueueGuestRegistryOp so the pair stays atomic.
+ */
+export async function loadGuestSidecarProtosForCollectionNow(collectionId: string): Promise<void> {
   const dh = (window as any).dh;
   if (dh?.loadSidecarProtosForCollection) {
     await refreshSidecarBase();
     await dh.loadSidecarProtosForCollection(collectionId);
     return;
   }
-  await reloadGuestSidecarProtos(undefined, collectionId);
+  await reloadGuestSidecarProtosNow(undefined, collectionId);
 }
 
-/** Load workspace protos into the sidecar live registry (boot + post-register + sign-in). */
-export async function reloadGuestSidecarProtos(
+/** Load merged global+collection protos for a collection into the sidecar registry. */
+export async function loadGuestSidecarProtosForCollection(collectionId: string): Promise<void> {
+  // Serialized with load+read discovery pairs (see guestRegistryQueue):
+  // an unqueued load here could replace the registry between another
+  // collection's load and its read.
+  return enqueueGuestRegistryOp(() => loadGuestSidecarProtosForCollectionNow(collectionId));
+}
+
+/**
+ * Load workspace protos into the sidecar live registry, without queueing.
+ * Callers already inside enqueueGuestRegistryOp must use this variant —
+ * enqueueing from inside a queued op deadlocks the chain.
+ */
+export async function reloadGuestSidecarProtosNow(
   protos?: Record<string, string>,
   collectionId?: string,
 ): Promise<void> {
@@ -113,4 +130,17 @@ export async function reloadGuestSidecarProtos(
   });
 
   dispatchProtosUpdated();
+}
+
+/**
+ * Load workspace protos into the sidecar live registry (boot +
+ * post-register + sign-in). Serialized through the guest registry queue
+ * like every other registry load, so it cannot replace the registry
+ * between another collection's queued load+read pair.
+ */
+export async function reloadGuestSidecarProtos(
+  protos?: Record<string, string>,
+  collectionId?: string,
+): Promise<void> {
+  return enqueueGuestRegistryOp(() => reloadGuestSidecarProtosNow(protos, collectionId));
 }

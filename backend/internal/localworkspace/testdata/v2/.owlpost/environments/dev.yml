@@ -1,0 +1,5 @@
+name: dev
+variables:
+  baseUrl: https://dev.example.com
+secretKeys:
+  - apiKey

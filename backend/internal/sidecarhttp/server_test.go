@@ -55,6 +55,41 @@ func newTestRouter(t *testing.T) http.Handler {
 	return state.NewRouter()
 }
 
+func TestSidecarHTTP_LoadWithDuplicateProtoFiles(t *testing.T) {
+	router := newTestRouter(t)
+
+	common := "syntax = \"proto3\";\npackage common;\nmessage HealthCheckDetail { string status = 1; }\n"
+	loadBody, _ := json.Marshal(map[string]any{
+		"files": map[string]string{
+			// Same file at two paths (global flat + collection tree):
+			// the load must succeed instead of failing on duplicate symbols.
+			"common.proto":                common,
+			"proto/common/common.proto":   common,
+			"proto/rpctest/rpctest.proto": "syntax = \"proto3\";\npackage rpctest;\nimport \"common/common.proto\";\nservice RpcTestService { rpc Check(common.HealthCheckDetail) returns (common.HealthCheckDetail); }\n",
+		},
+	})
+	wLoad := httptest.NewRecorder()
+	reqLoad := httptest.NewRequest(http.MethodPost, "/v1/protos/load", bytes.NewReader(loadBody))
+	reqLoad.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(wLoad, reqLoad)
+	if wLoad.Code != http.StatusOK {
+		t.Fatalf("protos/load status=%d body=%s", wLoad.Code, wLoad.Body.String())
+	}
+
+	wRPC := httptest.NewRecorder()
+	router.ServeHTTP(wRPC, httptest.NewRequest(http.MethodGet, "/v1/rpc-methods", nil))
+	if wRPC.Code != http.StatusOK {
+		t.Fatalf("rpc-methods status=%d body=%s", wRPC.Code, wRPC.Body.String())
+	}
+	var rpcMethods []map[string]any
+	if err := json.Unmarshal(wRPC.Body.Bytes(), &rpcMethods); err != nil {
+		t.Fatalf("rpc-methods json: %v", err)
+	}
+	if len(rpcMethods) != 1 || rpcMethods[0]["fullMethod"] != "rpctest.RpcTestService/Check" {
+		t.Fatalf("expected rpctest.RpcTestService/Check, got %v", rpcMethods)
+	}
+}
+
 func TestSidecarHTTP_HealthAndRoundTrip(t *testing.T) {
 	router := newTestRouter(t)
 

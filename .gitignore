@@ -137,7 +137,8 @@ temp/
 .claude/
 .superpowers/
 CONTEXT.md
-docs/
+docs/*
+!docs/collection-format-v2.md
 skills-lock.json
 
 # OS generated files
