@@ -175,9 +175,11 @@ func loadDiskVariables(col *Collection, cfg EnvConfig) map[string]string {
 			vars[k] = v
 		}
 	}
-	// Public (and same-machine local) env files for the active environment.
+	// Public + same-machine .local.yml secrets for the active environment.
+	// Guest secrets live in the companion file, not the Electron userData
+	// store, so MCP must merge them here to match the desktop view.
 	if cfg.ActiveEnv != "" && cfg.Home != "" {
-		if env, err := ReadPublicEnvironment(cfg.Home, cfg.ActiveEnv); err == nil {
+		if env, err := ReadEnvironment(cfg.Home, cfg.ActiveEnv); err == nil {
 			for k, v := range env.Variables {
 				vars[k] = v
 			}

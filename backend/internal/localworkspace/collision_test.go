@@ -102,6 +102,21 @@ func TestWriteV2Request_DuplicateNameDoesNotOverwriteSibling(t *testing.T) {
 	}
 }
 
+func TestDeleteCollection_RejectsPathTraversalBeforeUnlink(t *testing.T) {
+	home := t.TempDir()
+	sentinel := filepath.Join(home, "target.json")
+	if err := os.WriteFile(sentinel, []byte(`{"keep":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := localworkspace.DeleteCollection(home, "../target")
+	if err == nil {
+		t.Fatal("expected invalid collection id error")
+	}
+	if _, statErr := os.Stat(sentinel); statErr != nil {
+		t.Fatalf("sentinel must survive path-traversal delete: %v", statErr)
+	}
+}
+
 func TestWriteEnvironment_RejectsReservedLocalSuffix(t *testing.T) {
 	home := t.TempDir()
 	// "dev.local" would write to dev.local.yml — the secret companion of "dev".

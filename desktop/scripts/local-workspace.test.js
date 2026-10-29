@@ -484,6 +484,19 @@ test("deleteCollectionAt rejects path-traversal ids before any unlink", () => {
   assert.ok(fs.existsSync(sentinel));
 });
 
+test("deleted sample does not recreate orphan demo.proto on boot", () => {
+  const root = tempDir("owlpost-sample-deleted-");
+  const userData = path.join(root, "userData");
+  const owlPost = path.join(root, "OwlPost");
+  ensureGuestWorkspaceAt({ owlPostDir: owlPost, userDataDir: userData }, DEMO_PROTO_CONTENT);
+  deleteCollectionAt(owlPost, "sample");
+  assert.ok(fs.existsSync(path.join(owlPost, ".owlpost", ".sample-deleted")));
+  // A later boot must not recreate sample-collection/protos without owlpost.yml.
+  ensureGuestWorkspaceAt({ owlPostDir: owlPost, userDataDir: userData }, DEMO_PROTO_CONTENT);
+  assert.ok(!fs.existsSync(path.join(owlPost, ".owlpost", "collections", "sample-collection")));
+  assert.equal(readCollectionsAt(owlPost).filter((c) => c.id === "sample").length, 0);
+});
+
 test("renamed sample is found by id and is not falsely reseeded", () => {
   const root = tempDir("owlpost-sample-rename-");
   const userData = path.join(root, "userData");

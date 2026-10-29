@@ -341,13 +341,19 @@ func removeRequestFileForID(reqDir, requestID, keep string) error {
 
 // DeleteCollection removes a v2 folder and any leftover v1 blob for the id.
 func DeleteCollection(home, id string) error {
+	// Sanitize before any path work: a raw `../target` would otherwise build
+	// collections/../target.json (= {home}/target.json) and unlink it.
+	safeID, err := sanitizeCollectionID(id)
+	if err != nil {
+		return err
+	}
 	cols, err := ReadCollections(home)
 	if err != nil {
 		return err
 	}
 	found := false
 	for _, col := range cols {
-		if col.ID != id {
+		if col.ID != safeID {
 			continue
 		}
 		found = true
@@ -358,15 +364,15 @@ func DeleteCollection(home, id string) error {
 		}
 	}
 	if !found {
-		return fmt.Errorf("collection not found: %s", id)
+		return fmt.Errorf("collection not found: %s", safeID)
 	}
 	// Leftover v1 blob / proto dir for the same id (sample's blob is sample.json).
-	blob := id + ".json"
-	if id == "sample" {
+	blob := safeID + ".json"
+	if safeID == "sample" {
 		blob = "sample.json"
 	}
 	_ = os.Remove(filepath.Join(collectionsDir(home), blob))
-	if dir, err := collectionProtosDir(home, id); err == nil {
+	if dir, err := collectionProtosDir(home, safeID); err == nil {
 		_ = os.RemoveAll(filepath.Dir(dir))
 	}
 	return nil
@@ -492,6 +498,29 @@ func ReadPublicEnvironment(home, name string) (*EnvironmentFile, error) {
 		return nil, err
 	}
 	return &env, nil
+}
+
+// ReadEnvironment returns the public env merged with same-machine secrets
+// from `{name}.local.yml` when present. Used by MCP resolution so guest
+// secret values match what the desktop merged view already shows.
+func ReadEnvironment(home, name string) (*EnvironmentFile, error) {
+	env, err := ReadPublicEnvironment(home, name)
+	if err != nil {
+		return nil, err
+	}
+	safe, err := sanitizeEnvironmentName(name)
+	if err != nil {
+		return nil, err
+	}
+	if local, err := readEnvironmentFile(filepath.Join(v2EnvironmentsDir(home), safe+".local.yml")); err == nil {
+		if env.Variables == nil {
+			env.Variables = map[string]string{}
+		}
+		for k, v := range local.Variables {
+			env.Variables[k] = v
+		}
+	}
+	return env, nil
 }
 
 func readEnvironmentFile(path string) (EnvironmentFile, error) {

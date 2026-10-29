@@ -176,6 +176,12 @@ function shouldReseedSample(owlPostDir: string): boolean {
 }
 
 export function seedSampleIfNeeded(layout: WorkspaceLayout, demoProtoContent: string): void {
+  // Honor .sample-deleted before ensureDemoProto: otherwise every boot
+  // recreates sample-collection/protos/demo.proto (no owlpost.yml), and a
+  // later collection named "Sample Collection" inherits that leftover proto.
+  if (fs.existsSync(path.join(owlPostV2Dir(layout.owlPostDir), ".sample-deleted"))) {
+    return;
+  }
   ensureDemoProto(layout, demoProtoContent);
   if (shouldReseedSample(layout.owlPostDir)) {
     const sample = buildSampleCollection() as unknown as LocalCollectionFile;
