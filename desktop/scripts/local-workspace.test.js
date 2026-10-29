@@ -466,6 +466,86 @@ test("v2 env: clearing the last secret removes the stale .local.yml", () => {
   assert.deepEqual(readEnvironmentsV2At(root)[0].variables, {});
 });
 
+test("v2 env: reserved .local suffix is rejected (no secret-file collision)", () => {
+  const root = tempDir("owlpost-env-local-");
+  writeEnvironmentV2At(root, { name: "dev", variables: { apiKey: "shh" }, secretKeys: ["apiKey"] });
+  assert.throws(() => writeEnvironmentV2At(root, { name: "dev.local", variables: { x: "1" } }));
+  assert.equal(
+    fs.readFileSync(path.join(root, ".owlpost", "environments", "dev.local.yml"), "utf8").includes("shh"),
+    true,
+  );
+});
+
+test("deleteCollectionAt rejects path-traversal ids before any unlink", () => {
+  const root = tempDir("owlpost-del-");
+  const sentinel = path.join(root, "target.json");
+  fs.writeFileSync(sentinel, '{"keep":true}', "utf8");
+  assert.throws(() => deleteCollectionAt(root, "../target"));
+  assert.ok(fs.existsSync(sentinel));
+});
+
+test("renamed sample is found by id and is not falsely reseeded", () => {
+  const root = tempDir("owlpost-sample-rename-");
+  const userData = path.join(root, "userData");
+  const owlPost = path.join(root, "OwlPost");
+  fs.mkdirSync(path.join(owlPost, "collections"), { recursive: true });
+  // Simulate a user-renamed v1 sample that migrates into a non-default slug
+  // (my-demo), then ensureGuestWorkspaceAt converts + checks seed version.
+  fs.writeFileSync(
+    path.join(owlPost, "collections", "sample.json"),
+    JSON.stringify({
+      version: 1,
+      id: "sample",
+      name: "My Demo",
+      isSample: true,
+      sampleSeedVersion: CURRENT_SAMPLE_SEED_VERSION,
+      protoRoots: [],
+      requests: [{ id: "custom", name: "Custom", method: "GET", url: "https://x", headers: [], body: [] }],
+      createdAt: "2020-01-01T00:00:00.000Z",
+      updatedAt: "2020-01-01T00:00:00.000Z",
+    }),
+    "utf8",
+  );
+  ensureGuestWorkspaceAt({ owlPostDir: owlPost, userDataDir: userData }, DEMO_PROTO_CONTENT);
+  const cols = readCollectionsAt(owlPost);
+  const sample = cols.find((c) => c.id === "sample");
+  assert.ok(sample);
+  assert.equal(sample.name, "My Demo");
+  assert.equal(sample.requests.length, 1);
+  assert.equal(sample.requests[0].id, "custom");
+  // Must not have been written under the hard-coded "sample-collection" slug.
+  assert.ok(!fs.existsSync(path.join(owlPost, ".owlpost", "collections", "sample-collection")));
+});
+
+test("v1→v2 migration copies protos into the resolved (possibly suffixed) slug", () => {
+  const root = tempDir("owlpost-migrate-proto-");
+  const colsDir = path.join(root, "collections");
+  fs.mkdirSync(colsDir, { recursive: true });
+  const mk = (id, name, protoBody) => {
+    fs.writeFileSync(
+      path.join(colsDir, `${id}.json`),
+      JSON.stringify({
+        version: 1, id, name, protoRoots: [], requests: [],
+        createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+      "utf8",
+    );
+    const protoDir = path.join(colsDir, id, "protos");
+    fs.mkdirSync(protoDir, { recursive: true });
+    fs.writeFileSync(path.join(protoDir, "svc.proto"), protoBody);
+  };
+  mk("c1", "Billing API", 'syntax="proto3"; package c1;');
+  mk("c2", "Billing-API", 'syntax="proto3"; package c2;');
+  // convertV1ToV2At is triggered via ensureGuestWorkspaceAt
+  ensureGuestWorkspaceAt({ owlPostDir: root, userDataDir: path.join(root, "ud") }, DEMO_PROTO_CONTENT);
+  const cols = readCollectionsAt(root).filter((c) => c.id === "c1" || c.id === "c2");
+  assert.equal(cols.length, 2);
+  const merged1 = mergeProtosForCollection(root, "c1");
+  const merged2 = mergeProtosForCollection(root, "c2");
+  assert.ok(Object.values(merged1).some((c) => c.includes("package c1")), merged1);
+  assert.ok(Object.values(merged2).some((c) => c.includes("package c2")), merged2);
+});
+
 test("Go-written block scalars (yaml.v3 style) parse without dropping fields", () => {
   const root = tempDir("owlpost-yaml-");
   writeCollectionV2At(root, {

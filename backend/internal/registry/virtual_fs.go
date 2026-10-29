@@ -30,8 +30,12 @@ func (s *Service) RegisterFromVirtualFS(fileContents map[string][]byte) error {
 // All .proto files in fileContents are compiled so that dependencies are fully
 // resolved; callers use compileTargets in storeCompiledDescriptors to control
 // which files are surfaced via ListMessageTypes etc.
+//
+// prefer, when non-nil, names paths that should win content-based
+// canonicalization (collection-owned files, directory compile targets).
+// Without it, the sorted-first path wins among byte-identical duplicates.
 // Safe to call without holding s.mu.
-func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protoreflect.FileDescriptor, error) {
+func (s *Service) compileVirtualFS(fileContents map[string][]byte, prefer map[string]bool) ([]protoreflect.FileDescriptor, error) {
 	if len(fileContents) == 0 {
 		return nil, fmt.Errorf("no .proto files found")
 	}
@@ -50,38 +54,60 @@ func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protorefle
 	}
 	sort.Strings(sortedNames)
 
-	sourceMap := make(map[string]string, len(fileContents))
-	var protoFiles []string
-	basenameToPath := make(map[string]string)
-	// The same file can arrive under two paths (e.g. a flat global upload
-	// "common.proto" plus a collection copy "proto/common/common.proto").
-	// Compiling both defines every symbol twice and protocompile fails, so
-	// keep only the first path for byte-identical files. Dropped paths and
-	// their basenames are recorded as aliases so imports written against
-	// either name still resolve to the canonical file.
-	seenContent := make(map[[sha256.Size]byte]string)
-	aliasToPath := make(map[string]string)
-	aliasByBasename := make(map[string]string)
+	// Group byte-identical .proto files, then pick a canonical path.
+	// Prefer a path in `prefer` (collection ownership / compile target) so
+	// ownership filters and storeCompiledDescriptors still see the owned
+	// name; otherwise keep sorted-first. Dropped paths become aliases so
+	// imports naming either file still resolve.
+	type contentGroup struct {
+		names []string
+	}
+	groups := make(map[[sha256.Size]byte]*contentGroup)
+	groupOrder := make([][sha256.Size]byte, 0)
 	for _, filename := range sortedNames {
 		if !strings.HasSuffix(filename, ".proto") {
 			continue
 		}
 		sum := sha256.Sum256(fileContents[filename])
-		if canonical, dup := seenContent[sum]; dup {
-			s.logger.Info().Str("file", filename).Str("canonical", canonical).Msg("Skipping byte-identical duplicate proto file")
-			aliasToPath[filename] = canonical
-			bn := filepath.Base(filename)
-			if _, exists := aliasByBasename[bn]; !exists {
-				aliasByBasename[bn] = canonical
-			}
-			continue
+		g, ok := groups[sum]
+		if !ok {
+			g = &contentGroup{}
+			groups[sum] = g
+			groupOrder = append(groupOrder, sum)
 		}
-		seenContent[sum] = filename
-		sourceMap[filename] = string(fileContents[filename])
-		protoFiles = append(protoFiles, filename)
-		bn := filepath.Base(filename)
+		g.names = append(g.names, filename)
+	}
+
+	sourceMap := make(map[string]string, len(fileContents))
+	var protoFiles []string
+	basenameToPath := make(map[string]string)
+	aliasToPath := make(map[string]string)
+	aliasByBasename := make(map[string]string)
+	for _, sum := range groupOrder {
+		g := groups[sum]
+		canonical := g.names[0]
+		for _, n := range g.names {
+			if prefer != nil && prefer[n] {
+				canonical = n
+				break
+			}
+		}
+		sourceMap[canonical] = string(fileContents[canonical])
+		protoFiles = append(protoFiles, canonical)
+		bn := filepath.Base(canonical)
 		if _, exists := basenameToPath[bn]; !exists {
-			basenameToPath[bn] = filename
+			basenameToPath[bn] = canonical
+		}
+		for _, n := range g.names {
+			if n == canonical {
+				continue
+			}
+			s.logger.Info().Str("file", n).Str("canonical", canonical).Msg("Skipping byte-identical duplicate proto file")
+			aliasToPath[n] = canonical
+			abn := filepath.Base(n)
+			if _, exists := aliasByBasename[abn]; !exists {
+				aliasByBasename[abn] = canonical
+			}
 		}
 	}
 
@@ -133,7 +159,10 @@ func (s *Service) registerFromVirtualFSLocked(fileContents map[string][]byte) er
 // the FileDescriptorSet but not surfaced via ListMessageTypes etc.
 // Caller must hold s.mu.Lock().
 func (s *Service) registerFromVirtualFSLockedWithTargets(fileContents map[string][]byte, compileTargets map[string]bool) error {
-	allFDs, err := s.compileVirtualFS(fileContents)
+	// Prefer compile targets among byte-identical duplicates so a directory
+	// whose only file is identical to an include-path copy still surfaces
+	// (otherwise the sorted-first include path wins and targetFDs is empty).
+	allFDs, err := s.compileVirtualFS(fileContents, compileTargets)
 	if err != nil {
 		return err
 	}

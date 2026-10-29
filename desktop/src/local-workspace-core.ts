@@ -150,23 +150,28 @@ export function ensureWorkspaceLayout(layout: WorkspaceLayout): void {
   fs.mkdirSync(secretsDirPath(layout.userDataDir), { recursive: true });
 }
 
-function sampleV2MetaPath(owlPostDir: string): string {
-  return path.join(v2CollectionDir(owlPostDir, slugifyName("Sample Collection")), "owlpost.yml");
+/** Resolve the sample's actual v2 folder (by stable id), not a hard-coded name slug. */
+function sampleSlugAt(owlPostDir: string): string {
+  return findV2SlugForCollection(owlPostDir, SAMPLE_COLLECTION_ID) || slugifyName("Sample Collection");
 }
 
 function shouldReseedSample(owlPostDir: string): boolean {
   if (fs.existsSync(path.join(owlPostV2Dir(owlPostDir), ".sample-deleted"))) return false;
-  const v2Path = sampleV2MetaPath(owlPostDir);
-  if (fs.existsSync(v2Path)) {
+  // Locate by stable id: a user-renamed v1 sample migrates into a different
+  // directory than slugify("Sample Collection"), and checking only the
+  // hard-coded path would falsely reseed and wipe customized requests.
+  const slug = findV2SlugForCollection(owlPostDir, SAMPLE_COLLECTION_ID);
+  if (slug) {
     try {
-      const existing = parseYaml(fs.readFileSync(v2Path, "utf8")) as LocalCollectionFile;
+      const existing = parseYaml(
+        fs.readFileSync(path.join(v2CollectionDir(owlPostDir, slug), "owlpost.yml"), "utf8"),
+      ) as LocalCollectionFile;
       if (!existing.isSample) return false;
       return (existing.sampleSeedVersion ?? 1) < CURRENT_SAMPLE_SEED_VERSION;
     } catch {
       return true;
     }
   }
-  // If any v2 sample was deleted by the user, do not reseed it.
   return true;
 }
 
@@ -199,7 +204,7 @@ export function demoProtoIsKnownStaleStock(content: string, currentTemplate: str
 
 /** Writes demo.proto under the sample collection proto dir (v2 tree). */
 export function ensureDemoProto(layout: WorkspaceLayout, demoProtoContent: string): void {
-  const protoPath = path.join(v2CollectionProtosDir(layout.owlPostDir, slugifyName("Sample Collection")), DEMO_PROTO_FILENAME);
+  const protoPath = path.join(v2CollectionProtosDir(layout.owlPostDir, sampleSlugAt(layout.owlPostDir)), DEMO_PROTO_FILENAME);
   fs.mkdirSync(path.dirname(protoPath), { recursive: true });
   if (!fs.existsSync(protoPath)) {
     fs.writeFileSync(protoPath, demoProtoContent, "utf8");
@@ -670,22 +675,26 @@ export function deleteRequestV2At(owlPostDir: string, collectionId: string, requ
 
 /** Delete a collection: v2 folder, leftover v1 blob, and legacy proto dir. */
 export function deleteCollectionAt(owlPostDir: string, collectionId: string): void {
-  const slug = findV2SlugForCollection(owlPostDir, collectionId);
+  // Sanitize before any path work: a raw `../target` would otherwise build
+  // `collections/../target.json` (= `~/OwlPost/target.json`) and unlink it
+  // before the later sanitizer rejected the id.
+  const safeId = sanitizeCollectionIdForPath(collectionId);
+  const slug = findV2SlugForCollection(owlPostDir, safeId);
   let found = false;
   if (slug) {
     fs.rmSync(v2CollectionDir(owlPostDir, slug), { recursive: true, force: true });
     found = true;
   }
-  const blob = collectionId === SAMPLE_COLLECTION_ID ? SAMPLE_COLLECTION_FILENAME : `${collectionId}.json`;
+  const blob = safeId === SAMPLE_COLLECTION_ID ? SAMPLE_COLLECTION_FILENAME : `${safeId}.json`;
   const blobPath = path.join(owlPostCollectionsDir(owlPostDir), blob);
   if (fs.existsSync(blobPath)) {
     fs.unlinkSync(blobPath);
     found = true;
   }
-  const legacyProtos = path.join(owlPostCollectionsDir(owlPostDir), sanitizeCollectionIdForPath(collectionId));
+  const legacyProtos = path.join(owlPostCollectionsDir(owlPostDir), safeId);
   if (fs.existsSync(legacyProtos)) fs.rmSync(legacyProtos, { recursive: true, force: true });
   if (!found) throw new Error("collection not found");
-  if (collectionId === SAMPLE_COLLECTION_ID) {
+  if (safeId === SAMPLE_COLLECTION_ID) {
     // Remember the deletion so the sample is not reseeded on next launch.
     fs.mkdirSync(owlPostV2Dir(owlPostDir), { recursive: true });
     fs.writeFileSync(path.join(owlPostV2Dir(owlPostDir), ".sample-deleted"), "1", "utf8");
@@ -715,8 +724,12 @@ export function convertV1ToV2At(owlPostDir: string): void {
     try {
       const parsed = JSON.parse(fs.readFileSync(path.join(dir, entry), "utf8")) as LocalCollectionFile;
       if (parsed.version !== 1 || have.has(parsed.id)) continue;
-      writeCollectionV2At(owlPostDir, parsed);
-      copyTree(collectionProtosDir(owlPostDir, parsed.id), v2CollectionProtosDir(owlPostDir, slugifyName(parsed.name || parsed.id)));
+      // Use the resolved slug writeCollectionV2At just claimed — colliding
+      // names get distinct folders, and copying into the unsuffixed name
+      // would dump both proto trees into the first collection's folder.
+      const stored = writeCollectionV2At(owlPostDir, parsed);
+      const slug = stored.slug || resolveCollectionSlugAt(owlPostDir, stored);
+      copyTree(collectionProtosDir(owlPostDir, parsed.id), v2CollectionProtosDir(owlPostDir, slug));
       have.add(parsed.id);
     } catch {
       // leave this collection as v1
@@ -728,7 +741,12 @@ export function convertV1ToV2At(owlPostDir: string): void {
 
 function envFileName(name: string): string {
   const safe = String(name || "").trim();
-  if (!safe || safe.includes("/") || safe.includes("\\") || safe.includes("..")) throw new Error("invalid environment name");
+  // ".local" is reserved: public files are `{name}.yml` and secrets live in
+  // `{name}.local.yml`, so a public env named "dev.local" would collide with
+  // the secret companion of "dev".
+  if (!safe || safe.includes("/") || safe.includes("\\") || safe.includes("..") || safe.endsWith(".local")) {
+    throw new Error("invalid environment name");
+  }
   return safe;
 }
 

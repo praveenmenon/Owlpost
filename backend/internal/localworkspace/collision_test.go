@@ -102,6 +102,20 @@ func TestWriteV2Request_DuplicateNameDoesNotOverwriteSibling(t *testing.T) {
 	}
 }
 
+func TestWriteEnvironment_RejectsReservedLocalSuffix(t *testing.T) {
+	home := t.TempDir()
+	// "dev.local" would write to dev.local.yml — the secret companion of "dev".
+	err := localworkspace.WriteEnvironment(home, localworkspace.EnvironmentFile{
+		Name: "dev.local", Variables: map[string]string{"x": "1"},
+	})
+	if err == nil {
+		t.Fatal("expected invalid environment name for reserved .local suffix")
+	}
+	if _, statErr := os.Stat(filepath.Join(home, ".owlpost", "environments", "dev.local.yml")); !os.IsNotExist(statErr) {
+		t.Fatalf("must not write a colliding public file: %v", statErr)
+	}
+}
+
 func TestWriteEnvironment_RemovingLastSecretDeletesLocalFile(t *testing.T) {
 	home := t.TempDir()
 	env := localworkspace.EnvironmentFile{Name: "dev", Variables: map[string]string{"apiKey": "shh", "base": "x"}, SecretKeys: []string{"apiKey"}}

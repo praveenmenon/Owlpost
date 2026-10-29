@@ -821,7 +821,9 @@ func (s *Service) getCollectionMessageTypes(collectionID string, ownerID uuid.UU
 		globalFiles[key] = []byte(g.Content)
 	}
 	// Collection files shadow globals that are the same logical file
-	// (same path, basename, or identical content).
+	// (same path or basename). Byte-identical files under different names
+	// both survive the merge; the compiler prefers collection paths below
+	// so ownership filters still match.
 	fileContents, shadowed := MergeProtoTiers([]ProtoFileTier{
 		{Scope: "global", Files: globalFiles},
 		{Scope: "collection", Files: collectionFiles},
@@ -834,7 +836,9 @@ func (s *Service) getCollectionMessageTypes(collectionID string, ownerID uuid.UU
 			Msg("Global proto shadowed by collection proto")
 	}
 
-	localFDs, err := s.compileVirtualFS(fileContents)
+	// Prefer collection-owned paths among byte-identical duplicates so the
+	// surviving descriptor still passes the ownership filter below.
+	localFDs, err := s.compileVirtualFS(fileContents, collectionPathSet)
 	if err != nil {
 		s.logger.Warn().Err(err).Str("collectionId", collectionID).Msg("Failed to parse union of collection+global protobufs for message listing")
 		return []string{}, nil

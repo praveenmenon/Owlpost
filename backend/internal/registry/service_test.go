@@ -673,6 +673,28 @@ message Main { dep.Dep d = 1; }
 	}
 }
 
+func TestRegisterDirectory_PreferTargetOverIdenticalInclude(t *testing.T) {
+	// Reviewer scenario: directory's only file is byte-identical to an
+	// include-path file whose name sorts first. Without prefer-target
+	// canonicalization, the include path wins and targetFDs is empty
+	// ("no user proto files found").
+	service := NewService()
+	mainDir := t.TempDir()
+	includeDir := t.TempDir()
+	identical := `syntax = "proto3"; package common; message Shared { string status = 1; }`
+	writeProto(t, includeDir, "alpha.proto", identical)
+	writeProto(t, mainDir, "zeta.proto", identical)
+
+	if err := service.RegisterRoot(mainDir, []string{includeDir}); err != nil {
+		t.Fatalf("RegisterRoot with identical include should prefer the target: %v", err)
+	}
+	types, err := service.ListMessageTypes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, types, "common.Shared")
+}
+
 func TestListRPCMethods_CustomOptions(t *testing.T) {
 	service := NewService()
 
