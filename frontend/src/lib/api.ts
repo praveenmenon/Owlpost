@@ -15,14 +15,16 @@ import {
   ValidationResponse 
 } from './types';
 import { isGuestLocalMode, getSidecarBase } from './config';
+import { cleanProtoErrorMessage, missingProtoDependencies } from './protoCompileError';
 import { resolveWorkspaceBackend } from './workspaceBackend';
 import { persistLastResponse } from './lastResponseBridge';
 import { sidecarFetch, SidecarClientError } from './sidecarClient';
 import {
   filesToProtoMap,
-  loadGuestSidecarProtosForCollection,
+  loadGuestSidecarProtosForCollectionNow,
   preferSidecarForDemoMocks,
 } from './guestSidecar';
+import { enqueueGuestRegistryOp } from './guestRegistryQueue';
 import {
   attachProtoCodecCloudRequest,
   decodeBodyRequest,
@@ -144,7 +146,7 @@ export const protoApi = {
     }
   },
 
-  registerFromFiles: async (files: File[]): Promise<void> => {
+  registerFromFiles: async (files: File[]): Promise<{ compileError?: string; missing?: string[] }> => {
     if (isGuestLocalMode()) {
       const dh = (window as any).dh;
       if (!dh?.writeGuestProtos) {
@@ -152,12 +154,12 @@ export const protoApi = {
       }
       try {
         const fileMap = await filesToProtoMap(files);
-        await dh.writeGuestProtos({ scope: 'global', files: fileMap });
+        const res = await dh.writeGuestProtos({ scope: 'global', files: fileMap });
+        return { compileError: res?.compileError, missing: res?.missing };
       } catch (error: any) {
         trackProtobufError('registration', error?.message || 'File registration failed', 'global');
         throw error;
       }
-      return;
     }
 
     const formData = new FormData();
@@ -197,13 +199,15 @@ export const protoApi = {
   /** Get message fields. Pass collectionId when resolving collection-scoped message types so the backend loads that collection's protos first. */
   getMessageFields: async (fqn: string, collectionId?: string | null): Promise<MessageFieldsResponse> => {
     if (isGuestLocalMode()) {
-      if (collectionId) {
-        await loadGuestSidecarProtosForCollection(collectionId);
-      }
-      const data = await sidecarRequest<MessageFieldsResponse | MessageField[]>(
-        `/v1/registry/messages/${encodeURIComponent(fqn)}/fields`,
-      );
-      return normalizeMessageFieldsResponse(fqn, data);
+      return enqueueGuestRegistryOp(async () => {
+        if (collectionId) {
+          await loadGuestSidecarProtosForCollectionNow(collectionId);
+        }
+        const data = await sidecarRequest<MessageFieldsResponse | MessageField[]>(
+          `/v1/registry/messages/${encodeURIComponent(fqn)}/fields`,
+        );
+        return normalizeMessageFieldsResponse(fqn, data);
+      });
     }
     const path = `/api/registry/messages/${encodeURIComponent(fqn)}/fields`;
     const url = collectionId ? `${path}?collectionId=${encodeURIComponent(collectionId)}` : path;
@@ -213,10 +217,12 @@ export const protoApi = {
   /** Get message schema. Pass collectionId when resolving collection-scoped message types so the backend loads that collection's protos first. */
   getMessageSchema: async (fqn: string, collectionId?: string | null): Promise<MessageSchemaMeta> => {
     if (isGuestLocalMode()) {
-      if (collectionId) {
-        await loadGuestSidecarProtosForCollection(collectionId);
-      }
-      return sidecarRequest(`/v1/registry/messages/${encodeURIComponent(fqn)}/schema`);
+      return enqueueGuestRegistryOp(async () => {
+        if (collectionId) {
+          await loadGuestSidecarProtosForCollectionNow(collectionId);
+        }
+        return sidecarRequest(`/v1/registry/messages/${encodeURIComponent(fqn)}/schema`);
+      });
     }
     const path = `/api/registry/messages/${encodeURIComponent(fqn)}/schema`;
     const url = collectionId ? `${path}?collectionId=${encodeURIComponent(collectionId)}` : path;
@@ -1401,21 +1407,39 @@ export const collectionProtobufApi = {
   },
 
   // Dependency check for a collection's protobufs against globals
-  checkForCollection: async (collectionId: string) =>
-    apiRequest(`/api/collections/${collectionId}/protobufs/check`),
+  checkForCollection: async (collectionId: string) => {
+    if (isGuestLocalMode()) {
+      // Guest mode has no /api: compile the collection's files in the sidecar.
+      const dh = (window as any).dh;
+      if (!dh?.loadSidecarProtosForCollection) {
+        return { ok: false, missing: [] as string[], issues: [{ type: 'error', message: 'Guest proto loading is unavailable' }] };
+      }
+      try {
+        await enqueueGuestRegistryOp(() => dh.loadSidecarProtosForCollection(collectionId));
+        return { ok: true, missing: [] as string[], issues: [] };
+      } catch (err: any) {
+        const message = cleanProtoErrorMessage(err?.message || String(err));
+        return { ok: false, missing: missingProtoDependencies(message), issues: [{ type: 'error', message }] };
+      }
+    }
+    return apiRequest(`/api/collections/${collectionId}/protobufs/check`);
+  },
 
   // Get message types for a collection (parsed from protobuf content)
   getMessageTypes: async (collectionId: string) => {
     if (isGuestLocalMode()) {
-      const dh = (window as any).dh;
-      if (dh?.loadSidecarProtosForCollection) {
-        const loaded = await dh.loadSidecarProtosForCollection(collectionId);
-        if (loaded?.fileCount === 0) return [];
-      } else {
-        await loadGuestSidecarProtosForCollection(collectionId);
-      }
-      const types = await listSidecarMessageTypes();
-      return types.map((t) => t.fqName);
+      // Load+read must be atomic: the sidecar registry is a singleton.
+      return enqueueGuestRegistryOp(async () => {
+        const dh = (window as any).dh;
+        if (dh?.loadSidecarProtosForCollection) {
+          const loaded = await dh.loadSidecarProtosForCollection(collectionId);
+          if (loaded?.fileCount === 0) return [];
+        } else {
+          await loadGuestSidecarProtosForCollectionNow(collectionId);
+        }
+        const types = await listSidecarMessageTypes();
+        return types.map((t) => t.fqName);
+      });
     }
     return apiRequest(`/api/collections/${collectionId}/messages`);
   },
@@ -1437,14 +1461,19 @@ export const collectionProtobufApi = {
   listRPCMethods: async (collectionId: string) => {
     if (isGuestLocalMode()) {
       if (!collectionId) return [];
-      const dh = (window as any).dh;
-      if (dh?.loadSidecarProtosForCollection) {
-        const loaded = await dh.loadSidecarProtosForCollection(collectionId);
-        if (loaded?.fileCount === 0) return [];
-      } else {
-        await loadGuestSidecarProtosForCollection(collectionId);
-      }
-      return sidecarRequest<import('./types').RPCMethod[]>('/v1/rpc-methods');
+      // Load+read must be atomic: the sidecar registry is a singleton and
+      // the sidebar queries several collections in parallel.
+      return enqueueGuestRegistryOp(async () => {
+        const dh = (window as any).dh;
+        if (dh?.loadSidecarProtosForCollection) {
+          const loaded = await dh.loadSidecarProtosForCollection(collectionId);
+          if (loaded?.fileCount === 0) return [];
+        } else {
+          await loadGuestSidecarProtosForCollectionNow(collectionId);
+        }
+        const methods = await sidecarRequest<import('./types').RPCMethod[]>('/v1/rpc-methods');
+        return methods;
+      });
     }
     return apiRequest<import('./types').RPCMethod[]>(`/api/collections/${collectionId}/rpc-methods`);
   },

@@ -42,9 +42,9 @@ export const Home: React.FC = () => {
         <LocalVsCloud />
         <GrpcSidebarSection />
         <AnimatedDemos />
-        <Comparison />
         <ForTeams />
         <DesktopDownload />
+        <Comparison />
       </main>
       <Footer />
       </div>

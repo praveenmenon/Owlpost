@@ -104,6 +104,7 @@ func LoadMCPBridge(home string) (*MCPBridgePointer, error) {
 // are picked up per call without restarting the MCP process.
 func EnvConfigFromBridge(home string) EnvConfig {
 	cfg := EnvConfigFromOS()
+	cfg.Home = home
 	ptr, err := LoadMCPBridge(home)
 	if err == nil && ptr != nil {
 		if cfg.UserDataDir == "" {

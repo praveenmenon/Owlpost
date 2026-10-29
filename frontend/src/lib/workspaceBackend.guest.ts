@@ -1,5 +1,10 @@
 import { ApiError } from './apiRequest';
-import { readGuestEnvironments, writeGuestEnvironments } from './guestEnvironments';
+import {
+  clearGuestEnvironments,
+  guestEnvironmentsMigrated,
+  readGuestEnvironments,
+  writeGuestEnvironments,
+} from './guestEnvironments';
 import type {
   Collection,
   CreateCollectionRequest,
@@ -14,6 +19,12 @@ type GuestDh = {
   ensureGuestWorkspace?: () => Promise<{ installId: string; collections?: Record<string, unknown>[] }>;
   listGuestCollections?: () => Promise<Record<string, unknown>[]>;
   saveGuestCollection?: (collection: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  deleteGuestCollection?: (collectionId: string) => Promise<{ ok: boolean }>;
+  writeGuestRequest?: (payload: { collectionId: string; request: Record<string, unknown> }) => Promise<{ ok: boolean }>;
+  deleteGuestRequest?: (payload: { collectionId: string; requestId: string }) => Promise<{ ok: boolean }>;
+  listGuestEnvironments?: () => Promise<Environment[]>;
+  saveGuestEnvironment?: (env: { name: string; variables?: Record<string, string>; secretKeys?: string[] }) => Promise<unknown>;
+  deleteGuestEnvironment?: (name: string) => Promise<{ ok: boolean }>;
 };
 
 function getDh(): GuestDh {
@@ -175,32 +186,84 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
     },
 
     deleteCollection: async (id: string) => {
-      void id;
-      throw new ApiError(400, 'Delete is not supported in guest-local mode yet');
+      const dh = getDh();
+      if (!dh.deleteGuestCollection) {
+        throw new ApiError(503, 'Guest workspace is unavailable');
+      }
+      await dh.deleteGuestCollection(id);
     },
 
     listEnvironments: async () => {
+      const dh = getDh();
+      if (dh.listGuestEnvironments && dh.saveGuestEnvironment) {
+        const fileEnvs = await dh.listGuestEnvironments();
+        if (fileEnvs.length > 0) return fileEnvs;
+        // One-time migrate localStorage envs into env files. The
+        // completion marker (and clearing the legacy copy) keeps this
+        // from re-running — and resurrecting deleted envs — after the
+        // user deletes their last environment.
+        const boot = await guestWorkspaceBootstrap();
+        if (guestEnvironmentsMigrated(boot.installId)) return [];
+        const legacy = readGuestEnvironments(boot.installId);
+        for (const env of legacy) {
+          await dh.saveGuestEnvironment({ name: env.name, variables: env.variables, secretKeys: env.secretKeys });
+        }
+        clearGuestEnvironments(boot.installId);
+        return legacy;
+      }
       const boot = await guestWorkspaceBootstrap();
       return readGuestEnvironments(boot.installId);
     },
 
     createEnvironment: async (data: Omit<Environment, 'name'> & { name: string }) => {
-      const boot = await guestWorkspaceBootstrap();
-      const envs = readGuestEnvironments(boot.installId);
-      if (envs.some((e) => e.name === data.name)) {
-        throw new ApiError(409, 'environment already exists');
-      }
       const created: Environment = {
         name: data.name,
         variables: data.variables || {},
         secretKeys: data.secretKeys,
         variableMeta: data.variableMeta,
       };
+      const dh = getDh();
+      if (dh.listGuestEnvironments && dh.saveGuestEnvironment) {
+        const envs = await dh.listGuestEnvironments();
+        if (envs.some((e) => e.name === data.name)) {
+          throw new ApiError(409, 'environment already exists');
+        }
+        await dh.saveGuestEnvironment({ name: created.name, variables: created.variables, secretKeys: created.secretKeys });
+        return created;
+      }
+      const boot = await guestWorkspaceBootstrap();
+      const envs = readGuestEnvironments(boot.installId);
+      if (envs.some((e) => e.name === data.name)) {
+        throw new ApiError(409, 'environment already exists');
+      }
       writeGuestEnvironments(boot.installId, [...envs, created]);
       return created;
     },
 
     updateEnvironment: async (name: string, data: Partial<Environment>) => {
+      const dh = getDh();
+      if (dh.listGuestEnvironments && dh.saveGuestEnvironment && dh.deleteGuestEnvironment) {
+        const envs = await dh.listGuestEnvironments();
+        const idx = envs.findIndex((e) => e.name === name);
+        if (idx < 0) {
+          throw new ApiError(404, 'environment not found');
+        }
+        const nextName = data.name?.trim() || name;
+        if (nextName !== name && envs.some((e) => e.name === nextName)) {
+          throw new ApiError(409, 'environment already exists');
+        }
+        const updated: Environment = {
+          ...envs[idx],
+          ...data,
+          name: nextName,
+          variables: data.variables ?? envs[idx].variables ?? {},
+        };
+        // Save the new name first: if the write fails (or the name is
+        // invalid), the original environment must survive the rename.
+        await dh.saveGuestEnvironment({ name: updated.name, variables: updated.variables, secretKeys: updated.secretKeys });
+        if (nextName !== name) await dh.deleteGuestEnvironment(name);
+        return updated;
+      }
       const boot = await guestWorkspaceBootstrap();
       const envs = readGuestEnvironments(boot.installId);
       const idx = envs.findIndex((e) => e.name === name);
@@ -224,6 +287,11 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
     },
 
     deleteEnvironment: async (name: string) => {
+      const dh = getDh();
+      if (dh.deleteGuestEnvironment) {
+        await dh.deleteGuestEnvironment(name);
+        return;
+      }
       const boot = await guestWorkspaceBootstrap();
       writeGuestEnvironments(
         boot.installId,
@@ -232,10 +300,15 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
     },
 
     createRequest: async (collectionId: string, data: CreateRequestRequest) => {
-      const doc = await getGuestCollectionDoc(collectionId);
-      const current = mapLocalCollection(doc);
       const requestId = crypto.randomUUID();
       const newRequest = buildRequestFromCreate(data, requestId);
+      const dh = getDh();
+      if (dh.writeGuestRequest) {
+        await dh.writeGuestRequest({ collectionId, request: newRequest as unknown as Record<string, unknown> });
+        return newRequest;
+      }
+      const doc = await getGuestCollectionDoc(collectionId);
+      const current = mapLocalCollection(doc);
       const saved = await saveGuestCollection({
         ...doc,
         requests: [...(current.requests || []), newRequest],
@@ -260,6 +333,11 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
         throw new ApiError(404, 'request not found');
       }
       requests[idx] = mergeRequestUpdate(requests[idx], data);
+      const dh = getDh();
+      if (dh.writeGuestRequest) {
+        await dh.writeGuestRequest({ collectionId, request: requests[idx] as unknown as Record<string, unknown> });
+        return requests[idx];
+      }
       const saved = await saveGuestCollection({ ...doc, requests });
       const savedReq = saved.requests.find((r) => r.id === requestId);
       if (!savedReq) {
@@ -269,6 +347,11 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
     },
 
     deleteRequest: async (collectionId: string, requestId: string) => {
+      const dh = getDh();
+      if (dh.deleteGuestRequest) {
+        await dh.deleteGuestRequest({ collectionId, requestId });
+        return;
+      }
       const doc = await getGuestCollectionDoc(collectionId);
       const current = mapLocalCollection(doc);
       const requests = (current.requests || []).filter((r) => r.id !== requestId);

@@ -1,0 +1,5 @@
+id: col-billing
+name: Billing API
+protoRoots: []
+variables:
+  baseUrl: https://api.example.com

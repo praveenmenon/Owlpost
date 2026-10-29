@@ -44,9 +44,9 @@ func ResolveOrAsk(col *Collection, req *SavedRequest, cfg EnvConfig) ResolveResu
 		choices := enumChoicesFor(name, disk, cfg)
 		if len(choices) > 1 {
 			required = append(required, RequiredInput{
-				Name: name,
-				Type: "string",
-				Enum: choices,
+				Name:        name,
+				Type:        "string",
+				Enum:        choices,
 				Description: fmt.Sprintf("Select a saved value for %s", name),
 			})
 		} else {
@@ -173,6 +173,16 @@ func loadDiskVariables(col *Collection, cfg EnvConfig) map[string]string {
 	if col != nil && col.Variables != nil {
 		for k, v := range col.Variables {
 			vars[k] = v
+		}
+	}
+	// Public + same-machine .local.yml secrets for the active environment.
+	// Guest secrets live in the companion file, not the Electron userData
+	// store, so MCP must merge them here to match the desktop view.
+	if cfg.ActiveEnv != "" && cfg.Home != "" {
+		if env, err := ReadEnvironment(cfg.Home, cfg.ActiveEnv); err == nil {
+			for k, v := range env.Variables {
+				vars[k] = v
+			}
 		}
 	}
 	if cfg.InlineVars != nil {

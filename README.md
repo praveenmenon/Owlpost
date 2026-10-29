@@ -1,6 +1,10 @@
 # Owlpost
 
-Owlpost is an HTTP and gRPC client built for Protocol Buffers. The web app and the desktop app share one frontend. The desktop app can work offline against a local sidecar, or sign in to the API.
+Owlpost is a local-first HTTP and gRPC client built for Protocol Buffers. No account is required: download the desktop app, register or open your `.proto` files, and start sending requests. Saved collections live on disk in `~/OwlPost`, and AI agents can list and run them through MCP.
+
+The web app and the desktop app share one frontend. The desktop app works offline against a local sidecar. Signing in to the API (Auth0 + Postgres) is **optional** and is not needed to use or contribute to Owlpost.
+
+Owlpost does not promise collections-in-Git yet. Local collections stay in `~/OwlPost`; File → Open (when shipped with the disk-workspace work) only tells a collection where `.proto` files already live on disk.
 
 ## What you need
 

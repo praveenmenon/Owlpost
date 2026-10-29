@@ -9,24 +9,33 @@ import (
 	"strings"
 )
 
-// ReadCollections reads all version-1 collection JSON files from ~/OwlPost/collections/.
+// ReadCollections reads v2 YAML trees under ~/OwlPost/.owlpost/ plus any
+// leftover version-1 JSON blobs. A v2 collection shadows a v1 blob with the
+// same id.
 func ReadCollections(home string) ([]Collection, error) {
+	out, err := ReadV2Collections(home)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(out))
+	for _, c := range out {
+		seen[c.ID] = true
+	}
 	dir := collectionsDir(home)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return out, nil
 		}
 		return nil, err
 	}
-	var out []Collection
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
 		col, err := readCollectionFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			continue
+		if err != nil || seen[col.ID] {
+			continue // shadowed by a v2 tree with the same id
 		}
 		out = append(out, col)
 	}
@@ -120,28 +129,18 @@ func FindRequest(col *Collection, requestID, requestName string) (*SavedRequest,
 	return nil, fmt.Errorf("request not found: %s", requestName)
 }
 
-// MergeProtosForCollection merges global + collection-scoped protos (TS mergeProtosForCollection).
+// MergeProtosForCollection merges global + protoRoots + collection-scoped
+// protos for a collection (TS mergeProtosForCollection).
 func MergeProtosForCollection(home, collectionID string) (map[string][]byte, error) {
-	merged := make(map[string][]byte)
-	global, err := readProtosInDir(globalProtosDir(home))
-	if err != nil {
+	if _, err := sanitizeCollectionID(collectionID); err != nil {
 		return nil, err
 	}
-	for k, v := range global {
-		merged[k] = v
-	}
-	colProtoDir, err := collectionProtosDir(home, collectionID)
+	col, err := GetCollection(home, collectionID)
 	if err != nil {
-		return nil, err
+		// Unknown collection: fall back to id-addressed legacy protos only.
+		col = &Collection{ID: collectionID, Name: collectionID}
 	}
-	colProtos, err := readProtosInDir(colProtoDir)
-	if err != nil {
-		return nil, err
-	}
-	for k, v := range colProtos {
-		merged[k] = v
-	}
-	return merged, nil
+	return mergedProtoFiles(home, col)
 }
 
 func readProtosInDir(dir string) (map[string][]byte, error) {

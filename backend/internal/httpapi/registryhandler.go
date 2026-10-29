@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/praveenmenon/Owlpost/backend/internal/registry"
-	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/praveenmenon/Owlpost/backend/internal/registry"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
 var (
@@ -42,16 +42,17 @@ func (api *API) loadCollectionAndGlobalProtos(c *gin.Context, collectionID strin
 	if !okOwner {
 		return nil, ErrCollectionNotFound
 	}
-	fileContents := make(map[string][]byte)
+	collectionFiles := make(map[string][]byte)
 	if rows, err := api.pool.Query(ctx, `SELECT name, content FROM collection_protobufs WHERE collection_id=$1`, collectionID); err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var name, content string
 			if scanErr := rows.Scan(&name, &content); scanErr == nil {
-				fileContents[filepath.ToSlash(name)] = []byte(content)
+				collectionFiles[filepath.ToSlash(name)] = []byte(content)
 			}
 		}
 	}
+	globalFiles := make(map[string][]byte)
 	uid := user.UserID
 	if rows, err := api.pool.Query(ctx, `SELECT name, content, import_path FROM protobufs WHERE deleted_at IS NULL AND active=TRUE AND owner_id=$1`, uid); err == nil {
 		defer rows.Close()
@@ -59,17 +60,11 @@ func (api *API) loadCollectionAndGlobalProtos(c *gin.Context, collectionID strin
 			var name, content string
 			var importPath *string
 			if scanErr := rows.Scan(&name, &content, &importPath); scanErr == nil {
-				key := filepath.ToSlash(name)
-				if importPath != nil && strings.TrimSpace(*importPath) != "" {
-					key = filepath.ToSlash(strings.TrimSpace(*importPath))
-				}
-				if _, exists := fileContents[key]; !exists {
-					fileContents[key] = []byte(content)
-				}
+				globalFiles[globalProtoKey(name, importPath)] = []byte(content)
 			}
 		}
 	}
-	return fileContents, nil
+	return mergeCollectionAndGlobalProtos(collectionFiles, globalFiles, api.logger), nil
 }
 
 func (api *API) listMessages(c *gin.Context) {
@@ -244,8 +239,8 @@ func (api *API) flattenMessageFields(reg *registry.Service, fqn string, prefix s
 		collected[path] = true
 
 		entry := gin.H{
-			"path":     path,
-			"name":     name,
+			"path": path,
+			"name": name,
 			// Preserve protobuf field number so clients can sort in proto order
 			"number": func() any {
 				switch n := raw["number"].(type) {

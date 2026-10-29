@@ -30,8 +30,12 @@ func (s *Service) RegisterFromVirtualFS(fileContents map[string][]byte) error {
 // All .proto files in fileContents are compiled so that dependencies are fully
 // resolved; callers use compileTargets in storeCompiledDescriptors to control
 // which files are surfaced via ListMessageTypes etc.
+//
+// prefer, when non-nil, names paths that should win content-based
+// canonicalization (collection-owned files, directory compile targets).
+// Without it, the sorted-first path wins among byte-identical duplicates.
 // Safe to call without holding s.mu.
-func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protoreflect.FileDescriptor, error) {
+func (s *Service) compileVirtualFS(fileContents map[string][]byte, prefer map[string]bool) ([]protoreflect.FileDescriptor, error) {
 	if len(fileContents) == 0 {
 		return nil, fmt.Errorf("no .proto files found")
 	}
@@ -50,18 +54,60 @@ func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protorefle
 	}
 	sort.Strings(sortedNames)
 
-	sourceMap := make(map[string]string, len(fileContents))
-	var protoFiles []string
-	basenameToPath := make(map[string]string)
+	// Group byte-identical .proto files, then pick a canonical path.
+	// Prefer a path in `prefer` (collection ownership / compile target) so
+	// ownership filters and storeCompiledDescriptors still see the owned
+	// name; otherwise keep sorted-first. Dropped paths become aliases so
+	// imports naming either file still resolve.
+	type contentGroup struct {
+		names []string
+	}
+	groups := make(map[[sha256.Size]byte]*contentGroup)
+	groupOrder := make([][sha256.Size]byte, 0)
 	for _, filename := range sortedNames {
 		if !strings.HasSuffix(filename, ".proto") {
 			continue
 		}
-		sourceMap[filename] = string(fileContents[filename])
-		protoFiles = append(protoFiles, filename)
-		bn := filepath.Base(filename)
+		sum := sha256.Sum256(fileContents[filename])
+		g, ok := groups[sum]
+		if !ok {
+			g = &contentGroup{}
+			groups[sum] = g
+			groupOrder = append(groupOrder, sum)
+		}
+		g.names = append(g.names, filename)
+	}
+
+	sourceMap := make(map[string]string, len(fileContents))
+	var protoFiles []string
+	basenameToPath := make(map[string]string)
+	aliasToPath := make(map[string]string)
+	aliasByBasename := make(map[string]string)
+	for _, sum := range groupOrder {
+		g := groups[sum]
+		canonical := g.names[0]
+		for _, n := range g.names {
+			if prefer != nil && prefer[n] {
+				canonical = n
+				break
+			}
+		}
+		sourceMap[canonical] = string(fileContents[canonical])
+		protoFiles = append(protoFiles, canonical)
+		bn := filepath.Base(canonical)
 		if _, exists := basenameToPath[bn]; !exists {
-			basenameToPath[bn] = filename
+			basenameToPath[bn] = canonical
+		}
+		for _, n := range g.names {
+			if n == canonical {
+				continue
+			}
+			s.logger.Info().Str("file", n).Str("canonical", canonical).Msg("Skipping byte-identical duplicate proto file")
+			aliasToPath[n] = canonical
+			abn := filepath.Base(n)
+			if _, exists := aliasByBasename[abn]; !exists {
+				aliasByBasename[abn] = canonical
+			}
 		}
 	}
 
@@ -72,11 +118,11 @@ func (s *Service) compileVirtualFS(fileContents map[string][]byte) ([]protorefle
 	s.logger.Info().Int("fileCount", len(protoFiles)).Strs("files", protoFiles).Msg("Compiling proto files with protocompile")
 
 	for filename, src := range sourceMap {
-		sourceMap[filename] = rewriteImportPaths(src, basenameToPath)
+		sourceMap[filename] = rewriteImportPaths(src, sourceMap, basenameToPath, aliasToPath, aliasByBasename)
 	}
 
 	baseResolver := &protocompile.SourceResolver{
-		Accessor: basenameAwareAccessor(sourceMap, basenameToPath),
+		Accessor: basenameAwareAccessor(sourceMap, basenameToPath, aliasToPath, aliasByBasename),
 	}
 
 	compiler := protocompile.Compiler{
@@ -113,7 +159,10 @@ func (s *Service) registerFromVirtualFSLocked(fileContents map[string][]byte) er
 // the FileDescriptorSet but not surfaced via ListMessageTypes etc.
 // Caller must hold s.mu.Lock().
 func (s *Service) registerFromVirtualFSLockedWithTargets(fileContents map[string][]byte, compileTargets map[string]bool) error {
-	allFDs, err := s.compileVirtualFS(fileContents)
+	// Prefer compile targets among byte-identical duplicates so a directory
+	// whose only file is identical to an include-path copy still surfaces
+	// (otherwise the sorted-first include path wins and targetFDs is empty).
+	allFDs, err := s.compileVirtualFS(fileContents, compileTargets)
 	if err != nil {
 		return err
 	}
@@ -123,7 +172,14 @@ func (s *Service) registerFromVirtualFSLockedWithTargets(fileContents map[string
 // rewriteImportPaths rewrites import statements to use canonical paths that match
 // the keys in our source map, preventing duplicate-symbol errors when flat files
 // are imported via nested paths (e.g. "pkg/foo.proto" -> "foo.proto").
-func rewriteImportPaths(content string, basenameToPath map[string]string) string {
+//
+// An import whose exact path exists in the source map is never rewritten:
+// it already names a real file, and rewriting it to a same-basename file
+// elsewhere would silently bind the import to the wrong definitions.
+// Imports of byte-identical dropped duplicates resolve to the canonical
+// file via aliasToPath / aliasByBasename; any remaining import falls back
+// to deterministic (sorted-first) basename resolution.
+func rewriteImportPaths(content string, sourceMap, basenameToPath, aliasToPath, aliasByBasename map[string]string) string {
 	re := regexp.MustCompile(`import\s+(?:public\s+|weak\s+)?"([^"]+\.proto)";`)
 	return re.ReplaceAllStringFunc(content, func(match string) string {
 		sub := re.FindStringSubmatch(match)
@@ -134,24 +190,44 @@ func rewriteImportPaths(content string, basenameToPath map[string]string) string
 		if strings.HasPrefix(importPath, "google/") {
 			return match
 		}
+		if _, exact := sourceMap[importPath]; exact {
+			return match
+		}
+		if canonical, ok := aliasToPath[importPath]; ok {
+			return strings.Replace(match, importPath, canonical, 1)
+		}
 		bn := filepath.Base(importPath)
 		if actual, ok := basenameToPath[bn]; ok && actual != importPath {
 			return strings.Replace(match, importPath, actual, 1)
+		}
+		if canonical, ok := aliasByBasename[bn]; ok {
+			return strings.Replace(match, importPath, canonical, 1)
 		}
 		return match
 	})
 }
 
 // basenameAwareAccessor returns a file accessor that first tries exact path match,
-// then falls back to basename resolution for flat file uploads.
-func basenameAwareAccessor(sourceMap map[string]string, basenameToPath map[string]string) func(string) (io.ReadCloser, error) {
+// then dropped-duplicate aliases, then falls back to basename resolution for
+// flat file uploads.
+func basenameAwareAccessor(sourceMap, basenameToPath, aliasToPath, aliasByBasename map[string]string) func(string) (io.ReadCloser, error) {
 	return func(path string) (io.ReadCloser, error) {
 		if src, ok := sourceMap[path]; ok {
 			return io.NopCloser(strings.NewReader(src)), nil
 		}
+		if canonical, ok := aliasToPath[path]; ok {
+			if src, ok := sourceMap[canonical]; ok {
+				return io.NopCloser(strings.NewReader(src)), nil
+			}
+		}
 		bn := filepath.Base(path)
 		if fullPath, ok := basenameToPath[bn]; ok {
 			if src, ok := sourceMap[fullPath]; ok {
+				return io.NopCloser(strings.NewReader(src)), nil
+			}
+		}
+		if canonical, ok := aliasByBasename[bn]; ok {
+			if src, ok := sourceMap[canonical]; ok {
 				return io.NopCloser(strings.NewReader(src)), nil
 			}
 		}

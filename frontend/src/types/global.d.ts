@@ -93,6 +93,13 @@ declare global {
         collections?: Array<Record<string, unknown>>;
       }>;
       saveGuestCollection?: (collection: Record<string, unknown>) => Promise<Record<string, unknown>>;
+      deleteGuestCollection?: (collectionId: string) => Promise<{ ok: boolean }>;
+      writeGuestRequest?: (payload: { collectionId: string; request: Record<string, unknown> }) => Promise<{ ok: boolean }>;
+      deleteGuestRequest?: (payload: { collectionId: string; requestId: string }) => Promise<{ ok: boolean }>;
+      listGuestEnvironments?: () => Promise<Array<{ name: string; variables: Record<string, string>; secretKeys?: string[] }>>;
+      saveGuestEnvironment?: (env: { name: string; variables?: Record<string, string>; secretKeys?: string[] }) => Promise<unknown>;
+      deleteGuestEnvironment?: (name: string) => Promise<{ ok: boolean }>;
+      openProtoFolder?: () => Promise<string | null>;
       copyGuestProto?: (sourcePath: string, collectionId?: string) => Promise<{ name: string; collectionId: string }>;
       writeGuestProtos?: (payload: {
         scope: 'global' | 'collection';

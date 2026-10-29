@@ -1,0 +1,1 @@
+{"version":1,"id":"sample","name":"Sample Collection","requests":[{"id":"r1","name":"Ping","method":"GET","url":"https://example.com/ping","headers":[],"body":[]}]}
