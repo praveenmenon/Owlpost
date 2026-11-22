@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/praveenmenon/Owlpost/backend/internal/store"
@@ -52,4 +54,31 @@ func (r *memoryCollectionsRepository) Delete(_ context.Context, id string, _ uui
 		return ErrCollectionNotFound
 	}
 	return nil
+}
+
+func (r *memoryCollectionsRepository) AddTrustedHosts(_ context.Context, id string, _ uuid.UUID, _ string, hosts []string) error {
+	c, err := r.store.GetCollection(id)
+	if err != nil || c == nil {
+		return ErrCollectionNotFound
+	}
+	if c.ImportedFrom == nil {
+		return fmt.Errorf("collection is not imported")
+	}
+	seen := map[string]bool{}
+	for _, h := range c.ImportedFrom.TrustedHosts {
+		seen[strings.ToLower(strings.TrimSpace(h))] = true
+	}
+	for _, h := range hosts {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			continue
+		}
+		key := strings.ToLower(h)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		c.ImportedFrom.TrustedHosts = append(c.ImportedFrom.TrustedHosts, h)
+	}
+	return r.store.UpdateCollection(c)
 }

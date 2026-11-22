@@ -320,4 +320,4 @@ export function copyProtoIntoCollectionWorkspace(sourcePath: string, collectionI
 }
 
 // Re-export for tests
-export { installIdFilePath, SAMPLE_COLLECTION_ID, missingProtoDependencies, cleanProtoCompileError, readGlobalProtosAt };
+export { installIdFilePath, SAMPLE_COLLECTION_ID, missingProtoDependencies, cleanProtoCompileError, readGlobalProtosAt, readCollectionProtosAt };

@@ -576,8 +576,35 @@ function MainArea({
       if (!open || !selectedCollection?.id || !isGuestLocalMode()) return;
       const folder = await open();
       if (!folder) return;
+      const bundled = selectedCollection.bundledProtos || [];
+      let nextBundled = bundled;
+      if (bundled.length > 0) {
+        const remove = window.confirm(
+          `Remove the ${bundled.length} imported proto copies so your folder is used?`,
+        );
+        if (remove !== false) {
+          const dh = window.dh as
+            | { deleteGuestProto?: (p: { scope: 'collection'; collectionId: string; name: string }) => Promise<unknown> }
+            | undefined;
+          for (const name of bundled) {
+            try {
+              await dh?.deleteGuestProto?.({
+                scope: 'collection',
+                collectionId: selectedCollection.id,
+                name,
+              });
+            } catch {
+              // best-effort removal
+            }
+          }
+          nextBundled = [];
+        }
+      }
       const roots = Array.from(new Set([...(selectedCollection.protoRoots || []), folder]));
-      await collectionsApi.update(selectedCollection.id, { protoRoots: roots });
+      await collectionsApi.update(selectedCollection.id, {
+        protoRoots: roots,
+        bundledProtos: nextBundled,
+      } as Parameters<typeof collectionsApi.update>[1]);
       await refreshCollections(queryClient);
       void loadGuestSidecarProtosForCollection(selectedCollection.id).catch(() => {});
       // The attached folder changes what the collection compiles to:
@@ -587,7 +614,7 @@ function MainArea({
     };
     window.addEventListener('dh:open:proto-folder', handleOpenProtoFolder);
     return () => window.removeEventListener('dh:open:proto-folder', handleOpenProtoFolder);
-  }, [selectedCollection?.id, selectedCollection?.protoRoots, queryClient]);
+  }, [selectedCollection?.id, selectedCollection?.protoRoots, selectedCollection?.bundledProtos, queryClient]);
 
   // Refresh sidebar RPC methods when protos change elsewhere (e.g. onboarding, registry uploads).
   useEffect(() => {

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -53,6 +54,13 @@ func (s *Service) CreateCollection(ctx context.Context, ownerID uuid.UUID, owner
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
 	}
+	if req.ImportedFrom != nil && strings.TrimSpace(req.ImportedFrom.SourceID) != "" {
+		collection.ImportedFrom = &types.ImportedFrom{
+			SourceID:     strings.TrimSpace(req.ImportedFrom.SourceID),
+			ExportedAt:   strings.TrimSpace(req.ImportedFrom.ExportedAt),
+			TrustedHosts: []string{},
+		}
+	}
 
 	if err := s.collections.Create(ctx, ownerID, ownerSub, collection); err != nil {
 		return nil, err
@@ -62,9 +70,16 @@ func (s *Service) CreateCollection(ctx context.Context, ownerID uuid.UUID, owner
 }
 
 // UpdateCollection updates an existing collection, scoped to the given owner.
+// ImportedFrom on the incoming collection is ignored.
 func (s *Service) UpdateCollection(ctx context.Context, ownerID uuid.UUID, ownerSub string, collection *types.Collection) error {
+	collection.ImportedFrom = nil
 	collection.UpdatedAt = time.Now()
 	return s.collections.Update(ctx, collection, ownerID, ownerSub)
+}
+
+// AddTrustedHosts appends hosts to an imported collection's trustedHosts list.
+func (s *Service) AddTrustedHosts(ctx context.Context, id string, ownerID uuid.UUID, ownerSub string, hosts []string) error {
+	return s.collections.AddTrustedHosts(ctx, id, ownerID, ownerSub, hosts)
 }
 
 // DeleteCollection removes a collection, scoped to the given owner.

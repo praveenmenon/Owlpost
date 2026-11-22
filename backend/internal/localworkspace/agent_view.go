@@ -96,6 +96,11 @@ func SummarizeCollectionsForAgent(cols []Collection) []AgentCollectionView {
 // regErr is the error from loading protos when reg is nil (e.g. parse/merge failure).
 func SummarizeRequestForAgent(col *Collection, req *SavedRequest, cfg EnvConfig, reg *registry.Service, regErr error) AgentRequestView {
 	inv, reason := Invocable(req, reg, regErr)
+	if inv {
+		if ok, why := CheckImportedHostTrust(col, req, cfg); !ok {
+			inv, reason = false, why
+		}
+	}
 	res := ResolveOrAsk(col, req, cfg)
 
 	transport := "HTTP"

@@ -56,6 +56,8 @@ function mapLocalCollection(file: Record<string, unknown>): GuestDiskCollection 
     variables: file.variables as Record<string, string> | undefined,
     requests: (file.requests || []) as Request[],
     stats,
+    importedFrom: file.importedFrom as Collection['importedFrom'],
+    bundledProtos: Array.isArray(file.bundledProtos) ? (file.bundledProtos as string[]) : undefined,
     createdAt: String(file.createdAt || new Date().toISOString()),
     updatedAt: String(file.updatedAt || new Date().toISOString()),
   };
@@ -172,6 +174,9 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
         protoRoots: data.protoRoots || [],
         variables: data.variables,
         requests: [],
+        importedFrom: data.importedFrom
+          ? { ...data.importedFrom, trustedHosts: data.importedFrom.trustedHosts || [] }
+          : undefined,
         createdAt: now,
         updatedAt: now,
       });

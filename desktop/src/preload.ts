@@ -261,6 +261,31 @@ contextBridge.exposeInMainWorld("dh", {
   }) => ipcRenderer.invoke("dh:guest-proto-write", payload),
   listGuestProtos: (payload: { scope: "global" | "collection"; collectionId?: string }) =>
     ipcRenderer.invoke("dh:guest-proto-list", payload),
+  readGuestProtos: (payload: { collectionId: string }) =>
+    ipcRenderer.invoke("dh:guest-proto-read", payload) as Promise<{
+      collection: Record<string, string>;
+      global: Record<string, string>;
+      rootImports: Record<string, string[]>;
+    }>,
+  protoFolderHint: (folderPath: string) =>
+    ipcRenderer.invoke("dh:proto-folder-hint", folderPath) as Promise<{
+      folderName: string;
+      gitRemote?: string;
+    }>,
+  saveShareBundle: (payload: { defaultName?: string; data: Uint8Array | number[] }) =>
+    ipcRenderer.invoke("dh:save-share-bundle", payload) as Promise<{
+      ok: boolean;
+      canceled?: boolean;
+      path?: string;
+    }>,
+  showItemInFolder: (filePath: string) =>
+    ipcRenderer.invoke("dh:show-item-in-folder", filePath) as Promise<{ ok: boolean }>,
+  openShareBundle: () =>
+    ipcRenderer.invoke("dh:open-share-bundle") as Promise<{
+      name: string;
+      data: number[];
+      size: number;
+    } | null>,
   deleteGuestProto: (payload: { scope: "global" | "collection"; collectionId?: string; name: string }) =>
     ipcRenderer.invoke("dh:guest-proto-delete", payload),
   loadSidecarProtosForCollection: (collectionId: string) =>

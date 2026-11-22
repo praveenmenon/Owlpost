@@ -19,6 +19,7 @@ import { saveEnvironmentFromModal } from '../lib/saveEnvironmentFromModal';
 import { useQueryClient } from 'react-query';
 import { hasProtoCompileIssue } from '../lib/protoIssueUtils';
 import { getCollectionItemCount } from '../lib/collectionStats';
+import { buildCollectionDisplayItems } from '../lib/collectionDisplayItems';
 import { ProtoDependencyWarning } from './ProtoDependencyWarning';
 import { PanelChrome } from './PanelChrome';
 import { EnvironmentModal } from './EnvironmentModal';
@@ -26,6 +27,7 @@ import { CollectionEditModal } from './CollectionEditModal';
 import { CreateCollectionModal } from './CreateCollectionModal';
 import { preferencesApi } from '../lib/api';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ShareModal } from './ShareModal';
 import { 
   trackCollectionSelection, 
   trackCollectionCreation, 
@@ -184,6 +186,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [pendingDelete, setPendingDelete] = useState<{ collectionId: string; requestId: string } | null>(null);
   const [confirmDeletePref, setConfirmDeletePref] = useState<boolean>(true);
   const [confirmDeleteCollection, setConfirmDeleteCollection] = useState<{ open: boolean; collectionId?: string; name?: string }>({ open: false });
+  const [shareModal, setShareModal] = useState<{
+    open: boolean;
+    mode: 'export-one' | 'export-all' | 'import';
+    collectionId?: string;
+  }>({ open: false, mode: 'export-one' });
   const [collectionMenu, setCollectionMenu] = useState<{ open: boolean; collectionId: string | null; x: number; y: number }>({
     open: false,
     collectionId: null,
@@ -223,6 +230,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         if (typeof p.confirmDeleteRequest === 'boolean') setConfirmDeletePref(p.confirmDeleteRequest);
       } catch {}
     })();
+  }, []);
+
+  useEffect(() => {
+    const onExportAll = () => setShareModal({ open: true, mode: 'export-all' });
+    const onImportBundle = () => setShareModal({ open: true, mode: 'import' });
+    window.addEventListener('dh:export:all', onExportAll);
+    window.addEventListener('dh:import:owlpost', onImportBundle);
+    return () => {
+      window.removeEventListener('dh:export:all', onExportAll);
+      window.removeEventListener('dh:import:owlpost', onImportBundle);
+    };
   }, []);
 
   // Listen to app-level events to open modals from FirstRunChecklist
@@ -538,11 +556,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {isExpanded && (() => {
                       // Build unified display list: RPC methods first, then only plain HTTP requests (exclude gRPC-backed saved rows)
                       const collectionRpc = methodsByCollectionId[collection.id] ?? [];
-                      const plainRequests = (collection.requests || []).filter((r) => !(r as { grpcFullMethod?: string }).grpcFullMethod);
-                      const items: SidebarItem[] = [
-                        ...collectionRpc.map((rpc): SidebarItem => ({ kind: 'rpc', rpc })),
-                        ...plainRequests.map((request): SidebarItem => ({ kind: 'request', request })),
-                      ];
+                      const items = buildCollectionDisplayItems(collection, collectionRpc) as SidebarItem[];
                       const totalItems = items.length;
 
                       if (totalItems === 0) {
@@ -767,6 +781,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <FileText className="h-4 w-4 text-muted" />
                 Manage protos
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-accent/10"
+                onClick={() => {
+                  closeCollectionMenu();
+                  setShareModal({ open: true, mode: 'export-one', collectionId: col.id });
+                }}
+              >
+                <Archive className="h-4 w-4 text-muted" />
+                Export…
+              </button>
               <div className="h-px bg-border" />
               <button
                 type="button"
@@ -954,6 +980,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           } finally {
             setConfirmDeleteCollection({ open: false });
           }
+        }}
+      />
+
+      <ShareModal
+        open={shareModal.open}
+        mode={shareModal.mode}
+        collectionId={shareModal.collectionId}
+        onClose={() => setShareModal((s) => ({ ...s, open: false }))}
+        onDone={() => {
+          queryClient.invalidateQueries('collections');
+          queryClient.invalidateQueries('environments');
         }}
       />
     </>

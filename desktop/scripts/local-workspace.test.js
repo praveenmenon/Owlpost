@@ -626,4 +626,27 @@ test("protoLoadCacheHit only hits for the last-loaded collection (sidecar regist
   assert.equal(protoLoadCacheHit(null, "a", "h1"), false);
 });
 
+test("importedFrom and bundledProtos survive save/rename/save", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "owlpost-import-meta-"));
+  writeCollectionV2At(root, {
+    version: 2,
+    id: "imp-1",
+    name: "Shared",
+    protoRoots: [],
+    requests: [],
+    importedFrom: { sourceId: "src-9", exportedAt: "2026-01-01T00:00:00Z", trustedHosts: [] },
+    bundledProtos: ["common/money.proto"],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const first = readCollectionsAt(root).find((c) => c.id === "imp-1");
+  assert.equal(first.importedFrom.sourceId, "src-9");
+  assert.deepEqual(first.bundledProtos, ["common/money.proto"]);
+  writeCollectionV2At(root, { ...first, name: "Shared Renamed" });
+  const second = readCollectionsAt(root).find((c) => c.id === "imp-1");
+  assert.equal(second.name, "Shared Renamed");
+  assert.equal(second.importedFrom.sourceId, "src-9");
+  assert.deepEqual(second.bundledProtos, ["common/money.proto"]);
+});
+
 console.log("all local-workspace-core tests passed");

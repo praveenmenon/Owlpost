@@ -118,6 +118,7 @@ import {
   loadSidecarProtosForCollection,
   validateGuestProtoFiles,
   readGlobalProtosAt,
+  readCollectionProtosAt,
   recomputeGuestCollectionStats,
   recomputeAllGuestCollectionStats,
   listLocalCollections,
@@ -1293,6 +1294,116 @@ function registerCoreDesktopIpcHandlers(): void {
     if (result.canceled || result.filePaths.length === 0) return null;
     return result.filePaths[0];
   });
+
+  // Share: read collection + global proto contents (and import lines from protoRoots).
+  ipcMain.handle("dh:guest-proto-read", async (_evt, payload: { collectionId?: string }) => {
+    const collectionId = typeof payload?.collectionId === "string" ? payload.collectionId.trim() : "";
+    if (!collectionId) throw new Error("collectionId is required");
+    const collection = readCollectionProtosAt(OWLPOST_DIR, collectionId);
+    const global = readGlobalProtosAt(OWLPOST_DIR);
+    const rootImports: Record<string, string[]> = {};
+    const col = listLocalCollections().find((c) => c.id === collectionId);
+    const importRe = /^\s*import\s+(?:public\s+|weak\s+)?"([^"]+\.proto)"\s*;/gm;
+    let fileCount = 0;
+    const maxFiles = 5000;
+    for (const root of col?.protoRoots || []) {
+      if (!root || !fs.existsSync(root)) continue;
+      const walk = (dir: string, relBase: string) => {
+        if (fileCount >= maxFiles) return;
+        let entries: fs.Dirent[];
+        try {
+          entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const ent of entries) {
+          if (fileCount >= maxFiles) return;
+          if (ent.name.startsWith(".")) continue;
+          const abs = path.join(dir, ent.name);
+          const rel = relBase ? `${relBase}/${ent.name}` : ent.name;
+          if (ent.isDirectory()) {
+            walk(abs, rel);
+            continue;
+          }
+          if (!ent.name.endsWith(".proto")) continue;
+          fileCount += 1;
+          try {
+            const text = fs.readFileSync(abs, "utf8");
+            const imports: string[] = [];
+            importRe.lastIndex = 0;
+            let m: RegExpExecArray | null;
+            while ((m = importRe.exec(text))) imports.push(m[1]);
+            rootImports[rel.replace(/\\/g, "/")] = imports;
+          } catch {
+            // skip unreadable
+          }
+        }
+      };
+      walk(root, "");
+    }
+    return { collection, global, rootImports };
+  });
+
+  ipcMain.handle("dh:proto-folder-hint", async (_evt, folderPath: unknown) => {
+    const root = typeof folderPath === "string" ? folderPath.trim() : "";
+    if (!root) throw new Error("path is required");
+    const folderName = path.basename(root);
+    let gitRemote: string | undefined;
+    try {
+      const cfg = fs.readFileSync(path.join(root, ".git", "config"), "utf8");
+      const m = cfg.match(/\[remote "origin"\][\s\S]*?url\s*=\s*(.+)/);
+      if (m) {
+        gitRemote = m[1].trim().replace(/^(https?:\/\/)([^/@]+@)/, "$1");
+      }
+    } catch {
+      // no git remote
+    }
+    return { folderName, ...(gitRemote ? { gitRemote } : {}) };
+  });
+
+  ipcMain.handle("dh:save-share-bundle", async (_evt, payload: { defaultName?: string; data?: Uint8Array | number[] | ArrayBuffer }) => {
+    const result = await dialog.showSaveDialog({
+      defaultPath: payload?.defaultName || "owlpost-share.owlpost.zip",
+      filters: [{ name: "Owlpost share", extensions: ["zip"] }],
+    });
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+    let bytes: Buffer;
+    if (payload?.data instanceof Uint8Array) {
+      bytes = Buffer.from(payload.data);
+    } else if (Array.isArray(payload?.data)) {
+      bytes = Buffer.from(payload.data);
+    } else if (payload?.data instanceof ArrayBuffer) {
+      bytes = Buffer.from(new Uint8Array(payload.data));
+    } else {
+      throw new Error("invalid share bundle payload");
+    }
+    fs.writeFileSync(result.filePath, bytes);
+    return { ok: true, path: result.filePath };
+  });
+
+  ipcMain.handle("dh:show-item-in-folder", async (_evt, filePath: unknown) => {
+    if (typeof filePath !== "string" || !filePath.trim()) {
+      return { ok: false };
+    }
+    shell.showItemInFolder(filePath);
+    return { ok: true };
+  });
+
+  ipcMain.handle("dh:open-share-bundle", async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ["openFile"],
+      filters: [{ name: "Owlpost share", extensions: ["zip"] }],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const filePath = result.filePaths[0];
+    const st = fs.statSync(filePath);
+    if (st.size > 20 * 1024 * 1024) {
+      throw new Error("Zip is too large (max 20 MB)");
+    }
+    const data = fs.readFileSync(filePath);
+    return { name: path.basename(filePath), data: Array.from(data), size: st.size };
+  });
+
   ipcMain.handle("dh:guest-proto-copy", async (_evt, sourcePath: string, collectionId?: unknown) => {
     const colId = typeof collectionId === "string" && collectionId.trim() ? collectionId.trim() : "sample";
     const name = copyProtoIntoCollectionWorkspace(sourcePath, colId);
@@ -1827,6 +1938,20 @@ function setupApplicationMenu(): void {
           click: () => {
             log.info("[MENU] Open Proto Folder clicked");
             sendMenuCommand("open-proto-folder");
+          }
+        },
+        {
+          label: "Export All Collections…",
+          click: () => {
+            log.info("[MENU] Export All Collections clicked");
+            sendMenuCommand("export-all-collections");
+          }
+        },
+        {
+          label: "Import Owlpost Bundle…",
+          click: () => {
+            log.info("[MENU] Import Owlpost Bundle clicked");
+            sendMenuCommand("import-owlpost-bundle");
           }
         },
         { type: "separator" as const },

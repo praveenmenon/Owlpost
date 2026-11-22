@@ -53,6 +53,11 @@ func invocableForMethodType(methodType string) (bool, string) {
 // SummarizeRequest builds list_requests entry including runSchema from ResolveOrAsk.
 func SummarizeRequest(col *Collection, req *SavedRequest, cfg EnvConfig, reg *registry.Service) RequestSummary {
 	inv, reason := Invocable(req, reg, nil)
+	if inv {
+		if ok, why := CheckImportedHostTrust(col, req, cfg); !ok {
+			inv, reason = false, why
+		}
+	}
 	res := ResolveOrAsk(col, req, cfg)
 	return RequestSummary{
 		ID:              req.ID,
@@ -76,6 +81,9 @@ func ExecuteSavedRequest(
 	run *runner.Service,
 ) (*SavedRequestRun, error) {
 	if inv, reason := Invocable(req, reg, nil); !inv {
+		return nil, fmt.Errorf("request not invocable: %s", reason)
+	}
+	if ok, reason := CheckImportedHostTrust(col, req, cfg); !ok {
 		return nil, fmt.Errorf("request not invocable: %s", reason)
 	}
 	res := ResolveOrAsk(col, req, cfg)

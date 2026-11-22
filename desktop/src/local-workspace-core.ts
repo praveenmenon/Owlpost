@@ -17,6 +17,12 @@ export interface LocalCollectionStats {
   protosReady: boolean;
 }
 
+export interface LocalImportedFrom {
+  sourceId: string;
+  exportedAt: string;
+  trustedHosts?: string[];
+}
+
 export interface LocalCollectionFile {
   version: 1 | 2;
   id: string;
@@ -30,6 +36,8 @@ export interface LocalCollectionFile {
   variables?: Record<string, string>;
   requests: Array<Record<string, unknown>>;
   stats?: LocalCollectionStats;
+  importedFrom?: LocalImportedFrom;
+  bundledProtos?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -546,6 +554,8 @@ function v2Metadata(col: LocalCollectionFile): Record<string, unknown> {
   if (col.sampleSeedVersion !== undefined) meta.sampleSeedVersion = col.sampleSeedVersion;
   if (col.variables) meta.variables = col.variables;
   if (col.stats) meta.stats = col.stats;
+  if (col.importedFrom) meta.importedFrom = col.importedFrom;
+  if (col.bundledProtos?.length) meta.bundledProtos = col.bundledProtos;
   meta.createdAt = col.createdAt;
   meta.updatedAt = col.updatedAt;
   return meta;

@@ -71,6 +71,8 @@ export interface UseBidiStreamOptions {
   requestId: string;
   timeoutSeconds?: number;
   collectionId?: string;
+  /** Return false to abort connecting (e.g. imported-host trust prompt cancelled). */
+  beforeConnect?: () => Promise<boolean>;
 }
 
 export interface UseBidiStreamReturn {
@@ -144,6 +146,10 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
   const startStream = useCallback(async () => {
     const canStart = streamState.status === "idle" || streamState.status === "error" || streamState.status === "ended";
     if (!canStart) return;
+    if (opts.beforeConnect) {
+      const ok = await opts.beforeConnect();
+      if (!ok) return;
+    }
     setTimeline([]);
     setMessages((prev) =>
       prev.map((m) => ({
@@ -212,7 +218,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
       setStreamState((s) => ({ ...s, status: "error", error: { code: "CONNECT", message } }));
       addTimelineEntry("error", null, message, {});
     }
-  }, [streamState.status, opts.resolvedUrl, opts.resolvedHeaders, opts.requestId, opts.timeoutSeconds, opts.responseType, opts.errorResponseType, opts.collectionId, addTimelineEntry]);
+  }, [streamState.status, opts.resolvedUrl, opts.resolvedHeaders, opts.requestId, opts.timeoutSeconds, opts.responseType, opts.errorResponseType, opts.collectionId, opts.beforeConnect, addTimelineEntry]);
 
   const sendMessage = useCallback(
     async (tabIndex: number) => {

@@ -70,6 +70,8 @@ export interface UseClientStreamOptions {
   requestId: string;
   timeoutSeconds?: number;
   collectionId?: string;
+  /** Return false to abort connecting (e.g. imported-host trust prompt cancelled). */
+  beforeConnect?: () => Promise<boolean>;
 }
 
 export interface UseClientStreamReturn {
@@ -159,6 +161,10 @@ export function useClientStream(
   const startStream = useCallback(async () => {
     const canStart = streamState.status === "idle" || streamState.status === "error" || streamState.status === "ended";
     if (!canStart) return;
+    if (opts.beforeConnect) {
+      const ok = await opts.beforeConnect();
+      if (!ok) return;
+    }
     setTimeline([]);
     // Reset message statuses so new stream shows "Send this message" / "Send all" and no tick on tabs
     setMessages((prev) =>
@@ -201,7 +207,7 @@ export function useClientStream(
       }));
       addTimelineEntry("error", null, err?.message || "Failed to open stream", {});
     }
-  }, [streamState.status, opts.resolvedUrl, opts.resolvedHeaders, opts.requestId, opts.timeoutSeconds, addTimelineEntry]);
+  }, [streamState.status, opts.resolvedUrl, opts.resolvedHeaders, opts.requestId, opts.timeoutSeconds, opts.beforeConnect, addTimelineEntry]);
 
   const sendMessage = useCallback(
     async (tabIndex: number) => {

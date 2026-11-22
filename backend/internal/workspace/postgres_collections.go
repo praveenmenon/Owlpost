@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -27,13 +28,14 @@ type PostgresCollectionsRepository struct {
 	pool   *pgxpool.Pool
 	logger zerolog.Logger
 
-	// Positive probe results are sticky in hasIsSample/hasRPCStats; misses and
-	// probe errors are not. singleflight only deduplicates concurrent in-flight
-	// probes (it does not memoize results), so migrations applied after process
-	// start are still discovered on a later request.
-	hasIsSample atomic.Bool
-	hasRPCStats atomic.Bool
-	schemaSF    singleflight.Group
+	// Positive probe results are sticky in hasIsSample/hasRPCStats/hasImportedFrom;
+	// misses and probe errors are not. singleflight only deduplicates concurrent
+	// in-flight probes (it does not memoize results), so migrations applied after
+	// process start are still discovered on a later request.
+	hasIsSample     atomic.Bool
+	hasRPCStats     atomic.Bool
+	hasImportedFrom atomic.Bool
+	schemaSF        singleflight.Group
 }
 
 // NewPostgresCollectionsRepository builds a CollectionsRepository backed by pool.
@@ -136,6 +138,46 @@ func (r *PostgresCollectionsRepository) hasRPCStatsColumns() bool {
 	)
 }
 
+func (r *PostgresCollectionsRepository) hasImportedFromColumn() bool {
+	return checkSchemaColumn(
+		&r.schemaSF,
+		"imported_from",
+		&r.hasImportedFrom,
+		func(ctx context.Context) (bool, error) { return r.probeColumn(ctx, "imported_from") },
+		r.logger,
+		"imported_from",
+	)
+}
+
+func parseImportedFromJSON(raw []byte) *types.ImportedFrom {
+	if len(raw) == 0 {
+		return nil
+	}
+	var out types.ImportedFrom
+	if err := json.Unmarshal(raw, &out); err != nil || strings.TrimSpace(out.SourceID) == "" {
+		return nil
+	}
+	if out.TrustedHosts == nil {
+		out.TrustedHosts = []string{}
+	}
+	return &out
+}
+
+func marshalImportedFrom(from *types.ImportedFrom) []byte {
+	if from == nil || strings.TrimSpace(from.SourceID) == "" {
+		return nil
+	}
+	cp := *from
+	if cp.TrustedHosts == nil {
+		cp.TrustedHosts = []string{}
+	}
+	b, err := json.Marshal(cp)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
 // ListByOwner returns collections visible to ownerID/ownerSub. Requests are
 // left empty; callers that need them attach via their own loader (httpapi
 // keeps this responsibility for now since it owns the requests table compat
@@ -144,13 +186,22 @@ func (r *PostgresCollectionsRepository) ListByOwner(ctx context.Context, ownerID
 	ownerWhere := collectionsOwnerWhereSQL(1, 2)
 	colExists := r.hasIsSampleColumn()
 	hasRPCStats := colExists && r.hasRPCStatsColumns()
+	hasImported := r.hasImportedFromColumn()
 
 	var rows pgx.Rows
 	var err error
 	if colExists {
-		if hasRPCStats {
+		if hasRPCStats && hasImported {
+			rows, err = r.pool.Query(ctx,
+				`SELECT id, name, description, is_sample, created_at, rpc_method_count, protos_ready, imported_from FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
+				ownerID, ownerSub)
+		} else if hasRPCStats {
 			rows, err = r.pool.Query(ctx,
 				`SELECT id, name, description, is_sample, created_at, rpc_method_count, protos_ready FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
+				ownerID, ownerSub)
+		} else if hasImported {
+			rows, err = r.pool.Query(ctx,
+				`SELECT id, name, description, is_sample, created_at, imported_from FROM collections WHERE `+ownerWhere+` ORDER BY created_at ASC`,
 				ownerID, ownerSub)
 		} else {
 			rows, err = r.pool.Query(ctx,
@@ -177,10 +228,15 @@ func (r *PostgresCollectionsRepository) ListByOwner(ctx context.Context, ownerID
 		var createdAt time.Time
 		var rpcMethodCount int
 		protosReady := true
+		var importedRaw []byte
 		var scanErr error
 		if colExists {
-			if hasRPCStats {
+			if hasRPCStats && hasImported {
+				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt, &rpcMethodCount, &protosReady, &importedRaw)
+			} else if hasRPCStats {
 				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt, &rpcMethodCount, &protosReady)
+			} else if hasImported {
+				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt, &importedRaw)
 			} else {
 				scanErr = rows.Scan(&id, &name, &desc, &isSample, &createdAt)
 			}
@@ -192,15 +248,16 @@ func (r *PostgresCollectionsRepository) ListByOwner(ctx context.Context, ownerID
 			continue
 		}
 		col := &types.Collection{
-			ID:          id.String(),
-			Name:        name,
-			Description: desc.String,
-			IsSample:    isSample,
-			ProtoRoots:  []string{},
-			Variables:   map[string]string{},
-			Requests:    []*types.Request{},
-			CreatedAt:   createdAt,
-			UpdatedAt:   createdAt,
+			ID:           id.String(),
+			Name:         name,
+			Description:  desc.String,
+			IsSample:     isSample,
+			ProtoRoots:   []string{},
+			Variables:    map[string]string{},
+			Requests:     []*types.Request{},
+			ImportedFrom: parseImportedFromJSON(importedRaw),
+			CreatedAt:    createdAt,
+			UpdatedAt:    createdAt,
 		}
 		if hasRPCStats {
 			// HttpRequestCount/ItemCount are recomputed by the caller once
@@ -224,13 +281,20 @@ func (r *PostgresCollectionsRepository) GetByID(ctx context.Context, id string, 
 	}
 	ownerWhere := collectionsOwnerWhereSQL(2, 3)
 	colExists := r.hasIsSampleColumn()
+	hasImported := r.hasImportedFromColumn()
 
 	var uuidID uuid.UUID
 	var name string
 	var desc sql.NullString
 	var isSample bool
 	var createdAt time.Time
-	if colExists {
+	var importedRaw []byte
+	if colExists && hasImported {
+		row := r.pool.QueryRow(ctx,
+			`SELECT id, name, description, is_sample, created_at, imported_from FROM collections WHERE id=$1 AND `+ownerWhere,
+			collectionID, ownerID, ownerSub)
+		err = row.Scan(&uuidID, &name, &desc, &isSample, &createdAt, &importedRaw)
+	} else if colExists {
 		row := r.pool.QueryRow(ctx,
 			`SELECT id, name, description, is_sample, created_at FROM collections WHERE id=$1 AND `+ownerWhere,
 			collectionID, ownerID, ownerSub)
@@ -249,15 +313,16 @@ func (r *PostgresCollectionsRepository) GetByID(ctx context.Context, id string, 
 		return nil, err
 	}
 	return &types.Collection{
-		ID:          uuidID.String(),
-		Name:        name,
-		Description: desc.String,
-		IsSample:    isSample,
-		ProtoRoots:  []string{},
-		Variables:   map[string]string{},
-		Requests:    []*types.Request{},
-		CreatedAt:   createdAt,
-		UpdatedAt:   createdAt,
+		ID:           uuidID.String(),
+		Name:         name,
+		Description:  desc.String,
+		IsSample:     isSample,
+		ProtoRoots:   []string{},
+		Variables:    map[string]string{},
+		Requests:     []*types.Request{},
+		ImportedFrom: parseImportedFromJSON(importedRaw),
+		CreatedAt:    createdAt,
+		UpdatedAt:    createdAt,
 	}, nil
 }
 
@@ -283,11 +348,67 @@ func (r *PostgresCollectionsRepository) Create(ctx context.Context, ownerID uuid
 		desc = sql.NullString{String: c.Description, Valid: true}
 	}
 
+	if r.hasImportedFromColumn() {
+		importedJSON := marshalImportedFrom(c.ImportedFrom)
+		if _, err := r.pool.Exec(ctx,
+			`INSERT INTO collections (id, name, description, owner_id, owner_sub, imported_from) VALUES ($1,$2,$3,$4,$5,$6)`,
+			id, c.Name, desc, ownerID, ownerSub, importedJSON,
+		); err != nil {
+			return fmt.Errorf("insert collection: %w", err)
+		}
+		return nil
+	}
 	if _, err := r.pool.Exec(ctx,
 		`INSERT INTO collections (id, name, description, owner_id, owner_sub) VALUES ($1,$2,$3,$4,$5)`,
 		id, c.Name, desc, ownerID, ownerSub,
 	); err != nil {
 		return fmt.Errorf("insert collection: %w", err)
+	}
+	return nil
+}
+
+// AddTrustedHosts appends hosts to imported_from.trustedHosts for an owned collection.
+// It never clears or replaces imported_from itself.
+func (r *PostgresCollectionsRepository) AddTrustedHosts(ctx context.Context, id string, ownerID uuid.UUID, ownerSub string, hosts []string) error {
+	if !r.hasImportedFromColumn() {
+		return fmt.Errorf("imported_from column not available")
+	}
+	col, err := r.GetByID(ctx, id, ownerID, ownerSub)
+	if err != nil {
+		return err
+	}
+	if col.ImportedFrom == nil {
+		return fmt.Errorf("collection is not imported")
+	}
+	seen := map[string]bool{}
+	for _, h := range col.ImportedFrom.TrustedHosts {
+		seen[strings.ToLower(strings.TrimSpace(h))] = true
+	}
+	for _, h := range hosts {
+		h = strings.TrimSpace(h)
+		if h == "" || strings.ContainsAny(h, "/ \\") {
+			continue
+		}
+		key := strings.ToLower(h)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		col.ImportedFrom.TrustedHosts = append(col.ImportedFrom.TrustedHosts, h)
+	}
+	collectionID, err := parseCollectionID(id)
+	if err != nil {
+		return err
+	}
+	ownerWhere := collectionsOwnerWhereSQL(3, 4)
+	ct, err := r.pool.Exec(ctx,
+		`UPDATE collections SET imported_from=$2 WHERE id=$1 AND `+ownerWhere,
+		collectionID, marshalImportedFrom(col.ImportedFrom), ownerID, ownerSub)
+	if err != nil {
+		return fmt.Errorf("update trusted hosts: %w", err)
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrCollectionNotFound
 	}
 	return nil
 }
