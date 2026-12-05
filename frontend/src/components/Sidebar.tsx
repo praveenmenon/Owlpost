@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive, MoreHorizontal, Save } from 'lucide-react';
+import { ChevronRight, ChevronDown, Folder, FileText, Plus, Trash2, Pencil, Archive, MoreHorizontal, Save, FolderPlus, Upload, Download } from 'lucide-react';
 import { Collection, Environment, RPCMethod } from '../lib/types';
 import { Tooltip } from './Tooltip';
 import { cn } from '../lib/cn';
+import { appPrimaryButtonClass, appSecondaryButtonClass } from './requestActionButton';
 import {
   useCreateCollection,
   useDeleteCollection,
@@ -191,6 +192,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     mode: 'export-one' | 'export-all' | 'import';
     collectionId?: string;
   }>({ open: false, mode: 'export-one' });
+  const [importedHighlightIds, setImportedHighlightIds] = useState<Set<string>>(new Set());
+  const [importLiveAnnounce, setImportLiveAnnounce] = useState('');
+  const importHighlightGenRef = React.useRef(0);
+  const addMenuBtnRef = React.useRef<HTMLButtonElement>(null);
+  const addMenuRef = React.useRef<HTMLDivElement>(null);
+  const addMenuOpenedByKeyboardRef = React.useRef(false);
+  const [addMenu, setAddMenu] = useState<{
+    open: boolean;
+    left: number;
+    top: number;
+    focusIndex: number;
+  }>({ open: false, left: 0, top: 0, focusIndex: -1 });
   const [collectionMenu, setCollectionMenu] = useState<{ open: boolean; collectionId: string | null; x: number; y: number }>({
     open: false,
     collectionId: null,
@@ -242,6 +255,116 @@ export const Sidebar: React.FC<SidebarProps> = ({
       window.removeEventListener('dh:import:owlpost', onImportBundle);
     };
   }, []);
+
+  const closeAddMenu = React.useCallback((opts?: { restoreFocus?: boolean }) => {
+    setAddMenu((m) => ({ ...m, open: false }));
+    if (opts?.restoreFocus) {
+      requestAnimationFrame(() => addMenuBtnRef.current?.focus());
+    }
+  }, []);
+
+  const openAddMenu = React.useCallback((focusIndex: number) => {
+    const btn = addMenuBtnRef.current;
+    if (!btn) {
+      setAddMenu({ open: true, left: 8, top: 8, focusIndex });
+      return;
+    }
+    const rect = btn.getBoundingClientRect();
+    setAddMenu({
+      open: true,
+      left: rect.left,
+      top: rect.bottom + 4,
+      focusIndex,
+    });
+  }, []);
+
+  // After the menu paints: clamp horizontally to the viewport; flip up if needed.
+  React.useLayoutEffect(() => {
+    if (!addMenu.open) return;
+    const btn = addMenuBtnRef.current;
+    const menu = addMenuRef.current;
+    if (!btn || !menu) return;
+    const rect = btn.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const menuW = menuRect.width;
+    const menuH = menuRect.height;
+    let left = rect.left;
+    if (left + menuW > window.innerWidth - 8) {
+      left = Math.max(8, window.innerWidth - 8 - menuW);
+    }
+    let top = rect.bottom + 4;
+    if (top + menuH > window.innerHeight - 8) {
+      top = Math.max(8, rect.top - menuH - 4);
+    }
+    setAddMenu((m) => {
+      if (!m.open) return m;
+      if (m.top === top && m.left === left) return m;
+      return { ...m, top, left };
+    });
+  }, [addMenu.open]);
+
+  useEffect(() => {
+    if (!addMenu.open) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (addMenuRef.current?.contains(t) || addMenuBtnRef.current?.contains(t)) return;
+      closeAddMenu();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeAddMenu({ restoreFocus: true });
+        return;
+      }
+      const exportDisabled = collections.length === 0;
+      const enabledIndexes = [0, 1, ...(exportDisabled ? [] : [2])];
+      const curPos = enabledIndexes.indexOf(addMenu.focusIndex);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        let next: number;
+        if (curPos < 0) {
+          next =
+            e.key === 'ArrowDown'
+              ? enabledIndexes[0]
+              : enabledIndexes[enabledIndexes.length - 1];
+        } else {
+          const delta = e.key === 'ArrowDown' ? 1 : -1;
+          next =
+            enabledIndexes[
+              (curPos + delta + enabledIndexes.length) % enabledIndexes.length
+            ];
+        }
+        setAddMenu((m) => ({ ...m, focusIndex: next }));
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const idx = addMenu.focusIndex;
+        if (idx < 0) return;
+        if (idx === 0) {
+          closeAddMenu();
+          try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
+          setShowCreateCollection(true);
+          setIsFirstRunCollection(false);
+        } else if (idx === 1) {
+          closeAddMenu();
+          setShareModal({ open: true, mode: 'import' });
+        } else if (idx === 2 && !exportDisabled) {
+          closeAddMenu();
+          setShareModal({ open: true, mode: 'export-all' });
+        }
+      }
+    };
+    const onResize = () => closeAddMenu();
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [addMenu.open, addMenu.focusIndex, collections.length, closeAddMenu]);
 
   // Listen to app-level events to open modals from FirstRunChecklist
   useEffect(() => {
@@ -407,15 +530,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
             <span className="truncate">Collections</span>
           </div>
-          <Tooltip content="Create a new collection" position="bottom">
+          <Tooltip content="New or import" position="bottom" disabled={addMenu.open}>
             <button
-              data-tour="new-collection-btn"
-              onClick={() => {
-                try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
-                setShowCreateCollection(true);
-                setIsFirstRunCollection(false);
+              ref={addMenuBtnRef}
+              type="button"
+              data-tour="collections-add-menu"
+              id="collections-add-menu-btn"
+              aria-haspopup="menu"
+              aria-expanded={addMenu.open}
+              aria-controls="collections-add-menu"
+              aria-activedescendant={
+                !addMenu.open || addMenu.focusIndex < 0
+                  ? undefined
+                  : addMenu.focusIndex === 0
+                    ? 'collections-add-menu-new'
+                    : addMenu.focusIndex === 1
+                      ? 'collections-add-menu-import'
+                      : collections.length === 0
+                        ? undefined
+                        : 'collections-add-menu-export-all'
+              }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  addMenuOpenedByKeyboardRef.current = true;
+                }
               }}
-              className="inline-flex items-center p-2 rounded-md transition-colors text-muted hover:text-accent hover:bg-accent/10 focus:outline-hidden focus:ring-2 focus:ring-ring flex-shrink-0"
+              onClick={() => {
+                if (addMenu.open) {
+                  closeAddMenu();
+                  return;
+                }
+                const byKeyboard = addMenuOpenedByKeyboardRef.current;
+                addMenuOpenedByKeyboardRef.current = false;
+                openAddMenu(byKeyboard ? 0 : -1);
+              }}
+              className={cn(
+                'inline-flex items-center p-2 rounded-md transition-colors flex-shrink-0',
+                'outline-none border-0 focus:outline-none focus:ring-0 focus-visible:ring-2 focus-visible:ring-accent/50',
+                addMenu.open
+                  ? 'bg-accent/10 text-accent'
+                  : 'text-muted hover:text-accent hover:bg-accent/10',
+              )}
             >
               <Plus className="h-4 w-4" />
             </button>
@@ -423,16 +578,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </PanelChrome.TitleBar>
 
         <PanelChrome.Body className="overflow-y-auto custom-scrollbar">
+          <div className="sr-only" aria-live="polite">
+            {importLiveAnnounce}
+          </div>
           {collections.length === 0 ? (
             <div className="dh-panel-padding text-center text-muted">
               <Folder className="h-12 w-12 mx-auto mb-2 text-muted" />
               <p className="text-sm">No collections yet</p>
-              <p className="text-xs mb-3">Create your first collection to get started.</p>
-              <div className="flex items-center justify-center gap-3">
+              <p className="text-xs mb-3">Create a collection, or import one someone shared.</p>
+              <div className="flex flex-wrap justify-center gap-2">
                 <button
                   type="button"
-                  data-tour="new-collection-btn"
-                  className="px-3 py-1.5 rounded-md text-sm bg-accent text-accent-contrast hover:bg-accent/90 focus:outline-hidden focus:ring-2 focus:ring-accent/50"
+                  data-tour="new-collection-empty"
+                  className={appPrimaryButtonClass}
                   onClick={() => {
                     try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
                     setShowCreateCollection(true);
@@ -442,21 +600,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="text-xs text-muted hover:text-fg underline"
-                  onClick={() => { navigate('/docs'); }}
+                  data-testid="sidebar-empty-import"
+                  className={appSecondaryButtonClass}
+                  onClick={() => setShareModal({ open: true, mode: 'import' })}
                 >
-                  What is a collection?
+                  Import from file…
                 </button>
               </div>
+              <button
+                type="button"
+                className="mt-2 text-xs text-muted hover:text-fg underline"
+                onClick={() => { navigate('/docs'); }}
+              >
+                What is a collection?
+              </button>
             </div>
           ) : (
             <div className="px-row pb-4 pt-0">
               {collections.map((collection, collectionIndex) => {
                 const isExpanded = expandedCollections.has(collection.id);
                 const isSelected = selectedCollection?.id === collection.id;
+                const justImported = importedHighlightIds.has(collection.id);
 
                 return (
-                  <div key={collection.id} className="mb-2">
+                  <div key={collection.id} className="mb-2" data-collection-id={collection.id}>
                     {/* Collection Header */}
                     <div
                       className={cn(
@@ -464,7 +631,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         collectionIndex === 0
                           ? 'px-row min-h-(--panel-toolbar-min-h)'
                           : 'p-row',
-                        isSelected ? 'bg-accent/10 text-fg border border-border' : 'hover:bg-accent/10',
+                        justImported
+                          ? 'bg-accent/15 text-fg border border-border'
+                          : isSelected
+                            ? 'bg-accent/10 text-fg border border-border'
+                            : 'hover:bg-accent/10',
                       )}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -500,6 +671,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </button>
                         <Folder className="h-4 w-4 text-muted flex-shrink-0" />
                         <span className="text-sm font-medium truncate min-w-0">{collection.name}</span>
+                        {justImported && (
+                          <span className="text-xs text-muted shrink-0">Imported</span>
+                        )}
                         {hasProtoCompileIssue(protoIssuesByCollectionId[collection.id]) && (
                           <ProtoDependencyWarning
                             check={protoIssuesByCollectionId[collection.id]!}
@@ -977,20 +1151,132 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onCollectionSelect(null);
               }
             }
+          } catch (e) {
+            console.error('Failed to delete collection', e);
+            // Refetch so a self-healed disk id replaces a stale "undefined" id.
+            queryClient.invalidateQueries('collections');
           } finally {
             setConfirmDeleteCollection({ open: false });
           }
         }}
       />
 
+      {addMenu.open && (
+        <div
+          ref={addMenuRef}
+          id="collections-add-menu"
+          role="menu"
+          aria-label="Collections actions"
+          data-testid="collections-add-menu"
+          className="fixed z-50"
+          style={{ left: addMenu.left, top: addMenu.top }}
+        >
+          <div className="w-56 rounded-md border border-border bg-card shadow-lg overflow-hidden">
+            <button
+              type="button"
+              id="collections-add-menu-new"
+              role="menuitem"
+              className={cn(
+                'w-full flex items-center gap-2 px-3 py-2 text-sm',
+                addMenu.focusIndex === 0 ? 'bg-accent/10' : 'hover:bg-accent/10',
+              )}
+              onClick={() => {
+                closeAddMenu();
+                try { window.dispatchEvent(new CustomEvent('dh:open:create-collection')); } catch {}
+                setShowCreateCollection(true);
+                setIsFirstRunCollection(false);
+              }}
+            >
+              <FolderPlus className="h-4 w-4 text-muted" />
+              New collection
+            </button>
+            <button
+              type="button"
+              id="collections-add-menu-import"
+              role="menuitem"
+              data-testid="collections-add-import"
+              className={cn(
+                'w-full flex items-center gap-2 px-3 py-2 text-sm',
+                addMenu.focusIndex === 1 ? 'bg-accent/10' : 'hover:bg-accent/10',
+              )}
+              onClick={() => {
+                closeAddMenu();
+                setShareModal({ open: true, mode: 'import' });
+              }}
+            >
+              <Upload className="h-4 w-4 text-muted" />
+              Import from file…
+            </button>
+            <div className="h-px bg-border" />
+            <button
+              type="button"
+              id="collections-add-menu-export-all"
+              role="menuitem"
+              data-testid="collections-add-export-all"
+              aria-disabled={collections.length === 0}
+              title={collections.length === 0 ? 'No collections yet.' : undefined}
+              disabled={collections.length === 0}
+              className={cn(
+                'w-full flex items-center gap-2 px-3 py-2 text-sm',
+                collections.length === 0
+                  ? 'text-muted cursor-not-allowed opacity-60'
+                  : addMenu.focusIndex === 2
+                    ? 'bg-accent/10'
+                    : 'hover:bg-accent/10',
+              )}
+              onClick={() => {
+                if (collections.length === 0) return;
+                closeAddMenu();
+                setShareModal({ open: true, mode: 'export-all' });
+              }}
+            >
+              <Download className="h-4 w-4 text-muted" />
+              <span className="grow text-left">Export all collections…</span>
+              {collections.length === 0 && (
+                <span className="text-xs text-muted shrink-0">No collections yet.</span>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
       <ShareModal
         open={shareModal.open}
         mode={shareModal.mode}
         collectionId={shareModal.collectionId}
         onClose={() => setShareModal((s) => ({ ...s, open: false }))}
-        onDone={() => {
-          queryClient.invalidateQueries('collections');
-          queryClient.invalidateQueries('environments');
+        onDone={async (result) => {
+          const ids = result?.importedCollectionIds || [];
+          // invalidateQueries already refetches active queries — avoid a second fetch.
+          await Promise.all([
+            queryClient.invalidateQueries('collections'),
+            queryClient.invalidateQueries('environments'),
+          ]);
+          if (ids.length === 0) return;
+          const firstId = ids[0];
+          const list =
+            (queryClient.getQueryData('collections') as Collection[] | undefined) || collections;
+          const first = list.find((c) => c.id === firstId) || null;
+          if (first) onCollectionSelect(first);
+          setExpandedCollections((prev) => new Set([...Array.from(prev), ...ids]));
+          const gen = ++importHighlightGenRef.current;
+          setImportedHighlightIds(new Set(ids));
+          const announce =
+            ids.length === 1
+              ? `Imported ${first?.name || 'collection'}`
+              : `Imported ${ids.length} collections`;
+          setImportLiveAnnounce(announce);
+          requestAnimationFrame(() => {
+            document
+              .querySelector(`[data-collection-id="${firstId}"]`)
+              ?.scrollIntoView({ block: 'nearest' });
+          });
+          window.setTimeout(() => {
+            // Only clear if this is still the latest import highlight.
+            if (importHighlightGenRef.current !== gen) return;
+            setImportedHighlightIds(new Set());
+            setImportLiveAnnounce('');
+          }, 2000);
         }}
       />
     </>

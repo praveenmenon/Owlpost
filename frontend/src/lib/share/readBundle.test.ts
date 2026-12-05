@@ -102,3 +102,13 @@ describe('ShareBundleError', () => {
     expect(new ShareBundleError('x')).toBeInstanceOf(Error);
   });
 });
+
+describe('readShareBundle empty collections', () => {
+  it('throws when the zip has no collections', async () => {
+    const zip = zipSync({
+      'manifest.yml': strToU8('formatVersion: 1\nexportedAt: t\nscope: collection\n'),
+      'environments/dev.yml': strToU8('name: dev\nvariables:\n  A: "1"\n'),
+    });
+    await expect(readShareBundle(zip)).rejects.toThrow(/no collections/i);
+  });
+});

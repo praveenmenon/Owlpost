@@ -31,6 +31,9 @@ export type BuildBundleInput = {
 };
 
 export function buildShareBundle(input: BuildBundleInput): ShareBundle {
+  if (!input.collections.length) {
+    throw new Error('Cannot export: no collections');
+  }
   const exportedAt = input.exportedAt || new Date().toISOString();
   const clears: ShareClear[] = [];
   const warnings: ShareWarning[] = [];

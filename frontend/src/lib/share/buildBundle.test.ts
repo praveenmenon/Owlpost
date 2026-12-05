@@ -26,6 +26,20 @@ const baseCollection = (over: Partial<Collection> = {}): Collection => ({
 });
 
 describe('buildShareBundle', () => {
+  it('refuses zero collections', () => {
+    expect(() =>
+      buildShareBundle({
+        collections: [],
+        environments: [],
+        selectedEnvironmentNames: [],
+        scope: 'all',
+        collectionProtos: {},
+        globalProtos: {},
+        usedGlobalsByCollection: {},
+      }),
+    ).toThrow(/no collections/i);
+  });
+
   it('omits lastResponse id protoRoots and unticked envs unused globals', () => {
     const bundle = buildShareBundle({
       collections: [baseCollection({ variables: { accessToken: 'x', baseUrl: 'https://x' } })],

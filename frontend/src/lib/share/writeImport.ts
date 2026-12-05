@@ -16,6 +16,11 @@ export type ImportWriteOptions = {
   ownerSub: string;
   /** Guest: skip writing a global proto copy when identical content exists */
   guestIdenticalGlobals?: Set<string>;
+  /**
+   * Retry path: skip collection writes and only process selected environments.
+   * Caller must pass a fresh `existingEnvironments` list.
+   */
+  environmentsOnly?: boolean;
 };
 
 export type ImportWriteResult = {
@@ -76,8 +81,13 @@ async function writeGuestCollection(
   const requests = col.requests.map((r) =>
     shareRequestToRequest(r, crypto.randomUUID()),
   );
+  // Import bypasses workspaceBackend.createCollection, so mint an id here —
+  // writeGuestProtos with scope "collection" requires collectionId.
+  const collectionId = crypto.randomUUID();
+  const now = new Date().toISOString();
   const saved = await writeGuestCollectionWithRequests(
     {
+      id: collectionId,
       name,
       description: col.description,
       variables: col.variables,
@@ -88,6 +98,8 @@ async function writeGuestCollection(
         trustedHosts: [],
       },
       bundledProtos,
+      createdAt: now,
+      updatedAt: now,
     } as Partial<Collection> & { name: string; importedFrom?: unknown; bundledProtos?: string[] },
     requests,
   );
@@ -105,15 +117,20 @@ async function writeGuestCollection(
   const files: Record<string, string> = { ...(col.collectionProtos || {}) };
   void identicalGlobals;
 
+  const id = String(saved.id || collectionId).trim();
+  if (!id) {
+    throw new Error('Guest collection save returned no id');
+  }
+
   if (dh?.writeGuestProtos && Object.keys(files).length > 0) {
     await dh.writeGuestProtos({
       scope: 'collection',
-      collectionId: saved.id,
+      collectionId: id,
       files,
     });
   }
 
-  return saved;
+  return { ...saved, id };
 }
 
 /**
@@ -204,12 +221,44 @@ async function writeCloudCollection(
   return created;
 }
 
-function findEnvCaseInsensitive(
+export function findEnvCaseInsensitive(
   existing: Environment[],
   name: string,
 ): Environment | undefined {
   const lower = name.trim().toLowerCase();
   return existing.find((e) => e.name.trim().toLowerCase() === lower);
+}
+
+async function writeEnvironment(
+  payload: Environment,
+  opts: { ownerSub: string; existingName?: string },
+): Promise<void> {
+  if (opts.existingName) {
+    await environmentsApi.update(opts.existingName, payload);
+    return;
+  }
+  if (isGuestLocalMode()) {
+    await environmentsApi.create(payload);
+    return;
+  }
+  await createEnvironmentWithSecrets(opts.ownerSub, payload);
+}
+
+/** True if `record` already has `key` under any casing. */
+export function hasKeyCaseInsensitive(
+  record: Record<string, unknown> | undefined,
+  key: string,
+): boolean {
+  const lower = key.toLowerCase();
+  return Object.keys(record || {}).some((k) => k.toLowerCase() === lower);
+}
+
+function hasSecretKeyCaseInsensitive(secretKeys: Iterable<string>, key: string): boolean {
+  const lower = key.toLowerCase();
+  for (const k of secretKeys) {
+    if (k.toLowerCase() === lower) return true;
+  }
+  return false;
 }
 
 function mergeEnvironmentKeys(
@@ -221,22 +270,27 @@ function mergeEnvironmentKeys(
   const variableMeta = { ...(existing.variableMeta || {}) };
 
   for (const [k, meta] of Object.entries(incoming.variableMeta || {})) {
-    if (variableMeta[k]?.isSecret !== undefined) continue;
+    if (hasKeyCaseInsensitive(variableMeta, k)) continue;
     variableMeta[k] = { isSecret: !!meta.isSecret };
   }
-  for (const k of incoming.secretKeys || []) secretKeys.add(k);
+  for (const k of incoming.secretKeys || []) {
+    if (!hasSecretKeyCaseInsensitive(secretKeys, k)) secretKeys.add(k);
+  }
 
   for (const [k, v] of Object.entries(incoming.variables || {})) {
-    if (Object.prototype.hasOwnProperty.call(variables, k)) continue;
-    // New key
+    // Match preview: existing keys compared case-insensitively — do not add a duplicate.
+    if (hasKeyCaseInsensitive(variables, k)) continue;
+    const metaSecret = Object.entries(variableMeta).some(
+      ([mk, meta]) => mk.toLowerCase() === k.toLowerCase() && meta?.isSecret === true,
+    );
     const looksSecret =
-      secretKeys.has(k) ||
-      variableMeta[k]?.isSecret === true ||
+      hasSecretKeyCaseInsensitive(secretKeys, k) ||
+      metaSecret ||
       matchesSensitiveName(k) ||
       looksLikeCredentialValue(v);
     if (looksSecret) {
-      secretKeys.add(k);
-      variableMeta[k] = { isSecret: true };
+      if (!hasSecretKeyCaseInsensitive(secretKeys, k)) secretKeys.add(k);
+      if (!hasKeyCaseInsensitive(variableMeta, k)) variableMeta[k] = { isSecret: true };
       variables[k] = '';
     } else {
       variables[k] = v;
@@ -251,65 +305,10 @@ function mergeEnvironmentKeys(
   };
 }
 
-export async function writeImportedBundle(
+async function writeSelectedEnvironments(
   opts: ImportWriteOptions,
-): Promise<ImportWriteResult> {
-  const warnings: string[] = [];
-  const created: Collection[] = [];
-  const cleanupErrors: string[] = [];
-  const identical = opts.guestIdenticalGlobals || new Set<string>();
-
-  const existingColNames = opts.existingCollections.map((c) => c.name);
-  const selected = new Set(
-    opts.selectedEnvironmentNames.map((n) => n.trim().toLowerCase()),
-  );
-
-  try {
-    for (const col of opts.bundle.collections) {
-      if (col.variables && Object.keys(col.variables).length && !isGuestLocalMode()) {
-        warnings.push(
-          `Collection "${col.name}" has variables that are not stored on cloud: ${Object.keys(col.variables).join(', ')}`,
-        );
-      }
-      for (const [k, v] of Object.entries(col.variables || {})) {
-        if (!v) {
-          warnings.push(
-            `Collection variable "${k}": fill this secret in an environment. Values typed into collection variables are saved in plain text.`,
-          );
-        }
-      }
-
-      const name = withImportedSuffix(col.name, [
-        ...existingColNames,
-        ...created.map((c) => c.name),
-      ]);
-      const { collection: merged, bundledProtos } = mergeBundledGlobals(
-        col,
-        opts.bundle.globalProtos,
-        identical,
-      );
-
-      try {
-        const saved = isGuestLocalMode()
-          ? await writeGuestCollection(merged, name, bundledProtos, identical)
-          : await writeCloudCollection(merged, name, opts.bundle.globalProtos, identical);
-        created.push(saved);
-      } catch (e) {
-        // Roll back all collections created in this import
-        for (const c of [...created].reverse()) {
-          await deleteCollectionSafe(c.id, cleanupErrors);
-        }
-        created.length = 0;
-        throw e;
-      }
-    }
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    const suffix = cleanupErrors.length ? ` (${cleanupErrors.join('; ')})` : '';
-    throw new Error(`${msg}${suffix}`);
-  }
-
-  // Environments last
+  selected: Set<string>,
+): Promise<{ name: string; error: string }[]> {
   const environmentErrors: { name: string; error: string }[] = [];
   const workingEnvs = [...opts.existingEnvironments];
 
@@ -320,31 +319,13 @@ export async function writeImportedBundle(
       const existing = findEnvCaseInsensitive(workingEnvs, cleanName);
       if (existing) {
         const merged = mergeEnvironmentKeys(existing, { ...env, name: existing.name });
-        if (isGuestLocalMode()) {
-          const dh = (window as unknown as {
-            dh?: {
-              saveGuestEnvironment?: (env: {
-                name: string;
-                variables?: Record<string, string>;
-                secretKeys?: string[];
-              }) => Promise<unknown>;
-            };
-          }).dh;
-          await dh?.saveGuestEnvironment?.({
-            name: merged.name,
-            variables: merged.variables,
-            secretKeys: merged.secretKeys,
-          });
-        } else {
-          await environmentsApi.update(existing.name, merged);
-        }
+        await writeEnvironment(merged, { ownerSub: opts.ownerSub, existingName: existing.name });
         const idx = workingEnvs.findIndex(
           (e) => e.name.trim().toLowerCase() === existing.name.trim().toLowerCase(),
         );
         if (idx >= 0) workingEnvs[idx] = merged;
       } else {
         const newName = cleanName;
-        // New env — ensure colliding case-insensitive names get imported suffix
         const finalName = findEnvCaseInsensitive(workingEnvs, newName)
           ? withImportedSuffix(newName, workingEnvs.map((e) => e.name))
           : newName;
@@ -370,24 +351,7 @@ export async function writeImportedBundle(
           secretKeys: [...secretKeys],
           variableMeta,
         };
-        if (isGuestLocalMode()) {
-          const dh = (window as unknown as {
-            dh?: {
-              saveGuestEnvironment?: (env: {
-                name: string;
-                variables?: Record<string, string>;
-                secretKeys?: string[];
-              }) => Promise<unknown>;
-            };
-          }).dh;
-          await dh?.saveGuestEnvironment?.({
-            name: payload.name,
-            variables: payload.variables,
-            secretKeys: payload.secretKeys,
-          });
-        } else {
-          await createEnvironmentWithSecrets(opts.ownerSub, payload);
-        }
+        await writeEnvironment(payload, { ownerSub: opts.ownerSub });
         workingEnvs.push(payload);
       }
     } catch (e) {
@@ -398,5 +362,68 @@ export async function writeImportedBundle(
     }
   }
 
+  return environmentErrors;
+}
+
+export async function writeImportedBundle(
+  opts: ImportWriteOptions,
+): Promise<ImportWriteResult> {
+  const warnings: string[] = [];
+  const created: Collection[] = [];
+  const cleanupErrors: string[] = [];
+  const identical = opts.guestIdenticalGlobals || new Set<string>();
+
+  const existingColNames = opts.existingCollections.map((c) => c.name);
+  const selected = new Set(
+    opts.selectedEnvironmentNames.map((n) => n.trim().toLowerCase()),
+  );
+
+  if (!opts.environmentsOnly) {
+    try {
+      for (const col of opts.bundle.collections) {
+        if (col.variables && Object.keys(col.variables).length && !isGuestLocalMode()) {
+          warnings.push(
+            `Collection "${col.name}" has variables that are not stored on cloud: ${Object.keys(col.variables).join(', ')}`,
+          );
+        }
+        for (const [k, v] of Object.entries(col.variables || {})) {
+          if (!v) {
+            warnings.push(
+              `Collection variable "${k}": fill this secret in an environment. Values typed into collection variables are saved in plain text.`,
+            );
+          }
+        }
+
+        const name = withImportedSuffix(col.name, [
+          ...existingColNames,
+          ...created.map((c) => c.name),
+        ]);
+        const { collection: merged, bundledProtos } = mergeBundledGlobals(
+          col,
+          opts.bundle.globalProtos,
+          identical,
+        );
+
+        try {
+          const saved = isGuestLocalMode()
+            ? await writeGuestCollection(merged, name, bundledProtos, identical)
+            : await writeCloudCollection(merged, name, opts.bundle.globalProtos, identical);
+          created.push(saved);
+        } catch (e) {
+          for (const c of [...created].reverse()) {
+            await deleteCollectionSafe(c.id, cleanupErrors);
+          }
+          created.length = 0;
+          throw e;
+        }
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      const suffix = cleanupErrors.length ? ` (${cleanupErrors.join('; ')})` : '';
+      throw new Error(`${msg}${suffix}`);
+    }
+  }
+
+  const environmentErrors = await writeSelectedEnvironments(opts, selected);
   return { collections: created, environmentErrors, warnings };
 }

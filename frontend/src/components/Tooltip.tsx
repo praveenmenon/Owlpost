@@ -8,6 +8,8 @@ interface TooltipProps {
   position?: 'top' | 'bottom' | 'left' | 'right';
   /** Applied to the hover trigger wrapper (e.g. `w-full flex` for grid action buttons). */
   triggerClassName?: string;
+  /** When true, the tooltip never shows (e.g. while a related menu is open). */
+  disabled?: boolean;
 }
 
 /** Shared positioning hook for tooltips */
@@ -91,13 +93,19 @@ export const Tooltip: React.FC<TooltipProps> = ({
   children,
   position = 'bottom',
   triggerClassName,
+  disabled = false,
 }) => {
   const [isVisible, setIsVisible] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
-  const tooltipPosition = useTooltipPosition(isVisible, triggerRef, tooltipRef, position);
+  const show = isVisible && !disabled;
+  const tooltipPosition = useTooltipPosition(show, triggerRef, tooltipRef, position);
 
-  const tooltipNode = isVisible ? (
+  useEffect(() => {
+    if (disabled) setIsVisible(false);
+  }, [disabled]);
+
+  const tooltipNode = show ? (
     <div
       ref={tooltipRef}
       className="fixed z-100 px-2 py-1 text-xs font-medium text-fg bg-card border border-border rounded-md shadow-lg pointer-events-none whitespace-nowrap portal-surface"
@@ -116,7 +124,9 @@ export const Tooltip: React.FC<TooltipProps> = ({
     <>
       <div
         ref={triggerRef}
-        onMouseEnter={() => setIsVisible(true)}
+        onMouseEnter={() => {
+          if (!disabled) setIsVisible(true);
+        }}
         onMouseLeave={() => setIsVisible(false)}
         className={cn('inline-flex', triggerClassName)}
       >

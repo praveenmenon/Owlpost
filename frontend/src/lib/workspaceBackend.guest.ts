@@ -47,8 +47,12 @@ function mapLocalCollection(file: Record<string, unknown>): GuestDiskCollection 
         protosReady: Boolean((file.stats as Record<string, unknown>).protosReady ?? true),
       }
     : undefined;
+  const rawId = typeof file.id === 'string' ? file.id.trim() : '';
   const mapped: GuestDiskCollection = {
-    id: String(file.id),
+    // Prefer a real id. If disk metadata omitted id (legacy buggy import),
+    // keep the historical "undefined" sentinel so delete can still target the
+    // single orphan folder; desktop list/read now self-heals missing ids.
+    id: rawId || (file.id == null ? 'undefined' : String(file.id)),
     name: String(file.name),
     description: file.description as string | undefined,
     isSample: Boolean(file.isSample),

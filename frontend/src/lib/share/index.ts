@@ -6,4 +6,5 @@ export * from './protoDeps';
 export * from './buildBundle';
 export * from './readBundle';
 export * from './writeImport';
+export * from './protoMethods';
 export * from './sendGuard';

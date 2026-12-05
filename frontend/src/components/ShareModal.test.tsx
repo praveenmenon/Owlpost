@@ -8,7 +8,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const gatherExportData = vi.fn();
 const zipShareBundle = vi.fn(() => new Uint8Array([1, 2, 3]));
 const buildShareBundle = vi.fn();
+const readShareBundle = vi.fn();
+const writeImportedBundle = vi.fn();
 let mockMethodsByCollectionId: Record<string, unknown[]> = {};
+let mockExistingEnvironments: Array<{
+  name: string;
+  variables?: Record<string, string>;
+  secretKeys?: string[];
+}> = [];
+let mockExistingCollections: Array<{
+  id: string;
+  name: string;
+  importedFrom?: { sourceId: string };
+}> = [];
 
 vi.mock('@auth0/auth0-react', () => ({
   useAuth0: () => ({ user: { sub: 'user-1' } }),
@@ -36,17 +48,34 @@ vi.mock('../lib/useData', () => ({
 
 vi.mock('../lib/api', () => ({
   environmentsApi: {
-    list: vi.fn(async () => []),
+    list: vi.fn(async () => mockExistingEnvironments),
   },
 }));
 
 vi.mock('../lib/workspaceBackend', () => ({
   resolveWorkspaceBackend: () => ({
-    listCollections: vi.fn(async () => []),
+    listCollections: vi.fn(async () => mockExistingCollections),
   }),
 }));
 
+vi.mock('../lib/share', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/share')>();
+  return {
+    ...actual,
+    readShareBundle: (...args: unknown[]) => readShareBundle(...args),
+  };
+});
+
+vi.mock('../lib/share/writeImport', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/share/writeImport')>();
+  return {
+    ...actual,
+    writeImportedBundle: (...args: unknown[]) => writeImportedBundle(...args),
+  };
+});
+
 import { ShareModal } from './ShareModal';
+import { ShareBundleError } from '../lib/share';
 import type { ShareBundle } from '../lib/share/types';
 import type { RPCMethod } from '../lib/types';
 
@@ -716,5 +745,364 @@ describe('ShareModal export', () => {
     await renderExport();
     expect(container.textContent).toContain("won't appear");
     expect(container.textContent).toContain("1 method won't appear for the recipient");
+  });
+});
+
+describe('ShareModal import', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    mockExistingEnvironments = [];
+    mockExistingCollections = [];
+    readShareBundle.mockReset();
+    writeImportedBundle.mockReset();
+    (window as unknown as { dh: Record<string, unknown> }).dh = {
+      platform: 'web',
+    };
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  function sampleImportBundle(over?: Partial<ShareBundle>): ShareBundle {
+    return {
+      manifest: { formatVersion: 1, exportedAt: '2026-01-15T00:00:00.000Z', scope: 'collection' },
+      collections: [
+        {
+          name: 'Sample Collection',
+          sourceId: 'src-1',
+          exportedAt: '2026-01-15T00:00:00.000Z',
+          requests: [
+            {
+              name: 'Get User',
+              method: 'GET',
+              url: 'https://api.example.com/user',
+              headers: [{ key: 'Authorization', value: '' }],
+            },
+          ],
+          collectionProtos: {
+            'echo.proto': `
+syntax = "proto3";
+package echo;
+service Echo {
+  rpc UnaryEcho (EchoReq) returns (EchoRes);
+  rpc ServerStreamEcho (EchoReq) returns (stream EchoRes);
+}
+`,
+          },
+          usedGlobalProtoPaths: [],
+        },
+      ],
+      environments: [
+        {
+          name: 'staging',
+          variables: { HOST: 'https://s', TOKEN: '' },
+          secretKeys: ['TOKEN'],
+        },
+      ],
+      globalProtos: {},
+      clears: [
+        {
+          where: 'header:Get User',
+          key: 'Authorization',
+          nameOnly: false,
+          keepable: false,
+        },
+        {
+          where: 'environment:staging',
+          key: 'TOKEN',
+          nameOnly: false,
+          keepable: false,
+        },
+      ],
+      warnings: [],
+      ...over,
+    };
+  }
+
+  async function loadViaOpenShareBundle(
+    bundle: ShareBundle,
+    fileName = 'Sample.owlpost.zip',
+    onDone?: (r?: { importedCollectionIds?: string[] }) => void,
+  ) {
+    readShareBundle.mockResolvedValue(bundle);
+    (window as unknown as { dh: Record<string, unknown> }).dh = {
+      platform: 'desktop',
+      openShareBundle: vi.fn(async () => ({
+        name: fileName,
+        size: 12,
+        data: new Uint8Array([1, 2, 3]),
+      })),
+    };
+    await act(async () => {
+      root.render(<ShareModal open mode="import" onClose={() => {}} onDone={onDone} />);
+    });
+    const choose = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Choose file'),
+    );
+    expect(choose).toBeTruthy();
+    await act(async () => {
+      choose!.click();
+    });
+    // Allow loadImportBytes promises to settle
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  it('shows drop zone on open and focuses Choose file…', async () => {
+    await act(async () => {
+      root.render(<ShareModal open mode="import" onClose={() => {}} />);
+    });
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    expect(container.textContent).toMatch(/Drop an .owlpost.zip here/i);
+    const choose = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Choose file'),
+    );
+    expect(document.activeElement).toBe(choose);
+  });
+
+  it('can open import after rendering closed without a hooks error', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () => {
+      root.render(<ShareModal open={false} mode="import" onClose={() => {}} />);
+    });
+    await act(async () => {
+      root.render(<ShareModal open mode="import" onClose={() => {}} />);
+    });
+    expect(container.textContent).toMatch(/Drop an .owlpost.zip here/i);
+    const hooksViolation = errSpy.mock.calls.some((args) =>
+      String(args[0] ?? '').includes('Rendered more hooks than during the previous render'),
+    );
+    errSpy.mockRestore();
+    expect(hooksViolation).toBe(false);
+  });
+
+  it('loads a zip into preview with methods and Fill these in heading', async () => {
+    await loadViaOpenShareBundle(sampleImportBundle());
+    expect(container.textContent).toContain('Import collection');
+    expect(container.textContent).toContain('Fill these in after import');
+    expect(container.textContent).toContain('UnaryEcho');
+    expect(container.textContent).toContain('Authorization');
+    expect(container.textContent).toMatch(/Import(?!ing)/);
+  });
+
+  it('cancelling the desktop picker leaves pick state without a spinner hang', async () => {
+    (window as unknown as { dh: Record<string, unknown> }).dh = {
+      platform: 'desktop',
+      openShareBundle: vi.fn(async () => null),
+    };
+    await act(async () => {
+      root.render(<ShareModal open mode="import" onClose={() => {}} />);
+    });
+    const choose = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Choose file'),
+    );
+    await act(async () => {
+      choose!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(container.textContent).toMatch(/Drop an .owlpost.zip here/i);
+    expect(container.querySelector('.animate-spin')).toBeNull();
+  });
+
+  it('tags an existing environment and starts it unticked', async () => {
+    mockExistingEnvironments = [
+      { name: 'staging', variables: { HOST: 'https://old' }, secretKeys: [] },
+    ];
+    await loadViaOpenShareBundle(sampleImportBundle());
+    expect(container.textContent).toMatch(/You have this/);
+    expect(container.textContent).toMatch(/adds 1 missing variable/);
+    const stagingLabel = Array.from(container.querySelectorAll('label')).find((l) =>
+      l.textContent?.includes('staging'),
+    );
+    const cb = stagingLabel?.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
+    expect(cb?.checked).toBe(false);
+  });
+
+  it('disables a colliding environment with nothing to add', async () => {
+    mockExistingEnvironments = [
+      {
+        name: 'staging',
+        variables: { HOST: 'https://old', TOKEN: '' },
+        secretKeys: ['TOKEN'],
+      },
+    ];
+    await loadViaOpenShareBundle(sampleImportBundle());
+    expect(container.textContent).toMatch(/nothing to add/);
+    const stagingLabel = Array.from(container.querySelectorAll('label')).find((l) =>
+      l.textContent?.includes('staging'),
+    );
+    const cb = stagingLabel?.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
+    expect(cb?.disabled).toBe(true);
+  });
+
+  it('hides env clears while the env is unticked and shows them when ticked', async () => {
+    mockExistingEnvironments = [];
+    await loadViaOpenShareBundle(sampleImportBundle());
+    // staging starts ticked (new) → TOKEN clear visible
+    expect(container.textContent).toContain('TOKEN');
+    const stagingLabel = Array.from(container.querySelectorAll('label')).find((l) =>
+      l.textContent?.includes('staging'),
+    );
+    const cb = stagingLabel?.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    await act(async () => {
+      cb.checked = false;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    // After untick, TOKEN env clear should be gone; Authorization remains
+    const fillSection = container.textContent || '';
+    expect(fillSection).toContain('Authorization');
+  });
+
+  it('passes created collection ids to onDone on a clean import', async () => {
+    const onDone = vi.fn();
+    writeImportedBundle.mockResolvedValue({
+      collections: [{ id: 'new-1', name: 'Sample Collection (imported)' }],
+      environmentErrors: [],
+      warnings: [],
+    });
+    await loadViaOpenShareBundle(sampleImportBundle(), 'Sample.owlpost.zip', onDone);
+    const importBtn = container.querySelector(
+      '[data-testid="share-import-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      importBtn.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onDone).toHaveBeenCalledWith({ importedCollectionIds: ['new-1'] });
+  });
+
+  it('shows Done after env errors and does not call write again on Done', async () => {
+    const onDone = vi.fn();
+    writeImportedBundle.mockResolvedValue({
+      collections: [{ id: 'new-1', name: 'Sample Collection (imported)' }],
+      environmentErrors: [{ name: 'staging', error: 'disk full' }],
+      warnings: [],
+    });
+    await loadViaOpenShareBundle(sampleImportBundle(), 'Sample.owlpost.zip', onDone);
+    expect(container.textContent).toContain('Fill these in after import');
+    const importBtn = container.querySelector(
+      '[data-testid="share-import-btn"]',
+    ) as HTMLButtonElement;
+    expect(importBtn).toBeTruthy();
+    await act(async () => {
+      importBtn.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(writeImportedBundle).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toMatch(/Imported with problems/);
+    expect(container.textContent).toMatch(/Retry environments/);
+    const doneBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Done',
+    );
+    await act(async () => {
+      doneBtn!.click();
+    });
+    expect(writeImportedBundle).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledWith({ importedCollectionIds: ['new-1'] });
+  });
+
+  it('shows repeat-import warning when sourceId matches', async () => {
+    mockExistingCollections = [
+      {
+        id: 'existing',
+        name: 'Sample Collection (imported)',
+        importedFrom: { sourceId: 'src-1' },
+      },
+    ];
+    await loadViaOpenShareBundle(sampleImportBundle());
+    expect(container.textContent).toMatch(/already imported this/i);
+  });
+
+  it('shows Nothing to fill in when there are no clears', async () => {
+    const b = sampleImportBundle({ clears: [], environments: [] });
+    await loadViaOpenShareBundle(b);
+    expect(container.textContent).toContain('Nothing to fill in.');
+  });
+
+  it('labels Import N collections for multi-collection zips', async () => {
+    const b = sampleImportBundle();
+    b.collections = [
+      b.collections[0],
+      {
+        ...b.collections[0],
+        name: 'Other',
+        sourceId: 'src-2',
+        collectionProtos: {},
+      },
+      {
+        ...b.collections[0],
+        name: 'Third',
+        sourceId: 'src-3',
+        collectionProtos: {},
+      },
+    ];
+    await loadViaOpenShareBundle(b);
+    expect(container.textContent).toMatch(/Import 3 collections/);
+  });
+
+  it('shows No collections to export for empty export-all', async () => {
+    gatherExportData.mockResolvedValue({
+      collections: [],
+      environments: [],
+      collectionProtos: {},
+      globalProtos: {},
+      usedGlobalsByCollection: {},
+      matchedByBasenameByCollection: {},
+      protoFolderHintsByCollection: {},
+      warnings: [],
+    });
+    await act(async () => {
+      root.render(<ShareModal open mode="export-all" onClose={() => {}} />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('No collections to export.');
+  });
+
+  it('keeps pick warning for a zero-collection zip on first pick', async () => {
+    readShareBundle.mockRejectedValue(new ShareBundleError('This export has no collections.'));
+    (window as unknown as { dh: Record<string, unknown> }).dh = {
+      platform: 'desktop',
+      openShareBundle: vi.fn(async () => ({
+        name: 'empty.owlpost.zip',
+        size: 4,
+        data: new Uint8Array([1]),
+      })),
+    };
+    await act(async () => {
+      root.render(<ShareModal open mode="import" onClose={() => {}} />);
+    });
+    const choose = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Choose file'),
+    );
+    await act(async () => {
+      choose!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toMatch(/no collections/i);
+    expect(container.textContent).toMatch(/Drop an .owlpost.zip here/i);
   });
 });

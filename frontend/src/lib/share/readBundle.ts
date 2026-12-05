@@ -397,6 +397,10 @@ export async function readShareBundle(compressed: Uint8Array): Promise<ShareBund
     });
   }
 
+  if (collections.length === 0) {
+    throw new ShareBundleError('This export has no collections.');
+  }
+
   const redactedEnvs: ShareEnvironment[] = environments.map((env) => {
     const r = redactEnvironment(env);
     clears.push(...r.clears);

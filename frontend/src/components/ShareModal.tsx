@@ -4,8 +4,15 @@ import { useAuth0 } from '@auth0/auth0-react';
 import { buildShareBundle, zipShareBundle } from '../lib/share/buildBundle';
 import { gatherExportData } from '../lib/share/exportGather';
 import { readShareBundle, ShareBundleError, SHARE_MAX_COMPRESSED_BYTES } from '../lib/share';
-import { writeImportedBundle } from '../lib/share/writeImport';
+import { writeImportedBundle, findEnvCaseInsensitive } from '../lib/share/writeImport';
 import { isSensitiveForExport } from '../lib/share/sensitive';
+import {
+  plural,
+  shareColAsCollection,
+  countBundleRequests,
+  formatLoadAnnouncement,
+  formatStripCounts,
+} from '../lib/share/importSummary';
 import type { ShareBundle, ShareClear, ShareCollection, ShareRequest } from '../lib/share/types';
 import type { Collection, Environment, Request, RPCMethod } from '../lib/types';
 import {
@@ -17,24 +24,28 @@ import {
 import { useCollectionsRPCMethods } from '../lib/useData';
 import { resolveWorkspaceBackend } from '../lib/workspaceBackend';
 import { environmentsApi } from '../lib/api';
+import { withImportedSuffix } from '../lib/naming';
 import { useScrollLock } from '../lib/useScrollLock';
+import { useInitialFocus } from '../lib/useInitialFocus';
 import { appPrimaryButtonClass, appSecondaryButtonClass } from './requestActionButton';
 import { GrpcMethodTypeIcon } from './GrpcMethodTypeIcon';
 import { Tooltip } from './Tooltip';
+import { TruncatedFileName } from './TruncatedFileName';
 
 type Mode = 'export-one' | 'export-all' | 'import';
+type ImportPhase = 'pick' | 'preview' | 'partial';
 
 type Props = {
   open: boolean;
   mode: Mode;
   collectionId?: string;
   onClose: () => void;
-  onDone?: () => void;
+  onDone?: (result?: { importedCollectionIds?: string[] }) => void;
 };
 
 type ExportPhase = 'idle' | 'building' | 'saved';
 
-const PROTO_FAIL_MSG = 'Protos couldn’t be read and won’t be included';
+const PROTO_FAIL_MSG = 'Protos couldn\u2019t be read and won\u2019t be included';
 
 function methodPillClass(method?: string): string {
   const m = (method || '').toUpperCase();
@@ -54,7 +65,17 @@ function requestMethodLabel(req: ShareRequest): string {
   return (req.method || 'GET').toUpperCase();
 }
 
-function formatWhere(where: string): string {
+function formatWhere(where: string, opts?: { importMode?: boolean }): string {
+  if (opts?.importMode) {
+    if (where.startsWith('header:')) return where.slice('header:'.length);
+    if (where.startsWith('query:')) return where.slice('query:'.length);
+    if (where.startsWith('body:')) return where.slice('body:'.length);
+    if (where.startsWith('auth:')) return `auth · ${where.slice('auth:'.length)}`;
+    if (where.startsWith('request:')) return where.slice('request:'.length);
+    if (where.startsWith('environment:')) return where.slice('environment:'.length);
+    if (where.startsWith('collection:')) return where.slice('collection:'.length);
+    return where;
+  }
   if (where.startsWith('header:')) return `Header · ${where.slice('header:'.length)}`;
   if (where.startsWith('query:')) return `Query · ${where.slice('query:'.length)}`;
   if (where.startsWith('body:')) return `Body · ${where.slice('body:'.length)}`;
@@ -75,13 +96,13 @@ type EnvIncludeMode = 'omit' | 'include';
 function shortenValue(value: string): string {
   const shown = JSON.stringify(value);
   if (shown.length <= 14) return shown;
-  return `${shown.slice(0, 12)}…`;
+  return `${shown.slice(0, 12)}\u2026`;
 }
 
 /** Shorten without surrounding quotes (for env var preview). */
 function shortenPlainValue(value: string): string {
   if (value.length <= 14) return value;
-  return `${value.slice(0, 12)}…`;
+  return `${value.slice(0, 12)}\u2026`;
 }
 
 function lookupClearValue(
@@ -146,6 +167,23 @@ const MORE_LIST_BTN_CLASS = 'text-xs text-accent hover:underline py-0.5 text-lef
 
 /** Fixed slot matching GrpcMethodTypeIcon size={18}. */
 const REQUEST_ICON_SLOT_CLASS = 'size-[18px] shrink-0';
+
+/** Shared base strip row used by both export and import. */
+function CollectionStripRow({
+  name,
+  counts,
+}: {
+  name: string;
+  counts?: string;
+}) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <Folder className="size-4 text-muted shrink-0" aria-hidden />
+      <span className="text-sm font-medium text-fg truncate grow min-w-0">{name}</span>
+      {counts && <span className="text-xs text-muted shrink-0">{counts}</span>}
+    </div>
+  );
+}
 
 function ProtoFileList({
   paths,
@@ -220,11 +258,11 @@ function formatIncludedCounts(grpcCount: number, httpCount: number, protoCount: 
   if (protoCount > 0) {
     parts.push(`${protoCount} proto file${protoCount === 1 ? '' : 's'}`);
   }
-  return parts.join(' · ');
+  return parts.join(' \u00b7 ');
 }
 
 const WONT_APPEAR_TIP =
-  "Its proto comes from your local proto folder, which isn't included in the export.";
+  "Its proto comes from your local proto folder, which isn\u2019t included in the export.";
 const SAVED_TIP = 'Saved headers and body are included';
 const REQUESTS_GROUP_TIP =
   'Methods come from the proto files. Saved requests also keep their headers and body.';
@@ -329,7 +367,7 @@ function RequestRows({
                   className="inline-flex items-center shrink-0 rounded px-1.5 py-px text-[11px] font-semibold bg-warning/15 text-warning-fg"
                   title={WONT_APPEAR_TIP}
                 >
-                  won't appear
+                  won&apos;t appear
                 </span>
               )}
             </div>
@@ -380,7 +418,7 @@ function RequestRows({
       )}
       {missingCount > 0 && (
         <p className="text-xs text-warning-fg pt-1">
-          {missingCount} method{missingCount === 1 ? '' : 's'} won't appear for the recipient
+          {missingCount} method{missingCount === 1 ? '' : 's'} won&apos;t appear for the recipient
         </p>
       )}
     </div>
@@ -762,41 +800,48 @@ function ExportEnvironmentsSection({
 function ImportEnvironmentList({
   envs,
   checkedMap,
+  disabledSet,
   onChange,
   metaLabel,
 }: {
   envs: EnvListItem[];
   checkedMap: Record<string, boolean>;
+  disabledSet?: Set<string>;
   onChange: (name: string, checked: boolean) => void;
   metaLabel: (env: EnvListItem) => React.ReactNode;
 }) {
+  const checkedCount = Object.values(checkedMap).filter(Boolean).length;
   return (
     <section>
       <div className="flex items-baseline justify-between gap-2 mb-2">
         <h4 className="text-xs font-medium text-fg/80 m-0">Environments</h4>
         <span className="text-xs text-muted">
-          {Object.values(checkedMap).filter(Boolean).length} of {envs.length}
+          {checkedCount} of {envs.length}
         </span>
       </div>
       {envs.length === 0 ? (
         <p className="text-sm text-muted">No environments.</p>
       ) : (
         <div>
-          {envs.map((env) => (
-            <label
-              key={env.name}
-              className="flex items-center gap-2.5 py-2 text-sm text-fg cursor-pointer border-t border-border/60 first:border-t-0 min-w-0"
-            >
-              <input
-                type="checkbox"
-                className={CHECKBOX_CLASS}
-                checked={!!checkedMap[env.name]}
-                onChange={(e) => onChange(env.name, e.target.checked)}
-              />
-              <span className="grow truncate min-w-0">{env.name}</span>
-              <span className="text-xs shrink-0 text-right text-muted">{metaLabel(env)}</span>
-            </label>
-          ))}
+          {envs.map((env) => {
+            const disabled = disabledSet?.has(env.name) ?? false;
+            return (
+              <label
+                key={env.name}
+                className={`flex items-center gap-2.5 py-2 text-sm border-t border-border/60 first:border-t-0 min-w-0 ${disabled ? 'cursor-default opacity-60' : 'cursor-pointer text-fg'}`}
+              >
+                <input
+                  type="checkbox"
+                  className={CHECKBOX_CLASS}
+                  checked={!!checkedMap[env.name]}
+                  disabled={disabled}
+                  onChange={(e) => !disabled && onChange(env.name, e.target.checked)}
+                />
+                <span className="grow truncate min-w-0">{env.name}</span>
+                <span className="text-xs shrink-0 text-right text-muted">{metaLabel(env)}</span>
+              </label>
+            );
+          })}
         </div>
       )}
     </section>
@@ -811,6 +856,7 @@ function ClearedValuesSection({
   bundle,
   emptyMessage,
   readOnly = false,
+  importMode = false,
 }: {
   clears: ShareClear[];
   keepKeys: Set<string>;
@@ -818,16 +864,19 @@ function ClearedValuesSection({
   gather: Awaited<ReturnType<typeof gatherExportData>> | null;
   bundle: ShareBundle | null;
   emptyMessage: string;
-  /** Import: list cleared keys without Keep checkboxes. */
+  /** Export: show lock/keep rows; Import readOnly: simpler display. */
   readOnly?: boolean;
+  /** Import mode: different heading, simpler row layout, no lock icons. */
+  importMode?: boolean;
 }) {
-  const keepable = readOnly ? [] : clears.filter((c) => c.keepable);
-  const forced = readOnly ? clears : clears.filter((c) => !c.keepable);
+  const heading = importMode ? 'Fill these in after import' : 'Removed from the file';
+  const keepable = readOnly || importMode ? [] : clears.filter((c) => c.keepable);
+  const forced = readOnly || importMode ? clears : clears.filter((c) => !c.keepable);
 
   return (
     <section>
       <div className="flex items-baseline justify-between gap-2 mb-2">
-        <h4 className="text-xs font-medium text-fg/80 m-0">Removed from the file</h4>
+        <h4 className="text-xs font-medium text-fg/80 m-0">{heading}</h4>
         {clears.length > 0 && (
           <span className="text-xs text-muted" data-testid="share-cleared-count">
             {clears.length}
@@ -872,27 +921,43 @@ function ClearedValuesSection({
               </label>
             );
           })}
-          {forced.map((c) => (
-            <div
-              key={`${c.where}:${c.key}:lock`}
-              data-testid="share-cleared-locked"
-              className="flex items-center gap-2.5 py-2 text-sm border-t border-border/60 min-w-0"
-            >
-              <span
-                className="size-4 shrink-0 flex items-center justify-center"
-                title="Always cleared"
-                aria-label="Always cleared"
+          {forced.map((c) => {
+            if (importMode) {
+              // Import: simple row, no lock icon, no "Always cleared" text
+              return (
+                <div
+                  key={`${c.where}:${c.key}:import`}
+                  className="flex items-center gap-2 py-2 text-sm border-t border-border/60 min-w-0"
+                >
+                  <span className="font-mono text-xs grow truncate min-w-0">{c.key}</span>
+                  <span className="text-xs text-muted truncate max-w-28 shrink-0">
+                    {formatWhere(c.where, { importMode: true })}
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <div
+                key={`${c.where}:${c.key}:lock`}
+                data-testid="share-cleared-locked"
+                className="flex items-center gap-2.5 py-2 text-sm border-t border-border/60 min-w-0"
               >
-                <Lock className="size-3.5 text-muted" aria-hidden />
-              </span>
-              {!readOnly && <span className="w-8 shrink-0" aria-hidden />}
-              <span className="font-mono text-xs grow truncate min-w-0">{c.key}</span>
-              <span className="text-xs text-muted shrink-0">Always cleared</span>
-              <span className="text-xs text-muted truncate max-w-28 shrink-0">
-                {formatWhere(c.where)}
-              </span>
-            </div>
-          ))}
+                <span
+                  className="size-4 shrink-0 flex items-center justify-center"
+                  title="Always cleared"
+                  aria-label="Always cleared"
+                >
+                  <Lock className="size-3.5 text-muted" aria-hidden />
+                </span>
+                {!readOnly && <span className="w-8 shrink-0" aria-hidden />}
+                <span className="font-mono text-xs grow truncate min-w-0">{c.key}</span>
+                <span className="text-xs text-muted shrink-0">Always cleared</span>
+                <span className="text-xs text-muted truncate max-w-28 shrink-0">
+                  {formatWhere(c.where)}
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
     </section>
@@ -906,8 +971,15 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
   const isDesktop = typeof window !== 'undefined' && Boolean(window.dh?.saveShareBundle);
   const dialogRef = useRef<HTMLDivElement>(null);
   const exportBtnRef = useRef<HTMLButtonElement>(null);
-  const focusedOnce = useRef(false);
 
+  // Import-specific refs
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const chooseFileBtnRef = useRef<HTMLButtonElement>(null);
+  const importBtnRef = useRef<HTMLButtonElement>(null);
+  const retryBtnRef = useRef<HTMLButtonElement>(null);
+  const doneBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Export state
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bundle, setBundle] = useState<ShareBundle | null>(null);
@@ -917,9 +989,29 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
   const [envIncludeMode, setEnvIncludeMode] = useState<EnvIncludeMode>('omit');
   const [keepKeys, setKeepKeys] = useState<Set<string>>(new Set());
   const [gather, setGather] = useState<Awaited<ReturnType<typeof gatherExportData>> | null>(null);
-  const [importSelectedEnvs, setImportSelectedEnvs] = useState<Record<string, boolean>>({});
   const [exportPhase, setExportPhase] = useState<ExportPhase>('idle');
   const [savedPath, setSavedPath] = useState<string | null>(null);
+
+  // Import state
+  const [importPhase, setImportPhase] = useState<ImportPhase>('pick');
+  const [importFileName, setImportFileName] = useState<string>('');
+  const [importReading, setImportReading] = useState(false);
+  const [importSelectedEnvs, setImportSelectedEnvs] = useState<Record<string, boolean>>({});
+  const [importDisabledEnvs, setImportDisabledEnvs] = useState<Set<string>>(new Set());
+  const [importedCollections, setImportedCollections] = useState<Collection[]>([]);
+  const [environmentErrors, setEnvironmentErrors] = useState<{ name: string; error: string }[]>([]);
+  const [pickWarning, setPickWarning] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [liveAnnounce, setLiveAnnounce] = useState('');
+  const [retryStillFailing, setRetryStillFailing] = useState(false);
+  const [retryLoading, setRetryLoading] = useState(false);
+  const [existingEnvironments, setExistingEnvironments] = useState<Environment[]>([]);
+  const [existingCollections, setExistingCollections] = useState<Collection[]>([]);
+  const [importBundleMeta, setImportBundleMeta] = useState<{
+    requestCount: number;
+    someFilesUnparsed: boolean;
+    methodsBySourceId: Record<string, RPCMethod[]>;
+  } | null>(null);
 
   const rpcCollectionIds = useMemo(
     () => (gather?.collections || []).map((c) => c.id).filter(Boolean),
@@ -936,7 +1028,7 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
   }, [mode, bundle, gather]);
 
   const title = useMemo(() => {
-    if (mode === 'import') return 'Import Owlpost Bundle';
+    if (mode === 'import') return 'Import collection';
     if (mode === 'export-all') return 'Export all collections';
     return 'Export collection';
   }, [mode]);
@@ -963,7 +1055,21 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
     setImportSelectedEnvs({});
     setExportPhase('idle');
     setSavedPath(null);
-    focusedOnce.current = false;
+    // Import-specific resets
+    setImportPhase('pick');
+    setImportFileName('');
+    setImportReading(false);
+    setImportDisabledEnvs(new Set());
+    setImportedCollections([]);
+    setEnvironmentErrors([]);
+    setPickWarning(null);
+    setDragOver(false);
+    setLiveAnnounce('');
+    setRetryStillFailing(false);
+    setRetryLoading(false);
+    setExistingEnvironments([]);
+    setExistingCollections([]);
+    setImportBundleMeta(null);
   }, []);
 
   useEffect(() => {
@@ -997,6 +1103,18 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
       cancelled = true;
     };
   }, [open, mode, collectionId, reset]);
+
+  // Prevent browser from opening files while import modal is open
+  useEffect(() => {
+    if (!open || mode !== 'import') return;
+    const prevent = (e: DragEvent) => { e.preventDefault(); };
+    window.addEventListener('dragover', prevent);
+    window.addEventListener('drop', prevent);
+    return () => {
+      window.removeEventListener('dragover', prevent);
+      window.removeEventListener('drop', prevent);
+    };
+  }, [open, mode]);
 
   const setExportEnvIncludeMode = useCallback(
     (next: EnvIncludeMode) => {
@@ -1078,6 +1196,292 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
     ? formatIncludedCounts(includedMeta.grpc, includedMeta.http, includedMeta.protos)
     : '';
 
+  // Compute import collection preview names (accounting for each prior in bundle)
+  const importCollectionNames = useMemo(() => {
+    if (!bundle || mode !== 'import') return [];
+    const result: string[] = [];
+    const existingNames = existingCollections.map((c) => c.name);
+    for (const col of bundle.collections) {
+      const name = withImportedSuffix(col.name, [...existingNames, ...result]);
+      result.push(name);
+    }
+    return result;
+  }, [bundle, existingCollections, mode]);
+
+  // Compute import env metadata for metaLabel / disabled
+  const importEnvMeta = useMemo(() => {
+    if (!bundle || mode !== 'import') return {};
+    const meta: Record<string, { kind: 'new' | 'add' | 'none'; varCount: number; missingCount: number }> = {};
+    for (const env of bundle.environments) {
+      const existing = findEnvCaseInsensitive(existingEnvironments, env.name);
+      const varCount = Object.keys(env.variables || {}).length;
+      if (!existing) {
+        meta[env.name] = { kind: 'new', varCount, missingCount: 0 };
+      } else {
+        const existingKeys = new Set(
+          Object.keys(existing.variables || {}).map((k) => k.toLowerCase()),
+        );
+        const missingCount = Object.keys(env.variables || {}).filter(
+          (k) => !existingKeys.has(k.toLowerCase()),
+        ).length;
+        if (missingCount === 0) {
+          meta[env.name] = { kind: 'none', varCount, missingCount: 0 };
+        } else {
+          meta[env.name] = { kind: 'add', varCount, missingCount };
+        }
+      }
+    }
+    return meta;
+  }, [bundle, existingEnvironments, mode]);
+
+  // Visible clears for import preview (filtered by env ticked state)
+  const importVisibleClears = useMemo(() => {
+    if (mode !== 'import' || !bundle) return clears;
+    return clears.filter((c) => {
+      if (c.where.startsWith('environment:')) {
+        const envName = c.where.slice('environment:'.length).trim();
+        const envKey = Object.keys(importSelectedEnvs).find(
+          (k) => k.toLowerCase() === envName.toLowerCase(),
+        );
+        if (!envKey || !importSelectedEnvs[envKey]) return false;
+        // Omit keys the existing env already has
+        const existing = findEnvCaseInsensitive(existingEnvironments, envName);
+        if (existing) {
+          const existingKeySet = new Set(
+            Object.keys(existing.variables || {}).map((k) => k.toLowerCase()),
+          );
+          if (existingKeySet.has(c.key.toLowerCase())) return false;
+        }
+        return true;
+      }
+      return true;
+    });
+  }, [mode, bundle, clears, importSelectedEnvs, existingEnvironments]);
+
+  /** Close after a successful import, calling onDone with created collection ids. */
+  const closeAfterImport = useCallback(
+    (collections?: Collection[]) => {
+      // Only trust an explicit Collection[] — onClick handlers must not pass the MouseEvent.
+      const source = Array.isArray(collections) ? collections : importedCollections;
+      const ids = source.map((c) => c.id);
+      onDone?.({ importedCollectionIds: ids });
+      onClose();
+    },
+    [importedCollections, onDone, onClose],
+  );
+
+  /** Load bytes from a picked or dropped file into import preview state. */
+  const loadImportBytes = useCallback(
+    async (bytes: Uint8Array, fileName: string, opts: { replacing: boolean }) => {
+      try {
+        const parsed = await readShareBundle(bytes);
+        const [freshEnvs, backend] = await Promise.all([
+          environmentsApi.list().catch(() => [] as Environment[]),
+          Promise.resolve(resolveWorkspaceBackend()),
+        ]);
+        const freshCols = await backend.listCollections().catch(() => [] as Collection[]);
+
+        // Compute importSelectedEnvs
+        const selected: Record<string, boolean> = {};
+        const disabled = new Set<string>();
+
+        for (const env of parsed.environments) {
+          const existing = findEnvCaseInsensitive(freshEnvs, env.name);
+          if (!existing) {
+            selected[env.name] = true; // new → ticked
+          } else {
+            const existingKeys = new Set(
+              Object.keys(existing.variables || {}).map((k) => k.toLowerCase()),
+            );
+            const hasMissingKeys = Object.keys(env.variables || {}).some(
+              (k) => !existingKeys.has(k.toLowerCase()),
+            );
+            if (hasMissingKeys) {
+              selected[env.name] = false; // colliding with missing keys → unticked (enabled)
+            } else {
+              selected[env.name] = false; // colliding, nothing new → disabled
+              disabled.add(env.name);
+            }
+          }
+        }
+
+        const { requestCount, someFilesUnparsed, methodsBySourceId } =
+          countBundleRequests(parsed);
+
+        const repeatImport = parsed.collections.some((pc) =>
+          pc.sourceId
+            ? freshCols.some((c) => c.importedFrom?.sourceId === pc.sourceId)
+            : false,
+        );
+
+        const announcement = formatLoadAnnouncement({
+          bundle: parsed,
+          requestCount,
+          repeatImport,
+        });
+
+        setBundle(parsed);
+        setClears(parsed.clears);
+        setWarnings(parsed.warnings.map((w) => w.message));
+        setImportSelectedEnvs(selected);
+        setImportDisabledEnvs(disabled);
+        setImportFileName(fileName);
+        setExistingEnvironments(freshEnvs);
+        setExistingCollections(freshCols);
+        setPickWarning(null);
+        setImportPhase('preview');
+        setLiveAnnounce(announcement);
+        setImportBundleMeta({ requestCount, someFilesUnparsed, methodsBySourceId });
+      } catch (e) {
+        const currentName = importFileName;
+        const currentBundle = bundle;
+        if (opts.replacing && currentBundle && currentName) {
+          setPickWarning(`That file couldn\u2019t be read. Still showing ${currentName}.`);
+        } else {
+          if (e instanceof ShareBundleError) {
+            const msg = e.message;
+            if (msg.includes('no collections')) {
+              setPickWarning('This export has no collections.');
+            } else if (msg.includes('too large')) {
+              setPickWarning('File is too large (max 20\u00a0MB).');
+            } else {
+              setPickWarning(msg);
+            }
+          } else {
+            setPickWarning(e instanceof Error ? e.message : String(e));
+          }
+        }
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bundle, importFileName],
+  );
+
+  /** Handle a File object (from input or drop). */
+  const handleFileSelected = useCallback(
+    async (file: File) => {
+      const isReplacing = importPhase === 'preview' && !!bundle;
+      if (file.size > SHARE_MAX_COMPRESSED_BYTES) {
+        const msg = 'File is too large (max 20\u00a0MB).';
+        if (isReplacing) {
+          setPickWarning(`That file couldn\u2019t be read. Still showing ${importFileName}.`);
+        } else {
+          setPickWarning(msg);
+        }
+        return;
+      }
+      setImportReading(true);
+      if (!isReplacing) {
+        setPickWarning(null);
+      }
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        await loadImportBytes(bytes, file.name, { replacing: isReplacing });
+      } finally {
+        setImportReading(false);
+      }
+    },
+    [importPhase, bundle, importFileName, loadImportBytes],
+  );
+
+  const handlePickImport = useCallback(async () => {
+    if (window.dh?.openShareBundle) {
+      setImportReading(true);
+      setPickWarning(null);
+      try {
+        const file = await window.dh.openShareBundle();
+        if (!file) return;
+        const fileName = (file as { name?: string }).name || 'bundle.owlpost.zip';
+        const bytes = new Uint8Array((file as { data: ArrayBuffer | Uint8Array | number[] }).data);
+        const isReplacing = importPhase === 'preview' && !!bundle;
+        await loadImportBytes(bytes, fileName, { replacing: isReplacing });
+      } finally {
+        setImportReading(false);
+      }
+    } else {
+      fileInputRef.current?.click();
+    }
+  }, [importPhase, bundle, loadImportBytes]);
+
+  const handleConfirmImport = useCallback(async () => {
+    if (!bundle || importPhase !== 'preview') return;
+    setLoading(true);
+    setError(null);
+    try {
+      const selected = Object.entries(importSelectedEnvs)
+        .filter(([, v]) => v)
+        .map(([k]) => k);
+      const result = await writeImportedBundle({
+        bundle,
+        selectedEnvironmentNames: selected,
+        existingCollections,
+        existingEnvironments,
+        ownerSub,
+      });
+      setImportedCollections(result.collections);
+      if (result.environmentErrors.length) {
+        setEnvironmentErrors(result.environmentErrors);
+        setImportPhase('partial');
+        // Focus retry button after state update
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            retryBtnRef.current?.focus({ preventScroll: true });
+          });
+        });
+      } else {
+        // Pass ids directly — setState has not flushed yet, so closeAfterImport()
+        // would still see the previous empty importedCollections.
+        closeAfterImport(result.collections);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [
+    bundle,
+    importPhase,
+    importSelectedEnvs,
+    existingCollections,
+    existingEnvironments,
+    ownerSub,
+    closeAfterImport,
+  ]);
+
+  const handleRetryEnvironments = useCallback(async () => {
+    if (!bundle) return;
+    setRetryLoading(true);
+    setRetryStillFailing(false);
+    try {
+      const freshEnvs = await environmentsApi.list().catch(() => [] as Environment[]);
+      const stillFailingNames = environmentErrors.map((e) => e.name);
+      const result = await writeImportedBundle({
+        bundle,
+        selectedEnvironmentNames: stillFailingNames,
+        existingCollections: [],
+        existingEnvironments: freshEnvs,
+        ownerSub,
+        environmentsOnly: true,
+      });
+      if (result.environmentErrors.length === 0) {
+        const name =
+          bundle.collections.length === 1
+            ? bundle.collections[0].name
+            : plural(bundle.collections.length, 'collection');
+        setLiveAnnounce(`Imported ${name} and its environments`);
+        closeAfterImport(importedCollections);
+      } else if (result.environmentErrors.length < environmentErrors.length) {
+        setEnvironmentErrors(result.environmentErrors);
+      } else {
+        setRetryStillFailing(true);
+      }
+    } catch {
+      setRetryStillFailing(true);
+    } finally {
+      setRetryLoading(false);
+    }
+  }, [bundle, environmentErrors, ownerSub, closeAfterImport, importedCollections]);
+
   const handleExport = useCallback(async () => {
     if (!bundle || exportPhase === 'saved') {
       if (exportPhase === 'saved') {
@@ -1129,91 +1533,6 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
     void window.dh.showItemInFolder(savedPath);
   }, [savedPath]);
 
-  const handlePickImport = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      let bytes: Uint8Array;
-      if (window.dh?.openShareBundle) {
-        const file = await window.dh.openShareBundle();
-        if (!file) {
-          setLoading(false);
-          return;
-        }
-        if (file.size > SHARE_MAX_COMPRESSED_BYTES) {
-          throw new ShareBundleError('Zip is too large (max 20 MB)');
-        }
-        bytes = new Uint8Array(file.data);
-      } else {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = '.zip,application/zip';
-        const file = await new Promise<File | null>((resolve) => {
-          input.onchange = () => resolve(input.files?.[0] || null);
-          input.click();
-        });
-        if (!file) {
-          setLoading(false);
-          return;
-        }
-        if (file.size > SHARE_MAX_COMPRESSED_BYTES) {
-          throw new ShareBundleError('Zip is too large (max 20 MB)');
-        }
-        bytes = new Uint8Array(await file.arrayBuffer());
-      }
-      const parsed = await readShareBundle(bytes);
-      setBundle(parsed);
-      setClears(parsed.clears);
-      setWarnings(parsed.warnings.map((w) => w.message));
-      const existing = await environmentsApi.list().catch(() => []);
-      const existingNames = new Set(existing.map((e) => e.name.trim().toLowerCase()));
-      const selected: Record<string, boolean> = {};
-      for (const env of parsed.environments) {
-        selected[env.name] = !existingNames.has(env.name.trim().toLowerCase());
-      }
-      setImportSelectedEnvs(selected);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleConfirmImport = async () => {
-    if (!bundle) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const backend = resolveWorkspaceBackend();
-      const existingCollections = await backend.listCollections();
-      const existingEnvironments = await environmentsApi.list().catch(() => []);
-      const selected = Object.entries(importSelectedEnvs)
-        .filter(([, v]) => v)
-        .map(([k]) => k);
-      const result = await writeImportedBundle({
-        bundle,
-        selectedEnvironmentNames: selected,
-        existingCollections,
-        existingEnvironments,
-        ownerSub,
-      });
-      if (result.environmentErrors.length) {
-        setError(
-          `Collections imported, but some environments failed: ${result.environmentErrors
-            .map((e) => `${e.name}: ${e.error}`)
-            .join('; ')}`,
-        );
-      } else {
-        onDone?.();
-        onClose();
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const toggleKeep = useCallback((key: string, checked: boolean) => {
     setKeepKeys((prev) => {
       const next = new Set(prev);
@@ -1223,13 +1542,28 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
     });
   }, []);
 
-  // Initial focus + Esc / Enter
+  useInitialFocus(
+    exportBtnRef,
+    open && mode !== 'import' && !!bundle && exportPhase === 'idle',
+  );
+  useInitialFocus(chooseFileBtnRef, open && mode === 'import' && importPhase === 'pick');
+  useInitialFocus(importBtnRef, open && mode === 'import' && importPhase === 'preview');
+
+  // Keyboard handler
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // Disable Esc while retry is loading
+        if (retryLoading) return;
         if (loading && exportPhase === 'building') return;
+        // Disable Esc during active import (no Cancel button)
+        if (mode === 'import' && loading) return;
         e.preventDefault();
+        if (importPhase === 'partial') {
+          closeAfterImport();
+          return;
+        }
         onClose();
         return;
       }
@@ -1237,7 +1571,7 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
         const target = e.target as HTMLElement | null;
         if (target?.closest('input[type="checkbox"]')) return;
         if (target?.tagName === 'TEXTAREA' || target?.tagName === 'BUTTON') return;
-        if (mode === 'import') return;
+        if (mode === 'import') return; // Enter shortcut off for import
         if (!bundle || loading || exportPhase === 'building') return;
         e.preventDefault();
         void handleExport();
@@ -1245,32 +1579,68 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose, loading, exportPhase, mode, bundle, handleExport]);
+  }, [open, onClose, loading, exportPhase, mode, bundle, handleExport, importPhase, retryLoading, closeAfterImport]);
 
-  useEffect(() => {
-    if (!open || focusedOnce.current) return;
-    // Wait until Export is enabled (gather finished) so focus lands on a usable control.
-    if (!bundle) return;
-    let cancelled = false;
-    const id = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (cancelled) return;
-        exportBtnRef.current?.focus({ preventScroll: true });
-        focusedOnce.current = true;
-      });
-    });
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(id);
+  // Must run every render (including open=false) — keep above the early return.
+  const importStrip = useMemo(() => {
+    if (!bundle || importPhase !== 'preview') return null;
+    const multi = bundle.collections.length > 1;
+    let grpcTotal = 0;
+    let httpTotal = 0;
+    for (const col of bundle.collections) {
+      const methods = importBundleMeta?.methodsBySourceId[col.sourceId || col.name] || [];
+      const items = buildCollectionDisplayItems(shareColAsCollection(col), methods);
+      const sums = summarizeDisplayItems(items);
+      grpcTotal += sums.grpcCount;
+      httpTotal += sums.httpCount;
+    }
+    const counts = formatStripCounts(grpcTotal, httpTotal);
+    const dateRaw = bundle.collections[0]?.exportedAt || bundle.manifest.exportedAt;
+    const dateStr = dateRaw
+      ? (() => {
+          const d = new Date(dateRaw);
+          return Number.isNaN(d.getTime())
+            ? null
+            : d.toLocaleDateString(undefined, {
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+              });
+        })()
+      : null;
+    const priors = bundle.collections
+      .map((col) => {
+        if (!col.sourceId) return null;
+        const prior = existingCollections.find(
+          (c) => c.importedFrom?.sourceId === col.sourceId,
+        );
+        return prior ? { sourceName: col.name, existingName: prior.name } : null;
+      })
+      .filter(Boolean) as { sourceName: string; existingName: string }[];
+    return {
+      multi,
+      counts,
+      dateStr,
+      priors,
+      name: multi
+        ? plural(bundle.collections.length, 'collection')
+        : bundle.collections[0]?.name || '',
+      importedName: importCollectionNames[0] || bundle.collections[0]?.name || '',
     };
-  }, [open, bundle]);
+  }, [
+    bundle,
+    importPhase,
+    importBundleMeta,
+    existingCollections,
+    importCollectionNames,
+  ]);
 
   if (!open) return null;
 
   const exportReady = mode !== 'import' && !!gather && !!bundle;
   const checkingProtos = mode !== 'import' && loading && !gather;
-  const importReady = mode === 'import' && !!bundle;
   const busy = (loading && exportPhase === 'building') || exportPhase === 'building';
+  const exportAllEmpty = mode === 'export-all' && gather !== null && gather.collections.length === 0;
   const envPickRequired =
     mode !== 'import' &&
     envIncludeMode === 'include' &&
@@ -1281,13 +1651,12 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
     !bundle ||
     checkingProtos ||
     (mode !== 'import' && loading && !bundle) ||
-    envPickRequired;
+    envPickRequired ||
+    exportAllEmpty;
 
   const footerStatus = (() => {
-    if (mode === 'import') {
-      return bundle ? 'Import ready' : null;
-    }
-    if (exportPhase === 'building') return 'Building file…';
+    if (mode === 'import') return null; // handled separately
+    if (exportPhase === 'building') return 'Building file\u2026';
     if (exportPhase === 'saved') {
       return savedPath?.includes('/') || savedPath?.includes('\\')
         ? `Saved to ${savedPath}`
@@ -1309,8 +1678,37 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
         ? 'Show in folder'
         : 'Show in Finder';
 
+  // Import CTA label
+  const importCtaLabel = (() => {
+    if (!bundle) return 'Import';
+    const n = bundle.collections.length;
+    if (loading) return n > 1 ? `Importing ${n} collections\u2026` : 'Importing\u2026';
+    return n > 1 ? `Import ${n} collections` : 'Import';
+  })();
+
+  const importCanClose = !retryLoading && !(mode === 'import' && loading);
+
   return (
     <div className="fixed inset-0 bg-backdrop-blur backdrop-blur-xs flex items-center justify-center z-50">
+      {/* Hidden file input for web import */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".zip,application/zip"
+        className="sr-only"
+        aria-hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          // Reset so the same file can be re-picked
+          e.target.value = '';
+          void handleFileSelected(file);
+        }}
+      />
+      {/* Always mounted so polite announcements are heard (region must exist before the message). */}
+      <div role="status" aria-live="polite" className="sr-only">
+        {liveAnnounce}
+      </div>
       <div
         ref={dialogRef}
         role="dialog"
@@ -1325,14 +1723,14 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
             </h2>
             <p className="text-[13px] text-muted mt-1">
               {mode === 'import'
-                ? 'Creates new copies. Secret values stay empty for the recipient to fill in.'
+                ? 'Add a shared collection as a new copy. Secrets come in empty for you to fill in.'
                 : 'Save a collection as a file you can share. Secrets are removed.'}
             </p>
           </div>
           <button
             type="button"
-            onClick={onClose}
-            disabled={busy}
+            onClick={importPhase === 'partial' ? () => closeAfterImport() : onClose}
+            disabled={busy || !importCanClose}
             className="text-muted hover:text-fg transition-colors disabled:opacity-50"
             aria-label="Close"
           >
@@ -1347,18 +1745,13 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
             </div>
           )}
 
+          {/* ── EXPORT MODE ─────────────────────────────────────── */}
           {mode !== 'import' && (
             <>
               {/* Collection strip */}
               <div className="px-5 pt-4 shrink-0">
-                <div className="flex items-center gap-2.5 rounded-md bg-card px-3 py-2.5">
-                  <Folder className="size-4 text-muted shrink-0" aria-hidden />
-                  <span className="text-sm font-medium text-fg truncate grow min-w-0">
-                    {stripName}
-                  </span>
-                  {stripCounts && (
-                    <span className="text-xs text-muted shrink-0">{stripCounts}</span>
-                  )}
+                <div className="rounded-md bg-card px-3 py-2.5">
+                  <CollectionStripRow name={stripName} counts={stripCounts || undefined} />
                 </div>
               </div>
 
@@ -1375,7 +1768,10 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
                         Checking protos…
                       </p>
                     )}
-                    {exportReady && (
+                    {exportAllEmpty && (
+                      <p className="text-sm text-muted">No collections to export.</p>
+                    )}
+                    {exportReady && !exportAllEmpty && (
                       <>
                         {protoReadFailed && (
                           <p className="text-xs text-warning-fg mb-3">{PROTO_FAIL_MSG}</p>
@@ -1434,93 +1830,209 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
             </>
           )}
 
+          {/* ── IMPORT MODE ─────────────────────────────────────── */}
           {mode === 'import' && (
             <div className="min-h-0 flex-1 overflow-hidden flex flex-col">
-              {!bundle && (
-                <div className="flex-1 flex flex-col items-center justify-center gap-3 px-5 py-10 text-center">
-                  <Upload className="h-8 w-8 text-muted" />
-                  <p className="text-sm text-muted max-w-sm">
-                    Choose an <span className="font-mono text-fg">.owlpost.zip</span> exported from
-                    Owlpost.
-                  </p>
-                  <button
-                    type="button"
-                    className={appPrimaryButtonClass}
-                    disabled={loading}
-                    onClick={handlePickImport}
-                  >
-                    Choose .zip…
-                  </button>
+
+              {/* PICK phase */}
+              {importPhase === 'pick' && (
+                <div
+                  className={`m-5 flex-1 min-h-0 border-2 border-dashed rounded-lg flex flex-col items-center justify-center gap-3 px-6 py-10 text-center transition-colors ${
+                    dragOver ? 'border-accent bg-accent/5' : 'border-border'
+                  }`}
+                  onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setDragOver(true); }}
+                  onDragEnter={(e) => { e.preventDefault(); e.stopPropagation(); setDragOver(true); }}
+                  onDragLeave={(e) => {
+                    e.stopPropagation();
+                    // Ignore leave events that stay inside the zone (e.g. over Choose file…).
+                    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                    setDragOver(false);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDragOver(false);
+                    const files = Array.from(e.dataTransfer.files || []);
+                    const zip =
+                      files.find((f) => /\.zip$/i.test(f.name)) || files[0];
+                    if (zip) void handleFileSelected(zip);
+                  }}
+                >
+                  {importReading ? (
+                    <>
+                      <Loader2 className="h-8 w-8 text-muted animate-spin" aria-hidden />
+                      <p className="text-sm text-muted">Reading file…</p>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-8 w-8 text-muted" aria-hidden />
+                      <p className="text-sm text-fg font-medium">Drop an .owlpost.zip here</p>
+                      <p className="text-xs text-muted">or</p>
+                      <button
+                        ref={chooseFileBtnRef}
+                        type="button"
+                        className={`${appSecondaryButtonClass} focus:ring-0 focus-visible:ring-2 focus-visible:ring-accent/50`}
+                        onClick={handlePickImport}
+                      >
+                        Choose file…
+                      </button>
+                      <p className="text-xs text-muted">Made with Export collection in Owlpost.</p>
+                    </>
+                  )}
+                  {pickWarning && (
+                    <p className="text-sm text-warning-fg max-w-sm">
+                      {pickWarning}
+                    </p>
+                  )}
                 </div>
               )}
-              {bundle && (
-                <div className="min-h-0 flex-1 grid grid-cols-1 sm:grid-cols-12 overflow-hidden">
-                  <div className="min-h-0 overflow-y-auto custom-scrollbar px-5 py-4 border-b sm:border-b-0 sm:border-r border-border sm:col-span-8">
-                    <div className="min-h-10">
-                      <h3 className="text-[13px] font-semibold text-fg m-0">What&apos;s in the file</h3>
-                      <p className="text-xs text-muted mt-0.5">
-                        {bundle.collections.length} collection
-                        {bundle.collections.length === 1 ? '' : 's'}
-                        {' · '}
-                        {bundle.collections.reduce((n, c) => n + c.requests.length, 0)} requests
-                        {' · '}
-                        new copies with an (imported) name
-                      </p>
+
+              {/* PREVIEW phase */}
+              {importPhase === 'preview' && bundle && (
+                <>
+                  {/* Collection strip */}
+                  <div className="px-5 pt-4 shrink-0 space-y-2">
+                    {importStrip && (
+                      <div className="rounded-md bg-card px-3 py-2.5">
+                        <CollectionStripRow
+                          name={importStrip.name}
+                          counts={importStrip.counts || undefined}
+                        />
+                        {importStrip.multi ? (
+                          <div className="pl-6 mt-1 text-xs text-muted">
+                            Each is added as a new copy with (imported) in its name
+                            {importStrip.dateStr ? ` · Exported ${importStrip.dateStr}` : ''}
+                          </div>
+                        ) : (
+                          <div className="pl-6 mt-1 text-xs text-muted flex flex-wrap items-center gap-x-2">
+                            <span>
+                              Will be added as{' '}
+                              <span className="text-fg">{importStrip.importedName}</span>
+                            </span>
+                            {importStrip.dateStr && (
+                              <span>· Exported {importStrip.dateStr}</span>
+                            )}
+                          </div>
+                        )}
+                        {importStrip.priors.map((p) => (
+                          <p key={p.sourceName} className="pl-6 mt-1 text-xs text-warning-fg">
+                            {importStrip.multi
+                              ? `You already imported ${p.sourceName} as ${p.existingName}. Importing again adds another copy.`
+                              : `You already imported this as ${p.existingName}. Importing again adds another copy.`}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                    {pickWarning && (
+                      <p className="text-sm text-warning-fg">{pickWarning}</p>
+                    )}
+                  </div>
+
+                  {/* Two-column body */}
+                  <div className="min-h-0 flex-1 grid grid-cols-1 sm:grid-cols-12 overflow-hidden mt-3">
+                    {/* Left: what's in the file */}
+                    <div className="min-h-0 overflow-y-auto custom-scrollbar px-5 py-4 border-b sm:border-b-0 sm:border-r border-border sm:col-span-8">
+                      <div className="mt-0">
+                        <ExportIncludedBody
+                          shareCollections={bundle.collections}
+                          sourceCollections={
+                            importBundleMeta
+                              ? bundle.collections.map((c) => shareColAsCollection(c))
+                              : []
+                          }
+                          methodsByCollectionId={
+                            importBundleMeta?.methodsBySourceId ?? {}
+                          }
+                          exportAll={bundle.collections.length > 1}
+                        />
+                        {importBundleMeta?.someFilesUnparsed && (
+                          <p className="text-xs text-muted mt-3">
+                            Some methods will show after import.
+                          </p>
+                        )}
+                      </div>
                     </div>
-                    <div className="mt-4">
-                      <ExportIncludedBody
-                        shareCollections={bundle.collections}
-                        sourceCollections={[]}
-                        methodsByCollectionId={{}}
-                        exportAll={bundle.collections.length > 1}
-                      />
+
+                    {/* Right: environments & secrets */}
+                    <div className="min-h-0 overflow-y-auto custom-scrollbar px-5 py-4 sm:col-span-4">
+                      <div className="min-h-10 mb-4">
+                        <h3 className="text-[13px] font-semibold text-fg m-0">
+                          Environments &amp; secrets
+                        </h3>
+                      </div>
+                      <div className="space-y-5">
+                        <ImportEnvironmentList
+                          envs={bundle.environments}
+                          checkedMap={importSelectedEnvs}
+                          disabledSet={importDisabledEnvs}
+                          onChange={(name, checked) =>
+                            setImportSelectedEnvs((prev) => ({ ...prev, [name]: checked }))
+                          }
+                          metaLabel={(env) => {
+                            const meta = importEnvMeta[env.name];
+                            if (!meta) return null;
+                            if (meta.kind === 'new') {
+                              return <>{plural(meta.varCount, 'variable')}</>;
+                            }
+                            if (meta.kind === 'add') {
+                              return (
+                                <>
+                                  You have this · adds {plural(meta.missingCount, 'missing variable')}
+                                </>
+                              );
+                            }
+                            // none
+                            return <>You have this · nothing to add</>;
+                          }}
+                        />
+                        <ClearedValuesSection
+                          clears={importVisibleClears}
+                          keepKeys={new Set()}
+                          onToggleKeep={() => {}}
+                          gather={null}
+                          bundle={bundle}
+                          emptyMessage="Nothing to fill in."
+                          readOnly
+                          importMode
+                        />
+                      </div>
                     </div>
                   </div>
-                  <div className="min-h-0 overflow-y-auto custom-scrollbar px-5 py-4 sm:col-span-4">
-                    <div className="min-h-10">
-                      <h3 className="text-[13px] font-semibold text-fg m-0">Environments &amp; secrets</h3>
-                      <p className="text-xs text-muted mt-0.5">Choose what else to share</p>
+                </>
+              )}
+
+              {/* PARTIAL phase */}
+              {importPhase === 'partial' && (
+                <div className="min-h-0 flex-1 grid grid-cols-1 sm:grid-cols-12 overflow-hidden">
+                  {/* Left: imported collections */}
+                  <div className="min-h-0 overflow-y-auto custom-scrollbar px-5 py-4 border-b sm:border-b-0 sm:border-r border-border sm:col-span-8">
+                    <h3 className="text-[13px] font-semibold text-fg mb-3">Imported</h3>
+                    <div className="space-y-1.5">
+                      {importedCollections.map((col) => (
+                        <div
+                          key={col.id}
+                          className="rounded-md bg-card px-3 py-2.5"
+                        >
+                          <CollectionStripRow name={col.name} />
+                        </div>
+                      ))}
                     </div>
-                    <div className="mt-4 space-y-5">
-                      <ImportEnvironmentList
-                        envs={bundle.environments}
-                        checkedMap={importSelectedEnvs}
-                        onChange={(name, checked) =>
-                          setImportSelectedEnvs((prev) => ({ ...prev, [name]: checked }))
-                        }
-                        metaLabel={(env) => {
-                          const vars = Object.keys(env.variables || {}).length;
-                          const secrets =
-                            env.secretKeys?.length ||
-                            Object.values(env.variables || {}).filter((v) => v === '').length;
-                          if (secrets > 0) {
-                            return (
-                              <>
-                                {vars} variable{vars === 1 ? '' : 's'} · {secrets} secret
-                                {secrets === 1 ? '' : 's'} empty
-                              </>
-                            );
-                          }
-                          return (
-                            <>
-                              {vars} variable{vars === 1 ? '' : 's'}
-                            </>
-                          );
-                        }}
-                      />
-                      <ClearedValuesSection
-                        clears={clears}
-                        keepKeys={new Set()}
-                        onToggleKeep={() => {}}
-                        gather={null}
-                        bundle={bundle}
-                        emptyMessage="No secrets found."
-                        readOnly
-                      />
-                      <p className="text-xs text-muted">
-                        Names you already have are unticked by default. Ticked collisions only add
-                        missing keys.
-                      </p>
+                  </div>
+                  {/* Right: failed environments */}
+                  <div className="min-h-0 overflow-y-auto custom-scrollbar px-5 py-4 sm:col-span-4">
+                    <h3 className="text-[13px] font-semibold text-warning-fg mb-1">
+                      Environments not added
+                    </h3>
+                    <p className="text-xs text-muted mb-3">
+                      These weren&apos;t added. Retry now, or create them in Environments.
+                    </p>
+                    <div className="space-y-2">
+                      {environmentErrors.map(({ name, error: errMsg }) => (
+                        <div key={name} className="rounded-md bg-warning/5 border border-warning/20 px-3 py-2">
+                          <p className="text-sm font-medium text-warning-fg">{name}</p>
+                          <p className="text-xs text-muted mt-0.5">{errMsg}</p>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -1529,67 +2041,165 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
           )}
         </div>
 
+        {/* ── FOOTER ───────────────────────────────────────────── */}
         <div className="flex items-center justify-between gap-3 px-5 py-3 border-t border-border shrink-0">
-          <span
-            data-testid="share-footer-status"
-            className={`text-sm truncate min-w-0 inline-flex items-center gap-2 ${
-              exportPhase === 'saved' ? 'text-success-fg' : 'text-muted'
-            }`}
-          >
-            {mode !== 'import' && exportPhase === 'idle' && footerStatus && (
-              <FileArchive className="size-3.5 shrink-0" aria-hidden />
-            )}
-            <span className="truncate">{footerStatus}</span>
-          </span>
+          {/* Footer left */}
+          {mode !== 'import' ? (
+            <span
+              data-testid="share-footer-status"
+              className={`text-sm truncate min-w-0 inline-flex items-center gap-2 ${
+                exportPhase === 'saved' ? 'text-success-fg' : 'text-muted'
+              }`}
+            >
+              {exportPhase === 'idle' && footerStatus && (
+                <FileArchive className="size-3.5 shrink-0" aria-hidden />
+              )}
+              {exportPhase === 'idle' && footerStatus ? (
+                <TruncatedFileName fileName={footerStatus} className="text-sm" />
+              ) : (
+                <span className="truncate">{footerStatus}</span>
+              )}
+            </span>
+          ) : importPhase === 'partial' ? (
+            <span className="text-sm text-warning-fg shrink-0">Imported with problems</span>
+          ) : importPhase === 'preview' ? (
+            <span className="text-sm text-muted min-w-0 inline-flex items-center gap-2 truncate">
+              {importReading ? (
+                <>
+                  <FileArchive className="size-3.5 shrink-0" aria-hidden />
+                  {pickWarning ? (
+                    <span className="truncate text-warning-fg">{pickWarning}</span>
+                  ) : (
+                    <>
+                      <TruncatedFileName fileName={importFileName} className="text-sm truncate" />
+                      <span className="shrink-0 text-muted">· Reading file…</span>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <FileArchive className="size-3.5 shrink-0" aria-hidden />
+                  <TruncatedFileName fileName={importFileName} className="text-sm" />
+                  {!loading && (
+                    <button
+                      type="button"
+                      className="text-xs text-accent hover:underline shrink-0 ml-1"
+                      onClick={handlePickImport}
+                    >
+                      Choose another file
+                    </button>
+                  )}
+                </>
+              )}
+            </span>
+          ) : (
+            /* pick phase footer left: empty */
+            <span />
+          )}
+
+          {/* Footer right */}
           <div className="flex items-center gap-2 shrink-0">
-            {canShowInFolder && (
-              <button
-                type="button"
-                data-testid="share-show-in-folder"
-                className={appSecondaryButtonClass}
-                onClick={handleShowInFolder}
-              >
-                {showInFolderLabel}
-              </button>
+            {mode !== 'import' && (
+              <>
+                {canShowInFolder && (
+                  <button
+                    type="button"
+                    data-testid="share-show-in-folder"
+                    className={appSecondaryButtonClass}
+                    onClick={handleShowInFolder}
+                  >
+                    {showInFolderLabel}
+                  </button>
+                )}
+                {exportPhase !== 'saved' && (
+                  <button
+                    type="button"
+                    data-testid="share-cancel-btn"
+                    onClick={onClose}
+                    disabled={busy}
+                    className={appSecondaryButtonClass}
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  ref={exportBtnRef}
+                  type="button"
+                  data-testid="share-export-btn"
+                  className={`${appPrimaryButtonClass} focus:ring-0 focus-visible:ring-2 focus-visible:ring-accent/50`}
+                  disabled={exportDisabled && exportPhase !== 'saved'}
+                  onClick={handleExport}
+                >
+                  {exportPhase === 'building'
+                    ? 'Export\u2026'
+                    : exportPhase === 'saved'
+                      ? 'Done'
+                      : isDesktop
+                        ? 'Export\u2026'
+                        : 'Download'}
+                </button>
+              </>
             )}
-            {exportPhase !== 'saved' && (
-              <button
-                type="button"
-                data-testid="share-cancel-btn"
-                onClick={onClose}
-                disabled={busy}
-                className={appSecondaryButtonClass}
-              >
-                Cancel
-              </button>
+
+            {mode === 'import' && importPhase === 'partial' && (
+              <>
+                <div className="flex items-center gap-2">
+                  {retryStillFailing && (
+                    <span className="text-xs text-muted">Still failing</span>
+                  )}
+                  <button
+                    ref={retryBtnRef}
+                    type="button"
+                    className={`${appSecondaryButtonClass} focus:ring-0 focus-visible:ring-2 focus-visible:ring-accent/50`}
+                    disabled={retryLoading}
+                    onClick={handleRetryEnvironments}
+                  >
+                    {retryLoading ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                        Retrying…
+                      </span>
+                    ) : (
+                      'Retry environments'
+                    )}
+                  </button>
+                  <button
+                    ref={doneBtnRef}
+                    type="button"
+                    className={`${appPrimaryButtonClass} focus:ring-0 focus-visible:ring-2 focus-visible:ring-accent/50`}
+                    disabled={retryLoading}
+                    onClick={() => closeAfterImport()}
+                  >
+                    Done
+                  </button>
+                </div>
+              </>
             )}
-            {mode !== 'import' ? (
-              <button
-                ref={exportBtnRef}
-                type="button"
-                data-testid="share-export-btn"
-                className={`${appPrimaryButtonClass} focus:ring-0 focus-visible:ring-2 focus-visible:ring-accent/50`}
-                disabled={exportDisabled && exportPhase !== 'saved'}
-                onClick={handleExport}
-              >
-                {exportPhase === 'building'
-                  ? 'Export…'
-                  : exportPhase === 'saved'
-                    ? 'Done'
-                    : isDesktop
-                      ? 'Export…'
-                      : 'Download'}
-              </button>
-            ) : (
-              <button
-                ref={exportBtnRef}
-                type="button"
-                className={appPrimaryButtonClass}
-                disabled={loading || !importReady}
-                onClick={handleConfirmImport}
-              >
-                {loading ? 'Importing…' : 'Import'}
-              </button>
+
+            {mode === 'import' && importPhase !== 'partial' && (
+              <>
+                {!loading && (
+                  <button
+                    type="button"
+                    data-testid="share-cancel-btn"
+                    onClick={onClose}
+                    disabled={importReading}
+                    className={appSecondaryButtonClass}
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  ref={importBtnRef}
+                  type="button"
+                  data-testid="share-import-btn"
+                  className={`${appPrimaryButtonClass} focus:ring-0 focus-visible:ring-2 focus-visible:ring-accent/50`}
+                  disabled={!bundle || importPhase !== 'preview' || loading || importReading}
+                  onClick={handleConfirmImport}
+                >
+                  {importCtaLabel}
+                </button>
+              </>
             )}
           </div>
         </div>
