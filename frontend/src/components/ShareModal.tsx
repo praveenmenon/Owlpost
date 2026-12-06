@@ -1353,7 +1353,6 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
         }
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [bundle, importFileName],
   );
 

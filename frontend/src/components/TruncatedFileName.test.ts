@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitFileNameEnding } from './TruncatedFileName';
+import { splitFileNameEnding } from './splitFileNameEnding';
 
 describe('splitFileNameEnding', () => {
   it('splits .owlpost.zip as the ending', () => {

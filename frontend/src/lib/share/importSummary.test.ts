@@ -6,7 +6,7 @@ import {
 } from './importSummary';
 import type { ShareBundle } from './types';
 
-const bundle = (n: number, repeat = false): ShareBundle => ({
+const bundle = (n: number): ShareBundle => ({
   manifest: { formatVersion: 1, exportedAt: 't', scope: 'collection' },
   collections: Array.from({ length: n }, (_, i) => ({
     name: i === 0 ? 'Sample Collection' : `Col ${i}`,
