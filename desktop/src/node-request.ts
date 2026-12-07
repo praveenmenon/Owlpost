@@ -25,6 +25,33 @@ function canonicalFetchHost(raw: string): string | null {
   }
 }
 
+const CREDENTIAL_HEADERS = new Set([
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "cookie2",
+]);
+
+function originOf(raw: string): string | null {
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Drop credentials when a redirect leaves the origin, including https → http. */
+function headersForRedirect(headers: Record<string, string> | undefined, from: string, to: string): Record<string, string> {
+  const next: Record<string, string> = { ...(headers || {}) };
+  const fromOrigin = originOf(from);
+  const toOrigin = originOf(to);
+  if (!fromOrigin || !toOrigin || fromOrigin === toOrigin) return next;
+  for (const key of Object.keys(next)) {
+    if (CREDENTIAL_HEADERS.has(key.toLowerCase())) delete next[key];
+  }
+  return next;
+}
+
 async function fetchFollowingAllowlist(
   url: string,
   init: any,
@@ -34,8 +61,9 @@ async function fetchFollowingAllowlist(
   let current = url;
   let method = String(init.method || "GET");
   let body = init.body;
+  let headers: Record<string, string> = { ...(init.headers || {}) };
   for (let hop = 0; hop < 10; hop++) {
-    const resp = await net.fetch(current, { ...init, method, body, redirect: "manual" });
+    const resp = await net.fetch(current, { ...init, method, body, headers, redirect: "manual" });
     if (resp.status < 300 || resp.status >= 400) return resp;
     const loc = resp.headers.get("location");
     if (!loc) return resp;
@@ -48,6 +76,7 @@ async function fetchFollowingAllowlist(
       method = "GET";
       body = undefined;
     }
+    headers = headersForRedirect(headers, current, next);
     current = next;
   }
   throw new Error("stopped after 10 redirects");

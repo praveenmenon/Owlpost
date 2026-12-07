@@ -50,6 +50,20 @@ describe('redactRawJsonBody', () => {
     expect(r.warnings.some((w) => w.kind === 'unredactable-secret')).toBe(true);
   });
 
+  it('warns on a nested non-string secret', () => {
+    const r = redactRawJsonBody('{"user":{"password":1234},"items":[{"token":true}]}', 'req');
+    expect(r.value).toContain('"password":1234');
+    expect(r.warnings.filter((w) => w.kind === 'unredactable-secret').map((w) => w.message)).toEqual([
+      'Cannot share: req has a non-string secret "password" that cannot be cleared without rewriting the JSON.',
+      'Cannot share: req has a non-string secret "token" that cannot be cleared without rewriting the JSON.',
+    ]);
+  });
+
+  it('does not treat a secret name inside a string value as a key', () => {
+    const r = redactRawJsonBody('{"bio":"he said \\"password\\": 1"}', 'req');
+    expect(r.warnings.filter((w) => w.kind === 'unredactable-secret')).toEqual([]);
+  });
+
   it('clears JWT under any key', () => {
     const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjMifQ.signature';
     const input = `{"note": "${jwt}"}`;

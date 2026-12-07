@@ -265,21 +265,48 @@ export function redactRawJsonBody(
   return { value: out, clears, warnings };
 }
 
-const UNREDACTABLE_JSON_RE =
-  /("([^"\\]|\\.)*")\s*:\s*(?!(\s*"))(\[[\s\S]*?\]|\{[\s\S]*?\}|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/g;
-
-/** Sensitive keys whose values are not JSON strings cannot be cleared in place. */
+/**
+ * Sensitive keys whose values are not JSON strings cannot be cleared in place.
+ * Walks nested objects and arrays, and skips text inside string values.
+ */
 function warnUnredactableJson(body: string, where: string, warnings: ShareWarning[]): void {
-  UNREDACTABLE_JSON_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = UNREDACTABLE_JSON_RE.exec(body))) {
+  const seen = new Set<string>();
+  const n = body.length;
+  let i = 0;
+  while (i < n) {
+    if (body[i] !== '"') {
+      i++;
+      continue;
+    }
+    const start = i;
+    i++;
+    while (i < n) {
+      if (body[i] === '\\') {
+        i += 2;
+        continue;
+      }
+      if (body[i] === '"') {
+        i++;
+        break;
+      }
+      i++;
+    }
+    const keyLit = body.slice(start, i);
+    let j = i;
+    while (j < n && /\s/.test(body[j])) j++;
+    if (body[j] !== ':') continue;
+    i = j + 1;
+    while (i < n && /\s/.test(body[i])) i++;
+    const ch = body[i];
+    if (!ch || ch === '"') continue;
     let key = '';
     try {
-      key = JSON.parse(m[1]) as string;
+      key = JSON.parse(keyLit) as string;
     } catch {
       continue;
     }
-    if (!matchesSensitiveName(lastPathPart(key))) continue;
+    if (!matchesSensitiveName(lastPathPart(key)) || seen.has(key)) continue;
+    seen.add(key);
     warnings.push({
       kind: 'unredactable-secret',
       message: `Cannot share: ${where} has a non-string secret "${key}" that cannot be cleared without rewriting the JSON.`,
