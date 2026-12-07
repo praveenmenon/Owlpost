@@ -338,6 +338,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         return;
       }
       if (e.key === 'Enter') {
+        const target = e.target as Node | null;
+        if (target && addMenuRef.current?.contains(target)) {
+          return;
+        }
         e.preventDefault();
         const idx = addMenu.focusIndex;
         if (idx < 0) return;

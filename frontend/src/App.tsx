@@ -586,18 +586,28 @@ function MainArea({
           const dh = window.dh as
             | { deleteGuestProto?: (p: { scope: 'collection'; collectionId: string; name: string }) => Promise<unknown> }
             | undefined;
-          for (const name of bundled) {
-            try {
-              await dh?.deleteGuestProto?.({
-                scope: 'collection',
-                collectionId: selectedCollection.id,
-                name,
-              });
-            } catch {
-              // best-effort removal
+          const failed: string[] = [];
+          if (!dh?.deleteGuestProto) {
+            failed.push(...bundled);
+          } else {
+            for (const name of bundled) {
+              try {
+                await dh.deleteGuestProto({
+                  scope: 'collection',
+                  collectionId: selectedCollection.id,
+                  name,
+                });
+              } catch {
+                failed.push(name);
+              }
             }
           }
-          nextBundled = [];
+          nextBundled = failed;
+          if (failed.length > 0) {
+            window.alert(
+              `Could not remove ${failed.length} imported proto file${failed.length === 1 ? '' : 's'}. They stay listed so you can try again.`,
+            );
+          }
         }
       }
       const roots = Array.from(new Set([...(selectedCollection.protoRoots || []), folder]));

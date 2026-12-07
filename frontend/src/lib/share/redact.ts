@@ -67,12 +67,14 @@ export function redactVariables(
   for (const [key, rawVal] of Object.entries(variables || {})) {
     const value = rawVal ?? '';
     if (keep.has(key)) {
-      // Still run value check on kept keys.
-      if (looksLikeCredentialValue(value)) {
+      // Keep only bypasses a name-only match. Explicit secrets and credential
+      // values stay cleared, even when another environment kept the same name.
+      const explicitSecret = secrets.has(key) || meta[key]?.isSecret === true;
+      if (explicitSecret || looksLikeCredentialValue(value)) {
         out[key] = '';
         secrets.add(key);
         meta[key] = { isSecret: true };
-        recordClear(clears, where, key, 'value');
+        recordClear(clears, where, key, explicitSecret ? 'explicit-secret' : 'value');
       } else {
         out[key] = value;
         secrets.delete(key);
@@ -154,6 +156,14 @@ export function redactHeaders(
  * Edit URL query in place. Never use URL() / re-encode.
  * Path and fragment stay byte-for-byte the same.
  */
+function decodeQueryComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw.replace(/\+/g, ' '));
+  } catch {
+    return raw;
+  }
+}
+
 export function redactUrlQuery(url: string, where: string): RedactResult<string> {
   const clears: ShareClear[] = [];
   const warnings: ShareWarning[] = [];
@@ -179,7 +189,7 @@ export function redactUrlQuery(url: string, where: string): RedactResult<string>
     const name = part.slice(0, eq);
     const value = part.slice(eq + 1);
     if (isPlaceholderOnly(value)) return part;
-    const reason = sensitiveReason(name, value);
+    const reason = sensitiveReason(decodeQueryComponent(name), decodeQueryComponent(value));
     if (reason) {
       recordClear(clears, where, name, reason);
       return `${name}=`;
@@ -235,22 +245,46 @@ export function redactRawJsonBody(
 
     out += body.slice(last, m.index);
     if (clear) {
-      // Replace only the value literal with ""
-      const prefixLen = full.indexOf(valLit);
+      // Replace the value literal, not the first copy of that text (the key
+      // when the secret value equals the key name).
+      const colon = full.indexOf(':');
+      const prefixLen = full.indexOf(valLit, colon + 1);
       out += full.slice(0, prefixLen) + '""';
       recordClear(clears, where, key, reason || 'name');
     } else {
       out += full;
-      // Sensitive key with non-string handled elsewhere; warn if key matches but value wasn't a string — N/A here
     }
     last = m.index + full.length;
   }
   out += body.slice(last);
+  warnUnredactableJson(body, where, warnings);
 
   // Warn on credential-looking substrings that weren't cleared as string pairs
   // (e.g. JWT as bare text). Plan: warn only for unmatched patterns is covered
   // by looking at remaining JWT/private-key after redaction of known pairs.
   return { value: out, clears, warnings };
+}
+
+const UNREDACTABLE_JSON_RE =
+  /("([^"\\]|\\.)*")\s*:\s*(?!(\s*"))(\[[\s\S]*?\]|\{[\s\S]*?\}|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/g;
+
+/** Sensitive keys whose values are not JSON strings cannot be cleared in place. */
+function warnUnredactableJson(body: string, where: string, warnings: ShareWarning[]): void {
+  UNREDACTABLE_JSON_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = UNREDACTABLE_JSON_RE.exec(body))) {
+    let key = '';
+    try {
+      key = JSON.parse(m[1]) as string;
+    } catch {
+      continue;
+    }
+    if (!matchesSensitiveName(lastPathPart(key))) continue;
+    warnings.push({
+      kind: 'unredactable-secret',
+      message: `Cannot share: ${where} has a non-string secret "${key}" that cannot be cleared without rewriting the JSON.`,
+    });
+  }
 }
 
 export function redactBodyFields(

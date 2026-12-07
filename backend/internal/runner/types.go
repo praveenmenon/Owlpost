@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"net/http"
+
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 )
 
@@ -20,6 +22,9 @@ type RunReq struct {
 	CollectionId      string            `json:"collectionId,omitempty"`
 	RequestId         string            `json:"requestId,omitempty"`
 	MethodType        string            `json:"methodType,omitempty"` // UNARY, SERVER_STREAMING, CLIENT_STREAMING, BIDI_STREAMING
+	// CheckRedirect, when set, replaces the HTTP client's redirect policy.
+	// Not part of the JSON API; the server attaches it for imported collections.
+	CheckRedirect func(*http.Request, []*http.Request) error `json:"-"`
 }
 
 // RunRes represents the response from executing an HTTP request
@@ -49,6 +54,7 @@ type RequestContext struct {
 	ProtoMessage      string
 	ResponseType      string
 	ErrorResponseType string
+	CheckRedirect     func(*http.Request, []*http.Request) error
 }
 
 // ResponseContext contains the response data

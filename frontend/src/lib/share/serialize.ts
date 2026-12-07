@@ -90,6 +90,7 @@ export function readCollectionFields(raw: unknown): {
   sourceId: string;
   exportedAt: string;
   protoFolderHints?: ProtoFolderHint[];
+  usedGlobalProtoPaths?: string[];
 } | null {
   if (!raw || typeof raw !== 'object') return null;
   const src = raw as Record<string, unknown>;
@@ -115,6 +116,9 @@ export function readCollectionFields(raw: unknown): {
       }))
       .filter((h) => h.folderName);
   }
+  const usedGlobalProtoPaths = Array.isArray(src.usedGlobalProtoPaths)
+    ? src.usedGlobalProtoPaths.map((p) => String(p)).filter(Boolean)
+    : undefined;
   return {
     name,
     description: src.description ? String(src.description) : undefined,
@@ -122,6 +126,7 @@ export function readCollectionFields(raw: unknown): {
     sourceId,
     exportedAt: String(src.exportedAt || ''),
     protoFolderHints,
+    usedGlobalProtoPaths,
   };
 }
 

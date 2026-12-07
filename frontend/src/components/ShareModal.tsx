@@ -1645,13 +1645,15 @@ export const ShareModal: React.FC<Props> = ({ open, mode, collectionId, onClose,
     envIncludeMode === 'include' &&
     (gather?.environments.length || 0) > 1 &&
     !Object.values(envChecked).some(Boolean);
+  const exportBlocked = warnings.some((w) => w.startsWith('Cannot share:'));
   const exportDisabled =
     busy ||
     !bundle ||
     checkingProtos ||
     (mode !== 'import' && loading && !bundle) ||
     envPickRequired ||
-    exportAllEmpty;
+    exportAllEmpty ||
+    exportBlocked;
 
   const footerStatus = (() => {
     if (mode === 'import') return null; // handled separately

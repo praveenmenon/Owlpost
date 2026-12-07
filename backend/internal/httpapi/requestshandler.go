@@ -10,6 +10,7 @@ import (
 
 	"github.com/praveenmenon/Owlpost/backend/internal/demo"
 	"github.com/praveenmenon/Owlpost/backend/internal/localapi"
+	"github.com/praveenmenon/Owlpost/backend/internal/localworkspace"
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
 	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/gin-gonic/gin"
@@ -364,6 +365,13 @@ func (api *API) runRequest(c *gin.Context) {
 		})
 		c.JSON(http.StatusOK, mock)
 		return
+	}
+
+	// Imported collections may only follow redirects to an already trusted host.
+	if user, ok := api.authUserFromContext(c); ok && strings.TrimSpace(req.CollectionId) != "" && api.workspace != nil {
+		if col, colErr := api.workspace.GetCollection(c.Request.Context(), req.CollectionId, user.UserID, user.Sub); colErr == nil && col != nil && col.ImportedFrom != nil {
+			req.CheckRedirect = localworkspace.RedirectChecker(col.ImportedFrom.TrustedHosts)
+		}
 	}
 
 	// Execute request

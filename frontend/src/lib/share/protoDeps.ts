@@ -71,15 +71,16 @@ export function resolveUsedGlobals(input: ResolveUsedGlobalsInput): ResolveUsedG
   const enqueueImport = (imp: string) => {
     const norm = imp.replace(/\\/g, '/');
     if (isWellKnown(norm)) return;
-    if (provided.has(norm) || providedBases.has(basename(norm))) return;
-
+    // Exact global path wins over a same-basename file the collection already has.
     if (globalByPath.has(norm)) {
+      if (provided.has(norm)) return;
       if (!used.has(norm)) {
         used.add(norm);
         queue.push(norm);
       }
       return;
     }
+    if (provided.has(norm) || providedBases.has(basename(norm))) return;
     const base = basename(norm);
     const candidates = globalByBase.get(base) || [];
     if (candidates.length === 1) {

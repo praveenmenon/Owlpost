@@ -141,6 +141,7 @@ export function zipShareBundle(bundle: ShareBundle): Uint8Array {
     if (col.description) meta.description = col.description;
     if (col.variables && Object.keys(col.variables).length) meta.variables = col.variables;
     if (col.protoFolderHints?.length) meta.protoFolderHints = col.protoFolderHints;
+    if (col.usedGlobalProtoPaths) meta.usedGlobalProtoPaths = col.usedGlobalProtoPaths;
     files[`collections/${slug}/owlpost.yml`] = strToU8(stringify(meta));
 
     const usedReqNames = new Set<string>();

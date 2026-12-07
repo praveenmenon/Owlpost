@@ -16,6 +16,7 @@ declare global {
         body?: string | ArrayBuffer | Uint8Array;
         bodyBase64?: string;
         timeoutMs?: number;
+        allowedRedirectHosts?: string[];
       }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
 
       // gRPC unary/streaming call (desktop only — runs directly from Electron main process)

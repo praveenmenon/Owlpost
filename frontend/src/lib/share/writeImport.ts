@@ -123,11 +123,19 @@ async function writeGuestCollection(
   }
 
   if (dh?.writeGuestProtos && Object.keys(files).length > 0) {
-    await dh.writeGuestProtos({
-      scope: 'collection',
-      collectionId: id,
-      files,
-    });
+    try {
+      await dh.writeGuestProtos({
+        scope: 'collection',
+        collectionId: id,
+        files,
+      });
+    } catch (e) {
+      const cleanup: string[] = [];
+      await deleteCollectionSafe(id, cleanup);
+      const extra = cleanup.length ? ` (${cleanup.join('; ')})` : '';
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new Error(`${msg}${extra}`);
+    }
   }
 
   return { ...saved, id };
@@ -283,11 +291,13 @@ function mergeEnvironmentKeys(
     const metaSecret = Object.entries(variableMeta).some(
       ([mk, meta]) => mk.toLowerCase() === k.toLowerCase() && meta?.isSecret === true,
     );
-    const looksSecret =
-      hasSecretKeyCaseInsensitive(secretKeys, k) ||
-      metaSecret ||
-      matchesSensitiveName(k) ||
-      looksLikeCredentialValue(v);
+    const explicitClear = hasKeyCaseInsensitive(variableMeta, k) && !metaSecret && !hasSecretKeyCaseInsensitive(secretKeys, k);
+    const looksSecret = explicitClear
+      ? looksLikeCredentialValue(v)
+      : hasSecretKeyCaseInsensitive(secretKeys, k) ||
+        metaSecret ||
+        matchesSensitiveName(k) ||
+        looksLikeCredentialValue(v);
     if (looksSecret) {
       if (!hasSecretKeyCaseInsensitive(secretKeys, k)) secretKeys.add(k);
       if (!hasKeyCaseInsensitive(variableMeta, k)) variableMeta[k] = { isSecret: true };
@@ -333,10 +343,13 @@ async function writeSelectedEnvironments(
         const secretKeys = new Set(env.secretKeys || []);
         const variableMeta = { ...(env.variableMeta || {}) };
         for (const [k, v] of Object.entries(env.variables || {})) {
-          const secret =
-            secretKeys.has(k) ||
-            variableMeta[k]?.isSecret === true ||
-            matchesSensitiveName(k);
+          const explicitSecret =
+            hasSecretKeyCaseInsensitive(secretKeys, k) || variableMeta[k]?.isSecret === true;
+          const explicitClear =
+            variableMeta[k]?.isSecret === false && !hasSecretKeyCaseInsensitive(secretKeys, k);
+          const secret = explicitClear
+            ? looksLikeCredentialValue(v)
+            : explicitSecret || matchesSensitiveName(k) || looksLikeCredentialValue(v);
           if (secret) {
             secretKeys.add(k);
             variableMeta[k] = { isSecret: true };

@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld("dh", {
     body?: string | Buffer;
     bodyBase64?: string;
     timeoutMs?: number;
+    allowedRedirectHosts?: string[];
   }) => ipcRenderer.invoke("dh:request", opts),
   grpcInvoke: (opts: {
     target: string;

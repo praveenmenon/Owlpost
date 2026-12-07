@@ -70,9 +70,15 @@ func (s *Service) CreateCollection(ctx context.Context, ownerID uuid.UUID, owner
 }
 
 // UpdateCollection updates an existing collection, scoped to the given owner.
-// ImportedFrom on the incoming collection is ignored.
+// Stored import provenance is kept. A client-supplied ImportedFrom is ignored.
 func (s *Service) UpdateCollection(ctx context.Context, ownerID uuid.UUID, ownerSub string, collection *types.Collection) error {
-	collection.ImportedFrom = nil
+	existing, err := s.collections.GetByID(ctx, collection.ID, ownerID, ownerSub)
+	if err != nil {
+		return err
+	}
+	if existing != collection {
+		collection.ImportedFrom = existing.ImportedFrom
+	}
 	collection.UpdatedAt = time.Now()
 	return s.collections.Update(ctx, collection, ownerID, ownerSub)
 }

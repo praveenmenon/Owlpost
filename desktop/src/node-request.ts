@@ -12,7 +12,46 @@ type NodeReq = {
   body?: string | Buffer;
   bodyBase64?: string; // optional base64 body for binary/protobuf
   timeoutMs?: number;  // per-request timeout (maps to RunRequest.timeoutSeconds)
+  allowedRedirectHosts?: string[];
 };
+
+function canonicalFetchHost(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.includes(":") ? `[${u.hostname}]` : u.hostname;
+    return u.port ? `${host}:${u.port}` : host;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchFollowingAllowlist(
+  url: string,
+  init: any,
+  allowed: string[],
+): Promise<Response> {
+  const allow = new Set(allowed.map((h) => h.trim().toLowerCase()).filter(Boolean));
+  let current = url;
+  let method = String(init.method || "GET");
+  let body = init.body;
+  for (let hop = 0; hop < 10; hop++) {
+    const resp = await net.fetch(current, { ...init, method, body, redirect: "manual" });
+    if (resp.status < 300 || resp.status >= 400) return resp;
+    const loc = resp.headers.get("location");
+    if (!loc) return resp;
+    const next = new URL(loc, current).toString();
+    const host = canonicalFetchHost(next);
+    if (!host || !allow.has(host.toLowerCase())) {
+      throw new Error("imported collection: redirect host not trusted");
+    }
+    if (resp.status === 303 || ((resp.status === 301 || resp.status === 302) && method !== "GET" && method !== "HEAD")) {
+      method = "GET";
+      body = undefined;
+    }
+    current = next;
+  }
+  throw new Error("stopped after 10 redirects");
+}
 
 function resolveUrl(url: string): string {
   // Absolute URLs pass through
@@ -270,7 +309,9 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
 
   let resp: Response;
   try {
-    resp = await net.fetch(fullUrl, init);
+    resp = req.allowedRedirectHosts
+      ? await fetchFollowingAllowlist(fullUrl, init, req.allowedRedirectHosts)
+      : await net.fetch(fullUrl, init);
   } catch (err) {
     throw err;
   }

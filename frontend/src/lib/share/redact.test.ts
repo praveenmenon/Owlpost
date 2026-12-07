@@ -24,6 +24,12 @@ describe('redactUrlQuery', () => {
     const r = redactUrlQuery(input, 'req');
     expect(r.value).toBe('{{baseUrl}}/x?api_key=&page={{p}}');
   });
+
+  it('classifies percent-encoded query names and values without rewriting them', () => {
+    const input = 'https://x/y?api%5Fkey=secret&note=Bearer%20abc';
+    const r = redactUrlQuery(input, 'req');
+    expect(r.value).toBe('https://x/y?api%5Fkey=&note=');
+  });
 });
 
 describe('redactRawJsonBody', () => {
@@ -31,6 +37,17 @@ describe('redactRawJsonBody', () => {
     const input = '{"password": "hunter2", "amount": {{amount}}}';
     const r = redactRawJsonBody(input, 'req');
     expect(r.value).toBe('{"password": "", "amount": {{amount}}}');
+  });
+
+  it('clears a secret whose value equals its key without dropping the key', () => {
+    const r = redactRawJsonBody('{"password":"password"}', 'req');
+    expect(r.value).toBe('{"password":""}');
+  });
+
+  it('warns when a sensitive key has a non-string value', () => {
+    const r = redactRawJsonBody('{"password":1234}', 'req');
+    expect(r.value).toBe('{"password":1234}');
+    expect(r.warnings.some((w) => w.kind === 'unredactable-secret')).toBe(true);
   });
 
   it('clears JWT under any key', () => {
@@ -53,6 +70,19 @@ describe('redactVariables', () => {
     expect(r.value.variables.accessToken).toBe('abc');
     expect(r.value.variableMeta.accessToken?.isSecret).toBe(false);
     expect(r.value.secretKeys).not.toContain('accessToken');
+  });
+
+  it('does not let Keep override an explicit secret of the same name', () => {
+    const r = redactVariables(
+      { accessToken: 'opaque-token' },
+      ['accessToken'],
+      { accessToken: { isSecret: true } },
+      'env:prod',
+      { keepKeys: new Set(['accessToken']) },
+    );
+    expect(r.value.variables.accessToken).toBe('');
+    expect(r.value.variableMeta.accessToken?.isSecret).toBe(true);
+    expect(r.value.secretKeys).toContain('accessToken');
   });
 
   it('still clears JWT on kept key', () => {

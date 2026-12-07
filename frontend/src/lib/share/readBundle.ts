@@ -392,7 +392,7 @@ export async function readShareBundle(compressed: Uint8Array): Promise<ShareBund
       protoFolderHints: entry.meta.protoFolderHints,
       requests,
       collectionProtos: entry.collectionProtos,
-      usedGlobalProtoPaths: Object.keys(globalProtos),
+      usedGlobalProtoPaths: entry.meta.usedGlobalProtoPaths ?? Object.keys(globalProtos),
       slug,
     });
   }

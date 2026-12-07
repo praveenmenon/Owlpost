@@ -41,6 +41,15 @@ describe('resolveUsedGlobals', () => {
     expect(r.usedPaths).toEqual([]);
   });
 
+  it('keeps an exact global path when another file shares the basename', () => {
+    const r = resolveUsedGlobals({
+      startingImports: { 'svc.proto': ['common/types.proto'] },
+      providedPaths: new Set(['svc.proto', 'custom/types.proto']),
+      globals: { 'common/types.proto': 'message T {}' },
+    });
+    expect(r.usedPaths).toEqual(['common/types.proto']);
+  });
+
   it('basename match only when unique', () => {
     const globals = {
       'one/money.proto': 'message M {}',

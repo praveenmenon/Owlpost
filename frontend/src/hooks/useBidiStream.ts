@@ -105,6 +105,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
   const [timeline, setTimeline] = useState<UnifiedTimelineEntry[]>([]);
   const messagesSentRef = useRef(0);
   const streamIdRef = useRef<string | null>(null);
+  const startGuardRef = useRef(false);
   const unsubscribeRef = useRef<(() => void)[]>([]);
   const streamOwnerRequestIdRef = useRef<string | null>(null);
 
@@ -145,10 +146,16 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
 
   const startStream = useCallback(async () => {
     const canStart = streamState.status === "idle" || streamState.status === "error" || streamState.status === "ended";
-    if (!canStart) return;
+    if (!canStart || startGuardRef.current) return;
+    startGuardRef.current = true;
+    setStreamState((s) => ({ ...s, status: "connecting", error: null }));
     if (opts.beforeConnect) {
       const ok = await opts.beforeConnect();
-      if (!ok) return;
+      if (!ok) {
+        startGuardRef.current = false;
+        setStreamState((s) => ({ ...s, status: "idle", error: null }));
+        return;
+      }
     }
     setTimeline([]);
     setMessages((prev) =>
@@ -162,7 +169,6 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
         streamPosition: null,
       }))
     );
-    setStreamState((s) => ({ ...s, status: "connecting", error: null }));
     try {
       const { streamId } = await openBidiStream({
         resolvedUrl: opts.resolvedUrl,
@@ -174,6 +180,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
       messagesSentRef.current = 0;
       streamIdRef.current = streamId;
       streamOwnerRequestIdRef.current = opts.requestId;
+      startGuardRef.current = false;
       setStreamState({ status: "connected", streamId, startTime: new Date(), endTime: null, messagesSent: 0, error: null });
       addTimelineEntry("stream_opened", null, "Stream opened", { streamId });
 
@@ -214,6 +221,7 @@ export function useBidiStream(opts: UseBidiStreamOptions): UseBidiStreamReturn {
       });
       unsubscribeRef.current = [unChunk, unEnd, unError];
     } catch (err: unknown) {
+      startGuardRef.current = false;
       const message = err instanceof Error ? err.message : "Failed to open stream";
       setStreamState((s) => ({ ...s, status: "error", error: { code: "CONNECT", message } }));
       addTimelineEntry("error", null, message, {});

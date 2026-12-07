@@ -83,9 +83,6 @@ func ExecuteSavedRequest(
 	if inv, reason := Invocable(req, reg, nil); !inv {
 		return nil, fmt.Errorf("request not invocable: %s", reason)
 	}
-	if ok, reason := CheckImportedHostTrust(col, req, cfg); !ok {
-		return nil, fmt.Errorf("request not invocable: %s", reason)
-	}
 	res := ResolveOrAsk(col, req, cfg)
 	vars, err := FinalizeVariables(res, agentVars)
 	if err != nil {
@@ -94,6 +91,12 @@ func ExecuteSavedRequest(
 	runReq, err := SavedRequestToRunReq(col, req, vars, reg)
 	if err != nil {
 		return nil, err
+	}
+	if ok, reason := AssertImportedExecutionHost(col, runReq.URL); !ok {
+		return nil, fmt.Errorf("request not invocable: %s", reason)
+	}
+	if col != nil && col.ImportedFrom != nil {
+		runReq.CheckRedirect = RedirectChecker(col.ImportedFrom.TrustedHosts)
 	}
 	varNames := sortedVarNames(vars)
 	out := &SavedRequestRun{

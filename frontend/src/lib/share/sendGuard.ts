@@ -28,7 +28,8 @@ export function hostFromResolvedUrl(resolvedUrl: string): string | null {
     // Absolute URL
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) {
       const u = new URL(raw);
-      return u.port ? `${u.hostname}:${u.port}` : u.hostname;
+      const host = u.hostname.includes(':') ? `[${u.hostname}]` : u.hostname;
+      return u.port ? `${host}:${u.port}` : host;
     }
     // gRPC host:port or host
     const withoutPath = raw.split('/')[0];
@@ -82,6 +83,10 @@ export async function ensureImportedHostTrusted(
   });
   if (!allowed) return { ok: false, cancelled: true };
 
-  await deps.addTrustedHost(collection!.id, host);
+  try {
+    await deps.addTrustedHost(collection!.id, host);
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
   return { ok: true, host };
 }

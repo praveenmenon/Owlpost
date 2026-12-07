@@ -156,6 +156,8 @@ export interface RunRequest {
   variables: Record<string, string>;
   collectionId?: string;
   requestId?: string;
+  /** Imported collections: redirects may only land on these hosts. */
+  allowedRedirectHosts?: string[];
   ownerSub?: string;
   /** gRPC method type – used to select unary vs streaming call path */
   methodType?: 'UNARY' | 'SERVER_STREAMING' | 'CLIENT_STREAMING' | 'BIDI_STREAMING';

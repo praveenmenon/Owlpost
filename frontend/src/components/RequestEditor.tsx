@@ -165,6 +165,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     }
   }, [ownerSub]);
   const queryClient = useQueryClient();
+  const trustedHostsRef = useRef<string[]>(collection?.importedFrom?.trustedHosts || []);
+  useEffect(() => {
+    trustedHostsRef.current = collection?.importedFrom?.trustedHosts || [];
+  }, [collection?.importedFrom?.trustedHosts]);
   const lastRequestIdRef = useRef<string | null>(null);
   const lastCollectionIdRef = useRef<string>('');
   const lastLoadedRequestKeyRef = useRef<string>('');
@@ -1006,6 +1010,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           );
         },
         addTrustedHost: async (collectionId, host) => {
+          const remember = (importedFrom: NonNullable<Collection['importedFrom']>) => {
+            trustedHostsRef.current = importedFrom.trustedHosts || [];
+            queryClient.setQueryData<Collection[] | undefined>('collections', (old) =>
+              (old || []).map((c) => (c.id === collectionId ? { ...c, importedFrom } : c)),
+            );
+          };
           if (isGuestLocalMode()) {
             const current = await resolveWorkspaceBackend().getCollection(collectionId);
             const importedFrom = {
@@ -1015,11 +1025,17 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
             await resolveWorkspaceBackend().updateCollection(collectionId, {
               importedFrom,
             } as Partial<Collection>);
+            remember(importedFrom);
             return;
           }
+          const importedFrom = {
+            ...(collection?.importedFrom || { sourceId: '', exportedAt: '' }),
+            trustedHosts: [...new Set([...(trustedHostsRef.current || []), host])],
+          };
           await collectionsApi.update(collectionId, {
             trustedHostsAdd: [host],
           } as Partial<Collection> & { trustedHostsAdd?: string[] });
+          remember(importedFrom);
         },
       },
     );
@@ -1450,6 +1466,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       } as any;
 
       (requestData as any).collectionId = collection?.id || undefined;
+      if (collection?.importedFrom?.sourceId) {
+        (requestData as any).allowedRedirectHosts = [...trustedHostsRef.current];
+      }
       (requestData as any).requestId = effectiveRequestId;
       (requestData as any).ownerSub = ownerSub || undefined;
       if (isGrpcUi) {

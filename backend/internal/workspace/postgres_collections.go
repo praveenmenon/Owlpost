@@ -348,6 +348,9 @@ func (r *PostgresCollectionsRepository) Create(ctx context.Context, ownerID uuid
 		desc = sql.NullString{String: c.Description, Valid: true}
 	}
 
+	if c.ImportedFrom != nil && strings.TrimSpace(c.ImportedFrom.SourceID) != "" && !r.hasImportedFromColumn() {
+		return fmt.Errorf("imported collection provenance cannot be stored")
+	}
 	if r.hasImportedFromColumn() {
 		importedJSON := marshalImportedFrom(c.ImportedFrom)
 		if _, err := r.pool.Exec(ctx,
@@ -373,15 +376,34 @@ func (r *PostgresCollectionsRepository) AddTrustedHosts(ctx context.Context, id 
 	if !r.hasImportedFromColumn() {
 		return fmt.Errorf("imported_from column not available")
 	}
-	col, err := r.GetByID(ctx, id, ownerID, ownerSub)
+	collectionID, err := parseCollectionID(id)
 	if err != nil {
 		return err
 	}
-	if col.ImportedFrom == nil {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin trusted hosts update: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	ownerWhere := collectionsOwnerWhereSQL(2, 3)
+	var raw []byte
+	err = tx.QueryRow(ctx,
+		`SELECT imported_from FROM collections WHERE id=$1 AND `+ownerWhere+` FOR UPDATE`,
+		collectionID, ownerID, ownerSub,
+	).Scan(&raw)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrCollectionNotFound
+		}
+		return fmt.Errorf("lock trusted hosts: %w", err)
+	}
+	imported := parseImportedFromJSON(raw)
+	if imported == nil {
 		return fmt.Errorf("collection is not imported")
 	}
 	seen := map[string]bool{}
-	for _, h := range col.ImportedFrom.TrustedHosts {
+	for _, h := range imported.TrustedHosts {
 		seen[strings.ToLower(strings.TrimSpace(h))] = true
 	}
 	for _, h := range hosts {
@@ -394,21 +416,19 @@ func (r *PostgresCollectionsRepository) AddTrustedHosts(ctx context.Context, id 
 			continue
 		}
 		seen[key] = true
-		col.ImportedFrom.TrustedHosts = append(col.ImportedFrom.TrustedHosts, h)
+		imported.TrustedHosts = append(imported.TrustedHosts, h)
 	}
-	collectionID, err := parseCollectionID(id)
-	if err != nil {
-		return err
-	}
-	ownerWhere := collectionsOwnerWhereSQL(3, 4)
-	ct, err := r.pool.Exec(ctx,
-		`UPDATE collections SET imported_from=$2 WHERE id=$1 AND `+ownerWhere,
-		collectionID, marshalImportedFrom(col.ImportedFrom), ownerID, ownerSub)
+	ct, err := tx.Exec(ctx,
+		`UPDATE collections SET imported_from=$2 WHERE id=$1 AND `+collectionsOwnerWhereSQL(3, 4),
+		collectionID, marshalImportedFrom(imported), ownerID, ownerSub)
 	if err != nil {
 		return fmt.Errorf("update trusted hosts: %w", err)
 	}
 	if ct.RowsAffected() == 0 {
 		return ErrCollectionNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit trusted hosts: %w", err)
 	}
 	return nil
 }
