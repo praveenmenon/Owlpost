@@ -1,7 +1,7 @@
 import { collectionProtobufApi, environmentsApi } from '../api';
 import { isGuestLocalMode } from '../config';
 import { resolveWorkspaceBackend } from '../workspaceBackend';
-import { extractProtoImports, resolveUsedGlobals } from './protoDeps';
+import { extractProtoImports, resolveUsedGlobals, seedGlobalsForSymbols } from './protoDeps';
 import type { ProtoFolderHint } from './types';
 import type { Collection, Environment } from '../types';
 
@@ -65,6 +65,18 @@ async function readGuestProtos(collectionId: string): Promise<{
     return { collection: {}, global: {}, rootImports: {} };
   }
   return dh.readGuestProtos({ collectionId });
+}
+
+function requestProtoSymbols(col: Collection): string[] {
+  const out: string[] = [];
+  for (const req of col.requests || []) {
+    for (const raw of [req.protoMessage, req.responseType, req.errorResponseType, req.grpcFullMethod]) {
+      const symbol = String(raw || '').trim().replace(/^\./, '');
+      if (!symbol) continue;
+      out.push(symbol.includes('/') ? symbol.split('/')[0] : symbol);
+    }
+  }
+  return out;
 }
 
 async function protoFolderHints(roots: string[]): Promise<ProtoFolderHint[]> {
@@ -142,12 +154,18 @@ export async function gatherExportData(
         for (const [path, imports] of Object.entries(protos.rootImports)) {
           startingImports[path] = imports;
         }
+        const seeded = seedGlobalsForSymbols({
+          symbols: requestProtoSymbols(col),
+          collectionFiles: protos.collection,
+          globals: protos.global,
+          startingImports,
+        });
         const resolved = resolveUsedGlobals({
           startingImports,
           providedPaths: provided,
           globals: protos.global,
         });
-        usedGlobalsByCollection[col.id] = resolved.usedPaths;
+        usedGlobalsByCollection[col.id] = [...new Set([...resolved.usedPaths, ...seeded])].sort();
         matchedByBasenameByCollection[col.id] = resolved.matchedByBasename;
         for (const m of resolved.missing) {
           warnings.push(`Missing proto import "${m}" for collection "${col.name}"`);
@@ -181,12 +199,18 @@ export async function gatherExportData(
         for (const [path, content] of Object.entries(colProtos)) {
           startingImports[path] = extractProtoImports(content);
         }
+        const seeded = seedGlobalsForSymbols({
+          symbols: requestProtoSymbols(col),
+          collectionFiles: colProtos,
+          globals,
+          startingImports,
+        });
         const resolved = resolveUsedGlobals({
           startingImports,
           providedPaths: new Set(Object.keys(colProtos)),
           globals,
         });
-        usedGlobalsByCollection[col.id] = resolved.usedPaths;
+        usedGlobalsByCollection[col.id] = [...new Set([...resolved.usedPaths, ...seeded])].sort();
         matchedByBasenameByCollection[col.id] = resolved.matchedByBasename;
         for (const m of resolved.missing) {
           warnings.push(`Missing proto import "${m}" for collection "${col.name}"`);

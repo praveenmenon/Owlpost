@@ -59,7 +59,7 @@ function methodTypeFromStreams(
 const PACKAGE_RE = /\bpackage\s+([A-Za-z_][\w.]*)\s*;/;
 const SERVICE_RE = /\bservice\s+([A-Za-z_]\w*)\s*\{/g;
 const RPC_RE =
-  /\brpc\s+([A-Za-z_]\w*)\s*\(\s*(stream\s+)?([A-Za-z_][\w.]*)\s*\)\s*returns\s*\(\s*(stream\s+)?([A-Za-z_][\w.]*)\s*\)/g;
+  /\brpc\s+([A-Za-z_]\w*)\s*\(\s*(stream\s+)?(\.?[A-Za-z_][\w.]*)\s*\)\s*returns\s*\(\s*(stream\s+)?(\.?[A-Za-z_][\w.]*)\s*\)/g;
 
 function findMatchingBrace(src: string, openIdx: number): number {
   let depth = 0;

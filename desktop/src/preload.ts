@@ -249,8 +249,12 @@ contextBridge.exposeInMainWorld("dh", {
   deleteGuestRequest: (payload: { collectionId: string; requestId: string }) =>
     ipcRenderer.invoke("dh:guest-request-delete", payload),
   listGuestEnvironments: () => ipcRenderer.invoke("dh:guest-environments-list"),
-  saveGuestEnvironment: (env: { name: string; variables?: Record<string, string>; secretKeys?: string[] }) =>
-    ipcRenderer.invoke("dh:guest-environment-save", env),
+  saveGuestEnvironment: (env: {
+    name: string;
+    variables?: Record<string, string>;
+    secretKeys?: string[];
+    variableMeta?: Record<string, { isSecret?: boolean }>;
+  }) => ipcRenderer.invoke("dh:guest-environment-save", env),
   deleteGuestEnvironment: (name: string) => ipcRenderer.invoke("dh:guest-environment-delete", name),
   openProtoFolder: () => ipcRenderer.invoke("dh:open-proto-folder") as Promise<string | null>,
   copyGuestProto: (sourcePath: string, collectionId?: string) =>

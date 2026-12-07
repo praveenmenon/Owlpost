@@ -18,8 +18,13 @@ type NodeReq = {
 function canonicalFetchHost(raw: string): string | null {
   try {
     const u = new URL(raw);
-    const host = u.hostname.includes(":") ? `[${u.hostname}]` : u.hostname;
-    return u.port ? `${host}:${u.port}` : host;
+    // Node's URL.hostname already includes brackets for IPv6. Wrapping again
+    // produces [[::1]], which never matches the allowlist.
+    let hostname = u.hostname;
+    if (!(hostname.startsWith("[") && hostname.endsWith("]")) && hostname.includes(":")) {
+      hostname = `[${hostname}]`;
+    }
+    return u.port ? `${hostname}:${u.port}` : hostname;
   } catch {
     return null;
   }
@@ -72,7 +77,10 @@ async function fetchFollowingAllowlist(
     if (!host || !allow.has(host.toLowerCase())) {
       throw new Error("imported collection: redirect host not trusted");
     }
-    if (resp.status === 303 || ((resp.status === 301 || resp.status === 302) && method !== "GET" && method !== "HEAD")) {
+    const upper = method.toUpperCase();
+    // Fetch: 301/302 rewrite only POST. 303 rewrites every method except GET and HEAD.
+    if (((resp.status === 301 || resp.status === 302) && upper === "POST") ||
+        (resp.status === 303 && upper !== "GET" && upper !== "HEAD")) {
       method = "GET";
       body = undefined;
     }

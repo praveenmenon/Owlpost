@@ -26,6 +26,18 @@ describe('parseProtoMethodsFromFiles', () => {
     ]);
   });
 
+  it('accepts a leading dot on message types', () => {
+    const src = `
+syntax = "proto3";
+package pkg;
+service S {
+  rpc Ping (.pkg.Request) returns (.pkg.Response);
+}
+`;
+    const { methods } = parseProtoMethodsFromFiles({ 's.proto': src });
+    expect(methods.map((m) => [m.inputType, m.outputType])).toEqual([['.pkg.Request', '.pkg.Response']]);
+  });
+
   it('ignores rpc inside comments', () => {
     const src = `
 syntax = "proto3";

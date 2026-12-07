@@ -46,6 +46,44 @@ export type ResolveUsedGlobalsResult = {
  * Transitive global proto resolution for share export.
  * Exact relative path wins; basename fallback only when unique.
  */
+/** package.Name and bare Name for message, enum, and service declarations. */
+export function protoDeclaredNames(content: string): string[] {
+  const pkg = content.match(/^\s*package\s+([A-Za-z_][\w.]*)\s*;/m)?.[1] || '';
+  const names = [...content.matchAll(/\b(?:message|enum|service)\s+([A-Za-z_]\w*)/g)].map((m) => m[1]);
+  const out: string[] = [];
+  for (const name of names) {
+    out.push(name);
+    if (pkg) out.push(`${pkg}.${name}`);
+  }
+  return out;
+}
+
+/**
+ * When a saved request names a type that lives only in a global proto, seed
+ * that file so its contents and imports are included in the export.
+ */
+export function seedGlobalsForSymbols(input: {
+  symbols: string[];
+  collectionFiles: Record<string, string>;
+  globals: Record<string, string>;
+  startingImports: Record<string, string[]>;
+}): string[] {
+  const have = new Set<string>();
+  for (const content of Object.values(input.collectionFiles)) {
+    for (const name of protoDeclaredNames(content)) have.add(name);
+  }
+  const wanted = input.symbols.map((s) => s.replace(/^\./, '').trim()).filter(Boolean);
+  const seeded: string[] = [];
+  for (const [path, content] of Object.entries(input.globals)) {
+    if (input.startingImports[path]) continue;
+    const decls = new Set(protoDeclaredNames(content));
+    if (!wanted.some((s) => decls.has(s) && !have.has(s))) continue;
+    input.startingImports[path] = extractProtoImports(content);
+    seeded.push(path);
+  }
+  return seeded;
+}
+
 export function resolveUsedGlobals(input: ResolveUsedGlobalsInput): ResolveUsedGlobalsResult {
   const globalByPath = new Map<string, string>();
   const globalByBase = new Map<string, string[]>();

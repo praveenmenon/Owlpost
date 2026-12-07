@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractProtoImports, resolveUsedGlobals } from './protoDeps';
+import { extractProtoImports, resolveUsedGlobals, seedGlobalsForSymbols } from './protoDeps';
 
 describe('extractProtoImports', () => {
   it('parses import public and ignores comments', () => {
@@ -11,6 +11,31 @@ import "b.proto";
 /* import "c.proto"; */
 `;
     expect(extractProtoImports(content)).toEqual(['a.proto', 'b.proto']);
+  });
+});
+
+describe('seedGlobalsForSymbols', () => {
+  it('includes a global service proto referenced only by a saved request', () => {
+    const startingImports: Record<string, string[]> = {};
+    const seeded = seedGlobalsForSymbols({
+      symbols: ['pkg.Echo'],
+      collectionFiles: {},
+      globals: {
+        'echo.proto': 'syntax = "proto3";\npackage pkg;\nservice Echo { rpc Ping (M) returns (M); }\nimport "common.proto";',
+        'common.proto': 'syntax = "proto3";\nmessage M {}',
+      },
+      startingImports,
+    });
+    const resolved = resolveUsedGlobals({
+      startingImports,
+      providedPaths: new Set(),
+      globals: {
+        'echo.proto': 'syntax = "proto3";\npackage pkg;\nservice Echo { rpc Ping (M) returns (M); }\nimport "common.proto";',
+        'common.proto': 'syntax = "proto3";\nmessage M {}',
+      },
+    });
+    expect(seeded).toEqual(['echo.proto']);
+    expect([...new Set([...resolved.usedPaths, ...seeded])].sort()).toEqual(['common.proto', 'echo.proto']);
   });
 });
 

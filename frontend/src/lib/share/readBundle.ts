@@ -369,8 +369,8 @@ export async function readShareBundle(compressed: Uint8Array): Promise<ShareBund
     // Redact again on import
     const varsR = redactVariables(
       entry.meta.variables,
-      undefined,
-      undefined,
+      entry.meta.secretKeys,
+      entry.meta.variableMeta,
       `collection:${entry.meta.name}`,
     );
     clears.push(...varsR.clears);
@@ -387,6 +387,8 @@ export async function readShareBundle(compressed: Uint8Array): Promise<ShareBund
       name: entry.meta.name,
       description: entry.meta.description,
       variables: varsR.value.variables,
+      secretKeys: varsR.value.secretKeys.length ? varsR.value.secretKeys : undefined,
+      variableMeta: Object.keys(varsR.value.variableMeta).length ? varsR.value.variableMeta : undefined,
       sourceId: entry.meta.sourceId,
       exportedAt: entry.meta.exportedAt,
       protoFolderHints: entry.meta.protoFolderHints,

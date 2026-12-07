@@ -37,6 +37,8 @@ export type ShareCollection = {
   name: string;
   description?: string;
   variables?: Record<string, string>;
+  secretKeys?: string[];
+  variableMeta?: Record<string, { isSecret?: boolean }>;
   sourceId: string;
   exportedAt: string;
   protoFolderHints?: ProtoFolderHint[];

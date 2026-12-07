@@ -323,6 +323,50 @@ describe('writeImportedBundle guest', () => {
     expect(merged.variables.API_URL).toBeUndefined();
   });
 
+  it('does not mark an existing environment value as secret', async () => {
+    const update = vi.mocked(environmentsApi.update);
+    update.mockClear();
+
+    await writeImportedBundle({
+      bundle: {
+        manifest: { formatVersion: 1, exportedAt: 't', scope: 'collection' },
+        collections: [
+          {
+            name: 'C',
+            sourceId: 'src',
+            exportedAt: 't',
+            requests: [{ name: 'R', method: 'GET', url: 'https://x' }],
+          },
+        ],
+        environments: [
+          {
+            name: 'dev',
+            variables: { PUBLIC: '', EXTRA: '1' },
+            secretKeys: ['PUBLIC'],
+            variableMeta: { PUBLIC: { isSecret: true } },
+          },
+        ],
+        globalProtos: {},
+        clears: [],
+        warnings: [],
+      },
+      selectedEnvironmentNames: ['dev'],
+      existingCollections: [],
+      existingEnvironments: [
+        { name: 'dev', variables: { PUBLIC: 'existing' }, secretKeys: [] },
+      ],
+      ownerSub: '',
+    });
+
+    const merged = update.mock.calls[0][1] as {
+      variables: Record<string, string>;
+      secretKeys?: string[];
+    };
+    expect(merged.variables.PUBLIC).toBe('existing');
+    expect(merged.secretKeys || []).not.toContain('PUBLIC');
+    expect(merged.variables.EXTRA).toBe('1');
+  });
+
   it('records environmentErrors when environmentsApi throws', async () => {
     vi.mocked(environmentsApi.create).mockRejectedValueOnce(new Error('disk full'));
 

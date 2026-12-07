@@ -994,8 +994,17 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const isBidiStreaming = activeRpcMethod?.methodType === 'BIDI_STREAMING';
 
   const guardImportedHost = React.useCallback(async (): Promise<boolean> => {
+    const collectionForGuard = collection?.importedFrom
+      ? {
+          ...collection,
+          importedFrom: {
+            ...collection.importedFrom,
+            trustedHosts: trustedHostsRef.current,
+          },
+        }
+      : collection;
     const result = await ensureImportedHostTrusted(
-      collection,
+      collectionForGuard,
       resolvedUrl || url || '',
       [
         ...Object.keys(collection?.variables || {}),

@@ -1278,9 +1278,19 @@ function registerCoreDesktopIpcHandlers(): void {
     return { ok: true };
   });
   ipcMain.handle("dh:guest-environments-list", () => listLocalEnvironments());
-  ipcMain.handle("dh:guest-environment-save", (_evt, env: { name: string; variables?: Record<string, string>; secretKeys?: string[] }) => {
+  ipcMain.handle("dh:guest-environment-save", (_evt, env: {
+    name: string;
+    variables?: Record<string, string>;
+    secretKeys?: string[];
+    variableMeta?: Record<string, { isSecret?: boolean }>;
+  }) => {
     if (!env?.name) throw new Error("environment name is required");
-    return saveLocalEnvironment({ name: env.name, variables: env.variables || {}, secretKeys: env.secretKeys });
+    return saveLocalEnvironment({
+      name: env.name,
+      variables: env.variables || {},
+      secretKeys: env.secretKeys,
+      variableMeta: env.variableMeta,
+    });
   });
   ipcMain.handle("dh:guest-environment-delete", (_evt, name: unknown) => {
     if (typeof name !== "string" || !name.trim()) throw new Error("environment name is required");

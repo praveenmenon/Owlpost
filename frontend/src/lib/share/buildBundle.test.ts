@@ -102,4 +102,43 @@ describe('buildShareBundle', () => {
     expect(bundle.environments[0].variables.accessToken).toBe('');
     expect(bundle.environments[0].variables.baseUrl).toBe('https://api');
   });
+
+  it('keeps distinct slugs and environment files when sanitized names collide', async () => {
+    const bundle = buildShareBundle({
+      collections: [
+        baseCollection({ id: 'aaaaaaaa-1', name: 'Billing' }),
+        baseCollection({ id: '12345678-b', name: 'Billing' }),
+        baseCollection({ id: '12345678-c', name: 'Billing' }),
+      ],
+      environments: [
+        { name: 'dev/eu', variables: { A: '1' } },
+        { name: 'dev_eu', variables: { B: '2' } },
+      ],
+      selectedEnvironmentNames: ['dev/eu', 'dev_eu'],
+      scope: 'all',
+      collectionProtos: {},
+      globalProtos: {},
+      usedGlobalsByCollection: {},
+    });
+    expect(new Set(bundle.collections.map((c) => c.slug)).size).toBe(3);
+    const read = await readShareBundle(zipShareBundle(bundle));
+    expect(read.collections).toHaveLength(3);
+    expect(read.environments.map((e) => e.name).sort()).toEqual(['dev/eu', 'dev_eu']);
+  });
+
+  it('keeps a non-secret collection variable across import', async () => {
+    const bundle = buildShareBundle({
+      collections: [baseCollection({ variables: { authMode: 'oauth', baseUrl: 'https://x' } })],
+      environments: [],
+      selectedEnvironmentNames: [],
+      scope: 'collection',
+      collectionProtos: {},
+      globalProtos: {},
+      usedGlobalsByCollection: {},
+      keepKeys: new Set(['authMode']),
+    });
+    expect(bundle.collections[0].variables?.authMode).toBe('oauth');
+    const read = await readShareBundle(zipShareBundle(bundle));
+    expect(read.collections[0].variables?.authMode).toBe('oauth');
+  });
 });

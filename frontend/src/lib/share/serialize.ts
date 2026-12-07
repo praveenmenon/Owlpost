@@ -38,11 +38,19 @@ export function serializeCollectionMeta(input: {
   exportedAt: string;
   protoFolderHints?: ProtoFolderHint[];
   variables?: Record<string, string>;
+  secretKeys?: string[];
+  variableMeta?: Record<string, { isSecret?: boolean }>;
 }): Omit<ShareCollection, 'requests' | 'collectionProtos' | 'usedGlobalProtoPaths' | 'slug'> {
+  const variableMeta: Record<string, { isSecret: boolean }> = {};
+  for (const [k, v] of Object.entries(input.variableMeta || {})) {
+    if (v && typeof v.isSecret === 'boolean') variableMeta[k] = { isSecret: v.isSecret };
+  }
   return {
     name: input.collection.name,
     description: input.collection.description || undefined,
     variables: input.variables,
+    secretKeys: input.secretKeys?.length ? [...input.secretKeys] : undefined,
+    variableMeta: Object.keys(variableMeta).length ? variableMeta : undefined,
     sourceId: input.collection.id,
     exportedAt: input.exportedAt,
     protoFolderHints: input.protoFolderHints?.length ? input.protoFolderHints : undefined,
@@ -87,6 +95,8 @@ export function readCollectionFields(raw: unknown): {
   name: string;
   description?: string;
   variables?: Record<string, string>;
+  secretKeys?: string[];
+  variableMeta?: Record<string, { isSecret: boolean }>;
   sourceId: string;
   exportedAt: string;
   protoFolderHints?: ProtoFolderHint[];
@@ -119,10 +129,23 @@ export function readCollectionFields(raw: unknown): {
   const usedGlobalProtoPaths = Array.isArray(src.usedGlobalProtoPaths)
     ? src.usedGlobalProtoPaths.map((p) => String(p)).filter(Boolean)
     : undefined;
+  const secretKeys = Array.isArray(src.secretKeys)
+    ? src.secretKeys.map((k) => String(k)).filter(Boolean)
+    : undefined;
+  const variableMeta: Record<string, { isSecret: boolean }> = {};
+  if (src.variableMeta && typeof src.variableMeta === 'object' && !Array.isArray(src.variableMeta)) {
+    for (const [k, v] of Object.entries(src.variableMeta as Record<string, unknown>)) {
+      if (v && typeof v === 'object' && 'isSecret' in (v as object)) {
+        variableMeta[k] = { isSecret: !!(v as { isSecret?: boolean }).isSecret };
+      }
+    }
+  }
   return {
     name,
     description: src.description ? String(src.description) : undefined,
     variables,
+    secretKeys,
+    variableMeta: Object.keys(variableMeta).length ? variableMeta : undefined,
     sourceId,
     exportedAt: String(src.exportedAt || ''),
     protoFolderHints,

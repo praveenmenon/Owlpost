@@ -59,6 +59,19 @@ describe('redactRawJsonBody', () => {
     ]);
   });
 
+  it('clears a credential stored as an array element', () => {
+    const r = redactRawJsonBody('{"items":["Bearer abc"]}', 'req');
+    expect(r.value).toBe('{"items":[""]}');
+  });
+
+  it('does not offer Keep for a request field clear', () => {
+    const r = redactRequest(
+      { name: 'R', method: 'GET', url: 'https://x', headers: [{ key: 'X-Token', value: 'abc' }] },
+    );
+    expect(r.clears.some((c) => c.keepable)).toBe(false);
+    expect(r.value.headers?.[0].value).toBe('');
+  });
+
   it('does not treat a secret name inside a string value as a key', () => {
     const r = redactRawJsonBody('{"bio":"he said \\"password\\": 1"}', 'req');
     expect(r.warnings.filter((w) => w.kind === 'unredactable-secret')).toEqual([]);

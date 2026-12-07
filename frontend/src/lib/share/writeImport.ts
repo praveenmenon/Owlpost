@@ -278,10 +278,13 @@ function mergeEnvironmentKeys(
   const variableMeta = { ...(existing.variableMeta || {}) };
 
   for (const [k, meta] of Object.entries(incoming.variableMeta || {})) {
-    if (hasKeyCaseInsensitive(variableMeta, k)) continue;
+    // An existing local value keeps its classification. Incoming secret
+    // metadata must not turn it into a secret and wipe it on save.
+    if (hasKeyCaseInsensitive(variables, k) || hasKeyCaseInsensitive(variableMeta, k)) continue;
     variableMeta[k] = { isSecret: !!meta.isSecret };
   }
   for (const k of incoming.secretKeys || []) {
+    if (hasKeyCaseInsensitive(variables, k)) continue;
     if (!hasSecretKeyCaseInsensitive(secretKeys, k)) secretKeys.add(k);
   }
 

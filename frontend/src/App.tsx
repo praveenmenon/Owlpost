@@ -768,7 +768,9 @@ function MainArea({
         (updated.requests?.length ?? 0) !== (prev.requests?.length ?? 0) ||
         stats?.itemCount !== prevStats?.itemCount ||
         stats?.rpcMethodCount !== prevStats?.rpcMethodCount ||
-        stats?.protosReady !== prevStats?.protosReady;
+        stats?.protosReady !== prevStats?.protosReady ||
+        (updated.importedFrom?.trustedHosts || []).join('\0') !==
+          (prev.importedFrom?.trustedHosts || []).join('\0');
       return needsSync ? updated : prev;
     });
     // Check if selected request still exists in updated collection (RPC ids are always valid per collection)

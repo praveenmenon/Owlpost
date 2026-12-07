@@ -257,12 +257,61 @@ export function redactRawJsonBody(
     last = m.index + full.length;
   }
   out += body.slice(last);
+  out = clearLooseCredentialStrings(out, where, clears);
   warnUnredactableJson(body, where, warnings);
 
   // Warn on credential-looking substrings that weren't cleared as string pairs
   // (e.g. JWT as bare text). Plan: warn only for unmatched patterns is covered
   // by looking at remaining JWT/private-key after redaction of known pairs.
   return { value: out, clears, warnings };
+}
+
+/** Credential-looking strings that are not object keys, such as array elements. */
+function clearLooseCredentialStrings(body: string, where: string, clears: ShareClear[]): string {
+  let i = 0;
+  let result = '';
+  const n = body.length;
+  while (i < n) {
+    if (body[i] !== '"') {
+      result += body[i];
+      i++;
+      continue;
+    }
+    const start = i;
+    i++;
+    while (i < n) {
+      if (body[i] === '\\') {
+        i += 2;
+        continue;
+      }
+      if (body[i] === '"') {
+        i++;
+        break;
+      }
+      i++;
+    }
+    const lit = body.slice(start, i);
+    let j = i;
+    while (j < n && /\s/.test(body[j])) j++;
+    if (body[j] === ':') {
+      result += lit;
+      continue;
+    }
+    let value = '';
+    try {
+      value = JSON.parse(lit) as string;
+    } catch {
+      result += lit;
+      continue;
+    }
+    if (!looksLikeCredentialValue(value)) {
+      result += lit;
+      continue;
+    }
+    result += '""';
+    clears.push({ where, key: 'value', nameOnly: false, keepable: false });
+  }
+  return result;
 }
 
 /**
@@ -334,8 +383,8 @@ export function redactBodyFields(
       const trimmed = value.trim();
       if (trimmed && (trimmed.startsWith('{') || trimmed.startsWith('[') || /^-?\d+(\.\d+)?$/.test(trimmed))) {
         warnings.push({
-          kind: 'body-unredacted',
-          message: `Sensitive body field "${b.path}" holds a non-string value and was left unchanged`,
+          kind: 'unredactable-secret',
+          message: `Cannot share: sensitive body field "${b.path}" holds a non-string value that cannot be cleared without rewriting it.`,
         });
         return { ...b };
       }
@@ -375,7 +424,9 @@ export function redactRequest(
   clears.push(...bodyR.clears);
   warnings.push(...bodyR.warnings);
 
-  void opts; // keepKeys apply at variable level, not request fields
+  // Keep applies to variables only. Request-field clears stay forced.
+  for (const c of clears) c.keepable = false;
+  void opts;
 
   return {
     value: {

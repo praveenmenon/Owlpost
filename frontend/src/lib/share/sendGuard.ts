@@ -20,6 +20,20 @@ export type SendGuardDeps = {
   addTrustedHost: (collectionId: string, host: string) => Promise<void>;
 };
 
+/**
+ * Canonical host for trust checks. Node's URL.hostname already brackets IPv6;
+ * Chromium's does not. Default ports are omitted.
+ */
+export function formatURLHost(u: URL): string {
+  let hostname = u.hostname;
+  if (hostname.startsWith('[') && hostname.endsWith(']')) {
+    // already bracketed
+  } else if (hostname.includes(':')) {
+    hostname = `[${hostname}]`;
+  }
+  return u.port ? `${hostname}:${u.port}` : hostname;
+}
+
 /** Extract hostname (and port if present) from a resolved URL or gRPC target. */
 export function hostFromResolvedUrl(resolvedUrl: string): string | null {
   const raw = String(resolvedUrl || '').trim();
@@ -28,8 +42,7 @@ export function hostFromResolvedUrl(resolvedUrl: string): string | null {
     // Absolute URL
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) {
       const u = new URL(raw);
-      const host = u.hostname.includes(':') ? `[${u.hostname}]` : u.hostname;
-      return u.port ? `${host}:${u.port}` : host;
+      return formatURLHost(u);
     }
     // gRPC host:port or host
     const withoutPath = raw.split('/')[0];

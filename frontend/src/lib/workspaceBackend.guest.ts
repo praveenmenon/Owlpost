@@ -23,7 +23,12 @@ type GuestDh = {
   writeGuestRequest?: (payload: { collectionId: string; request: Record<string, unknown> }) => Promise<{ ok: boolean }>;
   deleteGuestRequest?: (payload: { collectionId: string; requestId: string }) => Promise<{ ok: boolean }>;
   listGuestEnvironments?: () => Promise<Environment[]>;
-  saveGuestEnvironment?: (env: { name: string; variables?: Record<string, string>; secretKeys?: string[] }) => Promise<unknown>;
+  saveGuestEnvironment?: (env: {
+    name: string;
+    variables?: Record<string, string>;
+    secretKeys?: string[];
+    variableMeta?: Record<string, { isSecret?: boolean }>;
+  }) => Promise<unknown>;
   deleteGuestEnvironment?: (name: string) => Promise<{ ok: boolean }>;
 };
 
@@ -215,7 +220,12 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
         if (guestEnvironmentsMigrated(boot.installId)) return [];
         const legacy = readGuestEnvironments(boot.installId);
         for (const env of legacy) {
-          await dh.saveGuestEnvironment({ name: env.name, variables: env.variables, secretKeys: env.secretKeys });
+          await dh.saveGuestEnvironment({
+            name: env.name,
+            variables: env.variables,
+            secretKeys: env.secretKeys,
+            variableMeta: env.variableMeta,
+          });
         }
         clearGuestEnvironments(boot.installId);
         return legacy;
@@ -237,7 +247,12 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
         if (envs.some((e) => e.name === data.name)) {
           throw new ApiError(409, 'environment already exists');
         }
-        await dh.saveGuestEnvironment({ name: created.name, variables: created.variables, secretKeys: created.secretKeys });
+        await dh.saveGuestEnvironment({
+          name: created.name,
+          variables: created.variables,
+          secretKeys: created.secretKeys,
+          variableMeta: created.variableMeta,
+        });
         return created;
       }
       const boot = await guestWorkspaceBootstrap();
@@ -269,7 +284,12 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
         };
         // Save the new name first: if the write fails (or the name is
         // invalid), the original environment must survive the rename.
-        await dh.saveGuestEnvironment({ name: updated.name, variables: updated.variables, secretKeys: updated.secretKeys });
+        await dh.saveGuestEnvironment({
+          name: updated.name,
+          variables: updated.variables,
+          secretKeys: updated.secretKeys,
+          variableMeta: updated.variableMeta,
+        });
         if (nextName !== name) await dh.deleteGuestEnvironment(name);
         return updated;
       }

@@ -3,14 +3,17 @@ import { stringify } from 'yaml';
 import type { Collection, Environment } from '../types';
 import { redactEnvironment, redactRequest, redactVariables } from './redact';
 import { serializeCollectionMeta, serializeEnvironment, serializeRequest, slugifyName } from './serialize';
-import type {
-  ProtoFolderHint,
-  ShareBundle,
-  ShareClear,
-  ShareCollection,
-  ShareEnvironment,
-  ShareManifest,
-  ShareWarning,
+import {
+  SHARE_MAX_ENTRIES,
+  SHARE_MAX_ENTRY_BYTES,
+  SHARE_MAX_UNCOMPRESSED_BYTES,
+  type ProtoFolderHint,
+  type ShareBundle,
+  type ShareClear,
+  type ShareCollection,
+  type ShareEnvironment,
+  type ShareManifest,
+  type ShareWarning,
 } from './types';
 
 export type BuildBundleInput = {
@@ -40,11 +43,7 @@ export function buildShareBundle(input: BuildBundleInput): ShareBundle {
   const usedSlug = new Set<string>();
 
   const collections: ShareCollection[] = input.collections.map((col) => {
-    let slug = slugifyName(col.name);
-    if (usedSlug.has(slug)) {
-      slug = `${slug}-${col.id.slice(0, 8)}`;
-    }
-    usedSlug.add(slug);
+    const slug = uniqueSlug(slugifyName(col.name), col.id, usedSlug);
 
     const varsR = redactVariables(
       col.variables,
@@ -75,6 +74,8 @@ export function buildShareBundle(input: BuildBundleInput): ShareBundle {
       exportedAt,
       protoFolderHints: input.protoFolderHintsByCollection?.[col.id],
       variables: varsR.value.variables,
+      secretKeys: varsR.value.secretKeys,
+      variableMeta: varsR.value.variableMeta,
     });
 
     return {
@@ -140,6 +141,8 @@ export function zipShareBundle(bundle: ShareBundle): Uint8Array {
     };
     if (col.description) meta.description = col.description;
     if (col.variables && Object.keys(col.variables).length) meta.variables = col.variables;
+    if (col.secretKeys?.length) meta.secretKeys = col.secretKeys;
+    if (col.variableMeta && Object.keys(col.variableMeta).length) meta.variableMeta = col.variableMeta;
     if (col.protoFolderHints?.length) meta.protoFolderHints = col.protoFolderHints;
     if (col.usedGlobalProtoPaths) meta.usedGlobalProtoPaths = col.usedGlobalProtoPaths;
     files[`collections/${slug}/owlpost.yml`] = strToU8(stringify(meta));
@@ -167,6 +170,7 @@ export function zipShareBundle(bundle: ShareBundle): Uint8Array {
     files[`protos/global/${safe}`] = strToU8(content);
   }
 
+  const usedEnvFiles = new Set<string>();
   for (const env of bundle.environments) {
     const payload: Record<string, unknown> = {
       name: env.name,
@@ -176,9 +180,54 @@ export function zipShareBundle(bundle: ShareBundle): Uint8Array {
     if (env.variableMeta && Object.keys(env.variableMeta).length) {
       payload.variableMeta = env.variableMeta;
     }
-    const safeName = env.name.replace(/[\\/]/g, '_');
+    const safeName = uniqueEnvFileName(env.name, usedEnvFiles);
     files[`environments/${safeName}.yml`] = strToU8(stringify(payload));
   }
 
+  const names = Object.keys(files);
+  if (names.length > SHARE_MAX_ENTRIES) {
+    throw new Error(`Cannot share: export has ${names.length} files (max ${SHARE_MAX_ENTRIES}).`);
+  }
+  let total = 0;
+  for (const name of names) {
+    const size = files[name].byteLength;
+    if (size > SHARE_MAX_ENTRY_BYTES) {
+      throw new Error(`Cannot share: "${name}" is larger than ${SHARE_MAX_ENTRY_BYTES} bytes.`);
+    }
+    total += size;
+  }
+  if (total > SHARE_MAX_UNCOMPRESSED_BYTES) {
+    throw new Error(`Cannot share: export is larger than ${SHARE_MAX_UNCOMPRESSED_BYTES} bytes.`);
+  }
+
   return zipSync(files, { level: 6 });
+}
+
+function uniqueSlug(base: string, id: string, used: Set<string>): string {
+  const root = base || 'collection';
+  if (!used.has(root)) {
+    used.add(root);
+    return root;
+  }
+  const suffix = (id || 'id').replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'id';
+  let slug = `${root}-${suffix}`;
+  let n = 2;
+  while (used.has(slug)) {
+    slug = `${root}-${suffix}-${n}`;
+    n += 1;
+  }
+  used.add(slug);
+  return slug;
+}
+
+function uniqueEnvFileName(name: string, used: Set<string>): string {
+  const base = name.replace(/[\\/]/g, '_').replace(/\.ya?ml$/i, '') || 'environment';
+  let file = base;
+  let n = 2;
+  while (used.has(file.toLowerCase())) {
+    file = `${base}-${n}`;
+    n += 1;
+  }
+  used.add(file.toLowerCase());
+  return file;
 }
