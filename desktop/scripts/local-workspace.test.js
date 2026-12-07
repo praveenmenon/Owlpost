@@ -484,6 +484,48 @@ test("deleteCollectionAt rejects path-traversal ids before any unlink", () => {
   assert.ok(fs.existsSync(sentinel));
 });
 
+test("read heals missing collection id; delete accepts undefined sentinel for single orphan", () => {
+  const root = tempDir("owlpost-noid-");
+  const colDir = path.join(root, ".owlpost", "collections", "orphan-imported");
+  fs.mkdirSync(path.join(colDir, "requests"), { recursive: true });
+  fs.writeFileSync(
+    path.join(colDir, "owlpost.yml"),
+    'name: "orphan imported"\nprotoRoots: []\nupdatedAt: "2026-01-01T00:00:00.000Z"\n',
+    "utf8",
+  );
+
+  const listed = readCollectionsAt(root);
+  assert.equal(listed.length, 1);
+  assert.ok(listed[0].id && listed[0].id !== "undefined");
+  assert.match(
+    fs.readFileSync(path.join(colDir, "owlpost.yml"), "utf8"),
+    /^id:/m,
+  );
+
+  // Fresh orphan (no id on disk) — UI historically sent String(undefined).
+  fs.writeFileSync(
+    path.join(colDir, "owlpost.yml"),
+    'name: "orphan imported"\nprotoRoots: []\nupdatedAt: "2026-01-01T00:00:00.000Z"\n',
+    "utf8",
+  );
+  deleteCollectionAt(root, "undefined");
+  assert.equal(readCollectionsAt(root).length, 0);
+});
+
+test("writeCollectionV2At mints an id when omitted", () => {
+  const root = tempDir("owlpost-mint-id-");
+  const saved = writeCollectionV2At(root, {
+    version: 2,
+    name: "No Id Yet",
+    protoRoots: [],
+    requests: [],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  assert.ok(saved.id);
+  assert.equal(readCollectionsAt(root)[0].id, saved.id);
+});
+
 test("deleted sample does not recreate orphan demo.proto on boot", () => {
   const root = tempDir("owlpost-sample-deleted-");
   const userData = path.join(root, "userData");
@@ -624,6 +666,29 @@ test("protoLoadCacheHit only hits for the last-loaded collection (sidecar regist
   assert.equal(protoLoadCacheHit(cache, "a", "h2"), false); // files changed
   assert.equal(protoLoadCacheHit(cache, "b", "h1"), false); // other collection evicted the registry
   assert.equal(protoLoadCacheHit(null, "a", "h1"), false);
+});
+
+test("importedFrom and bundledProtos survive save/rename/save", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "owlpost-import-meta-"));
+  writeCollectionV2At(root, {
+    version: 2,
+    id: "imp-1",
+    name: "Shared",
+    protoRoots: [],
+    requests: [],
+    importedFrom: { sourceId: "src-9", exportedAt: "2026-01-01T00:00:00Z", trustedHosts: [] },
+    bundledProtos: ["common/money.proto"],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const first = readCollectionsAt(root).find((c) => c.id === "imp-1");
+  assert.equal(first.importedFrom.sourceId, "src-9");
+  assert.deepEqual(first.bundledProtos, ["common/money.proto"]);
+  writeCollectionV2At(root, { ...first, name: "Shared Renamed" });
+  const second = readCollectionsAt(root).find((c) => c.id === "imp-1");
+  assert.equal(second.name, "Shared Renamed");
+  assert.equal(second.importedFrom.sourceId, "src-9");
+  assert.deepEqual(second.bundledProtos, ["common/money.proto"]);
 });
 
 console.log("all local-workspace-core tests passed");

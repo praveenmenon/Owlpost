@@ -1103,6 +1103,7 @@ export const runnerApi = {
         body: textBody,
         bodyBase64,
         timeoutMs: timeoutSec * 1000,
+        allowedRedirectHosts: data.allowedRedirectHosts,
       });
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : String(err);

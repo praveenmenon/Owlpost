@@ -65,18 +65,26 @@ type CollectionStats struct {
 }
 
 // Collection represents a group of related requests
+// ImportedFrom marks a collection created from a share bundle.
+type ImportedFrom struct {
+	SourceID     string   `json:"sourceId"`
+	ExportedAt   string   `json:"exportedAt"`
+	TrustedHosts []string `json:"trustedHosts,omitempty"`
+}
+
 type Collection struct {
-	ID          string            `json:"id"`
-	Name        string            `json:"name"`
-	Description string            `json:"description"`
-	IsSample    bool              `json:"isSample"`
-	ProtoRoots  []string          `json:"protoRoots"` // Paths to .proto files
-	Variables   map[string]string `json:"variables"`  // Collection-scoped variables
-	Requests    []*Request        `json:"requests"`
-	RPCMethods  []*RPCMethod      `json:"rpcMethods,omitempty"` // RPC methods from proto files
-	Stats       *CollectionStats  `json:"stats,omitempty"`
-	CreatedAt   time.Time         `json:"createdAt"`
-	UpdatedAt   time.Time         `json:"updatedAt"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Description  string            `json:"description"`
+	IsSample     bool              `json:"isSample"`
+	ProtoRoots   []string          `json:"protoRoots"` // Paths to .proto files
+	Variables    map[string]string `json:"variables"`  // Collection-scoped variables
+	Requests     []*Request        `json:"requests"`
+	RPCMethods   []*RPCMethod      `json:"rpcMethods,omitempty"` // RPC methods from proto files
+	Stats        *CollectionStats  `json:"stats,omitempty"`
+	ImportedFrom *ImportedFrom     `json:"importedFrom,omitempty"`
+	CreatedAt    time.Time         `json:"createdAt"`
+	UpdatedAt    time.Time         `json:"updatedAt"`
 }
 
 // Environment represents a set of variables for different contexts
@@ -94,10 +102,22 @@ type VariableMetaEntry struct {
 
 // CreateCollectionRequest represents the request to create a collection
 type CreateCollectionRequest struct {
-	Name        string            `json:"name" binding:"required"`
-	Description string            `json:"description"`
-	ProtoRoots  []string          `json:"protoRoots"`
-	Variables   map[string]string `json:"variables"`
+	Name         string            `json:"name" binding:"required"`
+	Description  string            `json:"description"`
+	ProtoRoots   []string          `json:"protoRoots"`
+	Variables    map[string]string `json:"variables"`
+	ImportedFrom *ImportedFrom     `json:"importedFrom,omitempty"`
+}
+
+// UpdateCollectionRequest is the body for PUT /api/collections/:id.
+// ImportedFrom in the body is ignored; TrustedHostsAdd appends hosts.
+type UpdateCollectionRequest struct {
+	Name            string   `json:"name"`
+	Description     string   `json:"description"`
+	ProtoRoots      []string `json:"protoRoots"`
+	TrustedHostsAdd []string `json:"trustedHostsAdd,omitempty"`
+	// ImportedFrom is accepted then ignored so ordinary edits never fail.
+	ImportedFrom *ImportedFrom `json:"importedFrom,omitempty"`
 }
 
 // CreateRequestRequest represents the request to create a request

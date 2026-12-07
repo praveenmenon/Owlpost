@@ -12,7 +12,83 @@ type NodeReq = {
   body?: string | Buffer;
   bodyBase64?: string; // optional base64 body for binary/protobuf
   timeoutMs?: number;  // per-request timeout (maps to RunRequest.timeoutSeconds)
+  allowedRedirectHosts?: string[];
 };
+
+function canonicalFetchHost(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    // Node's URL.hostname already includes brackets for IPv6. Wrapping again
+    // produces [[::1]], which never matches the allowlist.
+    let hostname = u.hostname;
+    if (!(hostname.startsWith("[") && hostname.endsWith("]")) && hostname.includes(":")) {
+      hostname = `[${hostname}]`;
+    }
+    return u.port ? `${hostname}:${u.port}` : hostname;
+  } catch {
+    return null;
+  }
+}
+
+const CREDENTIAL_HEADERS = new Set([
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "cookie2",
+]);
+
+function originOf(raw: string): string | null {
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Drop credentials when a redirect leaves the origin, including https → http. */
+function headersForRedirect(headers: Record<string, string> | undefined, from: string, to: string): Record<string, string> {
+  const next: Record<string, string> = { ...(headers || {}) };
+  const fromOrigin = originOf(from);
+  const toOrigin = originOf(to);
+  if (!fromOrigin || !toOrigin || fromOrigin === toOrigin) return next;
+  for (const key of Object.keys(next)) {
+    if (CREDENTIAL_HEADERS.has(key.toLowerCase())) delete next[key];
+  }
+  return next;
+}
+
+async function fetchFollowingAllowlist(
+  url: string,
+  init: any,
+  allowed: string[],
+): Promise<Response> {
+  const allow = new Set(allowed.map((h) => h.trim().toLowerCase()).filter(Boolean));
+  let current = url;
+  let method = String(init.method || "GET");
+  let body = init.body;
+  let headers: Record<string, string> = { ...(init.headers || {}) };
+  for (let hop = 0; hop < 10; hop++) {
+    const resp = await net.fetch(current, { ...init, method, body, headers, redirect: "manual" });
+    if (resp.status < 300 || resp.status >= 400) return resp;
+    const loc = resp.headers.get("location");
+    if (!loc) return resp;
+    const next = new URL(loc, current).toString();
+    const host = canonicalFetchHost(next);
+    if (!host || !allow.has(host.toLowerCase())) {
+      throw new Error("imported collection: redirect host not trusted");
+    }
+    const upper = method.toUpperCase();
+    // Fetch: 301/302 rewrite only POST. 303 rewrites every method except GET and HEAD.
+    if (((resp.status === 301 || resp.status === 302) && upper === "POST") ||
+        (resp.status === 303 && upper !== "GET" && upper !== "HEAD")) {
+      method = "GET";
+      body = undefined;
+    }
+    headers = headersForRedirect(headers, current, next);
+    current = next;
+  }
+  throw new Error("stopped after 10 redirects");
+}
 
 function resolveUrl(url: string): string {
   // Absolute URLs pass through
@@ -270,7 +346,9 @@ export async function handleNodeRequest(_event: any, req: NodeReq) {
 
   let resp: Response;
   try {
-    resp = await net.fetch(fullUrl, init);
+    resp = req.allowedRedirectHosts
+      ? await fetchFollowingAllowlist(fullUrl, init, req.allowedRedirectHosts)
+      : await net.fetch(fullUrl, init);
   } catch (err) {
     throw err;
   }

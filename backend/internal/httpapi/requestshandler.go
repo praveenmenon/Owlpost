@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/praveenmenon/Owlpost/backend/internal/demo"
-	"github.com/praveenmenon/Owlpost/backend/internal/localapi"
-	"github.com/praveenmenon/Owlpost/backend/internal/runner"
-	"github.com/praveenmenon/Owlpost/backend/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/praveenmenon/Owlpost/backend/internal/demo"
+	"github.com/praveenmenon/Owlpost/backend/internal/localapi"
+	"github.com/praveenmenon/Owlpost/backend/internal/localworkspace"
+	"github.com/praveenmenon/Owlpost/backend/internal/runner"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
+	"github.com/praveenmenon/Owlpost/backend/internal/workspace"
 )
 
 // Requests
@@ -364,6 +366,24 @@ func (api *API) runRequest(c *gin.Context) {
 		})
 		c.JSON(http.StatusOK, mock)
 		return
+	}
+
+	// Imported collections may only follow redirects to an already trusted host.
+	// A failed provenance lookup must not run as an unrestricted native collection.
+	if user, ok := api.authUserFromContext(c); ok && strings.TrimSpace(req.CollectionId) != "" && api.workspace != nil {
+		col, colErr := api.workspace.GetCollection(c.Request.Context(), req.CollectionId, user.UserID, user.Sub)
+		if colErr != nil {
+			if errors.Is(colErr, workspace.ErrCollectionNotFound) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "collection not found"})
+				return
+			}
+			api.logger.Error().Err(colErr).Str("collectionId", req.CollectionId).Msg("Failed to load collection for redirect trust")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "collection trust could not be loaded"})
+			return
+		}
+		if col != nil && col.ImportedFrom != nil {
+			req.CheckRedirect = localworkspace.RedirectChecker(col.ImportedFrom.TrustedHosts)
+		}
 	}
 
 	// Execute request

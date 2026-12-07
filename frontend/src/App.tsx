@@ -576,8 +576,45 @@ function MainArea({
       if (!open || !selectedCollection?.id || !isGuestLocalMode()) return;
       const folder = await open();
       if (!folder) return;
+      const bundled = selectedCollection.bundledProtos || [];
+      let nextBundled = bundled;
+      if (bundled.length > 0) {
+        const remove = window.confirm(
+          `Remove the ${bundled.length} imported proto copies so your folder is used?`,
+        );
+        if (remove !== false) {
+          const dh = window.dh as
+            | { deleteGuestProto?: (p: { scope: 'collection'; collectionId: string; name: string }) => Promise<unknown> }
+            | undefined;
+          const failed: string[] = [];
+          if (!dh?.deleteGuestProto) {
+            failed.push(...bundled);
+          } else {
+            for (const name of bundled) {
+              try {
+                await dh.deleteGuestProto({
+                  scope: 'collection',
+                  collectionId: selectedCollection.id,
+                  name,
+                });
+              } catch {
+                failed.push(name);
+              }
+            }
+          }
+          nextBundled = failed;
+          if (failed.length > 0) {
+            window.alert(
+              `Could not remove ${failed.length} imported proto file${failed.length === 1 ? '' : 's'}. They stay listed so you can try again.`,
+            );
+          }
+        }
+      }
       const roots = Array.from(new Set([...(selectedCollection.protoRoots || []), folder]));
-      await collectionsApi.update(selectedCollection.id, { protoRoots: roots });
+      await collectionsApi.update(selectedCollection.id, {
+        protoRoots: roots,
+        bundledProtos: nextBundled,
+      } as Parameters<typeof collectionsApi.update>[1]);
       await refreshCollections(queryClient);
       void loadGuestSidecarProtosForCollection(selectedCollection.id).catch(() => {});
       // The attached folder changes what the collection compiles to:
@@ -587,7 +624,7 @@ function MainArea({
     };
     window.addEventListener('dh:open:proto-folder', handleOpenProtoFolder);
     return () => window.removeEventListener('dh:open:proto-folder', handleOpenProtoFolder);
-  }, [selectedCollection?.id, selectedCollection?.protoRoots, queryClient]);
+  }, [selectedCollection?.id, selectedCollection?.protoRoots, selectedCollection?.bundledProtos, queryClient]);
 
   // Refresh sidebar RPC methods when protos change elsewhere (e.g. onboarding, registry uploads).
   useEffect(() => {
@@ -731,7 +768,9 @@ function MainArea({
         (updated.requests?.length ?? 0) !== (prev.requests?.length ?? 0) ||
         stats?.itemCount !== prevStats?.itemCount ||
         stats?.rpcMethodCount !== prevStats?.rpcMethodCount ||
-        stats?.protosReady !== prevStats?.protosReady;
+        stats?.protosReady !== prevStats?.protosReady ||
+        (updated.importedFrom?.trustedHosts || []).join('\0') !==
+          (prev.importedFrom?.trustedHosts || []).join('\0');
       return needsSync ? updated : prev;
     });
     // Check if selected request still exists in updated collection (RPC ids are always valid per collection)

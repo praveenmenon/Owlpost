@@ -10,7 +10,12 @@ export interface OnboardingStep {
   id: OnboardingStepId;
   title: string;
   description: string;
+  /** Preferred target; tried before fallbackSelector. */
   targetSelector: string;
+  /** Used when targetSelector is not in the DOM (e.g. empty-state gone). */
+  fallbackSelector?: string;
+  /** Description when highlighting the fallback target. */
+  fallbackDescription?: string;
   tooltipPosition: OnboardingTooltipPosition;
   nextLabel: string;
   backLabel?: string;
@@ -20,11 +25,13 @@ export interface OnboardingStep {
 export const ONBOARDING_STEPS: OnboardingStep[] = [
   {
     id: 'create-collection',
-    targetSelector: '[data-tour="new-collection-btn"]',
+    targetSelector: '[data-tour="new-collection-empty"]',
+    fallbackSelector: '[data-tour="collections-add-menu"]',
     tooltipPosition: 'right',
     title: 'Create Your First Collection',
     description:
       'Collections organize your API requests by project or service. Think of them like folders for your protobuf endpoints.',
+    fallbackDescription: 'Open the + menu and choose New collection.',
     nextLabel: 'Got it, next →',
   },
   {
