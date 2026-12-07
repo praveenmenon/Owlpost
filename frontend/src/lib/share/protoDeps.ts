@@ -42,20 +42,81 @@ export type ResolveUsedGlobalsResult = {
   missing: string[];
 };
 
-/**
- * Transitive global proto resolution for share export.
- * Exact relative path wins; basename fallback only when unique.
- */
-/** package.Name and bare Name for message, enum, and service declarations. */
-export function protoDeclaredNames(content: string): string[] {
-  const pkg = content.match(/^\s*package\s+([A-Za-z_][\w.]*)\s*;/m)?.[1] || '';
-  const names = [...content.matchAll(/\b(?:message|enum|service)\s+([A-Za-z_]\w*)/g)].map((m) => m[1]);
-  const out: string[] = [];
-  for (const name of names) {
-    out.push(name);
-    if (pkg) out.push(`${pkg}.${name}`);
+function stripProtoCommentsAndStrings(src: string): string {
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    const next = src[i + 1];
+    if (c === '/' && next === '/') {
+      i += 2;
+      while (i < src.length && src[i] !== '\n') i += 1;
+      continue;
+    }
+    if (c === '/' && next === '*') {
+      i += 2;
+      while (i < src.length - 1 && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+      i += 2;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const quote = c;
+      out += ' ';
+      i += 1;
+      while (i < src.length) {
+        if (src[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (src[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    out += c;
+    i += 1;
   }
   return out;
+}
+
+/** Names a proto file declares, including nested types such as pkg.Outer.Inner. */
+export function protoDeclaredNames(content: string): string[] {
+  const text = stripProtoCommentsAndStrings(content);
+  const pkg = text.match(/^\s*package\s+([A-Za-z_][\w.]*)\s*;/m)?.[1] || '';
+  const out = new Set<string>();
+  const stack: string[] = [];
+  const re = /\b(message|enum|service)\s+([A-Za-z_]\w*)|[{}]/g;
+  let pending: string | null = null;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    if (m[1]) {
+      pending = m[2];
+      continue;
+    }
+    if (m[0] === '{') {
+      if (pending) {
+        stack.push(pending);
+        const path = stack.filter(Boolean).join('.');
+        out.add(path);
+        if (pkg) out.add(`${pkg}.${path}`);
+        pending = null;
+      } else {
+        stack.push('');
+      }
+      continue;
+    }
+    stack.pop();
+    pending = null;
+  }
+  if (pending) {
+    const path = [...stack.filter(Boolean), pending].join('.');
+    out.add(path);
+    if (pkg) out.add(`${pkg}.${path}`);
+  }
+  return [...out];
 }
 
 /**
@@ -84,6 +145,10 @@ export function seedGlobalsForSymbols(input: {
   return seeded;
 }
 
+/**
+ * Transitive global proto resolution for share export.
+ * Exact relative path wins; basename fallback only when unique.
+ */
 export function resolveUsedGlobals(input: ResolveUsedGlobalsInput): ResolveUsedGlobalsResult {
   const globalByPath = new Map<string, string>();
   const globalByBase = new Map<string, string[]>();

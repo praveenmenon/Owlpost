@@ -4,6 +4,7 @@ import type { Collection, Environment } from '../types';
 import { redactEnvironment, redactRequest, redactVariables } from './redact';
 import { serializeCollectionMeta, serializeEnvironment, serializeRequest, slugifyName } from './serialize';
 import {
+  SHARE_MAX_COMPRESSED_BYTES,
   SHARE_MAX_ENTRIES,
   SHARE_MAX_ENTRY_BYTES,
   SHARE_MAX_UNCOMPRESSED_BYTES,
@@ -200,7 +201,11 @@ export function zipShareBundle(bundle: ShareBundle): Uint8Array {
     throw new Error(`Cannot share: export is larger than ${SHARE_MAX_UNCOMPRESSED_BYTES} bytes.`);
   }
 
-  return zipSync(files, { level: 6 });
+  const zipped = zipSync(files, { level: 6 });
+  if (zipped.byteLength > SHARE_MAX_COMPRESSED_BYTES) {
+    throw new Error(`Cannot share: export zip is larger than ${SHARE_MAX_COMPRESSED_BYTES} bytes.`);
+  }
+  return zipped;
 }
 
 function uniqueSlug(base: string, id: string, used: Set<string>): string {

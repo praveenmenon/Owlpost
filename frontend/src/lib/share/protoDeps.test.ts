@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractProtoImports, resolveUsedGlobals, seedGlobalsForSymbols } from './protoDeps';
+import { extractProtoImports, protoDeclaredNames, resolveUsedGlobals, seedGlobalsForSymbols } from './protoDeps';
 
 describe('extractProtoImports', () => {
   it('parses import public and ignores comments', () => {
@@ -36,6 +36,31 @@ describe('seedGlobalsForSymbols', () => {
     });
     expect(seeded).toEqual(['echo.proto']);
     expect([...new Set([...resolved.usedPaths, ...seeded])].sort()).toEqual(['common.proto', 'echo.proto']);
+  });
+
+  it('seeds a nested type and ignores commented declarations', () => {
+    expect(protoDeclaredNames(`
+      syntax = "proto3";
+      package pkg;
+      // message Skipped { message Inner {} }
+      message Outer {
+        message Inner { string a = 1; }
+      }
+    `)).toEqual(expect.arrayContaining(['pkg.Outer', 'pkg.Outer.Inner']));
+    expect(protoDeclaredNames('// message Outer { message Inner {} }')).not.toContain('Outer.Inner');
+
+    const startingImports: Record<string, string[]> = {};
+    const seeded = seedGlobalsForSymbols({
+      symbols: ['pkg.Outer.Inner'],
+      collectionFiles: {
+        'local.proto': '// message Outer { message Inner {} }\npackage pkg;\n',
+      },
+      globals: {
+        'nested.proto': 'syntax = "proto3";\npackage pkg;\nmessage Outer { message Inner { string a = 1; } }\n',
+      },
+      startingImports,
+    });
+    expect(seeded).toEqual(['nested.proto']);
   });
 });
 
