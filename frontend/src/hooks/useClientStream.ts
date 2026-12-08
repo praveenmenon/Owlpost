@@ -70,6 +70,8 @@ export interface UseClientStreamOptions {
   requestId: string;
   timeoutSeconds?: number;
   collectionId?: string;
+  /** Return false to abort connecting (e.g. imported-host trust prompt cancelled). */
+  beforeConnect?: () => Promise<boolean>;
 }
 
 export interface UseClientStreamReturn {
@@ -103,6 +105,7 @@ export function useClientStream(
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const messagesSentRef = useRef(0);
   const streamIdRef = useRef<string | null>(null);
+  const startGuardRef = useRef(false);
   const streamOwnerRequestIdRef = useRef<string | null>(null);
 
   // Cancel stream when requestId changes (user switched request) so we don't leave a hanging connection
@@ -158,7 +161,17 @@ export function useClientStream(
 
   const startStream = useCallback(async () => {
     const canStart = streamState.status === "idle" || streamState.status === "error" || streamState.status === "ended";
-    if (!canStart) return;
+    if (!canStart || startGuardRef.current) return;
+    startGuardRef.current = true;
+    setStreamState((s) => ({ ...s, status: "connecting", error: null }));
+    if (opts.beforeConnect) {
+      const ok = await opts.beforeConnect();
+      if (!ok) {
+        startGuardRef.current = false;
+        setStreamState((s) => ({ ...s, status: "idle", error: null }));
+        return;
+      }
+    }
     setTimeline([]);
     // Reset message statuses so new stream shows "Send this message" / "Send all" and no tick on tabs
     setMessages((prev) =>
@@ -172,7 +185,6 @@ export function useClientStream(
         streamPosition: null,
       }))
     );
-    setStreamState((s) => ({ ...s, status: "connecting", error: null }));
     try {
       const { streamId } = await openClientStream({
         resolvedUrl: opts.resolvedUrl,
@@ -184,6 +196,7 @@ export function useClientStream(
       messagesSentRef.current = 0;
       streamIdRef.current = streamId;
       streamOwnerRequestIdRef.current = opts.requestId;
+      startGuardRef.current = false;
       setStreamState({
         status: "connected",
         streamId,
@@ -194,6 +207,7 @@ export function useClientStream(
       });
       addTimelineEntry("stream_opened", null, "Stream opened", { streamId });
     } catch (err: any) {
+      startGuardRef.current = false;
       setStreamState((s) => ({
         ...s,
         status: "error",
@@ -201,7 +215,7 @@ export function useClientStream(
       }));
       addTimelineEntry("error", null, err?.message || "Failed to open stream", {});
     }
-  }, [streamState.status, opts.resolvedUrl, opts.resolvedHeaders, opts.requestId, opts.timeoutSeconds, addTimelineEntry]);
+  }, [streamState.status, opts.resolvedUrl, opts.resolvedHeaders, opts.requestId, opts.timeoutSeconds, opts.beforeConnect, addTimelineEntry]);
 
   const sendMessage = useCallback(
     async (tabIndex: number) => {

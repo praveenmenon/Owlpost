@@ -76,6 +76,12 @@ export interface CollectionStats {
   protosReady: boolean;
 }
 
+export interface ImportedFrom {
+  sourceId: string;
+  exportedAt: string;
+  trustedHosts?: string[];
+}
+
 export interface Collection {
   id: string;
   name: string;
@@ -86,6 +92,8 @@ export interface Collection {
   requests: Request[];
   rpcMethods?: RPCMethod[];
   stats?: CollectionStats;
+  importedFrom?: ImportedFrom;
+  bundledProtos?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -103,6 +111,7 @@ export interface CreateCollectionRequest {
   description?: string;
   protoRoots?: string[];
   variables?: Record<string, string>;
+  importedFrom?: ImportedFrom;
 }
 
 export interface CreateRequestRequest {
@@ -147,6 +156,8 @@ export interface RunRequest {
   variables: Record<string, string>;
   collectionId?: string;
   requestId?: string;
+  /** Imported collections: redirects may only land on these hosts. */
+  allowedRedirectHosts?: string[];
   ownerSub?: string;
   /** gRPC method type – used to select unary vs streaming call path */
   methodType?: 'UNARY' | 'SERVER_STREAMING' | 'CLIENT_STREAMING' | 'BIDI_STREAMING';

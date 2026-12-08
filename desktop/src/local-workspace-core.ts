@@ -17,6 +17,12 @@ export interface LocalCollectionStats {
   protosReady: boolean;
 }
 
+export interface LocalImportedFrom {
+  sourceId: string;
+  exportedAt: string;
+  trustedHosts?: string[];
+}
+
 export interface LocalCollectionFile {
   version: 1 | 2;
   id: string;
@@ -30,6 +36,8 @@ export interface LocalCollectionFile {
   variables?: Record<string, string>;
   requests: Array<Record<string, unknown>>;
   stats?: LocalCollectionStats;
+  importedFrom?: LocalImportedFrom;
+  bundledProtos?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -546,6 +554,8 @@ function v2Metadata(col: LocalCollectionFile): Record<string, unknown> {
   if (col.sampleSeedVersion !== undefined) meta.sampleSeedVersion = col.sampleSeedVersion;
   if (col.variables) meta.variables = col.variables;
   if (col.stats) meta.stats = col.stats;
+  if (col.importedFrom) meta.importedFrom = col.importedFrom;
+  if (col.bundledProtos?.length) meta.bundledProtos = col.bundledProtos;
   meta.createdAt = col.createdAt;
   meta.updatedAt = col.updatedAt;
   return meta;
@@ -565,14 +575,26 @@ function requestFileBase(req: Record<string, unknown>, used: Set<string>): strin
   return candidate;
 }
 
+function metaCollectionId(meta: Record<string, unknown> | null | undefined): string {
+  return typeof meta?.id === "string" ? meta.id.trim() : "";
+}
+
 /** Write a collection as a v2 folder tree; returns the stored shape. */
 export function writeCollectionV2At(owlPostDir: string, col: LocalCollectionFile): LocalCollectionFile {
-  const slug = resolveCollectionSlugAt(owlPostDir, col);
+  // Mint an id if callers (e.g. a buggy import path) omit one — folder deletes
+  // and proto writes both key off collection id.
+  const id = String(col.id || "").trim() || randomUUID();
+  const withId: LocalCollectionFile = { ...col, id };
+  const slug = resolveCollectionSlugAt(owlPostDir, withId);
   const colDir = v2CollectionDir(owlPostDir, slug);
   const reqDir = path.join(colDir, "requests");
   fs.mkdirSync(reqDir, { recursive: true });
   fs.mkdirSync(path.join(colDir, "protos"), { recursive: true });
-  const updated: LocalCollectionFile = { ...col, version: 2, updatedAt: col.updatedAt || new Date().toISOString() };
+  const updated: LocalCollectionFile = {
+    ...withId,
+    version: 2,
+    updatedAt: withId.updatedAt || new Date().toISOString(),
+  };
   fs.writeFileSync(path.join(colDir, "owlpost.yml"), emitYaml(v2Metadata(updated)), "utf8");
   const used = new Set<string>();
   const want = new Set<string>();
@@ -608,7 +630,16 @@ export function readV2CollectionsAt(owlPostDir: string): LocalCollectionFile[] {
     const colDir = path.join(dir, slug);
     if (!fs.statSync(colDir).isDirectory()) continue;
     try {
-      const meta = parseYaml(fs.readFileSync(path.join(colDir, "owlpost.yml"), "utf8")) as Record<string, unknown>;
+      const metaPath = path.join(colDir, "owlpost.yml");
+      const meta = parseYaml(fs.readFileSync(metaPath, "utf8")) as Record<string, unknown>;
+      // Self-heal collections written without an id (legacy buggy import).
+      // Without this, the UI maps missing id → "undefined" and delete never finds the folder.
+      let id = metaCollectionId(meta);
+      if (!id) {
+        id = randomUUID();
+        meta.id = id;
+        fs.writeFileSync(metaPath, emitYaml(meta), "utf8");
+      }
       const requests: Array<Record<string, unknown>> = [];
       const reqDir = path.join(colDir, "requests");
       if (fs.existsSync(reqDir)) {
@@ -619,6 +650,7 @@ export function readV2CollectionsAt(owlPostDir: string): LocalCollectionFile[] {
       }
       out.push({
         ...(meta as unknown as LocalCollectionFile),
+        id,
         version: 2,
         protoRoots: Array.isArray(meta.protoRoots) ? (meta.protoRoots as string[]) : [],
         requests,
@@ -631,9 +663,31 @@ export function readV2CollectionsAt(owlPostDir: string): LocalCollectionFile[] {
   return out;
 }
 
+/** Raw folder scan (no self-heal) so delete can still match id-less orphans. */
+function listV2CollectionSlugsRaw(
+  owlPostDir: string,
+): Array<{ slug: string; id: string }> {
+  const out: Array<{ slug: string; id: string }> = [];
+  const dir = v2CollectionsDir(owlPostDir);
+  if (!fs.existsSync(dir)) return out;
+  for (const slug of fs.readdirSync(dir)) {
+    const colDir = path.join(dir, slug);
+    if (!fs.statSync(colDir).isDirectory()) continue;
+    try {
+      const meta = parseYaml(fs.readFileSync(path.join(colDir, "owlpost.yml"), "utf8")) as Record<string, unknown>;
+      out.push({ slug, id: metaCollectionId(meta) });
+    } catch {
+      // skip invalid
+    }
+  }
+  return out;
+}
+
 export function findV2SlugForCollection(owlPostDir: string, collectionId: string): string | null {
-  for (const col of readV2CollectionsAt(owlPostDir)) {
-    if (col.id === collectionId) return collectionSlug(col);
+  const want = String(collectionId || "").trim();
+  if (!want) return null;
+  for (const row of listV2CollectionSlugsRaw(owlPostDir)) {
+    if (row.id === want) return row.slug;
   }
   return null;
 }
@@ -685,7 +739,13 @@ export function deleteCollectionAt(owlPostDir: string, collectionId: string): vo
   // `collections/../target.json` (= `~/OwlPost/target.json`) and unlink it
   // before the later sanitizer rejected the id.
   const safeId = sanitizeCollectionIdForPath(collectionId);
-  const slug = findV2SlugForCollection(owlPostDir, safeId);
+  let slug = findV2SlugForCollection(owlPostDir, safeId);
+  // Frontend used to map a missing disk id to String(undefined) === "undefined".
+  // If exactly one id-less folder remains, treat that sentinel as targeting it.
+  if (!slug && safeId === "undefined") {
+    const orphans = listV2CollectionSlugsRaw(owlPostDir).filter((r) => !r.id);
+    if (orphans.length === 1) slug = orphans[0].slug;
+  }
   let found = false;
   if (slug) {
     fs.rmSync(v2CollectionDir(owlPostDir, slug), { recursive: true, force: true });

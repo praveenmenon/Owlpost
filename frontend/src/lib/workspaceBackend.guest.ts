@@ -23,7 +23,12 @@ type GuestDh = {
   writeGuestRequest?: (payload: { collectionId: string; request: Record<string, unknown> }) => Promise<{ ok: boolean }>;
   deleteGuestRequest?: (payload: { collectionId: string; requestId: string }) => Promise<{ ok: boolean }>;
   listGuestEnvironments?: () => Promise<Environment[]>;
-  saveGuestEnvironment?: (env: { name: string; variables?: Record<string, string>; secretKeys?: string[] }) => Promise<unknown>;
+  saveGuestEnvironment?: (env: {
+    name: string;
+    variables?: Record<string, string>;
+    secretKeys?: string[];
+    variableMeta?: Record<string, { isSecret?: boolean }>;
+  }) => Promise<unknown>;
   deleteGuestEnvironment?: (name: string) => Promise<{ ok: boolean }>;
 };
 
@@ -47,8 +52,12 @@ function mapLocalCollection(file: Record<string, unknown>): GuestDiskCollection 
         protosReady: Boolean((file.stats as Record<string, unknown>).protosReady ?? true),
       }
     : undefined;
+  const rawId = typeof file.id === 'string' ? file.id.trim() : '';
   const mapped: GuestDiskCollection = {
-    id: String(file.id),
+    // Prefer a real id. If disk metadata omitted id (legacy buggy import),
+    // keep the historical "undefined" sentinel so delete can still target the
+    // single orphan folder; desktop list/read now self-heals missing ids.
+    id: rawId || (file.id == null ? 'undefined' : String(file.id)),
     name: String(file.name),
     description: file.description as string | undefined,
     isSample: Boolean(file.isSample),
@@ -56,6 +65,8 @@ function mapLocalCollection(file: Record<string, unknown>): GuestDiskCollection 
     variables: file.variables as Record<string, string> | undefined,
     requests: (file.requests || []) as Request[],
     stats,
+    importedFrom: file.importedFrom as Collection['importedFrom'],
+    bundledProtos: Array.isArray(file.bundledProtos) ? (file.bundledProtos as string[]) : undefined,
     createdAt: String(file.createdAt || new Date().toISOString()),
     updatedAt: String(file.updatedAt || new Date().toISOString()),
   };
@@ -172,6 +183,9 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
         protoRoots: data.protoRoots || [],
         variables: data.variables,
         requests: [],
+        importedFrom: data.importedFrom
+          ? { ...data.importedFrom, trustedHosts: data.importedFrom.trustedHosts || [] }
+          : undefined,
         createdAt: now,
         updatedAt: now,
       });
@@ -206,7 +220,12 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
         if (guestEnvironmentsMigrated(boot.installId)) return [];
         const legacy = readGuestEnvironments(boot.installId);
         for (const env of legacy) {
-          await dh.saveGuestEnvironment({ name: env.name, variables: env.variables, secretKeys: env.secretKeys });
+          await dh.saveGuestEnvironment({
+            name: env.name,
+            variables: env.variables,
+            secretKeys: env.secretKeys,
+            variableMeta: env.variableMeta,
+          });
         }
         clearGuestEnvironments(boot.installId);
         return legacy;
@@ -228,7 +247,12 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
         if (envs.some((e) => e.name === data.name)) {
           throw new ApiError(409, 'environment already exists');
         }
-        await dh.saveGuestEnvironment({ name: created.name, variables: created.variables, secretKeys: created.secretKeys });
+        await dh.saveGuestEnvironment({
+          name: created.name,
+          variables: created.variables,
+          secretKeys: created.secretKeys,
+          variableMeta: created.variableMeta,
+        });
         return created;
       }
       const boot = await guestWorkspaceBootstrap();
@@ -260,7 +284,12 @@ export function createGuestWorkspaceBackend(): WorkspaceBackend {
         };
         // Save the new name first: if the write fails (or the name is
         // invalid), the original environment must survive the rename.
-        await dh.saveGuestEnvironment({ name: updated.name, variables: updated.variables, secretKeys: updated.secretKeys });
+        await dh.saveGuestEnvironment({
+          name: updated.name,
+          variables: updated.variables,
+          secretKeys: updated.secretKeys,
+          variableMeta: updated.variableMeta,
+        });
         if (nextName !== name) await dh.deleteGuestEnvironment(name);
         return updated;
       }

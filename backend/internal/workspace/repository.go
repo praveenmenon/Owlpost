@@ -20,4 +20,5 @@ type CollectionsRepository interface {
 	Create(ctx context.Context, ownerID uuid.UUID, ownerSub string, c *types.Collection) error
 	Update(ctx context.Context, c *types.Collection, ownerID uuid.UUID, ownerSub string) error
 	Delete(ctx context.Context, id string, ownerID uuid.UUID, ownerSub string) error
+	AddTrustedHosts(ctx context.Context, id string, ownerID uuid.UUID, ownerSub string, hosts []string) error
 }

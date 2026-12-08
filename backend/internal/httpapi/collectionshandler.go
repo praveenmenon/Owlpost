@@ -122,8 +122,8 @@ func (api *API) getCollection(c *gin.Context) {
 
 func (api *API) updateCollection(c *gin.Context) {
 	id := c.Param("id")
-	var collection types.Collection
-	if err := c.ShouldBindJSON(&collection); err != nil {
+	var req types.UpdateCollectionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -135,17 +135,47 @@ func (api *API) updateCollection(c *gin.Context) {
 		return
 	}
 
-	collection.ID = id
-	if err := api.workspace.UpdateCollection(ctx, user.UserID, user.Sub, &collection); err != nil {
+	// ImportedFrom in the body is ignored; only trustedHostsAdd mutates trust.
+	if len(req.TrustedHostsAdd) > 0 {
+		if err := api.workspace.AddTrustedHosts(ctx, id, user.UserID, user.Sub, req.TrustedHostsAdd); err != nil {
+			if errors.Is(err, workspace.ErrCollectionNotFound) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
+				return
+			}
+			api.logger.Error().Err(err).Msg("Failed to add trusted hosts")
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+
+	if strings.TrimSpace(req.Name) != "" {
+		collection := types.Collection{
+			ID:          id,
+			Name:        req.Name,
+			Description: req.Description,
+			ProtoRoots:  req.ProtoRoots,
+		}
+		if err := api.workspace.UpdateCollection(ctx, user.UserID, user.Sub, &collection); err != nil {
+			if errors.Is(err, workspace.ErrCollectionNotFound) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
+				return
+			}
+			api.logger.Error().Err(err).Msg("Failed to update collection")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection"})
+			return
+		}
+	}
+
+	updated, err := api.workspace.GetCollection(ctx, id, user.UserID, user.Sub)
+	if err != nil {
 		if errors.Is(err, workspace.ErrCollectionNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Collection not found"})
 			return
 		}
-		api.logger.Error().Err(err).Msg("Failed to update collection")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update collection"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load collection"})
 		return
 	}
-	c.JSON(http.StatusOK, &collection)
+	c.JSON(http.StatusOK, updated)
 }
 
 func (api *API) deleteCollection(c *gin.Context) {

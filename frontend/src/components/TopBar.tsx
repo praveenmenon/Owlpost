@@ -125,6 +125,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         case 'open-proto-folder':
           window.dispatchEvent(new CustomEvent('dh:open:proto-folder'));
           break;
+        case 'export-all-collections':
+          window.dispatchEvent(new CustomEvent('dh:export:all'));
+          break;
+        case 'import-owlpost-bundle':
+          window.dispatchEvent(new CustomEvent('dh:import:owlpost'));
+          break;
         case 'open-help-guide':
           // Could trigger help guide modal or navigate
           break;

@@ -70,6 +70,7 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
   const step = ONBOARDING_STEPS[stepIndex];
   const [rect, setRect] = React.useState<OverlayRect | null>(null);
   const [hasTarget, setHasTarget] = React.useState<boolean>(false);
+  const [usingFallback, setUsingFallback] = React.useState<boolean>(false);
   const [paused, setPaused] = React.useState<boolean>(false);
 
   // Pause overlay when target action UI opens; resume only when that UI closes.
@@ -113,15 +114,19 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
     if (!isActive) return;
 
     const measure = () => {
-      const el = document.querySelector(step.targetSelector);
+      const primary = document.querySelector(step.targetSelector);
+      const el =
+        primary ||
+        (step.fallbackSelector ? document.querySelector(step.fallbackSelector) : null);
       if (!el) {
         setHasTarget(false);
+        setUsingFallback(false);
         setRect(null);
         return;
       }
       setHasTarget(true);
-      const r = getRect(el);
-      setRect(r);
+      setUsingFallback(!primary && Boolean(step.fallbackSelector));
+      setRect(getRect(el));
     };
 
     measure();
@@ -134,7 +139,7 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
       window.removeEventListener('scroll', onResize, true);
       window.clearInterval(id);
     };
-  }, [isActive, step.targetSelector, stepIndex]);
+  }, [isActive, step.targetSelector, step.fallbackSelector, stepIndex]);
 
   React.useEffect(() => {
     // IMPORTANT: hook must run on every render to avoid Rules-of-Hooks violations.
@@ -206,7 +211,11 @@ export const TourOverlay: React.FC<TourOverlayProps> = ({
         </div>
 
         <h4 className="text-sm font-semibold text-fg mb-2">{step.title}</h4>
-        <p className="text-sm text-muted leading-relaxed mb-3">{step.description}</p>
+        <p className="text-sm text-muted leading-relaxed mb-3">
+          {usingFallback && step.fallbackDescription
+            ? step.fallbackDescription
+            : step.description}
+        </p>
 
         {step.id === 'add-environment' && (
           <div className="rounded-md border border-border bg-bg p-3 mb-3 font-mono text-xs">

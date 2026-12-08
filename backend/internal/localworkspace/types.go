@@ -3,20 +3,29 @@ package localworkspace
 import "github.com/praveenmenon/Owlpost/backend/internal/types"
 
 // Collection mirrors desktop LocalCollectionFile (version 1 JSON, v2 YAML).
+// ImportedFrom records that a collection was created from a share bundle.
+type ImportedFrom struct {
+	SourceID     string   `json:"sourceId" yaml:"sourceId"`
+	ExportedAt   string   `json:"exportedAt" yaml:"exportedAt"`
+	TrustedHosts []string `json:"trustedHosts,omitempty" yaml:"trustedHosts,omitempty"`
+}
+
 type Collection struct {
-	Version     int                    `json:"version" yaml:"-"`
-	ID          string                 `json:"id" yaml:"id"`
-	Name        string                 `json:"name" yaml:"name"`
-	Description string                 `json:"description,omitempty" yaml:"description,omitempty"`
-	IsSample    bool                   `json:"isSample,omitempty" yaml:"isSample,omitempty"`
-	ProtoRoots  []string               `json:"protoRoots,omitempty" yaml:"protoRoots,omitempty"`
-	Variables   map[string]string      `json:"variables,omitempty" yaml:"variables,omitempty"`
-	Requests    []SavedRequest         `json:"requests" yaml:"-"`
-	Stats       *CollectionStats       `json:"stats,omitempty" yaml:"stats,omitempty"`
-	CreatedAt   string                 `json:"createdAt,omitempty" yaml:"createdAt,omitempty"`
-	UpdatedAt   string                 `json:"updatedAt,omitempty" yaml:"updatedAt,omitempty"`
-	Slug        string                 `json:"-" yaml:"-"`
-	Extra       map[string]interface{} `json:"-" yaml:"-"`
+	Version       int                    `json:"version" yaml:"-"`
+	ID            string                 `json:"id" yaml:"id"`
+	Name          string                 `json:"name" yaml:"name"`
+	Description   string                 `json:"description,omitempty" yaml:"description,omitempty"`
+	IsSample      bool                   `json:"isSample,omitempty" yaml:"isSample,omitempty"`
+	ProtoRoots    []string               `json:"protoRoots,omitempty" yaml:"protoRoots,omitempty"`
+	Variables     map[string]string      `json:"variables,omitempty" yaml:"variables,omitempty"`
+	Requests      []SavedRequest         `json:"requests" yaml:"-"`
+	Stats         *CollectionStats       `json:"stats,omitempty" yaml:"stats,omitempty"`
+	ImportedFrom  *ImportedFrom          `json:"importedFrom,omitempty" yaml:"importedFrom,omitempty"`
+	BundledProtos []string               `json:"bundledProtos,omitempty" yaml:"bundledProtos,omitempty"`
+	CreatedAt     string                 `json:"createdAt,omitempty" yaml:"createdAt,omitempty"`
+	UpdatedAt     string                 `json:"updatedAt,omitempty" yaml:"updatedAt,omitempty"`
+	Slug          string                 `json:"-" yaml:"-"`
+	Extra         map[string]interface{} `json:"-" yaml:"-"`
 }
 
 // EnvironmentFile is a v2 environment stored as YAML under .owlpost/environments/.

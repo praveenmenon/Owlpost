@@ -47,6 +47,10 @@ import { confirmClearAll, confirmFillSample } from '../lib/requestBodyActions';
 import { addUrlHistoryEntry } from '../lib/urlHistory';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PanelChrome } from './PanelChrome';
+import { ensureImportedHostTrusted } from '../lib/share/sendGuard';
+import { collectionsApi } from '../lib/api';
+import { isGuestLocalMode } from '../lib/config';
+import { resolveWorkspaceBackend } from '../lib/workspaceBackend';
 
 interface RequestEditorProps {
   userKey?: string;
@@ -161,6 +165,10 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     }
   }, [ownerSub]);
   const queryClient = useQueryClient();
+  const trustedHostsRef = useRef<string[]>(collection?.importedFrom?.trustedHosts || []);
+  useEffect(() => {
+    trustedHostsRef.current = collection?.importedFrom?.trustedHosts || [];
+  }, [collection?.importedFrom?.trustedHosts]);
   const lastRequestIdRef = useRef<string | null>(null);
   const lastCollectionIdRef = useRef<string>('');
   const lastLoadedRequestKeyRef = useRef<string>('');
@@ -984,6 +992,69 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
   const isClientStreaming = activeRpcMethod?.methodType === 'CLIENT_STREAMING';
   const isBidiStreaming = activeRpcMethod?.methodType === 'BIDI_STREAMING';
+
+  const guardImportedHost = React.useCallback(async (): Promise<boolean> => {
+    const collectionForGuard = collection?.importedFrom
+      ? {
+          ...collection,
+          importedFrom: {
+            ...collection.importedFrom,
+            trustedHosts: trustedHostsRef.current,
+          },
+        }
+      : collection;
+    const result = await ensureImportedHostTrusted(
+      collectionForGuard,
+      resolvedUrl || url || '',
+      [
+        ...Object.keys(collection?.variables || {}),
+        ...Object.keys(environment?.variables || {}),
+        ...headers.map((h) => h.key).filter(Boolean),
+      ],
+      {
+        promptAllow: async ({ host, sentNames, collectionName }) => {
+          const names = sentNames.filter(Boolean).slice(0, 8).join(', ') || 'variables/headers';
+          return window.confirm(
+            `This imported request in “${collectionName}” will send ${names} to ${host}. Allow for this collection?`,
+          );
+        },
+        addTrustedHost: async (collectionId, host) => {
+          const remember = (importedFrom: NonNullable<Collection['importedFrom']>) => {
+            trustedHostsRef.current = importedFrom.trustedHosts || [];
+            queryClient.setQueryData<Collection[] | undefined>('collections', (old) =>
+              (old || []).map((c) => (c.id === collectionId ? { ...c, importedFrom } : c)),
+            );
+          };
+          if (isGuestLocalMode()) {
+            const current = await resolveWorkspaceBackend().getCollection(collectionId);
+            const importedFrom = {
+              ...(current.importedFrom || { sourceId: '', exportedAt: '' }),
+              trustedHosts: [...new Set([...(current.importedFrom?.trustedHosts || []), host])],
+            };
+            await resolveWorkspaceBackend().updateCollection(collectionId, {
+              importedFrom,
+            } as Partial<Collection>);
+            remember(importedFrom);
+            return;
+          }
+          const importedFrom = {
+            ...(collection?.importedFrom || { sourceId: '', exportedAt: '' }),
+            trustedHosts: [...new Set([...(trustedHostsRef.current || []), host])],
+          };
+          await collectionsApi.update(collectionId, {
+            trustedHostsAdd: [host],
+          } as Partial<Collection> & { trustedHostsAdd?: string[] });
+          remember(importedFrom);
+        },
+      },
+    );
+    if (!result.ok) {
+      if ('error' in result && result.error) setError(result.error);
+      return false;
+    }
+    return true;
+  }, [collection, resolvedUrl, url, environment, headers]);
+
   const clientStream = useClientStream({
     protoMessage: activeRpcMethod?.inputType ?? protoMessage ?? '',
     responseType: activeRpcMethod?.outputType ?? responseType ?? '',
@@ -993,6 +1064,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     requestId: requestId ?? '',
     timeoutSeconds,
     collectionId: collection?.id,
+    beforeConnect: guardImportedHost,
   });
   const bidiStream = useBidiStream({
     protoMessage: activeRpcMethod?.inputType ?? protoMessage ?? '',
@@ -1003,6 +1075,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     requestId: requestId ?? '',
     timeoutSeconds,
     collectionId: collection?.id,
+    beforeConnect: guardImportedHost,
   });
   const [isEndingStream, setIsEndingStream] = useState(false);
 
@@ -1213,6 +1286,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setError(jsonValidation.error);
       return;
     }
+    if (!(await guardImportedHost())) return;
     const sendEpoch = ++sendEpochRef.current;
     setResponseCollapsed(false);
     setIsLoading(true);
@@ -1401,6 +1475,9 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       } as any;
 
       (requestData as any).collectionId = collection?.id || undefined;
+      if (collection?.importedFrom?.sourceId) {
+        (requestData as any).allowedRedirectHosts = [...trustedHostsRef.current];
+      }
       (requestData as any).requestId = effectiveRequestId;
       (requestData as any).ownerSub = ownerSub || undefined;
       if (isGrpcUi) {

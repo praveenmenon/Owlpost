@@ -100,6 +100,17 @@ func (s *InMemoryStore) UpdateCollection(collection *types.Collection) error {
 	return nil
 }
 
+// MutateCollection runs fn on the stored collection while holding the write lock.
+func (s *InMemoryStore) MutateCollection(id string, fn func(*types.Collection) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	collection, exists := s.collections[id]
+	if !exists {
+		return fmt.Errorf("collection not found: %s", id)
+	}
+	return fn(collection)
+}
+
 func (s *InMemoryStore) DeleteCollection(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

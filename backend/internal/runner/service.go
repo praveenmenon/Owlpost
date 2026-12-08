@@ -217,6 +217,7 @@ func (s *Service) buildRequestContext(req *RunReq) (*RequestContext, error) {
 		ProtoMessage:      req.ProtoMessage,
 		ResponseType:      req.ResponseType,
 		ErrorResponseType: req.ErrorResponseType,
+		CheckRedirect:     req.CheckRedirect,
 	}, nil
 }
 
@@ -773,6 +774,11 @@ func (s *Service) executeRequest(ctx *RequestContext) (*ResponseContext, error) 
 			transport.Proxy = nil
 			client = &http.Client{Transport: transport}
 		}
+	}
+	if ctx.CheckRedirect != nil {
+		cloned := *client
+		cloned.CheckRedirect = ctx.CheckRedirect
+		client = &cloned
 	}
 
 	s.logger.Debug().

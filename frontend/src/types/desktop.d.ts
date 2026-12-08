@@ -16,6 +16,7 @@ declare global {
         body?: string | ArrayBuffer | Uint8Array;
         bodyBase64?: string;
         timeoutMs?: number;
+        allowedRedirectHosts?: string[];
       }) => Promise<{ status?: number; headers?: any; body?: string; bodyBase64?: string }>;
 
       // gRPC unary/streaming call (desktop only — runs directly from Electron main process)
@@ -150,11 +151,30 @@ declare global {
       saveAuthMode?: (mode: 'cloud' | 'local' | null) => Promise<boolean>;
       hasBackendSession?: () => Promise<boolean>;
       openProtoFolder?: () => Promise<string | null>;
+      readGuestProtos?: (payload: {
+        collectionId: string;
+      }) => Promise<{
+        collection: Record<string, string>;
+        global: Record<string, string>;
+        rootImports: Record<string, string[]>;
+      }>;
+      protoFolderHint?: (folderPath: string) => Promise<{ folderName: string; gitRemote?: string }>;
+      saveShareBundle?: (payload: {
+        defaultName?: string;
+        data: Uint8Array | number[];
+      }) => Promise<{ ok: boolean; canceled?: boolean; path?: string }>;
+      showItemInFolder?: (filePath: string) => Promise<{ ok: boolean }>;
+      openShareBundle?: () => Promise<{ name: string; data: number[]; size: number } | null>;
       deleteGuestCollection?: (collectionId: string) => Promise<{ ok: boolean }>;
       writeGuestRequest?: (payload: { collectionId: string; request: Record<string, unknown> }) => Promise<{ ok: boolean }>;
       deleteGuestRequest?: (payload: { collectionId: string; requestId: string }) => Promise<{ ok: boolean }>;
       listGuestEnvironments?: () => Promise<Array<{ name: string; variables: Record<string, string>; secretKeys?: string[] }>>;
-      saveGuestEnvironment?: (env: { name: string; variables?: Record<string, string>; secretKeys?: string[] }) => Promise<unknown>;
+      saveGuestEnvironment?: (env: {
+        name: string;
+        variables?: Record<string, string>;
+        secretKeys?: string[];
+        variableMeta?: Record<string, { isSecret?: boolean }>;
+      }) => Promise<unknown>;
       deleteGuestEnvironment?: (name: string) => Promise<{ ok: boolean }>;
 
       // Auto-update methods
