@@ -1,7 +1,8 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { trackMarketingCTAClick, trackDownloadClick } from '../../analytics';
+import { trackMarketingCTAClick, trackDownloadClick, trackMarketingFooterClick } from '../../analytics';
 import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
+import { GITHUB_REPO_URL, GithubMark } from './GithubMark';
 import { MarketingThemeToggle } from './MarketingThemeToggle';
 import { isOnHomePage, scrollToMarketingSection } from './marketingNav';
 
@@ -72,6 +73,17 @@ export const Header: React.FC = () => {
           </Link>
         </div>
         <div className="flex items-center gap-3 shrink-0">
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Owlpost on GitHub"
+            title="GitHub"
+            onClick={() => trackMarketingFooterClick('github', 'header')}
+            className="mkt-header-link inline-flex items-center justify-center h-9 w-9 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            <GithubMark className="h-[1.15rem] w-[1.15rem]" />
+          </a>
           <MarketingThemeToggle />
           <button
             onClick={(e) => {
