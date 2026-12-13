@@ -23,7 +23,7 @@ personal filesystem paths.
 
 ## Setup
 
-Follow the README for a desktop-only checkout or an in-memory API.
+Follow the [guest walkthrough](README.md#desktop-without-an-account): clone, `make desktop`, register a `.proto`, and send a request. That path needs no Auth0 or Postgres. The in-memory API section of the README is only for signed-in work.
 
 ## Before you open a pull request
 

@@ -11,6 +11,48 @@ import (
 	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 )
 
+func TestReadCollections_EmptyCollection(t *testing.T) {
+	home := t.TempDir()
+	if _, err := localworkspace.WriteV2Collection(home, localworkspace.Collection{
+		ID:       "empty",
+		Name:     "Empty",
+		Requests: []localworkspace.SavedRequest{},
+	}); err != nil {
+		t.Fatalf("WriteV2Collection: %v", err)
+	}
+
+	cols, err := localworkspace.ReadCollections(home)
+	if err != nil {
+		t.Fatalf("ReadCollections: %v", err)
+	}
+	if len(cols) != 1 {
+		t.Fatalf("expected 1 collection, got %d", len(cols))
+	}
+	if cols[0].Requests == nil {
+		t.Fatal("list_requests: expected an empty list, got nil")
+	}
+	if len(cols[0].Requests) != 0 {
+		t.Fatalf("list_requests: expected 0 requests, got %d", len(cols[0].Requests))
+	}
+
+	listed := make([]localworkspace.RequestSummary, 0, len(cols[0].Requests))
+	for i := range cols[0].Requests {
+		listed = append(listed, localworkspace.SummarizeRequest(&cols[0], &cols[0].Requests[i], localworkspace.EnvConfig{}, nil))
+	}
+	if len(listed) != 0 {
+		t.Fatalf("list_requests summaries: expected an empty list, got %d", len(listed))
+	}
+
+	summaries := localworkspace.SummarizeCollections(cols)
+	if len(summaries) != 1 || summaries[0].RequestCount != 0 {
+		t.Fatalf("list_collections requestCount: %+v", summaries)
+	}
+	agent := localworkspace.SummarizeCollectionsForAgent(cols)
+	if len(agent) != 1 || agent[0].RequestCount != 0 {
+		t.Fatalf("agent list_collections requestCount: %+v", agent)
+	}
+}
+
 func TestReadCollections_SampleJSON(t *testing.T) {
 	home := writeSampleWorkspace(t)
 	cols, err := localworkspace.ReadCollections(home)

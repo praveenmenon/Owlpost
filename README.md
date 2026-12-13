@@ -28,6 +28,16 @@ make desktop
 
 The window opens against the frontend at http://localhost:3000. Electron starts the local sidecar.
 
+The first launch writes a Sample Collection in `~/OwlPost`, with demo protobuf requests. Open **Create User (All Types)** and click **Send**. The response comes from the local demo endpoint. No account is involved.
+
+To register your own `.proto`:
+
+1. Click **New collection** and name it.
+2. Click **Register** and choose the file. A missing import is named in the error; add that file the same way. `test_protos/fixtures/common.proto` in this repo is a safe file to try.
+3. Open the collection, click **Add request**, set a URL, choose the request message, and click **Send**.
+
+Collections, requests, and uploaded protos stay in `~/OwlPost`. Do not commit that directory.
+
 To produce an unsigned installer instead of a dev window:
 
 ```bash
