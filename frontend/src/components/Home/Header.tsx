@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { trackMarketingCTAClick, trackDownloadClick, trackMarketingFooterClick } from '../../analytics';
 import { LOGO_SRC, LOGO_SRCSET } from '../../lib/logo';
-import { GITHUB_REPO_URL, GithubMark, openGithubInSystemBrowser } from './GithubMark';
+import { GITHUB_REPO_URL, GithubMark, handleGithubLinkPress } from './GithubMark';
 import { MarketingThemeToggle } from './MarketingThemeToggle';
 import { isOnHomePage, scrollToMarketingSection } from './marketingNav';
 
@@ -79,10 +79,8 @@ export const Header: React.FC = () => {
             rel="noopener noreferrer"
             aria-label="Owlpost on GitHub"
             title="GitHub"
-            onClick={(event) => {
-              trackMarketingFooterClick('github', 'header');
-              openGithubInSystemBrowser(event);
-            }}
+            onClick={(event) => handleGithubLinkPress(event, () => trackMarketingFooterClick('github', 'header'))}
+            onAuxClick={(event) => handleGithubLinkPress(event, () => trackMarketingFooterClick('github', 'header'))}
             className="mkt-header-link inline-flex items-center justify-center h-9 w-9 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
           >
             <GithubMark className="h-[1.15rem] w-[1.15rem]" />

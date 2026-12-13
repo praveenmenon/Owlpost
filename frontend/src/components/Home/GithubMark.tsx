@@ -2,12 +2,27 @@ import React from 'react';
 
 export const GITHUB_REPO_URL = 'https://github.com/praveenmenon/Owlpost';
 
+type GithubLinkEvent = {
+  type: string;
+  button: number;
+  preventDefault: () => void;
+};
+
 /** Desktop Electron drops target="_blank". Open the repo in the system browser instead. */
 export function openGithubInSystemBrowser(event: { preventDefault: () => void }): void {
   const openExternal = window.dh?.openExternal;
   if (!openExternal) return;
   event.preventDefault();
   void openExternal(GITHUB_REPO_URL);
+}
+
+/** Left-click and middle-click. Right-click stays a context menu. */
+export function handleGithubLinkPress(event: GithubLinkEvent, track: () => void): void {
+  const middleClick = event.type === 'auxclick' && event.button === 1;
+  const primaryClick = event.type !== 'auxclick' && event.button === 0;
+  if (!middleClick && !primaryClick) return;
+  track();
+  openGithubInSystemBrowser(event);
 }
 
 export const GithubMark: React.FC<{ className?: string }> = ({ className }) => (

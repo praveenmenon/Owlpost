@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { trackMarketingFooterClick } from '../../analytics';
-import { GITHUB_REPO_URL, GithubMark, openGithubInSystemBrowser } from './GithubMark';
+import { GITHUB_REPO_URL, GithubMark, handleGithubLinkPress } from './GithubMark';
 import './homeMarketingTheme.css';
 
 const linkClass = 'mkt-footer-link text-[0.9rem] no-underline transition-colors';
@@ -74,10 +74,8 @@ export const Footer: React.FC<{ compact?: boolean }> = ({ compact = false }) => 
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Owlpost on GitHub"
-            onClick={(event) => {
-              trackMarketingFooterClick('github');
-              openGithubInSystemBrowser(event);
-            }}
+            onClick={(event) => handleGithubLinkPress(event, () => trackMarketingFooterClick('github'))}
+            onAuxClick={(event) => handleGithubLinkPress(event, () => trackMarketingFooterClick('github'))}
             className={`${linkClass} inline-flex items-center gap-2`}
           >
             <GithubMark className="h-[1.05rem] w-[1.05rem] shrink-0" />
