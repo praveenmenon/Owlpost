@@ -920,10 +920,12 @@ export const trackHomeCTAClick = (
 };
 
 export const trackMarketingFooterClick = (
-  link: 'home' | 'docs' | 'privacy' | 'terms' | 'contact',
+  link: 'home' | 'docs' | 'privacy' | 'terms' | 'contact' | 'github',
+  location: 'header' | 'footer' = 'footer',
 ): void => {
   trackEvent('marketing_footer_click', {
     link,
+    location,
     event_category: 'Marketing',
   });
 };
