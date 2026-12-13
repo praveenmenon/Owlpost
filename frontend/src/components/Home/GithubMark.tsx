@@ -2,6 +2,14 @@ import React from 'react';
 
 export const GITHUB_REPO_URL = 'https://github.com/praveenmenon/Owlpost';
 
+/** Desktop Electron drops target="_blank". Open the repo in the system browser instead. */
+export function openGithubInSystemBrowser(event: { preventDefault: () => void }): void {
+  const openExternal = window.dh?.openExternal;
+  if (!openExternal) return;
+  event.preventDefault();
+  void openExternal(GITHUB_REPO_URL);
+}
+
 export const GithubMark: React.FC<{ className?: string }> = ({ className }) => (
   <svg viewBox="0 0 16 16" aria-hidden="true" className={className}>
     <path
