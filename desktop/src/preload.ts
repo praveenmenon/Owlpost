@@ -329,6 +329,11 @@ contextBridge.exposeInMainWorld("dh", {
       errorMessage?: string;
     }>,
 
+  getCliInstallStatus: () => ipcRenderer.invoke("dh:cli-install:status"),
+  installCliCommand: () => ipcRenderer.invoke("dh:cli-install:install"),
+  repairCliCommand: () => ipcRenderer.invoke("dh:cli-install:repair"),
+  uninstallCliCommand: () => ipcRenderer.invoke("dh:cli-install:uninstall"),
+
   lastResponseGet: (ownerSub: string, requestId: string) =>
     ipcRenderer.invoke("dh:last-response:get", ownerSub, requestId) as Promise<Record<string, unknown> | null>,
   lastResponseSave: (ownerSub: string, requestId: string, response: Record<string, unknown>) =>

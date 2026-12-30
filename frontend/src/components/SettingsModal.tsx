@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink, ChevronDown, Bot, Copy } from 'lucide-react';
+import { X, Palette, Download, RefreshCw, Check, AlertCircle, Info, ExternalLink, ChevronDown, Bot, Copy, Terminal } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
@@ -12,7 +12,19 @@ import {
 } from '../lib/releaseNotesMarkdownComponents';
 
 import { type ThemeMode, getStoredTheme, setTheme as persistTheme } from '../lib/theme';
-type SettingsTab = 'theme' | 'update' | 'mcp' | 'about';
+type SettingsTab = 'theme' | 'update' | 'mcp' | 'cli' | 'about';
+
+interface CliInstallStatus {
+  state: 'not_installed' | 'installed' | 'needs_repair' | 'outdated' | 'conflict' | 'unavailable' | 'unstable_location';
+  installedPath: string | null;
+  conflictPath: string | null;
+  pathHint: string | null;
+  message: string;
+  canInstall: boolean;
+  canRepair: boolean;
+  canUninstall: boolean;
+  method: 'symlink' | 'copy' | null;
+}
 
 type McpClientId =
   | 'cursor'
@@ -134,6 +146,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [mcpPreviewTarget, setMcpPreviewTarget] = useState<McpClientId>('claude_desktop');
   const [copiedMcpPreview, setCopiedMcpPreview] = useState(false);
 
+  const [cliStatus, setCliStatus] = useState<CliInstallStatus | null>(null);
+  const [cliLoading, setCliLoading] = useState(false);
+  const [cliBusy, setCliBusy] = useState(false);
+  const [cliError, setCliError] = useState<string | null>(null);
+
   const handleAnalyticsOptOutChange = (optOut: boolean) => {
     setAnalyticsOptOutState(optOut);
     setAnalyticsOptOut(optOut);
@@ -182,6 +199,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       .finally(() => {
         if (!cancelled) setMcpLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeTab]);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'cli' || !window.dh?.getCliInstallStatus) {
+      return;
+    }
+    let cancelled = false;
+    setCliLoading(true);
+    setCliError(null);
+    void window.dh.getCliInstallStatus()
+      .then((status) => {
+        if (!cancelled) setCliStatus(status);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCliStatus(null);
+          setCliError('Could not load CLI status. Try restarting OwlPost.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCliLoading(false);
       });
     return () => {
       cancelled = true;
@@ -432,6 +474,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     ?? mcpSetup?.clients.find((c) => c.id === 'claude_desktop')
     ?? mcpSetup?.clients[0];
 
+  const runCliAction = async (action: 'install' | 'repair' | 'uninstall') => {
+    const fn =
+      action === 'install'
+        ? window.dh?.installCliCommand
+        : action === 'repair'
+          ? window.dh?.repairCliCommand
+          : window.dh?.uninstallCliCommand;
+    if (!fn) return;
+    setCliBusy(true);
+    setCliError(null);
+    try {
+      const result = await fn();
+      setCliStatus(result.status);
+      if (!result.ok) {
+        setCliError(result.error || result.status.message);
+      }
+    } catch (err) {
+      setCliError(err instanceof Error ? err.message : 'CLI action failed.');
+    } finally {
+      setCliBusy(false);
+    }
+  };
+
   const copyMcpConfig = async () => {
     if (!selectedMcpClient?.copyText) return;
     try {
@@ -604,6 +669,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   <Bot className="h-4 w-4" />
                   <span>AI agent</span>
+                </button>
+              )}
+              {isDesktop && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('cli');
+                    trackSettingsInteraction('tab_change', 'cli');
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-sm text-left transition-colors ${
+                    activeTab === 'cli'
+                      ? 'bg-accent/10 text-accent border-l-2 border-accent'
+                      : 'text-fg hover:bg-accent/5'
+                  }`}
+                >
+                  <Terminal className="h-4 w-4" />
+                  <span>CLI</span>
                 </button>
               )}
               <button
@@ -1152,6 +1234,109 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <ExternalLink className="h-3.5 w-3.5" />
                   </button>
                 </div>
+              </div>
+            )}
+
+            {activeTab === 'cli' && isDesktop && (
+              <div className="space-y-6">
+                <div>
+                  <h3 className="text-base font-medium text-fg mb-1">Install the owlpost command</h3>
+                  <p className="text-sm text-muted">
+                    Optionally add <span className="font-mono text-xs text-fg">owlpost</span> to your
+                    PATH so you can validate and replay fixtures from a terminal, even when this app
+                    is closed.
+                  </p>
+                </div>
+
+                {cliLoading && (
+                  <div className="text-sm text-muted">Loading CLI status…</div>
+                )}
+
+                {!cliLoading && cliError && (
+                  <div className="flex gap-3 p-4 rounded-lg border border-danger/30 bg-danger/10 text-sm text-fg">
+                    <AlertCircle className="h-5 w-5 text-danger-fg flex-shrink-0 mt-0.5" />
+                    <p>{cliError}</p>
+                  </div>
+                )}
+
+                {!cliLoading && cliStatus && (
+                  <>
+                    <div className="p-4 rounded-lg border border-border bg-card space-y-2">
+                      <div className="flex items-center gap-2">
+                        {cliStatus.state === 'installed' && (
+                          <Check className="h-4 w-4 text-success-fg" />
+                        )}
+                        {(cliStatus.state === 'conflict' ||
+                          cliStatus.state === 'unavailable' ||
+                          cliStatus.state === 'unstable_location') && (
+                          <AlertCircle className="h-4 w-4 text-danger-fg" />
+                        )}
+                        {(cliStatus.state === 'needs_repair' || cliStatus.state === 'outdated') && (
+                          <AlertCircle className="h-4 w-4 text-warning-fg" />
+                        )}
+                        <span className="text-sm font-medium text-fg">
+                          {cliStatus.state === 'not_installed' && 'Not installed'}
+                          {cliStatus.state === 'installed' && 'Installed'}
+                          {cliStatus.state === 'needs_repair' && 'Needs repair'}
+                          {cliStatus.state === 'outdated' && 'Update available'}
+                          {cliStatus.state === 'conflict' && 'Another owlpost is in the way'}
+                          {cliStatus.state === 'unavailable' && 'Bundled CLI missing'}
+                          {cliStatus.state === 'unstable_location' && 'Copy OwlPost to Applications first'}
+                        </span>
+                      </div>
+                      <p className="text-sm text-muted">{cliStatus.message}</p>
+                      {cliStatus.installedPath && (
+                        <p className="text-xs text-muted">
+                          Path: <span className="font-mono text-fg break-all">{cliStatus.installedPath}</span>
+                        </p>
+                      )}
+                      {cliStatus.conflictPath && (
+                        <p className="text-xs text-muted">
+                          Conflict: <span className="font-mono text-fg break-all">{cliStatus.conflictPath}</span>
+                        </p>
+                      )}
+                      {cliStatus.pathHint && (
+                        <pre className="mt-2 p-3 rounded-md border border-border bg-bg text-xs text-fg overflow-x-auto">
+                          {cliStatus.pathHint}
+                        </pre>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {cliStatus.canInstall && (
+                        <button
+                          type="button"
+                          disabled={cliBusy}
+                          onClick={() => void runCliAction('install')}
+                          className="px-panel py-row text-sm font-medium rounded-md bg-accent text-accent-contrast hover:bg-accent/90 disabled:opacity-50 transition-colors"
+                        >
+                          {cliBusy ? 'Installing…' : 'Install owlpost command'}
+                        </button>
+                      )}
+                      {cliStatus.canRepair && (
+                        <button
+                          type="button"
+                          disabled={cliBusy}
+                          onClick={() => void runCliAction('repair')}
+                          className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-md border border-border hover:bg-accent/5 disabled:opacity-50 transition-colors"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${cliBusy ? 'animate-spin' : ''}`} />
+                          Repair
+                        </button>
+                      )}
+                      {cliStatus.canUninstall && (
+                        <button
+                          type="button"
+                          disabled={cliBusy}
+                          onClick={() => void runCliAction('uninstall')}
+                          className="px-3 py-1.5 text-sm font-medium rounded-md border border-border hover:bg-accent/5 disabled:opacity-50 transition-colors"
+                        >
+                          Uninstall
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             )}
 

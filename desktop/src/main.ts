@@ -3,6 +3,7 @@ import { autoUpdater, type ProgressInfo, type UpdateDownloadedEvent, type Update
 import log from "electron-log";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
 import { UpdateRetryController } from "./update-retry-controller.js";
 import {
   buildPendingUpdateMarker,
@@ -87,7 +88,7 @@ import {
   type OpenAuthWindowResult,
 } from "./auth-handoff.js";
 import { getAppIcon, resolveAppIconPath } from "./appIcon.js";
-import { startSidecar, stopSidecar, getSidecarBaseUrl } from "./sidecar-spawn.js";
+import { startSidecar, stopSidecar, getSidecarBaseUrl, getSidecarBinaryPath } from "./sidecar-spawn.js";
 import { loadWorkspaceProtosIntoSidecar } from "./sidecar-protos.js";
 import {
   getEnvironmentSecrets,
@@ -127,6 +128,15 @@ import {
 } from "./local-workspace.js";
 import { syncActiveEnvironmentForMCP } from "./mcp-env-bridge.js";
 import { getMcpSetup } from "./mcp-config.js";
+import {
+  createNodeCliInstallHost,
+  getCliInstallStatus,
+  installCli,
+  refreshCliInstall,
+  repairCli,
+  uninstallCli,
+  type CliInstallPlatform,
+} from "./cli-install.js";
 
 // Dev `electron .` uses the same product name as packaged builds, so userData and
 // single-instance locks collide with /Applications/Owlpost.app. Use an isolated profile.
@@ -1004,6 +1014,27 @@ function isAutoUpdateAllowedInCurrentRuntime(): boolean {
   return !isDevelopment || allowAutoUpdateEnv;
 }
 
+function desktopCliPlatform(): CliInstallPlatform {
+  if (process.platform === "win32" || process.platform === "darwin") {
+    return process.platform;
+  }
+  return "linux";
+}
+
+function desktopCliHost() {
+  return createNodeCliInstallHost({
+    platform: desktopCliPlatform(),
+    homedir: os.homedir(),
+    userDataDir: app.getPath("userData"),
+    sidecarPath: getSidecarBinaryPath(),
+    envPath: process.env.PATH ?? "",
+    appPath: app.getAppPath(),
+    execPath: app.getPath("exe"),
+    isPackaged: app.isPackaged,
+    appVersion: app.getVersion(),
+  });
+}
+
 function registerCoreDesktopIpcHandlers(): void {
   if (coreDesktopIpcHandlersRegistered) return;
 
@@ -1175,6 +1206,11 @@ function registerCoreDesktopIpcHandlers(): void {
   });
 
   ipcMain.handle("dh:get-mcp-setup", () => getMcpSetup());
+
+  ipcMain.handle("dh:cli-install:status", () => getCliInstallStatus(desktopCliHost()));
+  ipcMain.handle("dh:cli-install:install", () => installCli(desktopCliHost()));
+  ipcMain.handle("dh:cli-install:repair", () => repairCli(desktopCliHost()));
+  ipcMain.handle("dh:cli-install:uninstall", () => uninstallCli(desktopCliHost()));
 
   ipcMain.handle("dh:last-response:get", (_evt, ownerSub: unknown, requestId: unknown) => {
     if (typeof ownerSub !== "string" || typeof requestId !== "string") return null;
@@ -2922,6 +2958,21 @@ app.whenReady().then(async () => {
   
   await createWindow(initialAppPath);
   await drainDeepLinkQueue();
+
+  setImmediate(() => {
+    void Promise.resolve()
+      .then(() => refreshCliInstall(desktopCliHost()))
+      .then((result) => {
+        if (result.error) {
+          log.warn("[cli-install] background refresh failed:", result.error);
+        } else if (result.updated) {
+          log.info("[cli-install] refreshed installed owlpost command");
+        }
+      })
+      .catch((err: unknown) => {
+        log.warn("[cli-install] background refresh failed:", err);
+      });
+  });
 });
 }
 
