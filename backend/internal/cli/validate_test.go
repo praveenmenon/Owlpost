@@ -445,6 +445,69 @@ fixtures:
 	}
 }
 
+func TestValidateFileProtoPathOutsideFixtureParent(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"proto/common.proto": `syntax = "proto3";
+package demo.v1;
+message GetUserRequest { string user_id = 1; }
+message GetUserResponse { string user_id = 1; string name = 2; }
+`,
+		"proto/api/service.proto": `syntax = "proto3";
+package demo.v1;
+import "common.proto";
+service UserService {
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+}
+`,
+		"apps/svc/fixtures/owlpost.yaml": `version: 1
+protoPaths:
+  - ../../../proto/api/service.proto
+fixtures:
+  - payload: get-user.json
+    rpc: demo.v1.UserService/GetUser
+`,
+		"apps/svc/fixtures/get-user.json": `{"userId":"abc"}`,
+	})
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", filepath.Join(root, "apps", "svc", "fixtures"), "--output", "json"}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+}
+
+func TestValidateTransitiveImportUsesDepDirectory(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"proto/api/service.proto": `syntax = "proto3";
+package demo.v1;
+import "vendor/dep.proto";
+service UserService {
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+}
+`,
+		"vendor/dep.proto": `syntax = "proto3";
+package demo.v1;
+import "helper.proto";
+message GetUserRequest { string user_id = 1; }
+message GetUserResponse { string user_id = 1; string name = 2; }
+`,
+		"vendor/helper.proto": `syntax = "proto3";
+package demo.v1;
+message UnusedHelper { int32 n = 1; }
+`,
+		"fixtures/owlpost.yaml": `version: 1
+protoPaths:
+  - ../proto/api/service.proto
+fixtures:
+  - payload: get-user.json
+    rpc: demo.v1.UserService/GetUser
+`,
+		"fixtures/get-user.json": `{"userId":"abc"}`,
+	})
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", filepath.Join(root, "fixtures"), "--output", "json"}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+}
+
 func TestValidateSameLineAndCommentedImports(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		"proto/common.proto": `syntax = "proto3";

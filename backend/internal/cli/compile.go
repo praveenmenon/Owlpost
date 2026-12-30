@@ -31,7 +31,7 @@ func compileRegistry(man *fixture.Manifest) (*registry.Service, error) {
 			p = filepath.Join(man.Dir, p)
 		}
 		p = filepath.Clean(p)
-		if err := collectProtos(p, man.Dir, files); err != nil {
+		if err := collectProtos(p, files); err != nil {
 			return nil, fmt.Errorf("protoPaths[%d] %s: %w", i, rel, err)
 		}
 	}
@@ -46,7 +46,7 @@ func compileRegistry(man *fixture.Manifest) (*registry.Service, error) {
 	return reg, nil
 }
 
-func collectProtos(root, manDir string, into map[string][]byte) error {
+func collectProtos(root string, into map[string][]byte) error {
 	st, err := os.Stat(root)
 	if err != nil {
 		return err
@@ -55,7 +55,7 @@ func collectProtos(root, manDir string, into map[string][]byte) error {
 		if !strings.HasSuffix(root, ".proto") {
 			return fmt.Errorf("not a .proto file")
 		}
-		return collectFileAndImports(root, manDir, into)
+		return collectFileAndImports(root, into)
 	}
 	found := 0
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -84,32 +84,24 @@ func collectProtos(root, manDir string, into map[string][]byte) error {
 	return nil
 }
 
-func collectFileAndImports(file, manDir string, into map[string][]byte) error {
-	roots := importSearchRoots(filepath.Dir(file), manDir)
+func collectFileAndImports(file string, into map[string][]byte) error {
+	roots := importSearchRoots(filepath.Dir(file))
 	key, already := listedFileKey(file, roots, into)
 	if already {
 		return nil
 	}
-	return followImports(file, key, roots, into)
+	return followImports(file, key, into)
 }
 
-func importSearchRoots(fileDir, manDir string) []string {
-	limit := filepath.Clean(filepath.Dir(manDir))
+func importSearchRoots(fileDir string) []string {
 	cur := filepath.Clean(fileDir)
 	var roots []string
 	for i := 0; i < 32; i++ {
+		if cur == filepath.Dir(cur) {
+			break
+		}
 		roots = append(roots, cur)
-		if cur == limit {
-			break
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		if rel, err := filepath.Rel(limit, parent); err != nil || strings.HasPrefix(rel, "..") {
-			break
-		}
-		cur = parent
+		cur = filepath.Dir(cur)
 	}
 	return roots
 }
@@ -149,7 +141,7 @@ func listedFileKey(file string, roots []string, into map[string][]byte) (string,
 	return key, true
 }
 
-func followImports(file, key string, roots []string, into map[string][]byte) error {
+func followImports(file, key string, into map[string][]byte) error {
 	key = filepath.ToSlash(key)
 	if key == "" || strings.HasPrefix(key, "google/protobuf/") {
 		return nil
@@ -163,6 +155,7 @@ func followImports(file, key string, roots []string, into map[string][]byte) err
 		}
 		return err
 	}
+	roots := importSearchRoots(filepath.Dir(file))
 	for _, imp := range protoImports(into[key]) {
 		if strings.HasPrefix(imp, "google/protobuf/") {
 			continue
@@ -171,7 +164,7 @@ func followImports(file, key string, roots []string, into map[string][]byte) err
 		if resolved == "" {
 			continue
 		}
-		if err := followImports(resolved, imp, roots, into); err != nil {
+		if err := followImports(resolved, imp, into); err != nil {
 			return err
 		}
 	}
