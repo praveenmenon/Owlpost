@@ -85,6 +85,16 @@ describe('unknown compiled message errors', () => {
     expect(err.message).toMatch(/not in the compiled protos/i);
   });
 
+  it('prefers the collection name over a UUID collection id', () => {
+    const err = unknownCompiledMessageError(
+      'demo.v1.CreateUserRequest',
+      '85b07612-c1ff-4395-a9db-9c73d47f81df',
+      'local collection 1 (imported)',
+    );
+    expect(err.message).toContain('local collection 1 (imported)');
+    expect(err.message).not.toContain('85b07612-c1ff-4395-a9db-9c73d47f81df');
+  });
+
   it('remaps sidecar 404 / message not found', () => {
     expect(() =>
       remapUnknownCompiledMessageError(
@@ -93,6 +103,14 @@ describe('unknown compiled message errors', () => {
         'col-1',
       ),
     ).toThrow(/demo\.v1\.CreateUserRequest[\s\S]*col-1/);
+    expect(() =>
+      remapUnknownCompiledMessageError(
+        new ApiError(404, 'message not found: demo.v1.CreateUserRequest'),
+        'demo.v1.CreateUserRequest',
+        '85b07612-c1ff-4395-a9db-9c73d47f81df',
+        'local collection 1 (imported)',
+      ),
+    ).toThrow(/local collection 1 \(imported\)/);
     expect(isUnknownCompiledMessageFailure(new ApiError(404, 'message not found: x'))).toBe(true);
   });
 

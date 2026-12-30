@@ -25,12 +25,13 @@ export function compiledMethodsChanged(
 }
 
 /**
- * Destructive pruning is allowed only after a confirmed proto change
- * (registry add/delete / Open Proto Folder, or a changed sidecar method list).
+ * Destructive pruning is allowed only after a confirmed proto compile
+ * (Open Proto Folder / registry add/delete, collection select with a
+ * non-empty sidecar method list, or a changed sidecar method list).
  * Dismissing the registry, or an empty compile (protos not attached yet),
  * must not delete saved gRPC requests.
  */
-export type GrpcPruneTrigger = 'registry-close' | 'proto-change' | 'protos-updated';
+export type GrpcPruneTrigger = 'registry-close' | 'proto-change' | 'protos-updated' | 'collection-load';
 
 export function shouldPersistPrunedGrpcRequests(opts: {
   trigger: GrpcPruneTrigger;
@@ -39,6 +40,10 @@ export function shouldPersistPrunedGrpcRequests(opts: {
 }): boolean {
   if (opts.trigger === 'registry-close') return false;
   if (opts.compiledMethods.length === 0) return false;
+  // Restart / collection select: sidecar compiled a real service list.
+  // Drop imported stubs even when there is no previous query cache
+  // (`protos-updated` still refuses that case).
+  if (opts.trigger === 'collection-load') return true;
   if (opts.previousCompiledMethods && !compiledMethodsChanged(opts.previousCompiledMethods, opts.compiledMethods)) {
     return false;
   }
@@ -116,8 +121,9 @@ export type SyncCollectionGrpcOptions = {
 
 /**
  * After protoRoots / registry compile succeeds, drop imported gRPC stubs that
- * are not in the sidecar's compiled method list. No-op on registry close or
- * when the compiled method list is empty / unchanged.
+ * are not in the sidecar's compiled method list. No-op on registry close,
+ * empty compile, or an unchanged `protos-updated` list. Collection select
+ * (`collection-load`) prunes when the compiled list is non-empty.
  */
 export async function syncCollectionGrpcAfterProtoChange(
   collectionId: string,

@@ -665,10 +665,28 @@ function MainArea({
   }, [queryClient, selectedCollection?.id]);
 
   // Guest mode: load merged protos for the active collection before encode/run/RPC discovery.
+  // After a successful compile with methods, drop saved imported stubs that
+  // are not in that list (restart / collection select — not Open Proto Folder).
   useEffect(() => {
     if (!isGuestLocalMode() || !selectedCollection?.id) return;
-    void loadGuestSidecarProtosForCollection(selectedCollection.id).catch(() => {});
-  }, [selectedCollection?.id]);
+    const collectionId = selectedCollection.id;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await loadGuestSidecarProtosForCollection(collectionId);
+      } catch {
+        return;
+      }
+      if (cancelled) return;
+      await syncCollectionGrpcAfterProtoChange(collectionId, { trigger: 'collection-load' }).catch(() => {});
+      if (cancelled) return;
+      await refreshCollectionRPCMethods(queryClient);
+      await refreshCollections(queryClient);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCollection?.id, queryClient]);
 
   // Restore previously selected environment: local first, one-time seed from cloud pref.
   useEffect(() => {

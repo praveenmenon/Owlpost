@@ -738,7 +738,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
     (async () => {
       try {
-        const r = await protoApi.getMessageFields(protoMessage, fetchCollectionId);
+        const r = await protoApi.getMessageFields(protoMessage, fetchCollectionId, collection?.name);
         if (cancelled) return;
         const loadedFields = r.fields ?? [];
         setMessageFields(loadedFields);
@@ -753,7 +753,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         if (!cancelled) setIsLoadingMessageFields(false);
       }
       try {
-        const nextSchema = await protoApi.getMessageSchema(protoMessage, fetchCollectionId);
+        const nextSchema = await protoApi.getMessageSchema(protoMessage, fetchCollectionId, collection?.name);
         if (cancelled) return;
         setSchema(nextSchema);
       } catch {
@@ -765,7 +765,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [protoMessage, collection?.id]);
+  }, [protoMessage, collection?.id, collection?.name]);
 
   useEffect(() => {
     if (!protoMessage || !messageFields.length) return;

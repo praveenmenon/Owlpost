@@ -7,28 +7,34 @@ export type MessageFieldsPanelState =
   | { kind: 'missing'; title: string; detail: string }
   | { kind: 'empty'; label: string };
 
+function compiledProtoScope(
+  collectionName?: string | null,
+  collectionId?: string | null,
+  fallback = 'this collection',
+): string {
+  const named = collectionName?.trim();
+  if (named) return `"${named}"`;
+  const id = collectionId?.trim();
+  if (id) return `collection ${id}`;
+  return fallback;
+}
+
 export function unknownCompiledMessageDetail(
   fqn: string,
   collectionName?: string | null,
   collectionId?: string | null,
 ): string {
   const trimmed = fqn.trim();
-  const named = collectionName?.trim();
-  const scope = named
-    ? `"${named}"`
-    : collectionId
-      ? `collection ${collectionId}`
-      : 'this collection';
+  const scope = compiledProtoScope(collectionName, collectionId, 'this collection');
   return `${trimmed ? `"${trimmed}"` : 'This message type'} is not in the compiled protos for ${scope}. Choose an RPC from the collection's compiled services, or load the proto that defines it via File → Open Proto Folder or Protobuf Registry.`;
 }
 
 export function unknownCompiledMessageError(
   fqn: string,
   collectionId?: string | null,
+  collectionName?: string | null,
 ): ApiError {
-  const scope = collectionId?.trim()
-    ? `collection ${collectionId.trim()}`
-    : 'the compiled protobuf registry';
+  const scope = compiledProtoScope(collectionName, collectionId, 'the compiled protobuf registry');
   return new ApiError(
     404,
     `Message type "${fqn}" is not in the compiled protos for ${scope}.`,
@@ -50,9 +56,10 @@ export function remapUnknownCompiledMessageError(
   err: unknown,
   fqn: string,
   collectionId?: string | null,
+  collectionName?: string | null,
 ): never {
   if (isUnknownCompiledMessageFailure(err)) {
-    throw unknownCompiledMessageError(fqn, collectionId);
+    throw unknownCompiledMessageError(fqn, collectionId, collectionName);
   }
   throw err;
 }

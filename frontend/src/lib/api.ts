@@ -198,7 +198,11 @@ export const protoApi = {
   },
     
   /** Get message fields. Pass collectionId when resolving collection-scoped message types so the backend loads that collection's protos first. */
-  getMessageFields: async (fqn: string, collectionId?: string | null): Promise<MessageFieldsResponse> => {
+  getMessageFields: async (
+    fqn: string,
+    collectionId?: string | null,
+    collectionName?: string | null,
+  ): Promise<MessageFieldsResponse> => {
     if (isGuestLocalMode()) {
       return enqueueGuestRegistryOp(async () => {
         if (collectionId) {
@@ -210,7 +214,7 @@ export const protoApi = {
           );
           return normalizeMessageFieldsResponse(fqn, data);
         } catch (err) {
-          return remapUnknownCompiledMessageError(err, fqn, collectionId);
+          return remapUnknownCompiledMessageError(err, fqn, collectionId, collectionName);
         }
       });
     }
@@ -219,12 +223,16 @@ export const protoApi = {
     try {
       return await apiRequest(url);
     } catch (err) {
-      return remapUnknownCompiledMessageError(err, fqn, collectionId);
+      return remapUnknownCompiledMessageError(err, fqn, collectionId, collectionName);
     }
   },
 
   /** Get message schema. Pass collectionId when resolving collection-scoped message types so the backend loads that collection's protos first. */
-  getMessageSchema: async (fqn: string, collectionId?: string | null): Promise<MessageSchemaMeta> => {
+  getMessageSchema: async (
+    fqn: string,
+    collectionId?: string | null,
+    collectionName?: string | null,
+  ): Promise<MessageSchemaMeta> => {
     if (isGuestLocalMode()) {
       return enqueueGuestRegistryOp(async () => {
         if (collectionId) {
@@ -233,7 +241,7 @@ export const protoApi = {
         try {
           return await sidecarRequest(`/v1/registry/messages/${encodeURIComponent(fqn)}/schema`);
         } catch (err) {
-          return remapUnknownCompiledMessageError(err, fqn, collectionId);
+          return remapUnknownCompiledMessageError(err, fqn, collectionId, collectionName);
         }
       });
     }
@@ -242,7 +250,7 @@ export const protoApi = {
     try {
       return await apiRequest(url);
     } catch (err) {
-      return remapUnknownCompiledMessageError(err, fqn, collectionId);
+      return remapUnknownCompiledMessageError(err, fqn, collectionId, collectionName);
     }
   },
 

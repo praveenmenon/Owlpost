@@ -178,6 +178,33 @@ describe('shouldPersistPrunedGrpcRequests', () => {
       }),
     ).toBe(false);
   });
+
+  it('does not prune protos-updated when previousMethods is undefined (restart cache miss)', () => {
+    expect(
+      shouldPersistPrunedGrpcRequests({
+        trigger: 'protos-updated',
+        compiledMethods: [rpc('rpctest.RpcTestService/UnaryEcho')],
+      }),
+    ).toBe(false);
+  });
+
+  it('prunes on collection-load when compiled methods are non-empty, even without previousMethods', () => {
+    expect(
+      shouldPersistPrunedGrpcRequests({
+        trigger: 'collection-load',
+        compiledMethods: [rpc('rpctest.RpcTestService/UnaryEcho')],
+      }),
+    ).toBe(true);
+  });
+
+  it('does not prune on collection-load when the compile is empty', () => {
+    expect(
+      shouldPersistPrunedGrpcRequests({
+        trigger: 'collection-load',
+        compiledMethods: [],
+      }),
+    ).toBe(false);
+  });
 });
 
 describe('syncCollectionGrpcAfterProtoChange', () => {
@@ -211,6 +238,38 @@ describe('syncCollectionGrpcAfterProtoChange', () => {
     vi.mocked(requestsApi.delete).mockResolvedValue(undefined);
     await syncCollectionGrpcAfterProtoChange('col-imported', { trigger: 'proto-change' });
     expect(requestsApi.delete).not.toHaveBeenCalled();
+  });
+
+  it('restart/select with rpctest compile removes imported demo stubs', async () => {
+    const methods: Pick<RPCMethod, 'fullMethod'>[] = [
+      rpc('rpctest.RpcTestService/UnaryEcho'),
+      rpc('rpctest.RpcTestService/ResultDemo'),
+    ];
+    const collection = {
+      id: 'col-imported',
+      requests: [
+        { id: 'c', name: 'CreateUser', grpcFullMethod: 'demo.v1.UserService/CreateUser' },
+        { id: 'g', name: 'GetUser', grpcFullMethod: 'demo.v1.UserService/GetUser' },
+        { id: 'ping', name: 'Ping' },
+      ],
+    } as Collection;
+    vi.mocked(collectionProtobufApi.listRPCMethods).mockResolvedValue(methods as RPCMethod[]);
+    vi.mocked(collectionsApi.get).mockResolvedValue(collection);
+    vi.mocked(requestsApi.delete).mockResolvedValue(undefined);
+
+    const result = await syncCollectionGrpcAfterProtoChange('col-imported', { trigger: 'collection-load' });
+    expect(result).toEqual(methods);
+    expect(requestsApi.delete).toHaveBeenCalledTimes(2);
+    expect(requestsApi.delete).toHaveBeenCalledWith('col-imported', 'c');
+    expect(requestsApi.delete).toHaveBeenCalledWith('col-imported', 'g');
+  });
+
+  it('does not delete imported requests on collection-load when compile is empty', async () => {
+    vi.mocked(collectionProtobufApi.listRPCMethods).mockResolvedValue([]);
+    vi.mocked(requestsApi.delete).mockResolvedValue(undefined);
+    await syncCollectionGrpcAfterProtoChange('col-imported', { trigger: 'collection-load' });
+    expect(requestsApi.delete).not.toHaveBeenCalled();
+    expect(collectionsApi.get).not.toHaveBeenCalled();
   });
 
   it('deletes imported demo stubs after protoRoots compile new services', async () => {

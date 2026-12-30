@@ -42,17 +42,24 @@ describe('protoApi.getMessageFields guest unknown FQN', () => {
     sidecarFetch.mockRejectedValue(new SidecarClientError(404, 'message not found: demo.v1.CreateUserRequest'));
     const { protoApi } = await import('./api');
     try {
-      await protoApi.getMessageFields('demo.v1.CreateUserRequest', 'col-imported');
+      await protoApi.getMessageFields(
+        'demo.v1.CreateUserRequest',
+        '85b07612-c1ff-4395-a9db-9c73d47f81df',
+        'local collection 1 (imported)',
+      );
       expect.unreachable('expected getMessageFields to reject');
     } catch (err) {
       expect(err).toBeInstanceOf(ApiError);
       const apiErr = err as ApiError;
       expect(apiErr.status).toBe(404);
       expect(apiErr.message).toContain('demo.v1.CreateUserRequest');
-      expect(apiErr.message).toContain('col-imported');
+      expect(apiErr.message).toContain('local collection 1 (imported)');
+      expect(apiErr.message).not.toContain('85b07612-c1ff-4395-a9db-9c73d47f81df');
       expect(apiErr.message).toMatch(/compiled protos/i);
     }
-    expect(loadGuestSidecarProtosForCollectionNow).toHaveBeenCalledWith('col-imported');
+    expect(loadGuestSidecarProtosForCollectionNow).toHaveBeenCalledWith(
+      '85b07612-c1ff-4395-a9db-9c73d47f81df',
+    );
     expect(sidecarFetch).toHaveBeenCalledTimes(1);
   });
 
