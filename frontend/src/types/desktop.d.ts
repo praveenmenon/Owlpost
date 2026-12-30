@@ -192,6 +192,33 @@ declare global {
         rootImports: Record<string, string[]>;
       }>;
       protoFolderHint?: (folderPath: string) => Promise<{ folderName: string; gitRemote?: string }>;
+      pickFixtureDirectory?: () => Promise<
+        { canceled: true } | { canceled: false; dir: string }
+      >;
+      inspectFixtureDirectory?: (payload: {
+        dir: string;
+        rpc?: string;
+        payload?: string;
+      }) => Promise<{
+        dir: string;
+        hasManifest: boolean;
+        manifestText: string;
+        metadata: Record<string, string>;
+        protoPaths: string[];
+        payloads: string[];
+        payloadExists: boolean;
+        protoPathsProvideRpc: boolean | null;
+        parseError?: string;
+      }>;
+      resolveFixtureProtoPaths?: (payload: {
+        fixtureDir: string;
+        protoFolders: string[];
+        sameRepoOnly?: boolean;
+      }) => Promise<{ protoPaths: string[] }>;
+      writeFixtureExport?: (payload: {
+        dir: string;
+        files: { relativePath: string; content: string }[];
+      }) => Promise<{ ok: boolean; dir: string; written: string[] }>;
       saveShareBundle?: (payload: {
         defaultName?: string;
         data: Uint8Array | number[];

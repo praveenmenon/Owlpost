@@ -9,3 +9,6 @@ export const DEFAULT_REQUEST_TIMEOUT_SECONDS = 300;
  * Upper bound for the configurable timeout field in the UI.
  */
 export const MAX_REQUEST_TIMEOUT_SECONDS = 3600;
+
+/** Standalone CLI archives until the bundled `owlpost` command lands. */
+export const STANDALONE_CLI_DOWNLOAD_URL = 'https://github.com/praveenmenon/Owlpost/releases';

@@ -137,6 +137,12 @@ import {
   uninstallCli,
   type CliInstallPlatform,
 } from "./cli-install.js";
+import {
+  inspectFixtureDirectory,
+  resolveFixtureProtoPaths,
+  protoFoldersInSameRepo,
+  writeFixtureExport,
+} from "./fixture-export.js";
 
 // Dev `electron .` uses the same product name as packaged builds, so userData and
 // single-instance locks collide with /Applications/Owlpost.app. Use an isolated profile.
@@ -1405,6 +1411,44 @@ function registerCoreDesktopIpcHandlers(): void {
       // no git remote
     }
     return { folderName, ...(gitRemote ? { gitRemote } : {}) };
+  });
+
+  ipcMain.handle("dh:pick-fixture-directory", async () => {
+    const result = await dialog.showOpenDialog({
+      title: "Export fixture",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (result.canceled || result.filePaths.length === 0) return { canceled: true as const };
+    return { canceled: false as const, dir: result.filePaths[0] };
+  });
+
+  ipcMain.handle("dh:inspect-fixture-directory", (_evt, payload: unknown) => {
+    const rec = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    return inspectFixtureDirectory({
+      dir: rec.dir,
+      rpc: rec.rpc,
+      payload: rec.payload,
+    });
+  });
+
+  ipcMain.handle("dh:resolve-fixture-proto-paths", (_evt, payload: unknown) => {
+    const rec = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    const fixtureDir = typeof rec.fixtureDir === "string" ? rec.fixtureDir : "";
+    const protoFolders = Array.isArray(rec.protoFolders)
+      ? rec.protoFolders.map((p) => String(p))
+      : [];
+    if (rec.sameRepoOnly) {
+      return resolveFixtureProtoPaths({
+        fixtureDir,
+        protoFolders: protoFoldersInSameRepo(fixtureDir, protoFolders),
+      });
+    }
+    return resolveFixtureProtoPaths({ fixtureDir, protoFolders });
+  });
+
+  ipcMain.handle("dh:write-fixture-export", (_evt, payload: unknown) => {
+    const rec = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    return writeFixtureExport({ dir: rec.dir, files: rec.files });
   });
 
   ipcMain.handle("dh:save-share-bundle", async (_evt, payload: { defaultName?: string; data?: Uint8Array | number[] | ArrayBuffer }) => {
