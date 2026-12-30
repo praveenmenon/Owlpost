@@ -9,6 +9,45 @@ function normalizeFullMethod(fullMethod: string | undefined): string {
   return String(fullMethod || '').replace(/^\//, '').trim();
 }
 
+export function compiledMethodSignature(methods: Array<Pick<RPCMethod, 'fullMethod'>>): string {
+  return methods
+    .map((m) => normalizeFullMethod(m.fullMethod))
+    .filter(Boolean)
+    .sort()
+    .join('\n');
+}
+
+export function compiledMethodsChanged(
+  previous: Array<Pick<RPCMethod, 'fullMethod'>>,
+  next: Array<Pick<RPCMethod, 'fullMethod'>>,
+): boolean {
+  return compiledMethodSignature(previous) !== compiledMethodSignature(next);
+}
+
+/**
+ * Destructive pruning is allowed only after a confirmed proto change
+ * (registry add/delete / Open Proto Folder, or a changed sidecar method list).
+ * Dismissing the registry, or an empty compile (protos not attached yet),
+ * must not delete saved gRPC requests.
+ */
+export type GrpcPruneTrigger = 'registry-close' | 'proto-change' | 'protos-updated';
+
+export function shouldPersistPrunedGrpcRequests(opts: {
+  trigger: GrpcPruneTrigger;
+  compiledMethods: Array<Pick<RPCMethod, 'fullMethod'>>;
+  previousCompiledMethods?: Array<Pick<RPCMethod, 'fullMethod'>>;
+}): boolean {
+  if (opts.trigger === 'registry-close') return false;
+  if (opts.compiledMethods.length === 0) return false;
+  if (opts.previousCompiledMethods && !compiledMethodsChanged(opts.previousCompiledMethods, opts.compiledMethods)) {
+    return false;
+  }
+  if (opts.trigger === 'protos-updated' && opts.previousCompiledMethods === undefined) {
+    return false;
+  }
+  return true;
+}
+
 /** Drop saved gRPC rows whose method is no longer in the compiled sidecar registry. */
 export function pruneStaleGrpcRequests<T extends { grpcFullMethod?: string }>(
   requests: T[],
@@ -70,14 +109,32 @@ export async function persistPrunedGrpcRequests(
   return { removed, requests };
 }
 
+export type SyncCollectionGrpcOptions = {
+  trigger?: GrpcPruneTrigger;
+  previousMethods?: Array<Pick<RPCMethod, 'fullMethod'>>;
+};
+
 /**
  * After protoRoots / registry compile succeeds, drop imported gRPC stubs that
- * are not in the sidecar's compiled method list.
+ * are not in the sidecar's compiled method list. No-op on registry close or
+ * when the compiled method list is empty / unchanged.
  */
-export async function syncCollectionGrpcAfterProtoChange(collectionId: string): Promise<RPCMethod[]> {
+export async function syncCollectionGrpcAfterProtoChange(
+  collectionId: string,
+  opts?: SyncCollectionGrpcOptions,
+): Promise<RPCMethod[]> {
   const id = collectionId.trim();
   if (!id) return [];
   const methods = await collectionProtobufApi.listRPCMethods(id);
+  if (
+    !shouldPersistPrunedGrpcRequests({
+      trigger: opts?.trigger ?? 'proto-change',
+      compiledMethods: methods,
+      previousCompiledMethods: opts?.previousMethods,
+    })
+  ) {
+    return methods;
+  }
   const col = await collectionsApi.get(id);
   await persistPrunedGrpcRequests(col, methods);
   return methods;

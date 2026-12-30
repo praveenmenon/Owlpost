@@ -599,7 +599,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
       }
       const syncId = scope === 'collection' ? selectedCollectionId : currentCollectionId;
       if (syncId) {
-        await syncCollectionGrpcAfterProtoChange(syncId).catch(() => {});
+        await syncCollectionGrpcAfterProtoChange(syncId, { trigger: 'proto-change' }).catch(() => {});
       }
       // Global protos affect every collection's compile graph — refresh all sidebar RPC state.
       await refreshCollectionRPCMethods(queryClient);
@@ -1260,7 +1260,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                     pushActivity('success', `Deleted ${confirmDelete.target?.name}`);
                   }
                   await refreshRegisteredProtos();
-                  await syncCollectionGrpcAfterProtoChange(selectedCollectionId).catch(() => {});
+                  await syncCollectionGrpcAfterProtoChange(selectedCollectionId, { trigger: 'proto-change' }).catch(() => {});
                   await refreshCollectionRPCMethods(queryClient);
                   await refreshCollections(queryClient);
                   queryClient.invalidateQueries(['collectionMessageTypes', selectedCollectionId]);

@@ -63,12 +63,17 @@ export function messageFieldsPanelState(input: {
   isLoading: boolean;
   fieldCount: number;
   error: string | null;
+  /** True only after getMessageFields succeeded (including zero-field messages). */
+  fieldsResolved?: boolean;
   collectionName?: string | null;
   collectionId?: string | null;
 }): MessageFieldsPanelState {
   const fqn = (input.protoMessage || '').trim();
   if (fqn && input.isLoading) {
     return { kind: 'loading', label: 'Loading message fields...' };
+  }
+  if (input.fieldsResolved) {
+    return { kind: 'editor' };
   }
   if (input.fieldCount > 0) {
     return { kind: 'editor' };

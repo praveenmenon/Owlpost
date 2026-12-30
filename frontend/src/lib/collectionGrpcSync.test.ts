@@ -5,6 +5,7 @@ import {
   pruneStaleGrpcRequests,
   requestSelectionIdForRequest,
   resolveCollectionRequestSelection,
+  shouldPersistPrunedGrpcRequests,
   syncCollectionGrpcAfterProtoChange,
 } from './collectionGrpcSync';
 
@@ -130,11 +131,86 @@ vi.mock('./api', () => ({
 
 import { collectionsApi, collectionProtobufApi, requestsApi } from './api';
 
+describe('shouldPersistPrunedGrpcRequests', () => {
+  it('never prunes on registry close', () => {
+    expect(
+      shouldPersistPrunedGrpcRequests({
+        trigger: 'registry-close',
+        compiledMethods: [],
+      }),
+    ).toBe(false);
+    expect(
+      shouldPersistPrunedGrpcRequests({
+        trigger: 'registry-close',
+        compiledMethods: [rpc('rpctest.RpcTestService/UnaryEcho')],
+        previousCompiledMethods: [rpc('demo.v1.UserService/CreateUser')],
+      }),
+    ).toBe(false);
+  });
+
+  it('never prunes when the compiled sidecar list is empty', () => {
+    expect(
+      shouldPersistPrunedGrpcRequests({
+        trigger: 'proto-change',
+        compiledMethods: [],
+        previousCompiledMethods: [rpc('demo.v1.UserService/CreateUser')],
+      }),
+    ).toBe(false);
+  });
+
+  it('prunes after an actual proto change with compiled methods', () => {
+    expect(
+      shouldPersistPrunedGrpcRequests({
+        trigger: 'proto-change',
+        compiledMethods: [rpc('rpctest.RpcTestService/UnaryEcho')],
+        previousCompiledMethods: [rpc('demo.v1.UserService/CreateUser')],
+      }),
+    ).toBe(true);
+  });
+
+  it('does not prune protos-updated when the sidecar list is unchanged', () => {
+    const methods = [rpc('demo.v1.UserService/CreateUser')];
+    expect(
+      shouldPersistPrunedGrpcRequests({
+        trigger: 'protos-updated',
+        compiledMethods: methods,
+        previousCompiledMethods: methods,
+      }),
+    ).toBe(false);
+  });
+});
+
 describe('syncCollectionGrpcAfterProtoChange', () => {
   beforeEach(() => {
     vi.mocked(requestsApi.delete).mockReset();
     vi.mocked(collectionsApi.get).mockReset();
     vi.mocked(collectionProtobufApi.listRPCMethods).mockReset();
+  });
+
+  it('open+close registry without proto change does not delete imported requests', async () => {
+    const collection = {
+      id: 'col-imported',
+      requests: [
+        { id: 'c', name: 'CreateUser', grpcFullMethod: 'demo.v1.UserService/CreateUser' },
+        { id: 'g', name: 'GetUser', grpcFullMethod: 'demo.v1.UserService/GetUser' },
+        { id: 'ping', name: 'Ping' },
+      ],
+    } as Collection;
+    vi.mocked(collectionProtobufApi.listRPCMethods).mockResolvedValue([]);
+    vi.mocked(collectionsApi.get).mockResolvedValue(collection);
+    vi.mocked(requestsApi.delete).mockResolvedValue(undefined);
+
+    const result = await syncCollectionGrpcAfterProtoChange('col-imported', { trigger: 'registry-close' });
+    expect(result).toEqual([]);
+    expect(requestsApi.delete).not.toHaveBeenCalled();
+    expect(collectionsApi.get).not.toHaveBeenCalled();
+  });
+
+  it('does not delete imported requests when compile is still empty after a proto-change attempt', async () => {
+    vi.mocked(collectionProtobufApi.listRPCMethods).mockResolvedValue([]);
+    vi.mocked(requestsApi.delete).mockResolvedValue(undefined);
+    await syncCollectionGrpcAfterProtoChange('col-imported', { trigger: 'proto-change' });
+    expect(requestsApi.delete).not.toHaveBeenCalled();
   });
 
   it('deletes imported demo stubs after protoRoots compile new services', async () => {

@@ -142,6 +142,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [schema, setSchema] = useState<MessageSchemaMeta | null>(null);
   const [isLoadingMessageFields, setIsLoadingMessageFields] = useState<boolean>(false);
   const [messageFieldsError, setMessageFieldsError] = useState<string | null>(null);
+  const [messageFieldsResolved, setMessageFieldsResolved] = useState<boolean>(false);
   const [activeLeftTab, setActiveLeftTab] = useState<RequestEditorLeftTab>('headers');
 
   // Request area sizing
@@ -721,6 +722,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
       setMessageFields([]);
       setSchema(null);
       setMessageFieldsError(null);
+      setMessageFieldsResolved(false);
       setIsLoadingMessageFields(false);
       return;
     }
@@ -731,6 +733,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     setMessageFields([]);
     setSchema(null);
     setMessageFieldsError(null);
+    setMessageFieldsResolved(false);
     setIsLoadingMessageFields(true);
 
     (async () => {
@@ -740,9 +743,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
         const loadedFields = r.fields ?? [];
         setMessageFields(loadedFields);
         setMessageFieldsError(null);
+        setMessageFieldsResolved(true);
       } catch (err) {
         if (cancelled) return;
         setMessageFields([]);
+        setMessageFieldsResolved(false);
         setMessageFieldsError(err instanceof Error ? err.message : String(err));
       } finally {
         if (!cancelled) setIsLoadingMessageFields(false);
@@ -963,6 +968,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     isLoading: isLoadingMessageFields,
     fieldCount: messageFields?.length ?? 0,
     error: messageFieldsError,
+    fieldsResolved: messageFieldsResolved,
     collectionName: collection?.name,
     collectionId: collection?.id,
   });

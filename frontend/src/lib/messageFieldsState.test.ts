@@ -19,12 +19,13 @@ describe('messageFieldsPanelState', () => {
     expect(loading).toEqual({ kind: 'loading', label: 'Loading message fields...' });
   });
 
-  it('does not keep a loading label after empty getMessageFields', () => {
+  it('does not keep a loading label after a failed/unresolved empty field fetch', () => {
     const state = messageFieldsPanelState({
       protoMessage: 'demo.v1.CreateUserRequest',
       isLoading: false,
       fieldCount: 0,
       error: null,
+      fieldsResolved: false,
       collectionName: 'local collection 1 (imported)',
     });
     expect(state.kind).not.toBe('loading');
@@ -34,6 +35,19 @@ describe('messageFieldsPanelState', () => {
     expect(state.detail).toContain('local collection 1 (imported)');
     expect(state.detail).toMatch(/not in the compiled protos/i);
     expect(state.detail).not.toMatch(/Loading message fields/i);
+  });
+
+  it('treats a successful zero-field message as the editor, not a missing type', () => {
+    const state = messageFieldsPanelState({
+      protoMessage: 'google.protobuf.Empty',
+      isLoading: false,
+      fieldCount: 0,
+      error: null,
+      fieldsResolved: true,
+    });
+    expect(state.kind).toBe('editor');
+    expect(state.kind).not.toBe('missing');
+    expect(state.kind).not.toBe('loading');
   });
 
   it('does not keep a loading label after getMessageFields throws', () => {

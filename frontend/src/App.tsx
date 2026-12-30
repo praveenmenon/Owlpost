@@ -555,8 +555,11 @@ function MainArea({
     setProtoRegistryOpen(false);
     setProtoRegistryCollectionId(null);
     void (async () => {
+      // Refresh discovery only. Do not prune saved gRPC rows on dismiss —
+      // an empty compile (imported collection, protos not attached yet)
+      // would delete every imported stub.
       if (collectionId) {
-        await syncCollectionGrpcAfterProtoChange(collectionId).catch(() => {});
+        await syncCollectionGrpcAfterProtoChange(collectionId, { trigger: 'registry-close' }).catch(() => {});
       }
       await refreshCollectionRPCMethods(queryClient);
       await refreshCollections(queryClient);
@@ -628,7 +631,7 @@ function MainArea({
       } catch {
         // Sidecar compile errors surface in the registry / RPC query.
       }
-      await syncCollectionGrpcAfterProtoChange(selectedCollection.id).catch(() => {});
+      await syncCollectionGrpcAfterProtoChange(selectedCollection.id, { trigger: 'proto-change' }).catch(() => {});
       // The attached folder changes what the collection compiles to:
       // refresh RPC discovery and message types, not just the list.
       await refreshCollectionRPCMethods(queryClient);
@@ -645,7 +648,13 @@ function MainArea({
       const collectionId = selectedCollection?.id;
       void (async () => {
         if (collectionId) {
-          await syncCollectionGrpcAfterProtoChange(collectionId).catch(() => {});
+          const previousMethods = queryClient.getQueryData(['collectionRPCMethods', collectionId]) as
+            | { fullMethod: string }[]
+            | undefined;
+          await syncCollectionGrpcAfterProtoChange(collectionId, {
+            trigger: 'protos-updated',
+            previousMethods,
+          }).catch(() => {});
         }
         await refreshCollectionRPCMethods(queryClient);
         await refreshCollections(queryClient);
