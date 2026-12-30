@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/x509"
 	"fmt"
 	"net"
 	"net/url"
@@ -119,6 +120,9 @@ func tlsSettings(target, cacertPath string) (runner.TLSSettings, error) {
 	}
 	if len(pem) == 0 {
 		return runner.TLSSettings{}, fmt.Errorf("cacert: empty file")
+	}
+	if !x509.NewCertPool().AppendCertsFromPEM(pem) {
+		return runner.TLSSettings{}, fmt.Errorf("cacert: failed to parse CA certificate")
 	}
 	return runner.TLSSettings{Enabled: true, CACertPEM: pem}, nil
 }

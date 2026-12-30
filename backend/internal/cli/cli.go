@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -64,6 +65,16 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, envir
 		printRootUsage(stderr)
 		return ExitUsage
 	}
+}
+
+func interruptCode(ctx context.Context, stdout, stderr io.Writer, opts *options, vars map[string]string, fixtures []item) int {
+	if ctx == nil || ctx.Err() == nil {
+		return 0
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return writeReport(stdout, stderr, opts, report{OK: false, Error: "interrupted", Fixtures: fixtures}, ExitInterrupt)
+	}
+	return writeConfigError(stdout, stderr, opts, vars, ctx.Err())
 }
 
 func printRootUsage(w io.Writer) {

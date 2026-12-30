@@ -7,7 +7,7 @@ import (
 	"github.com/praveenmenon/Owlpost/backend/internal/fixture"
 )
 
-func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer, environ []string) int {
+func cmdValidate(ctx context.Context, args []string, stdout, stderr io.Writer, environ []string) int {
 	opts, code := parseCommandFlags("validate", args, stderr, true)
 	if opts == nil {
 		return code
@@ -17,6 +17,9 @@ func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer, env
 		return writeConfigError(stdout, stderr, opts, nil, err)
 	}
 	opts.vars = vars
+	if code := interruptCode(ctx, stdout, stderr, opts, vars, nil); code != 0 {
+		return code
+	}
 
 	in, err := locateInput(opts.path)
 	if err != nil {
@@ -34,6 +37,9 @@ func cmdValidate(_ context.Context, args []string, stdout, stderr io.Writer, env
 	prepOpts := fixture.Options{Vars: vars, AllowPartial: opts.allowPartial}
 	rep := report{OK: true, Warnings: literalAuthWarnings(man.Metadata)}
 	for _, entry := range entries {
+		if code := interruptCode(ctx, stdout, stderr, opts, vars, rep.Fixtures); code != 0 {
+			return code
+		}
 		res, err := fixture.Prepare(reg, man.Dir, entry, prepOpts)
 		if err != nil {
 			rep.OK = false

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -281,4 +282,53 @@ fixtures:
 	if rep.Fixtures[0].Status != "valid" || rep.Fixtures[1].Status != "valid" {
 		t.Fatalf("fixtures=%+v", rep.Fixtures)
 	}
+}
+
+func TestValidateFileProtoPathResolvesSiblingImport(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"proto/common.proto": `syntax = "proto3";
+package demo.v1;
+message GetUserRequest { string user_id = 1; }
+message GetUserResponse { string user_id = 1; string name = 2; }
+`,
+		"proto/service.proto": `syntax = "proto3";
+package demo.v1;
+import "common.proto";
+service UserService {
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+}
+`,
+		"fixtures/owlpost.yaml": `version: 1
+protoPaths:
+  - ../proto/service.proto
+fixtures:
+  - payload: get-user.json
+    rpc: demo.v1.UserService/GetUser
+`,
+		"fixtures/get-user.json": `{"userId":"abc"}`,
+	})
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", filepath.Join(root, "fixtures"), "--output", "json"}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	var rep report
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK || len(rep.Fixtures) != 1 || rep.Fixtures[0].Status != "valid" {
+		t.Fatalf("report=%+v", rep)
+	}
+}
+
+func TestValidateInterrupt(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"userId":"abc"}`,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	stdout, stderr, code := execCLI(t, ctx, []string{"validate", fixtures, "--output", "json"}, nil)
+	if code != ExitInterrupt {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	requireContains(t, stdout, "interrupted")
 }

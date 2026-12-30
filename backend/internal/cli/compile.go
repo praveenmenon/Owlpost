@@ -52,7 +52,9 @@ func collectProtos(root string, into map[string][]byte) error {
 		if !strings.HasSuffix(root, ".proto") {
 			return fmt.Errorf("not a .proto file")
 		}
-		return addProtoFile(filepath.Base(root), root, into)
+		// Treat the file's directory as the root so sibling imports resolve
+		// the same way a directory protoPath would.
+		return collectProtos(filepath.Dir(root), into)
 	}
 	found := 0
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

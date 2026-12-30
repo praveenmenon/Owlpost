@@ -454,6 +454,23 @@ fixtures:
 	}
 }
 
+func TestRunMalformedCacertExit2(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"userId":"1"}`,
+	})
+	caPath := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(caPath, []byte("-----BEGIN CERTIFICATE-----\nM\n-----END CERTIFICATE-----\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, code := execCLI(t, nil, []string{
+		"run", fixtures, "--target", "https://127.0.0.1:1", "--cacert", caPath, "--timeout", "1s", "--output", "json",
+	}, nil)
+	if code != ExitUsage {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	requireContains(t, stdout, "cacert")
+}
+
 func TestRunCacertRequiresHTTPS(t *testing.T) {
 	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
 		"get-user.json": `{"userId":"1"}`,
