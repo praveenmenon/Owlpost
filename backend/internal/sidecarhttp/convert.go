@@ -95,11 +95,7 @@ func convertEditorRequest(reg *registry.Service, run *runner.Service, req conver
 		return convertRes{}, err
 	}
 
-	msgType, err := encodeMessageType(reg, input)
-	if err != nil {
-		return convertRes{}, err
-	}
-	encoded, err := run.EncodeBody(msgType, fields)
+	encoded, err := run.EncodeBodyDescriptor(input, fields)
 	if err != nil {
 		return convertRes{}, fmt.Errorf("encode request: %w", err)
 	}
@@ -134,18 +130,6 @@ func convertEditorRequest(reg *registry.Service, run *runner.Service, req conver
 	}, nil
 }
 
-func encodeMessageType(reg *registry.Service, msg protoreflect.MessageDescriptor) (string, error) {
-	name := string(msg.FullName())
-	if _, err := reg.GetMessageDescriptor(name); err == nil {
-		return name, nil
-	}
-	fallback := "default." + string(msg.Name())
-	if _, err := reg.GetMessageDescriptor(fallback); err == nil {
-		return fallback, nil
-	}
-	return "", fmt.Errorf("message descriptor not found: %s", name)
-}
-
 type placeholderRestore struct {
 	jsonPath string
 	value    string
@@ -153,43 +137,142 @@ type placeholderRestore struct {
 
 func prepareFieldsForEncode(md protoreflect.MessageDescriptor, fields []types.BodyField) ([]placeholderRestore, error) {
 	var restores []placeholderRestore
-	seenWKT := map[string]string{}
+	seen := map[string]string{}
 	for i := range fields {
 		path := strings.TrimSpace(fields[i].Path)
 		if path == "" {
-			continue
-		}
-		s, ok := fields[i].Value.(string)
-		if !ok || !convertVarRe.MatchString(s) {
 			continue
 		}
 		resolved, err := resolveBodyPath(md, path)
 		if err != nil {
 			return nil, fmt.Errorf("field would be dropped: %s", path)
 		}
-		restorePath := resolved.jsonPath
 		if resolved.wktJSONPath != "" {
-			restorePath = resolved.wktJSONPath
-		}
-		if !isWholeValuePlaceholder(s) && !isJSONStringKind(resolved.fd, resolved.isElem) {
-			return nil, fmt.Errorf("placeholder %s must be the whole value of %s", s, path)
-		}
-		if isJSONStringKind(resolved.fd, resolved.isElem) && resolved.wktJSONPath == "" {
-			// String values survive encoding as-is.
+			if valueHasPlaceholder(fields[i].Value) {
+				return nil, fmt.Errorf("field would be dropped: %s", path)
+			}
 			continue
 		}
-		if prev, ok := seenWKT[restorePath]; ok && prev != s {
-			return nil, fmt.Errorf("conflicting placeholders on %s", restorePath)
+		if err := prepareValue(resolved.fd, resolved.isElem, &fields[i].Value, resolved.jsonPath, &restores, seen); err != nil {
+			return nil, err
 		}
-		seenWKT[restorePath] = s
-		standIn, err := standInValue(resolved.fd, resolved.wktJSONPath != "", resolved.isElem)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		fields[i].Value = standIn
-		restores = append(restores, placeholderRestore{jsonPath: restorePath, value: s})
 	}
 	return restores, nil
+}
+
+func valueHasPlaceholder(v any) bool {
+	v = maybeJSONStructure(v)
+	switch x := v.(type) {
+	case string:
+		return convertVarRe.MatchString(x)
+	case []any:
+		for _, item := range x {
+			if valueHasPlaceholder(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, item := range x {
+			if valueHasPlaceholder(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func prepareValue(fd protoreflect.FieldDescriptor, elem bool, v *any, jsonPath string, restores *[]placeholderRestore, seen map[string]string) error {
+	if v == nil || *v == nil || fd == nil {
+		return nil
+	}
+	*v = maybeJSONStructure(*v)
+
+	if !elem && fd.IsList() {
+		if s, ok := (*v).(string); ok && convertVarRe.MatchString(s) {
+			return restoreWhole(fd, false, v, jsonPath, s, restores, seen)
+		}
+		arr, ok := asArray(*v)
+		if !ok {
+			return nil
+		}
+		for i := range arr {
+			item := arr[i]
+			if err := prepareValue(fd, true, &item, jsonPath+"["+strconv.Itoa(i)+"]", restores, seen); err != nil {
+				return err
+			}
+			arr[i] = item
+		}
+		*v = arr
+		return nil
+	}
+	if !elem && fd.IsMap() {
+		if s, ok := (*v).(string); ok && convertVarRe.MatchString(s) {
+			return restoreWhole(fd, false, v, jsonPath, s, restores, seen)
+		}
+		obj, ok := asObject(*v)
+		if !ok {
+			return nil
+		}
+		valFd := fd.MapValue()
+		for mk, mv := range obj {
+			item := mv
+			if err := prepareValue(valFd, true, &item, joinJSONPath(jsonPath, mk), restores, seen); err != nil {
+				return err
+			}
+			obj[mk] = item
+		}
+		*v = obj
+		return nil
+	}
+
+	if fd.Kind() == protoreflect.MessageKind && !isWKTJSONScalar(fd) {
+		obj, ok := asObject(*v)
+		if ok {
+			for k, mv := range obj {
+				childFd := lookupPathField(fd.Message(), k)
+				if childFd == nil {
+					continue
+				}
+				item := mv
+				childPath := joinJSONPath(jsonPath, childFd.JSONName())
+				if err := prepareValue(childFd, false, &item, childPath, restores, seen); err != nil {
+					return err
+				}
+				obj[k] = item
+			}
+			*v = obj
+			return nil
+		}
+	}
+
+	s, ok := (*v).(string)
+	if !ok || !convertVarRe.MatchString(s) {
+		return nil
+	}
+	if isJSONStringKind(fd, elem) {
+		return nil
+	}
+	return restoreWhole(fd, elem, v, jsonPath, s, restores, seen)
+}
+
+func restoreWhole(fd protoreflect.FieldDescriptor, elem bool, v *any, jsonPath, s string, restores *[]placeholderRestore, seen map[string]string) error {
+	if !isWholeValuePlaceholder(s) {
+		return fmt.Errorf("placeholder %s must be the whole value of %s", s, jsonPath)
+	}
+	if isRegularJSONObjectMessage(fd, elem) {
+		return fmt.Errorf("placeholder %s cannot be restored on message field %s", s, jsonPath)
+	}
+	if prev, ok := seen[jsonPath]; ok && prev != s {
+		return fmt.Errorf("conflicting placeholders on %s", jsonPath)
+	}
+	seen[jsonPath] = s
+	standIn, err := standInValue(fd, false, elem)
+	if err != nil {
+		return fmt.Errorf("%s: %w", jsonPath, err)
+	}
+	*v = standIn
+	*restores = append(*restores, placeholderRestore{jsonPath: jsonPath, value: s})
+	return nil
 }
 
 func isWholeValuePlaceholder(s string) bool {
@@ -206,10 +289,37 @@ func isJSONStringKind(fd protoreflect.FieldDescriptor, elem bool) bool {
 	return fd.Kind() == protoreflect.StringKind
 }
 
+func isWKTJSONScalar(fd protoreflect.FieldDescriptor) bool {
+	if fd == nil || fd.Kind() != protoreflect.MessageKind {
+		return false
+	}
+	switch string(fd.Message().FullName()) {
+	case "google.protobuf.Timestamp", "google.protobuf.Duration", "google.protobuf.FieldMask",
+		"google.protobuf.BoolValue", "google.protobuf.StringValue", "google.protobuf.BytesValue",
+		"google.protobuf.Int32Value", "google.protobuf.Int64Value",
+		"google.protobuf.UInt32Value", "google.protobuf.UInt64Value",
+		"google.protobuf.FloatValue", "google.protobuf.DoubleValue":
+		return true
+	default:
+		return false
+	}
+}
+
+func isRegularJSONObjectMessage(fd protoreflect.FieldDescriptor, elem bool) bool {
+	if fd == nil || fd.Kind() != protoreflect.MessageKind {
+		return false
+	}
+	if !elem && (fd.IsList() || fd.IsMap()) {
+		return false
+	}
+	if isWKTJSONScalar(fd) {
+		return false
+	}
+	return true
+}
+
 func standInValue(fd protoreflect.FieldDescriptor, wktParent, elem bool) (any, error) {
 	if wktParent {
-		// Leaf stand-in (seconds/nanos) so the encoder can build the WKT.
-		// The placeholder is restored onto the parent JSON string.
 		return 1, nil
 	}
 	if fd == nil {
@@ -220,7 +330,6 @@ func standInValue(fd protoreflect.FieldDescriptor, wktParent, elem bool) (any, e
 		if err != nil {
 			return nil, err
 		}
-		// Nonempty so protojson emits the field and restore can replace it.
 		return []any{item}, nil
 	}
 	if !elem && fd.IsMap() {
@@ -243,7 +352,7 @@ func standInValue(fd protoreflect.FieldDescriptor, wktParent, elem bool) (any, e
 		}
 		return int32(1), nil
 	case protoreflect.BytesKind:
-		return "YQ==", nil // nonempty valid base64
+		return "YQ==", nil
 	case protoreflect.StringKind:
 		return "x", nil
 	case protoreflect.MessageKind:
@@ -252,6 +361,18 @@ func standInValue(fd protoreflect.FieldDescriptor, wktParent, elem bool) (any, e
 			return "1970-01-02T00:00:00Z", nil
 		case "google.protobuf.Duration":
 			return "1s", nil
+		case "google.protobuf.FieldMask":
+			return "a", nil
+		case "google.protobuf.BoolValue":
+			return true, nil
+		case "google.protobuf.StringValue":
+			return "x", nil
+		case "google.protobuf.BytesValue":
+			return "YQ==", nil
+		case "google.protobuf.Int32Value", "google.protobuf.Int64Value",
+			"google.protobuf.UInt32Value", "google.protobuf.UInt64Value",
+			"google.protobuf.FloatValue", "google.protobuf.DoubleValue":
+			return 1, nil
 		case "google.protobuf.Any":
 			return nil, fmt.Errorf("cannot fill a placeholder inside google.protobuf.Any")
 		default:

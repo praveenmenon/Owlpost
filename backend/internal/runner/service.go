@@ -228,7 +228,10 @@ func (s *Service) encodeProtobufBody(messageType string, body interface{}, origi
 	if err != nil {
 		return nil, fmt.Errorf("message descriptor not found: %s", messageType)
 	}
+	return s.encodeProtobufFromDescriptor(msgDesc, body, originalFields)
+}
 
+func (s *Service) encodeProtobufFromDescriptor(msgDesc protoreflect.MessageDescriptor, body interface{}, originalFields []types.BodyField) ([]byte, error) {
 	// Clean up the body to handle potential oneof conflicts using the descriptor and original field order
 	cleanedBody := s.cleanBodyForProtobufWithDescriptor(msgDesc, body, originalFields)
 
@@ -716,17 +719,17 @@ func lastIndexWithPrefix(paths []string, prefix string) int {
 // isLoopbackHost returns true if the given host resolves to a local loopback
 // address (e.g., "localhost", "127.0.0.1", "::1").
 func isLoopbackHost(host string) bool {
-    // In case a host:port string is passed, strip the port
-    if h, _, err := net.SplitHostPort(host); err == nil {
-        host = h
-    }
-    if host == "localhost" {
-        return true
-    }
-    if ip := net.ParseIP(host); ip != nil {
-        return ip.IsLoopback()
-    }
-    return false
+	// In case a host:port string is passed, strip the port
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
 }
 
 // executeRequest executes the HTTP request
@@ -850,7 +853,7 @@ func (s *Service) processResponse(resp *ResponseContext, responseType string, er
 		}
 		return result, nil
 	}
-	
+
 	// Try to decode protobuf response if specified
 	if selectedType != "" && s.isProtobufResponse(resp.ContentType) {
 		decoded, err := s.decodeProtobufResponse(selectedType, resp.Body)
@@ -913,20 +916,39 @@ func (s *Service) SetLogger(logger zerolog.Logger) {
 // EncodeBody encodes dot-path body fields into protobuf bytes for the given message type.
 // It reuses the same cleaning, WKT transformation and coercion logic as normal request execution.
 func (s *Service) EncodeBody(messageType string, fields []types.BodyField) ([]byte, error) {
-    // Build body map from dot-path fields
-    items := make([]interface{}, len(fields))
-    for i, f := range fields {
-        items[i] = map[string]interface{}{ "path": f.Path, "value": f.Value }
-    }
-    bodyMap, err := dotpath.BuildFromFields(items)
-    if err != nil {
-        return nil, fmt.Errorf("failed to build body from fields: %w", err)
-    }
-    // Encode using existing pipeline
-    return s.encodeProtobufBody(messageType, bodyMap, fields)
+	bodyMap, err := encodeBodyMap(fields)
+	if err != nil {
+		return nil, err
+	}
+	return s.encodeProtobufBody(messageType, bodyMap, fields)
+}
+
+// EncodeBodyDescriptor encodes fields using a message descriptor, including nested types
+// that GetMessageDescriptor cannot look up by name.
+func (s *Service) EncodeBodyDescriptor(msgDesc protoreflect.MessageDescriptor, fields []types.BodyField) ([]byte, error) {
+	if msgDesc == nil {
+		return nil, fmt.Errorf("message descriptor is nil")
+	}
+	bodyMap, err := encodeBodyMap(fields)
+	if err != nil {
+		return nil, err
+	}
+	return s.encodeProtobufFromDescriptor(msgDesc, bodyMap, fields)
+}
+
+func encodeBodyMap(fields []types.BodyField) (map[string]interface{}, error) {
+	items := make([]interface{}, len(fields))
+	for i, f := range fields {
+		items[i] = map[string]interface{}{"path": f.Path, "value": f.Value}
+	}
+	bodyMap, err := dotpath.BuildFromFields(items)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build body from fields: %w", err)
+	}
+	return bodyMap, nil
 }
 
 // DecodeBody decodes protobuf bytes for the given message type into indented JSON string.
 func (s *Service) DecodeBody(messageType string, body []byte) (string, error) {
-    return s.decodeProtobufResponse(messageType, body)
+	return s.decodeProtobufResponse(messageType, body)
 }

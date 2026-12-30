@@ -121,6 +121,9 @@ func TestCleanPayloadPath(t *testing.T) {
 	if _, err := CleanPayloadPath("/abs.json"); err == nil {
 		t.Fatal("absolute path should fail")
 	}
+	if _, err := CleanPayloadPath(" /tmp/create-user.json"); err == nil {
+		t.Fatal("space-prefixed absolute path should fail")
+	}
 	if _, err := CleanPayloadPath("../escape.json"); err == nil {
 		t.Fatal("escape path should fail")
 	}
