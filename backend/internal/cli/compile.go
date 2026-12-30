@@ -1,11 +1,11 @@
 package cli
 
 import (
-	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/praveenmenon/Owlpost/backend/internal/fixture"
@@ -13,6 +13,8 @@ import (
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
 	"github.com/rs/zerolog"
 )
+
+var protoImportRe = regexp.MustCompile(`(?m)^\s*import\s+(?:public\s+|weak\s+)?"([^"]+)"\s*;`)
 
 func compileRegistry(man *fixture.Manifest) (*registry.Service, error) {
 	if man == nil {
@@ -52,9 +54,7 @@ func collectProtos(root string, into map[string][]byte) error {
 		if !strings.HasSuffix(root, ".proto") {
 			return fmt.Errorf("not a .proto file")
 		}
-		// Treat the file's directory as the root so sibling imports resolve
-		// the same way a directory protoPath would.
-		return collectProtos(filepath.Dir(root), into)
+		return collectFileAndImports(root, into)
 	}
 	found := 0
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -83,16 +83,57 @@ func collectProtos(root string, into map[string][]byte) error {
 	return nil
 }
 
+func collectFileAndImports(file string, into map[string][]byte) error {
+	return addImportedProto(filepath.Dir(file), filepath.Base(file), into, map[string]struct{}{})
+}
+
+func addImportedProto(includeDir, rel string, into map[string][]byte, seen map[string]struct{}) error {
+	rel = filepath.ToSlash(rel)
+	if rel == "" || strings.HasPrefix(rel, "google/protobuf/") {
+		return nil
+	}
+	if _, ok := seen[rel]; ok {
+		return nil
+	}
+	seen[rel] = struct{}{}
+
+	path := filepath.Clean(filepath.Join(includeDir, filepath.FromSlash(rel)))
+	fromInc, err := filepath.Rel(includeDir, path)
+	if err != nil || strings.HasPrefix(fromInc, "..") {
+		return nil
+	}
+	if err := addProtoFile(rel, path, into); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	for _, imp := range protoImports(into[rel]) {
+		if err := addImportedProto(includeDir, imp, into, seen); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func protoImports(src []byte) []string {
+	matches := protoImportRe.FindAllSubmatch(src, -1)
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) > 1 {
+			out = append(out, string(m[1]))
+		}
+	}
+	return out
+}
+
 func addProtoFile(key, path string, into map[string][]byte) error {
+	if _, ok := into[key]; ok {
+		return nil
+	}
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return err
-	}
-	if prev, ok := into[key]; ok {
-		if bytes.Equal(prev, content) {
-			return nil
-		}
-		return fmt.Errorf("duplicate proto path %s with different content", key)
 	}
 	into[key] = content
 	return nil

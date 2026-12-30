@@ -149,6 +149,41 @@ func TestMarshalResponseUnknownAnySurfacesError(t *testing.T) {
 	}
 }
 
+func TestRunShowResponseEncodeFailureMarksNotOK(t *testing.T) {
+	root, fixtures := writeFixtureDir(t, demoProto(t), `version: 1
+protoPaths:
+  - ../proto
+fixtures:
+  - payload: get-any.json
+    rpc: demo.v1.UserService/GetAny
+`, map[string]string{"get-any.json": `{"userId":"1"}`})
+	md := methodFromDisk(t, filepath.Join(root, "proto"), "demo.v1.UserService/GetAny")
+	addr := startTestServer(t, md, func(ctx context.Context, req proto.Message) (proto.Message, error) {
+		resp := dynamicpb.NewMessage(md.Output())
+		unknown := &anypb.Any{TypeUrl: "type.googleapis.com/demo.v1.DoesNotExist", Value: []byte{0x0a, 0x01, 0x78}}
+		resp.Set(md.Output().Fields().ByName("payload"), protoreflect.ValueOfMessage(unknown.ProtoReflect()))
+		return resp, nil
+	}, nil)
+	stdout, stderr, code := execCLI(t, nil, []string{
+		"run", fixtures, "--target", "http://" + addr, "--show-response", "--output", "json",
+	}, nil)
+	if code != ExitFail {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	var rep report
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Fixtures) != 1 {
+		t.Fatalf("fixtures=%+v", rep.Fixtures)
+	}
+	it := rep.Fixtures[0]
+	if it.OK == nil || *it.OK {
+		t.Fatalf("want ok=false, got %+v", it)
+	}
+	requireContains(t, it.Error, "encode response")
+}
+
 func TestRunUnexpectedStatusExit1(t *testing.T) {
 	root, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
 		"get-user.json": `{"userId":"missing"}`,

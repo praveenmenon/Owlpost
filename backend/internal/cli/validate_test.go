@@ -320,6 +320,95 @@ fixtures:
 	}
 }
 
+func TestValidateFileProtoPathIgnoresNestedJunk(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"proto/common.proto": `syntax = "proto3";
+package demo.v1;
+message GetUserRequest { string user_id = 1; }
+message GetUserResponse { string user_id = 1; string name = 2; }
+`,
+		"proto/service.proto": `syntax = "proto3";
+package demo.v1;
+import "common.proto";
+service UserService {
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+}
+`,
+		"proto/nested/broken.proto": "this is not a proto file\n",
+		"proto/google/protobuf/any.proto": `syntax = "proto3";
+package google.protobuf;
+message Any { string type_url = 1; bytes value = 2; }
+`,
+		"fixtures/owlpost.yaml": `version: 1
+protoPaths:
+  - ../proto/service.proto
+fixtures:
+  - payload: get-user.json
+    rpc: demo.v1.UserService/GetUser
+`,
+		"fixtures/get-user.json": `{"userId":"abc"}`,
+	})
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", filepath.Join(root, "fixtures"), "--output", "json"}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	var rep report
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK || len(rep.Fixtures) != 1 || rep.Fixtures[0].Status != "valid" {
+		t.Fatalf("report=%+v", rep)
+	}
+}
+
+func TestValidateShadowedProtoPathKeepsEarlierRoot(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"protoA/shared.proto": `syntax = "proto3";
+package a.v1;
+message PingRequest { string id = 1; }
+message PingResponse { string id = 1; }
+`,
+		"protoA/a.proto": `syntax = "proto3";
+package a.v1;
+import "shared.proto";
+service A { rpc Ping(PingRequest) returns (PingResponse); }
+`,
+		"protoB/shared.proto": `syntax = "proto3";
+package b.v1;
+message Unused { string x = 1; }
+`,
+		"protoB/b.proto": `syntax = "proto3";
+package b.v1;
+message PongRequest { string id = 1; }
+message PongResponse { string id = 1; }
+service B { rpc Pong(PongRequest) returns (PongResponse); }
+`,
+		"fixtures/owlpost.yaml": `version: 1
+protoPaths:
+  - ../protoA
+  - ../protoB
+fixtures:
+  - payload: a.json
+    rpc: a.v1.A/Ping
+  - payload: b.json
+    rpc: b.v1.B/Pong
+`,
+		"fixtures/a.json": `{"id":"a"}`,
+		"fixtures/b.json": `{"id":"b"}`,
+	})
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", filepath.Join(root, "fixtures"), "--output", "json"}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	var rep report
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK || len(rep.Fixtures) != 2 {
+		t.Fatalf("report=%+v", rep)
+	}
+}
+
 func TestValidateInterrupt(t *testing.T) {
 	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
 		"get-user.json": `{"userId":"abc"}`,

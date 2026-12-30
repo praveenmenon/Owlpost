@@ -125,6 +125,8 @@ func runOne(ctx context.Context, svc *runner.Service, reg *registry.Service, tar
 		it.Message = out.StatusMessage
 		raw, err := marshalResponse(reg, out.Response)
 		if err != nil {
+			failed := false
+			it.OK = &failed
 			it.Error = maskValues("encode response: "+err.Error(), vars)
 			return it, true
 		}
