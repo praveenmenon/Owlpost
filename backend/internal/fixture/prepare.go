@@ -78,10 +78,11 @@ func prepareBytes(reg *registry.Service, entry Entry, raw []byte, opts Options) 
 
 	msg := dynamicpb.NewMessage(md.Input())
 	uopts := protojson.UnmarshalOptions{
-		Resolver: newTypeResolver(md),
+		Resolver: newTypeResolver(reg),
 	}
 	if err := uopts.Unmarshal(sub.JSON, msg); err != nil {
-		return nil, prepareError(entry, err.Error(), opts.Vars)
+		text, line, col := translateDecodePos(err.Error(), sub.JSON, sub.Src, sub.marks)
+		return nil, prepareErrorAt(entry, text, line, col, opts.Vars)
 	}
 	return &Result{
 		Entry:   entry,
@@ -122,41 +123,34 @@ type typeResolver struct {
 	messages map[protoreflect.FullName]protoreflect.MessageDescriptor
 }
 
-func newTypeResolver(md protoreflect.MethodDescriptor) *typeResolver {
+func newTypeResolver(reg *registry.Service) *typeResolver {
 	r := &typeResolver{messages: map[protoreflect.FullName]protoreflect.MessageDescriptor{}}
-	if md == nil {
+	if reg == nil {
 		return r
 	}
-	seen := map[string]bool{}
-	var walkFile func(protoreflect.FileDescriptor)
-	walkFile = func(fd protoreflect.FileDescriptor) {
-		if fd == nil {
-			return
-		}
-		p := fd.Path()
-		if seen[p] {
-			return
-		}
-		seen[p] = true
-		var walkMsg func(protoreflect.MessageDescriptor)
-		walkMsg = func(m protoreflect.MessageDescriptor) {
-			r.messages[m.FullName()] = m
-			nested := m.Messages()
-			for i := 0; i < nested.Len(); i++ {
-				walkMsg(nested.Get(i))
-			}
-		}
-		msgs := fd.Messages()
-		for i := 0; i < msgs.Len(); i++ {
-			walkMsg(msgs.Get(i))
-		}
-		imps := fd.Imports()
-		for i := 0; i < imps.Len(); i++ {
-			walkFile(imps.Get(i).FileDescriptor)
+	reg.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+		addFileMessages(r, fd)
+		return true
+	})
+	return r
+}
+
+func addFileMessages(r *typeResolver, fd protoreflect.FileDescriptor) {
+	if fd == nil {
+		return
+	}
+	var walkMsg func(protoreflect.MessageDescriptor)
+	walkMsg = func(m protoreflect.MessageDescriptor) {
+		r.messages[m.FullName()] = m
+		nested := m.Messages()
+		for i := 0; i < nested.Len(); i++ {
+			walkMsg(nested.Get(i))
 		}
 	}
-	walkFile(md.ParentFile())
-	return r
+	msgs := fd.Messages()
+	for i := 0; i < msgs.Len(); i++ {
+		walkMsg(msgs.Get(i))
+	}
 }
 
 func (r *typeResolver) FindMessageByName(name protoreflect.FullName) (protoreflect.MessageType, error) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -30,8 +31,37 @@ const (
 
 type subResult struct {
 	JSON     []byte
+	Src      []byte
+	marks    posMarks
 	Missing  []string
 	Partials bool
+}
+
+type posMarks struct {
+	rew  []int
+	orig []int
+}
+
+func (p *posMarks) add(rew, orig int) {
+	if p == nil {
+		return
+	}
+	if n := len(p.rew); n > 0 && p.rew[n-1] == rew {
+		return
+	}
+	p.rew = append(p.rew, rew)
+	p.orig = append(p.orig, orig)
+}
+
+func (p posMarks) origOffset(rew int) int {
+	if len(p.rew) == 0 {
+		return rew
+	}
+	i := sort.SearchInts(p.rew, rew+1) - 1
+	if i < 0 {
+		return p.orig[0]
+	}
+	return p.orig[i] + (rew - p.rew[i])
 }
 
 type subCtx struct {
@@ -41,6 +71,9 @@ type subCtx struct {
 	allowPartial bool
 	missing      []string
 	missingSet   map[string]bool
+	origAt       int
+	copied       int
+	marks        posMarks
 }
 
 func (c *subCtx) addMissing(name string) {
@@ -52,6 +85,62 @@ func (c *subCtx) addMissing(name string) {
 	}
 	c.missingSet[name] = true
 	c.missing = append(c.missing, name)
+}
+
+func skipJSONToToken(src []byte, i int) int {
+	for i < len(src) {
+		switch src[i] {
+		case ' ', '\t', '\n', '\r', ',', ':':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+func (c *subCtx) token() (json.Token, error) {
+	start := skipJSONToToken(c.src, int(c.dec.InputOffset()))
+	tok, err := c.dec.Token()
+	c.origAt = start
+	return tok, err
+}
+
+func (c *subCtx) tokenEnd() int {
+	end := int(c.dec.InputOffset())
+	if end > len(c.src) {
+		return len(c.src)
+	}
+	if end < 0 {
+		return 0
+	}
+	return end
+}
+
+func (c *subCtx) copyTo(buf *bytes.Buffer, to int) {
+	if to > len(c.src) {
+		to = len(c.src)
+	}
+	if to <= c.copied {
+		return
+	}
+	c.marks.add(buf.Len(), c.copied)
+	buf.Write(c.src[c.copied:to])
+	c.copied = to
+}
+
+func (c *subCtx) keepToken(buf *bytes.Buffer) {
+	c.copyTo(buf, c.tokenEnd())
+}
+
+func (c *subCtx) replaceToken(buf *bytes.Buffer, repl string) {
+	c.copyTo(buf, c.origAt)
+	c.marks.add(buf.Len(), c.origAt)
+	buf.WriteString(repl)
+	c.copied = c.tokenEnd()
+	if c.copied < c.origAt {
+		c.copied = c.origAt
+	}
 }
 
 func substitutePayload(src []byte, md protoreflect.MessageDescriptor, vars map[string]string, allowPartial bool) (subResult, error) {
@@ -78,7 +167,8 @@ func substitutePayload(src []byte, md protoreflect.MessageDescriptor, vars map[s
 	if err := skipTrailing(c); err != nil {
 		return subResult{}, err
 	}
-	res := subResult{JSON: buf.Bytes(), Missing: c.missing, Partials: len(c.missing) > 0}
+	c.copyTo(&buf, len(src))
+	res := subResult{JSON: buf.Bytes(), Src: src, marks: c.marks, Missing: c.missing, Partials: len(c.missing) > 0}
 	if len(c.missing) > 0 && !allowPartial {
 		return res, fmt.Errorf("unresolved payload variables: %s", strings.Join(c.missing, ", "))
 	}
@@ -98,7 +188,7 @@ func skipTrailing(c *subCtx) error {
 }
 
 func rewriteValue(c *subCtx, buf *bytes.Buffer, md protoreflect.MessageDescriptor, fd protoreflect.FieldDescriptor, inAny, free, elem bool) error {
-	tok, err := c.dec.Token()
+	tok, err := c.token()
 	if err != nil {
 		return jsonPosError(c, err)
 	}
@@ -106,31 +196,18 @@ func rewriteValue(c *subCtx, buf *bytes.Buffer, md protoreflect.MessageDescripto
 	case json.Delim:
 		switch v {
 		case '{':
-			buf.WriteByte('{')
+			c.keepToken(buf)
 			return rewriteObject(c, buf, md, fd, inAny, free)
 		case '[':
-			buf.WriteByte('[')
+			c.keepToken(buf)
 			return rewriteArray(c, buf, fd, inAny, free)
 		default:
 			return jsonPosError(c, fmt.Errorf("unexpected delimiter %q", v))
 		}
 	case string:
 		return writeStringValue(c, buf, v, fd, inAny, free, elem)
-	case bool:
-		if v {
-			buf.WriteString("true")
-		} else {
-			buf.WriteString("false")
-		}
-		return nil
-	case json.Number:
-		buf.WriteString(string(v))
-		return nil
-	case nil:
-		buf.WriteString("null")
-		return nil
-	case float64:
-		buf.WriteString(strconv.FormatFloat(v, 'g', -1, 64))
+	case bool, json.Number, nil, float64:
+		c.keepToken(buf)
 		return nil
 	default:
 		return jsonPosError(c, fmt.Errorf("unexpected JSON token %T", v))
@@ -139,10 +216,9 @@ func rewriteValue(c *subCtx, buf *bytes.Buffer, md protoreflect.MessageDescripto
 
 func rewriteObject(c *subCtx, buf *bytes.Buffer, md protoreflect.MessageDescriptor, fd protoreflect.FieldDescriptor, inAny, free bool) error {
 	modeAny, modeFree, childMD, mapVal := objectMode(md, fd, inAny, free)
-	first := true
 	seen := map[string]bool{}
 	for c.dec.More() {
-		keyTok, err := c.dec.Token()
+		keyTok, err := c.token()
 		if err != nil {
 			return jsonPosError(c, err)
 		}
@@ -155,12 +231,7 @@ func rewriteObject(c *subCtx, buf *bytes.Buffer, md protoreflect.MessageDescript
 			return &posError{line: line, col: col, msg: fmt.Sprintf("duplicate key %q", key)}
 		}
 		seen[key] = true
-		if !first {
-			buf.WriteByte(',')
-		}
-		first = false
-		writeJSONString(buf, key)
-		buf.WriteByte(':')
+		c.keepToken(buf)
 
 		var childFd protoreflect.FieldDescriptor
 		childFree := modeFree
@@ -184,7 +255,7 @@ func rewriteObject(c *subCtx, buf *bytes.Buffer, md protoreflect.MessageDescript
 	if _, err := expectDelim(c, '}'); err != nil {
 		return err
 	}
-	buf.WriteByte('}')
+	c.keepToken(buf)
 	return nil
 }
 
@@ -198,12 +269,7 @@ func rewriteArray(c *subCtx, buf *bytes.Buffer, fd protoreflect.FieldDescriptor,
 			elemFree = true
 		}
 	}
-	first := true
 	for c.dec.More() {
-		if !first {
-			buf.WriteByte(',')
-		}
-		first = false
 		var elemMD protoreflect.MessageDescriptor
 		if elemFd != nil && elemFd.Kind() == protoreflect.MessageKind {
 			elemMD = elemFd.Message()
@@ -215,7 +281,7 @@ func rewriteArray(c *subCtx, buf *bytes.Buffer, fd protoreflect.FieldDescriptor,
 	if _, err := expectDelim(c, ']'); err != nil {
 		return err
 	}
-	buf.WriteByte(']')
+	c.keepToken(buf)
 	return nil
 }
 
@@ -251,7 +317,7 @@ func messageName(md protoreflect.MessageDescriptor, fd protoreflect.FieldDescrip
 }
 
 func expectDelim(c *subCtx, want json.Delim) (json.Delim, error) {
-	tok, err := c.dec.Token()
+	tok, err := c.token()
 	if err != nil {
 		return 0, jsonPosError(c, err)
 	}
@@ -265,14 +331,14 @@ func expectDelim(c *subCtx, want json.Delim) (json.Delim, error) {
 func writeStringValue(c *subCtx, buf *bytes.Buffer, s string, fd protoreflect.FieldDescriptor, inAny, free, elem bool) error {
 	matches := varRe.FindAllStringSubmatchIndex(s, -1)
 	if len(matches) == 0 {
-		writeJSONString(buf, s)
+		c.keepToken(buf)
 		return nil
 	}
 	fieldExists := fd != nil || free
 	if whole := wholeVarRe.FindStringSubmatch(s); whole != nil {
 		name := strings.TrimSpace(whole[1])
 		if val, ok := c.vars[name]; ok {
-			if err := writeResolvedWhole(buf, val, fd, elem); err != nil {
+			if err := writeResolvedWhole(c, buf, val, fd, elem, inAny, free); err != nil {
 				return posWrap(c, err)
 			}
 			return nil
@@ -282,10 +348,10 @@ func writeStringValue(c *subCtx, buf *bytes.Buffer, s string, fd protoreflect.Fi
 		}
 		c.addMissing(name)
 		if !c.allowPartial {
-			writeJSONString(buf, s)
+			c.keepToken(buf)
 			return nil
 		}
-		if err := writeStandIn(buf, fd, free, elem); err != nil {
+		if err := writeStandIn(c, buf, fd, free, elem); err != nil {
 			return posWrap(c, err)
 		}
 		return nil
@@ -310,7 +376,11 @@ func writeStringValue(c *subCtx, buf *bytes.Buffer, s string, fd protoreflect.Fi
 		last = m[1]
 	}
 	b.WriteString(s[last:])
-	writeJSONString(buf, b.String())
+	enc, err := json.Marshal(b.String())
+	if err != nil {
+		return posWrap(c, err)
+	}
+	c.replaceToken(buf, string(enc))
 	return nil
 }
 
@@ -324,82 +394,113 @@ func checkUnresolved(name string, fieldExists, inAny bool) error {
 	return nil
 }
 
-func writeResolvedWhole(buf *bytes.Buffer, val string, fd protoreflect.FieldDescriptor, elem bool) error {
-	if fd != nil && fd.Kind() == protoreflect.BoolKind && (elem || (!fd.IsList() && !fd.IsMap())) {
+func shouldEmitJSONBool(fd protoreflect.FieldDescriptor, elem, inAny, free bool) bool {
+	if fd != nil {
+		if !elem && (fd.IsList() || fd.IsMap()) {
+			return false
+		}
+		if fd.Kind() == protoreflect.BoolKind {
+			return true
+		}
+		if fd.Kind() == protoreflect.MessageKind && string(fd.Message().FullName()) == "google.protobuf.BoolValue" {
+			return true
+		}
+		return false
+	}
+	return inAny || free
+}
+
+func writeResolvedWhole(c *subCtx, buf *bytes.Buffer, val string, fd protoreflect.FieldDescriptor, elem, inAny, free bool) error {
+	if shouldEmitJSONBool(fd, elem, inAny, free) {
 		b, err := strconv.ParseBool(val)
 		if err != nil {
-			return fmt.Errorf("bool placeholder did not resolve to true or false")
-		}
-		if b {
-			buf.WriteString("true")
+			if fd != nil {
+				return fmt.Errorf("bool placeholder did not resolve to true or false")
+			}
 		} else {
-			buf.WriteString("false")
+			if b {
+				c.replaceToken(buf, "true")
+			} else {
+				c.replaceToken(buf, "false")
+			}
+			return nil
 		}
-		return nil
 	}
-	writeJSONString(buf, val)
+	enc, err := json.Marshal(val)
+	if err != nil {
+		return err
+	}
+	c.replaceToken(buf, string(enc))
 	return nil
 }
 
-func writeStandIn(buf *bytes.Buffer, fd protoreflect.FieldDescriptor, free, elem bool) error {
+func writeStandIn(c *subCtx, buf *bytes.Buffer, fd protoreflect.FieldDescriptor, free, elem bool) error {
+	repl, err := standInJSON(fd, free, elem)
+	if err != nil {
+		return err
+	}
+	c.replaceToken(buf, repl)
+	return nil
+}
+
+func standInJSON(fd protoreflect.FieldDescriptor, free, elem bool) (string, error) {
 	if fd == nil {
 		if free {
-			buf.WriteString(`""`)
-			return nil
+			return `""`, nil
 		}
-		return fmt.Errorf("cannot build a stand-in for an unknown field")
+		return "", fmt.Errorf("cannot build a stand-in for an unknown field")
 	}
 	if !elem && fd.IsList() {
-		buf.WriteString("[]")
-		return nil
+		return "[]", nil
 	}
 	if !elem && fd.IsMap() {
-		buf.WriteString("{}")
-		return nil
+		return "{}", nil
 	}
 	switch fd.Kind() {
 	case protoreflect.BoolKind:
-		buf.WriteString("false")
+		return "false", nil
 	case protoreflect.StringKind, protoreflect.BytesKind:
-		buf.WriteString(`""`)
+		return `""`, nil
 	case protoreflect.EnumKind:
 		if ev := fd.Enum().Values().ByNumber(0); ev != nil {
-			writeJSONString(buf, string(ev.Name()))
-		} else {
-			buf.WriteString("0")
+			b, err := json.Marshal(string(ev.Name()))
+			if err != nil {
+				return "", err
+			}
+			return string(b), nil
 		}
+		return "0", nil
 	case protoreflect.MessageKind:
 		name := string(fd.Message().FullName())
 		switch name {
 		case wktAny:
-			return fmt.Errorf("cannot build a stand-in for google.protobuf.Any")
+			return "", fmt.Errorf("cannot build a stand-in for google.protobuf.Any")
 		case wktTimestamp:
-			writeJSONString(buf, "1970-01-01T00:00:00Z")
+			return `"1970-01-01T00:00:00Z"`, nil
 		case wktDuration:
-			writeJSONString(buf, "0s")
+			return `"0s"`, nil
 		case wktFieldMask:
-			writeJSONString(buf, "")
+			return `""`, nil
 		case wktValue:
-			buf.WriteString("null")
+			return "null", nil
 		case wktListValue:
-			buf.WriteString("[]")
+			return "[]", nil
 		case wktStruct, wktEmpty:
-			buf.WriteString("{}")
+			return "{}", nil
 		case "google.protobuf.BoolValue":
-			buf.WriteString("false")
+			return "false", nil
 		case "google.protobuf.StringValue", "google.protobuf.BytesValue":
-			buf.WriteString(`""`)
+			return `""`, nil
 		case "google.protobuf.Int32Value", "google.protobuf.Int64Value",
 			"google.protobuf.UInt32Value", "google.protobuf.UInt64Value",
 			"google.protobuf.FloatValue", "google.protobuf.DoubleValue":
-			writeJSONString(buf, "0")
+			return `"0"`, nil
 		default:
-			buf.WriteString("{}")
+			return "{}", nil
 		}
 	default:
-		writeJSONString(buf, "0")
+		return `"0"`, nil
 	}
-	return nil
 }
 
 func lookupField(md protoreflect.MessageDescriptor, key string) protoreflect.FieldDescriptor {
@@ -417,15 +518,6 @@ func lookupField(md protoreflect.MessageDescriptor, key string) protoreflect.Fie
 		return fd
 	}
 	return nil
-}
-
-func writeJSONString(buf *bytes.Buffer, s string) {
-	b, err := json.Marshal(s)
-	if err != nil {
-		buf.WriteString(`""`)
-		return
-	}
-	buf.Write(b)
 }
 
 type posError struct {

@@ -230,14 +230,34 @@ func TestPrepareMasksResolvedSecrets(t *testing.T) {
 	requireContains(t, err.Error(), "***")
 }
 
+func TestPrepareMasksJSONEscapedSecrets(t *testing.T) {
+	const canary = `s3cret"canary-value-9f3a`
+	dir := writeTree(t, map[string]string{
+		"a.json": `{"user":{"status":"{{TOKEN}}"}}`,
+	})
+	_, err := Prepare(demoRegistry(t), dir, Entry{Payload: "a.json", RPC: createUserRPC}, Options{
+		Vars: map[string]string{"TOKEN": canary},
+	})
+	if err == nil {
+		t.Fatal("expected enum error")
+	}
+	text := err.Error()
+	requireNotContains(t, text, canary)
+	requireNotContains(t, text, `s3cret\"canary-value-9f3a`)
+	requireContains(t, text, "***")
+}
+
 func TestPrepareAnyResolvesCompiledType(t *testing.T) {
 	reg := registryFromFiles(t, map[string][]byte{
 		"envelope.proto": []byte(`syntax = "proto3";
 package any.v1;
 import "google/protobuf/any.proto";
 message Envelope { google.protobuf.Any payload = 1; }
-message Box { string street = 1; int32 n = 2; }
 service Svc { rpc Put(Envelope) returns (Envelope); }
+`),
+		"box.proto": []byte(`syntax = "proto3";
+package any.v1;
+message Box { string street = 1; int32 n = 2; }
 `),
 	})
 	dir := writeTree(t, map[string]string{
@@ -253,7 +273,7 @@ service Svc { rpc Put(Envelope) returns (Envelope); }
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := protojson.MarshalOptions{Resolver: newTypeResolver(res.Method)}.Marshal(res.Message)
+	got, err := protojson.MarshalOptions{Resolver: newTypeResolver(reg)}.Marshal(res.Message)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,9 +326,86 @@ func TestPrepareIncludesLineAndColumn(t *testing.T) {
 		_, err := Prepare(demoRegistry(t), dir, Entry{Payload: "a.json", RPC: createUserRPC}, Options{})
 		return err
 	}))
-	if !strings.Contains(err, "a.json:") {
-		t.Fatalf("want file:line:col in %q", err)
+	if !strings.Contains(err, "a.json:3:") {
+		t.Fatalf("want original payload line 3 in %q", err)
 	}
+}
+
+func TestPrepareAnyBoolPlaceholder(t *testing.T) {
+	reg := registryFromFiles(t, map[string][]byte{
+		"envelope.proto": []byte(`syntax = "proto3";
+package any.v1;
+import "google/protobuf/any.proto";
+message Envelope { google.protobuf.Any payload = 1; }
+message Box { bool on = 1; string street = 2; }
+service Svc { rpc Put(Envelope) returns (Envelope); }
+`),
+	})
+	dir := writeTree(t, map[string]string{
+		"a.json": `{
+  "payload": {
+    "@type": "type.googleapis.com/any.v1.Box",
+    "on": "{{FLAG}}",
+    "street": "Main"
+  }
+}`,
+	})
+	res, err := Prepare(reg, dir, Entry{Payload: "a.json", RPC: "any.v1.Svc/Put"}, Options{
+		Vars: map[string]string{"FLAG": "true"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := protojson.MarshalOptions{Resolver: newTypeResolver(reg)}.Marshal(res.Message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireContains(t, string(got), `"on":true`)
+}
+
+func TestPrepareBoolValuePlaceholder(t *testing.T) {
+	reg := registryFromFiles(t, map[string][]byte{
+		"wrap.proto": []byte(`syntax = "proto3";
+package wrap.v1;
+import "google/protobuf/wrappers.proto";
+message Wrap { google.protobuf.BoolValue flag = 1; }
+service Svc { rpc Put(Wrap) returns (Wrap); }
+`),
+	})
+	dir := writeTree(t, map[string]string{
+		"a.json": `{"flag":"{{FLAG}}"}`,
+	})
+	res, err := Prepare(reg, dir, Entry{Payload: "a.json", RPC: "wrap.v1.Svc/Put"}, Options{
+		Vars: map[string]string{"FLAG": "true"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := protojson.Marshal(res.Message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireContains(t, string(got), `"flag":true`)
+}
+
+func TestPrepareRejectsInvalidUTF8(t *testing.T) {
+	payload := []byte(`{"user":{"id":"`)
+	payload = append(payload, 0xff, 0xfe)
+	payload = append(payload, `"}}`...)
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a.json")
+	if err := os.WriteFile(p, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Prepare(demoRegistry(t), dir, Entry{Payload: "a.json", RPC: createUserRPC}, Options{})
+	if err == nil {
+		t.Fatal("expected invalid UTF-8 to fail")
+	}
+	text := err.Error()
+	if strings.Contains(text, "\ufffd") {
+		t.Fatalf("repaired U+FFFD leaked into error: %q", text)
+	}
+	requireContains(t, text, "a.json")
 }
 
 func mustErr(t *testing.T, fn func() error) error {

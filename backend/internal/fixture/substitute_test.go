@@ -146,6 +146,22 @@ func TestDuplicateKeys(t *testing.T) {
 	requireContains(t, err.Error(), "duplicate key")
 }
 
+func TestSubstitutePreservesUnmodifiedBytes(t *testing.T) {
+	reg := demoRegistry(t)
+	md, err := reg.GetMethodDescriptor(createUserRPC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("{\n  \"user\": {\n    \"id\": \"ada\"\n  }\n}\n")
+	res, err := substitutePayload(raw, md.Input(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(res.JSON) != string(raw) {
+		t.Fatalf("rewritten JSON drifted from source:\ngot  %q\nwant %q", res.JSON, raw)
+	}
+}
+
 func TestSpacedPlaceholder(t *testing.T) {
 	reg := demoRegistry(t)
 	md, err := reg.GetMethodDescriptor(createUserRPC)

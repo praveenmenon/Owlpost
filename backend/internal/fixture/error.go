@@ -1,6 +1,7 @@
 package fixture
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -116,19 +117,26 @@ func offsetLineCol(src []byte, offset int64) (line, col int) {
 
 // maskValues replaces resolved variable values in error text so secrets never
 // appear in output. Longer values are replaced first so a short token cannot
-// punch a hole in a longer secret.
+// punch a hole in a longer secret. JSON and Go-quoted forms are also redacted
+// because protojson diagnostics echo escaped representations.
 func maskValues(msg string, vars map[string]string) string {
 	if msg == "" || len(vars) == 0 {
 		return msg
 	}
-	values := make([]string, 0, len(vars))
-	seen := make(map[string]bool, len(vars))
-	for _, v := range vars {
+	values := make([]string, 0, len(vars)*3)
+	seen := make(map[string]bool, len(vars)*3)
+	add := func(v string) {
 		if v == "" || seen[v] {
-			continue
+			return
 		}
 		seen[v] = true
 		values = append(values, v)
+	}
+	for _, v := range vars {
+		add(v)
+		for _, alt := range escapedValueForms(v) {
+			add(alt)
+		}
 	}
 	sort.Slice(values, func(i, j int) bool {
 		if len(values[i]) != len(values[j]) {
@@ -140,4 +148,65 @@ func maskValues(msg string, vars map[string]string) string {
 		msg = strings.ReplaceAll(msg, v, "***")
 	}
 	return msg
+}
+
+func escapedValueForms(v string) []string {
+	if len(v) < 2 {
+		return nil
+	}
+	var out []string
+	if b, err := json.Marshal(v); err == nil && len(b) >= 2 {
+		inner := string(b[1 : len(b)-1])
+		if inner != v {
+			out = append(out, inner, string(b))
+		}
+	}
+	if q := strconv.Quote(v); len(q) >= 2 {
+		inner := q[1 : len(q)-1]
+		if inner != v {
+			out = append(out, inner, q)
+		}
+	}
+	return out
+}
+
+func lineColToOffset(src []byte, line, col int) int64 {
+	if line < 1 {
+		line = 1
+	}
+	if col < 1 {
+		col = 1
+	}
+	curLine, curCol := 1, 1
+	for i := 0; i < len(src); {
+		if curLine == line && curCol == col {
+			return int64(i)
+		}
+		r, size := utf8.DecodeRune(src[i:])
+		if r == '\n' {
+			if curLine == line {
+				return int64(i)
+			}
+			curLine++
+			curCol = 1
+		} else {
+			curCol++
+		}
+		i += size
+	}
+	return int64(len(src))
+}
+
+func translateDecodePos(msg string, rewritten, orig []byte, marks posMarks) (string, int, int) {
+	m := lineColRe.FindStringSubmatch(msg)
+	if len(m) != 3 {
+		return msg, 0, 0
+	}
+	rLine, _ := strconv.Atoi(m[1])
+	rCol, _ := strconv.Atoi(m[2])
+	off := lineColToOffset(rewritten, rLine, rCol)
+	origOff := marks.origOffset(int(off))
+	line, col := offsetLineCol(orig, int64(origOff))
+	msg = strings.Replace(msg, m[0], fmt.Sprintf("line %d:%d", line, col), 1)
+	return msg, line, col
 }
