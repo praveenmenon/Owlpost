@@ -177,6 +177,9 @@ func (s *Service) ListMessageTypes() ([]string, error) {
 
 	// Include protocompile descriptors
 	for _, fd := range s.descFiles {
+		if !listableFile(fd.Path()) {
+			continue
+		}
 		filePath := fd.Path()
 		s.logger.Debug().Str("file", filePath).Msg("Scanning desc file for message types")
 
@@ -197,6 +200,9 @@ func (s *Service) ListMessageTypes() ([]string, error) {
 
 	// Include from protoregistry (protoc-loaded / DB-loaded path)
 	s.files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+		if !listableFile(fd.Path()) {
+			return true
+		}
 		packageName := string(fd.Package())
 		if packageName == "" {
 			packageName = "default"
@@ -250,6 +256,9 @@ func (s *Service) ListRPCMethods() ([]*types.RPCMethod, error) {
 
 	// protocompile descriptors
 	for _, fd := range s.descFiles {
+		if !listableFile(fd.Path()) {
+			continue
+		}
 		filePath := fd.Path()
 		packageName := string(fd.Package())
 		if packageName == "" {
@@ -296,6 +305,9 @@ func (s *Service) ListRPCMethods() ([]*types.RPCMethod, error) {
 
 	// protoregistry descriptors
 	s.files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+		if !listableFile(fd.Path()) {
+			return true
+		}
 		packageName := string(fd.Package())
 		if packageName == "" {
 			packageName = "default"

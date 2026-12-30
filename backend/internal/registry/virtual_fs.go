@@ -244,12 +244,15 @@ func (s *Service) storeCompiledDescriptors(allFDs []protoreflect.FileDescriptor,
 	var targetFDs []protoreflect.FileDescriptor
 	for _, fd := range allFDs {
 		path := fd.Path()
-		if strings.HasPrefix(path, "google/") {
+		// Well-known types are supplied from GlobalFiles. Other google/ paths
+		// (google/api, google/rpc, …) are user-provided import dependencies
+		// and must stay in the descriptor set so method lookup can see them.
+		if isGoogleProtobufPath(path) {
 			continue
 		}
 		userFDs = append(userFDs, fd)
 		s.logger.Debug().Str("filename", path).Msg("Stored user proto file descriptor")
-		if compileTargets == nil || compileTargets[path] {
+		if (compileTargets == nil || compileTargets[path]) && listableFile(path) {
 			targetFDs = append(targetFDs, fd)
 		}
 	}
@@ -322,7 +325,7 @@ func (s *Service) storeCompiledDescriptors(allFDs []protoreflect.FileDescriptor,
 	includedUserPaths := make(map[string]bool)
 	var addUserDepRecursive func(path string)
 	addUserDepRecursive = func(path string) {
-		if includedUserPaths[path] || strings.HasPrefix(path, "google/") {
+		if includedUserPaths[path] || isGoogleProtobufPath(path) {
 			return
 		}
 		if _, ok := userFDsByPath[path]; !ok {

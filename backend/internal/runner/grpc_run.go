@@ -2,19 +2,15 @@ package runner
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/url"
 	"strings"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -53,21 +49,9 @@ func (s *Service) runGrpc(req *RunReq) (*RunRes, error) {
 		return nil, fmt.Errorf("failed to build request: %w", err)
 	}
 
-	// Parse interpolated URL to get target (host:port)
-	rawURL := strings.TrimSpace(rctx.URL)
-	if rawURL == "" {
-		return nil, fmt.Errorf("RPC server URL is empty")
-	}
-	if !strings.Contains(rawURL, "://") {
-		rawURL = "http://" + rawURL
-	}
-	u, err := url.Parse(rawURL)
+	target, scheme, err := parseGRPCEndpoint(rctx.URL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid RPC server URL: %w", err)
-	}
-	target := u.Host
-	if target == "" {
-		return nil, fmt.Errorf("RPC server URL has no host (e.g. localhost:50051)")
+		return nil, err
 	}
 
 	var bodyBytes []byte
@@ -110,24 +94,16 @@ func (s *Service) runGrpc(req *RunReq) (*RunRes, error) {
 	runCtx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
 	defer cancel()
 
-	var transportCreds credentials.TransportCredentials
-	if u.Scheme == "https" {
-		transportCreds = credentials.NewTLS(&tls.Config{})
-	} else {
-		transportCreds = insecure.NewCredentials()
+	// Existing Run callers: TLS only when the scheme is https; no custom CA,
+	// no request metadata. RunUnary is the fixture path that adds those.
+	transportCreds, err := grpcTransportCredentials(scheme == "https", nil)
+	if err != nil {
+		return nil, err
 	}
 
-	connectTimeoutSec := grpcConnectTimeoutSeconds(timeout)
-	connectCtx, connectCancel := context.WithTimeout(runCtx, time.Duration(connectTimeoutSec)*time.Second)
-	defer connectCancel()
-
+	connectTimeout := time.Duration(grpcConnectTimeoutSeconds(timeout)) * time.Second
 	networkStart := time.Now()
-	conn, err := grpc.DialContext(
-		connectCtx,
-		target,
-		grpc.WithTransportCredentials(transportCreds),
-		grpc.WithBlock(),
-	)
+	conn, err := dialGRPC(runCtx, target, transportCreds, connectTimeout)
 	if err != nil {
 		networkDurationMs := time.Since(networkStart).Milliseconds()
 		st := status.New(codes.Unavailable, fmt.Sprintf("gRPC dial failed: %v", err))
@@ -135,7 +111,7 @@ func (s *Service) runGrpc(req *RunReq) (*RunRes, error) {
 	}
 	defer conn.Close()
 
-	methodName := "/" + fullMethod
+	methodName := grpcMethodPath(fullMethod)
 	methodType := strings.ToUpper(req.MethodType)
 
 	switch methodType {
@@ -162,7 +138,7 @@ func (s *Service) runUnary(
 ) (*RunRes, error) {
 	replyMsg := dynamicpb.NewMessage(respDesc)
 
-	err := conn.Invoke(ctx, methodName, reqMsg, replyMsg)
+	err := invokeUnary(ctx, conn, methodName, reqMsg, replyMsg)
 	networkDurationMs := time.Since(networkStart).Milliseconds()
 
 	if err != nil {
@@ -236,8 +212,8 @@ func (s *Service) runServerStreaming(
 	// Create a streaming call descriptor
 	streamDesc := &grpc.StreamDesc{
 		StreamName:    methodName,
-		ServerStreams:  true,
-		ClientStreams:  false,
+		ServerStreams: true,
+		ClientStreams: false,
 	}
 
 	stream, err := conn.NewStream(ctx, streamDesc, methodName)
@@ -349,7 +325,7 @@ func (s *Service) runServerStreaming(
 		NetworkDurationMs:  networkDurationMs,
 		EncodeDurationMs:   encodeDurationMs,
 		DecodeDurationMs:   decodeDurationMs,
-		RequestBodyBytes:     requestBodyBytes,
+		RequestBodyBytes:   requestBodyBytes,
 		RequestHeaderBytes: int64(len(methodName) + 32),
 	}, nil
 }
