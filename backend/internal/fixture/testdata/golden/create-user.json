@@ -1,0 +1,86 @@
+{
+  "user": {
+    "id": "user-123",
+    "firstName": "John",
+    "lastName": "Doe",
+    "email": "john@example.com",
+    "age": 30,
+    "userId": "9007199254740991",
+    "score": 1337,
+    "points": "9007199254740990",
+    "signedScore": -42,
+    "signedPoints": -1234567,
+    "fixedId": 4294967295,
+    "fixedTs": "9007199254740991",
+    "sfixedValue": 2147483647,
+    "sfixedLarge": "9007199254740991",
+    "rating": 4.5,
+    "balance": 1234.5678,
+    "isActive": true,
+    "isVerified": false,
+    "avatar": "aGVsbG8=",
+    "signature": "b3dscG9zdA==",
+    "status": "USER_STATUS_ACTIVE",
+    "createdAt": "2020-01-01T00:00:00Z",
+    "updatedAt": "2020-01-02T03:04:05Z",
+    "sessionDuration": "3600s",
+    "address": {
+      "street": "123 Main St",
+      "city": "San Francisco",
+      "state": "CA",
+      "zipCode": "94102",
+      "country": "USA"
+    },
+    "tags": [
+      "developer",
+      "premium",
+      "beta"
+    ],
+    "scores": [
+      95,
+      87,
+      92
+    ],
+    "previousAddresses": [
+      {
+        "street": "1 Old Rd",
+        "city": "Austin",
+        "state": "TX",
+        "zipCode": "73301",
+        "country": "USA"
+      }
+    ],
+    "metadata": {
+      "plan": "pro",
+      "source": "sample"
+    },
+    "addressBook": {
+      "home": {
+        "street": "10 Home St",
+        "city": "Seattle",
+        "state": "WA",
+        "zipCode": "98101",
+        "country": "USA"
+      }
+    },
+    "nickname": "JD",
+    "optionalAge": 31
+  },
+  "sendWelcomeEmail": true,
+  "roles": [
+    "admin",
+    "user"
+  ],
+  "preferences": {
+    "theme": "dark",
+    "locale": "en-US"
+  },
+  "payment": {
+    "creditCard": "4111111111111111",
+    "methodType": "PAYMENT_METHOD_CREDIT_CARD",
+    "amount": 99.99,
+    "paymentDate": "2020-01-02T03:04:05Z"
+  },
+  "notificationEmail": "notify@example.com",
+  "requestedAt": "2020-01-02T03:04:05Z"
+}
