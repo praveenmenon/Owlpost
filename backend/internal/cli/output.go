@@ -6,9 +6,13 @@ import (
 	"io"
 	"strings"
 
+	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/dynamicpb"
 )
 
 type report struct {
@@ -90,15 +94,69 @@ func writeText(stdout, stderr io.Writer, rep report) {
 
 func boolPtr(v bool) *bool { return &v }
 
-func marshalResponse(msg proto.Message) json.RawMessage {
+func marshalResponse(reg *registry.Service, msg proto.Message) (json.RawMessage, error) {
 	if msg == nil {
-		return nil
+		return nil, nil
 	}
-	b, err := protojson.MarshalOptions{Multiline: true, Indent: "  "}.Marshal(msg)
+	b, err := protojson.MarshalOptions{
+		Multiline: true,
+		Indent:    "  ",
+		Resolver:  newRegistryResolver(reg),
+	}.Marshal(msg)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return json.RawMessage(b)
+	return json.RawMessage(b), nil
+}
+
+type registryResolver struct {
+	messages map[protoreflect.FullName]protoreflect.MessageDescriptor
+}
+
+func newRegistryResolver(reg *registry.Service) *registryResolver {
+	r := &registryResolver{messages: map[protoreflect.FullName]protoreflect.MessageDescriptor{}}
+	if reg == nil {
+		return r
+	}
+	reg.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+		var walk func(protoreflect.MessageDescriptor)
+		walk = func(m protoreflect.MessageDescriptor) {
+			r.messages[m.FullName()] = m
+			nested := m.Messages()
+			for i := 0; i < nested.Len(); i++ {
+				walk(nested.Get(i))
+			}
+		}
+		msgs := fd.Messages()
+		for i := 0; i < msgs.Len(); i++ {
+			walk(msgs.Get(i))
+		}
+		return true
+	})
+	return r
+}
+
+func (r *registryResolver) FindMessageByName(name protoreflect.FullName) (protoreflect.MessageType, error) {
+	if m, ok := r.messages[name]; ok {
+		return dynamicpb.NewMessageType(m), nil
+	}
+	return protoregistry.GlobalTypes.FindMessageByName(name)
+}
+
+func (r *registryResolver) FindMessageByURL(url string) (protoreflect.MessageType, error) {
+	name := url
+	if i := strings.LastIndexByte(url, '/'); i >= 0 {
+		name = url[i+1:]
+	}
+	return r.FindMessageByName(protoreflect.FullName(name))
+}
+
+func (r *registryResolver) FindExtensionByName(field protoreflect.FullName) (protoreflect.ExtensionType, error) {
+	return protoregistry.GlobalTypes.FindExtensionByName(field)
+}
+
+func (r *registryResolver) FindExtensionByNumber(message protoreflect.FullName, field protoreflect.FieldNumber) (protoreflect.ExtensionType, error) {
+	return protoregistry.GlobalTypes.FindExtensionByNumber(message, field)
 }
 
 func statusName(c codes.Code) string {

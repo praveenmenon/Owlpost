@@ -239,3 +239,46 @@ func TestEnvFileVarsUsedOnValidate(t *testing.T) {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
 	}
 }
+
+func TestValidateMultipleProtoPathRoots(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"protoA/a.proto": `syntax = "proto3";
+package a.v1;
+message PingRequest { string id = 1; }
+message PingResponse { string id = 1; }
+service A { rpc Ping(PingRequest) returns (PingResponse); }
+`,
+		"protoB/b.proto": `syntax = "proto3";
+package b.v1;
+message PongRequest { string id = 1; }
+message PongResponse { string id = 1; }
+service B { rpc Pong(PongRequest) returns (PongResponse); }
+`,
+		"fixtures/owlpost.yaml": `version: 1
+protoPaths:
+  - ../protoA
+  - ../protoB
+fixtures:
+  - payload: a.json
+    rpc: a.v1.A/Ping
+  - payload: b.json
+    rpc: b.v1.B/Pong
+`,
+		"fixtures/a.json": `{"id":"a"}`,
+		"fixtures/b.json": `{"id":"b"}`,
+	})
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", filepath.Join(root, "fixtures"), "--output", "json"}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	var rep report
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK || len(rep.Fixtures) != 2 {
+		t.Fatalf("report=%+v", rep)
+	}
+	if rep.Fixtures[0].Status != "valid" || rep.Fixtures[1].Status != "valid" {
+		t.Fatalf("fixtures=%+v", rep.Fixtures)
+	}
+}

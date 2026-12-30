@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/praveenmenon/Owlpost/backend/internal/fixture"
+	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
 )
 
@@ -73,7 +74,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, enviro
 			}
 			return writeConfigError(stdout, stderr, opts, vars, err)
 		}
-		it, callErr := runOne(ctx, svc, target, tls, metadata, res, opts, vars)
+		it, callErr := runOne(ctx, svc, reg, target, tls, metadata, res, opts, vars)
 		if errors.Is(ctx.Err(), context.Canceled) {
 			rep.OK = false
 			rep.Error = "interrupted"
@@ -91,7 +92,7 @@ func cmdRun(ctx context.Context, args []string, stdout, stderr io.Writer, enviro
 	return writeReport(stdout, stderr, opts, rep, exit)
 }
 
-func runOne(ctx context.Context, svc *runner.Service, target string, tls runner.TLSSettings, metadata map[string]string, res *fixture.Result, opts *options, vars map[string]string) (item, bool) {
+func runOne(ctx context.Context, svc *runner.Service, reg *registry.Service, target string, tls runner.TLSSettings, metadata map[string]string, res *fixture.Result, opts *options, vars map[string]string) (item, bool) {
 	expect := res.Entry.ExpectCode()
 	it := item{
 		Payload:  res.Entry.Payload,
@@ -122,7 +123,12 @@ func runOne(ctx context.Context, svc *runner.Service, target string, tls runner.
 	it.OK = &ok
 	if opts.showResponse {
 		it.Message = out.StatusMessage
-		it.Response = marshalResponse(out.Response)
+		raw, err := marshalResponse(reg, out.Response)
+		if err != nil {
+			it.Error = maskValues("encode response: "+err.Error(), vars)
+			return it, true
+		}
+		it.Response = raw
 	}
 	if !ok {
 		return it, true

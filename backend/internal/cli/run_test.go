@@ -9,9 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/praveenmenon/Owlpost/backend/internal/fixture"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/dynamicpb"
+	"google.golang.org/protobuf/types/known/anypb"
 )
 
 func TestRunUnarySuccessAndMetadata(t *testing.T) {
@@ -77,6 +81,72 @@ func TestRunShowResponse(t *testing.T) {
 	}
 	requireContains(t, stdout, "ada")
 	requireContains(t, stdout, `"response"`)
+}
+
+func TestRunShowResponseAny(t *testing.T) {
+	root, fixtures := writeFixtureDir(t, demoProto(t), `version: 1
+protoPaths:
+  - ../proto
+fixtures:
+  - payload: get-any.json
+    rpc: demo.v1.UserService/GetAny
+`, map[string]string{"get-any.json": `{"userId":"1"}`})
+	md := methodFromDisk(t, filepath.Join(root, "proto"), "demo.v1.UserService/GetAny")
+	widgetDesc := md.ParentFile().Messages().ByName("Widget")
+	if widgetDesc == nil {
+		t.Fatal("missing Widget message")
+	}
+	addr := startTestServer(t, md, func(ctx context.Context, req proto.Message) (proto.Message, error) {
+		widget := dynamicpb.NewMessage(widgetDesc)
+		widget.Set(widgetDesc.Fields().ByName("id"), protoreflect.ValueOfString("w1"))
+		widget.Set(widgetDesc.Fields().ByName("label"), protoreflect.ValueOfString("any-body-widget"))
+		packed, err := anypb.New(widget)
+		if err != nil {
+			return nil, err
+		}
+		resp := dynamicpb.NewMessage(md.Output())
+		resp.Set(md.Output().Fields().ByName("payload"), protoreflect.ValueOfMessage(packed.ProtoReflect()))
+		return resp, nil
+	}, nil)
+	stdout, stderr, code := execCLI(t, nil, []string{
+		"run", fixtures, "--target", "http://" + addr, "--show-response", "--output", "json",
+	}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	requireContains(t, stdout, "any-body-widget")
+	requireContains(t, stdout, "demo.v1.Widget")
+	var rep report
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Fixtures) != 1 || len(rep.Fixtures[0].Response) == 0 {
+		t.Fatalf("response dropped: %+v", rep.Fixtures)
+	}
+}
+
+func TestMarshalResponseUnknownAnySurfacesError(t *testing.T) {
+	root, _ := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"userId":"1"}`,
+	})
+	reg, err := compileRegistry(&fixture.Manifest{Dir: filepath.Join(root, "proto"), ProtoPaths: []string{"."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, err := reg.GetMethodDescriptor("demo.v1.UserService/GetAny")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := dynamicpb.NewMessage(md.Output())
+	unknown := &anypb.Any{TypeUrl: "type.googleapis.com/demo.v1.DoesNotExist", Value: []byte{0x0a, 0x01, 0x78}}
+	resp.Set(md.Output().Fields().ByName("payload"), protoreflect.ValueOfMessage(unknown.ProtoReflect()))
+	raw, err := marshalResponse(reg, resp)
+	if err == nil {
+		t.Fatal("expected marshal error for unknown Any type")
+	}
+	if raw != nil {
+		t.Fatalf("dropped-body fallback returned %s", raw)
+	}
 }
 
 func TestRunUnexpectedStatusExit1(t *testing.T) {
