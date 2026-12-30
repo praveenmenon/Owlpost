@@ -71,6 +71,7 @@ function makeFixture(opts = {}) {
     },
     canWrite: opts.canWrite,
     elevateSymlink: opts.elevateSymlink,
+    elevateUnlink: opts.elevateUnlink,
   };
 
   return {
@@ -107,6 +108,8 @@ test("linux copy install records dest and leaves the sidecar executable", () => 
     assert.equal(record.method, "copy");
     assert.equal(record.installedPath, fx.destPath);
     assert.equal(record.sourcePath, fx.sidecarPath);
+    assert.equal(typeof record.contentSha256, "string");
+    assert.equal(record.contentSha256.length, 64);
   } finally {
     fx.cleanup();
   }
@@ -335,6 +338,104 @@ test("background refresh never throws when nothing is installed", () => {
     assert.equal(result.ok, true);
     assert.equal(result.updated, false);
     assert.equal(result.status.state, "not_installed");
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("refresh and uninstall do not touch a replaced destination copy", () => {
+  const fx = makeFixture({ platform: "linux" });
+  try {
+    assert.equal(installCli(fx.host).ok, true);
+    fs.writeFileSync(fx.destPath, "hijacked");
+    const status = getCliInstallStatus(fx.host);
+    assert.equal(status.state, "conflict");
+    assert.equal(status.canRepair, false);
+
+    const refreshed = refreshCliInstall(fx.host);
+    assert.equal(refreshed.updated, false);
+    assert.equal(fs.readFileSync(fx.destPath, "utf8"), "hijacked");
+
+    const repaired = repairCli(fx.host);
+    assert.equal(repaired.ok, false);
+    assert.equal(fs.readFileSync(fx.destPath, "utf8"), "hijacked");
+
+    const uninstalled = uninstallCli(fx.host);
+    assert.equal(uninstalled.ok, true, uninstalled.error);
+    assert.equal(fs.readFileSync(fx.destPath, "utf8"), "hijacked");
+    assert.equal(fs.existsSync(cliInstallRecordPath(fx.userDataDir)), false);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("refresh does not retarget a foreign symlink at the destination", () => {
+  const fx = makeFixture({ platform: "darwin" });
+  try {
+    assert.equal(installCli(fx.host).ok, true);
+    fs.unlinkSync(fx.destPath);
+    const other = path.join(fx.extraPathDir, "other-bin");
+    fs.writeFileSync(other, "foreign");
+    fs.symlinkSync(other, fx.destPath);
+    assert.equal(getCliInstallStatus(fx.host).state, "conflict");
+
+    const refreshed = refreshCliInstall(fx.host);
+    assert.equal(refreshed.updated, false);
+    assert.equal(fs.readlinkSync(fx.destPath), other);
+
+    assert.equal(repairCli(fx.host).ok, false);
+    assert.equal(fs.readlinkSync(fx.destPath), other);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("windows repair preserves PATH ownership when dest is already on PATH", () => {
+  const fx = makeFixture({ platform: "win32", userPath: "C:\\existing\\bin" });
+  try {
+    assert.equal(installCli(fx.host).ok, true);
+    let record = JSON.parse(fs.readFileSync(cliInstallRecordPath(fx.userDataDir), "utf8"));
+    assert.equal(record.addedPath, true);
+
+    const repaired = repairCli(fx.host);
+    assert.equal(repaired.ok, true, repaired.error);
+    record = JSON.parse(fs.readFileSync(cliInstallRecordPath(fx.userDataDir), "utf8"));
+    assert.equal(record.addedPath, true);
+    assert.equal(fx.getUserPath(), `C:\\existing\\bin;${fx.destDir}`);
+
+    assert.equal(uninstallCli(fx.host).ok, true);
+    assert.equal(fx.getUserPath(), "C:\\existing\\bin");
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("macos uninstall uses elevation when dest dir is not writable", () => {
+  const unlinked = [];
+  const fx = makeFixture({
+    platform: "darwin",
+    canWrite: () => false,
+    elevateSymlink: (target, dest) => {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      try {
+        fs.unlinkSync(dest);
+      } catch {
+        // dest may not exist yet
+      }
+      fs.symlinkSync(target, dest);
+    },
+    elevateUnlink: (dest) => {
+      unlinked.push(dest);
+      fs.unlinkSync(dest);
+    },
+  });
+  try {
+    assert.equal(installCli(fx.host).ok, true);
+    const result = uninstallCli(fx.host);
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(unlinked, [fx.destPath]);
+    assert.equal(fs.existsSync(fx.destPath), false);
+    assert.equal(fs.existsSync(cliInstallRecordPath(fx.userDataDir)), false);
   } finally {
     fx.cleanup();
   }

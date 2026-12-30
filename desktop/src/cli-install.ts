@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -22,6 +23,7 @@ export interface CliInstallRecord {
   sourcePath: string;
   pathEntry?: string;
   addedPath?: boolean;
+  contentSha256?: string;
   appVersion?: string;
 }
 
@@ -61,6 +63,7 @@ export interface CliInstallHost {
   setUserPath?: (value: string) => void;
   canWrite?: (dir: string) => boolean;
   elevateSymlink?: (target: string, dest: string) => void;
+  elevateUnlink?: (dest: string) => void;
 }
 
 const RECORD_NAME = "cli-install.json";
@@ -112,6 +115,7 @@ export function createNodeCliInstallHost(input: CliInstallHost): CliInstallHost 
   }
   if (host.platform === "darwin") {
     host.elevateSymlink ??= macosElevateSymlink;
+    host.elevateUnlink ??= macosElevateUnlink;
   }
   host.canWrite ??= (dir) => directoryIsWritable(dir);
   return host;
@@ -235,7 +239,7 @@ export function uninstallCli(host: CliInstallHost): CliInstallActionResult {
   const resolved = resolveDest(host);
   try {
     if (record && isOwnedDestination(host, record.installedPath, record) && destExists(record.installedPath)) {
-      fs.unlinkSync(record.installedPath);
+      removeOwnedDest(host, record.installedPath);
     }
     if (record?.addedPath && record.pathEntry && host.getUserPath && host.setUserPath) {
       const current = host.getUserPath();
@@ -297,7 +301,15 @@ function placeCli(
   }
 
   const resolved = resolveDest(host);
+  const previous = readRecord(host.userDataDir);
   try {
+    if (destExists(resolved.destPath) && !isOwnedDestination(host, resolved.destPath, previous)) {
+      return {
+        ok: false,
+        status: getCliInstallStatus(host),
+        error: `Another owlpost already exists at ${resolved.destPath}.`,
+      };
+    }
     ensureDest(host, resolved, sidecar, opts.elevate);
     const pathChange = maybeAddWindowsPath(host, resolved);
     const record: CliInstallRecord = {
@@ -308,9 +320,16 @@ function placeCli(
       sourcePath: sidecar,
       appVersion: host.appVersion,
     };
+    if (resolved.method === "copy") {
+      const hash = fileSha256(sidecar);
+      if (!hash) {
+        throw new Error("Could not fingerprint the bundled CLI.");
+      }
+      record.contentSha256 = hash;
+    }
     if (resolved.pathEntry) {
       record.pathEntry = resolved.pathEntry;
-      record.addedPath = pathChange.added;
+      record.addedPath = Boolean(previous?.addedPath) || pathChange.added;
     }
     writeRecord(host.userDataDir, record);
     return { ok: true, status: getCliInstallStatus(host) };
@@ -362,7 +381,7 @@ function ensureDest(
     }
     fs.mkdirSync(resolved.destDir, { recursive: true });
     if (destExists(resolved.destPath)) {
-      fs.unlinkSync(resolved.destPath);
+      removeOwnedDest(host, resolved.destPath);
     }
     fs.symlinkSync(sidecar, resolved.destPath);
     return;
@@ -425,7 +444,8 @@ function isOwnedDestination(
   if (!record) {
     return false;
   }
-  if (!samePath(record.installedPath, destPath, host.platform === "win32")) {
+  const win = host.platform === "win32";
+  if (!samePath(record.installedPath, destPath, win)) {
     return false;
   }
   if (!destExists(destPath)) {
@@ -441,9 +461,32 @@ function isOwnedDestination(
     if (!st.isSymbolicLink()) {
       return false;
     }
+    const target = resolveSymlinkTarget(destPath);
+    if (!target) {
+      return false;
+    }
+    if (samePath(target, path.normalize(record.sourcePath), win)) {
+      return true;
+    }
+    return Boolean(host.sidecarPath && samePath(target, path.normalize(host.sidecarPath), win));
+  }
+  if (!st.isFile() || st.isSymbolicLink()) {
+    return false;
+  }
+  const destHash = fileSha256(destPath);
+  if (!destHash) {
+    return false;
+  }
+  if (record.contentSha256 && destHash === record.contentSha256) {
     return true;
   }
-  return st.isFile() && !st.isSymbolicLink();
+  if (host.sidecarPath) {
+    const sidecarHash = fileSha256(host.sidecarPath);
+    if (sidecarHash && destHash === sidecarHash) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isOutdated(
@@ -587,6 +630,7 @@ function readRecord(userDataDir: string): CliInstallRecord | null {
       sourcePath: parsed.sourcePath,
       pathEntry: typeof parsed.pathEntry === "string" ? parsed.pathEntry : undefined,
       addedPath: parsed.addedPath === true,
+      contentSha256: typeof parsed.contentSha256 === "string" ? parsed.contentSha256 : undefined,
       appVersion: typeof parsed.appVersion === "string" ? parsed.appVersion : undefined,
     };
   } catch {
@@ -757,6 +801,40 @@ function macosElevateSymlink(target: string, dest: string): void {
   const shell = `mkdir -p ${shQuote(destDir)} && ln -sfn ${shQuote(target)} ${shQuote(dest)}`;
   const script = `do shell script ${JSON.stringify(shell)} with administrator privileges`;
   execFileSync("osascript", ["-e", script], { encoding: "utf8" });
+}
+
+function macosElevateUnlink(dest: string): void {
+  const shell = `rm -f ${shQuote(dest)}`;
+  const script = `do shell script ${JSON.stringify(shell)} with administrator privileges`;
+  execFileSync("osascript", ["-e", script], { encoding: "utf8" });
+}
+
+function removeOwnedDest(host: CliInstallHost, destPath: string): void {
+  const destDir = path.dirname(destPath);
+  const canWrite = host.canWrite ?? directoryIsWritable;
+  if (!canWrite(destDir) && host.elevateUnlink) {
+    host.elevateUnlink(destPath);
+    return;
+  }
+  fs.unlinkSync(destPath);
+}
+
+function fileSha256(p: string): string | null {
+  try {
+    return crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+function resolveSymlinkTarget(destPath: string): string | null {
+  const target = readLinkTarget(destPath);
+  if (!target) {
+    return null;
+  }
+  return path.isAbsolute(target)
+    ? path.normalize(target)
+    : path.normalize(path.join(path.dirname(destPath), target));
 }
 
 function shQuote(value: string): string {
