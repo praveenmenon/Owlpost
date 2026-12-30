@@ -982,7 +982,7 @@ export const trackSettingsInteraction = (
     | 'mcp_copy_codex'
     | 'mcp_copy_kiro'
     | 'mcp_copy_copilot_cli',
-  tab?: 'theme' | 'update' | 'about' | 'mcp'
+  tab?: 'theme' | 'update' | 'about' | 'mcp' | 'cli'
 ): void => {
   trackEvent('settings_interaction', {
     action,

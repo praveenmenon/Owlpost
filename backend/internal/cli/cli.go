@@ -57,6 +57,8 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, envir
 		return cmdValidate(ctx, args[1:], stdout, stderr, environ)
 	case "run":
 		return cmdRun(ctx, args[1:], stdout, stderr, environ)
+	case "version":
+		return cmdVersion(stdout)
 	case "help", "-h", "-help", "--help":
 		printRootUsage(stdout)
 		return ExitOK
@@ -83,6 +85,7 @@ func printRootUsage(w io.Writer) {
 Usage:
   owlpost validate [flags] <path>
   owlpost run [flags] <path>
+  owlpost version
 
 <path> is a fixture directory or a payload JSON file.
 `)

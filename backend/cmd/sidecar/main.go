@@ -16,6 +16,8 @@ import (
 )
 
 func main() {
+	maybeRunCLI()
+
 	mcpStdio := flag.Bool("mcp-stdio", false, "run MCP server on stdin/stdout instead of HTTP")
 	flag.Parse()
 

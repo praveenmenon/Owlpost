@@ -1,5 +1,33 @@
 export {};
 
+type CliInstallState =
+  | "not_installed"
+  | "installed"
+  | "needs_repair"
+  | "outdated"
+  | "conflict"
+  | "unavailable"
+  | "unstable_location";
+
+interface CliInstallStatus {
+  state: CliInstallState;
+  installedPath: string | null;
+  conflictPath: string | null;
+  pathHint: string | null;
+  message: string;
+  canInstall: boolean;
+  canRepair: boolean;
+  canUninstall: boolean;
+  method: "symlink" | "copy" | null;
+}
+
+interface CliInstallActionResult {
+  ok: boolean;
+  status: CliInstallStatus;
+  error?: string;
+  updated?: boolean;
+}
+
 declare global {
   interface Window {
     dh?: {
@@ -118,6 +146,11 @@ declare global {
       completeLogout?: (returnTo?: string) => Promise<{ ok: boolean }>;
       // Open external links in system browser (desktop only)
       openExternal?: (url: string) => Promise<boolean>;
+
+      getCliInstallStatus?: () => Promise<CliInstallStatus>;
+      installCliCommand?: () => Promise<CliInstallActionResult>;
+      repairCliCommand?: () => Promise<CliInstallActionResult>;
+      uninstallCliCommand?: () => Promise<CliInstallActionResult>;
 
       /** MCP setup JSON for Settings copy-to-clipboard */
       getMcpSetup?: () => Promise<{
