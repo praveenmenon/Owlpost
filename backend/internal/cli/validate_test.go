@@ -1,0 +1,241 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestValidateValidAndJSON(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"userId":"abc"}`,
+	})
+
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", fixtures}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	requireContains(t, stdout, "get-user.json")
+	requireContains(t, stdout, "valid")
+
+	stdout, stderr, code = execCLI(t, nil, []string{"validate", fixtures, "--output", "json"}, nil)
+	if code != ExitOK {
+		t.Fatalf("json code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	var rep report
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatalf("json: %v\n%s", err, stdout)
+	}
+	if !rep.OK || len(rep.Fixtures) != 1 || rep.Fixtures[0].Status != "valid" {
+		t.Fatalf("report=%+v", rep)
+	}
+}
+
+func TestValidateFlagsAfterPath(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"userId":"abc"}`,
+	})
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", fixtures, "--output", "json"}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	requireContains(t, stdout, `"ok": true`)
+}
+
+func TestValidateSinglePayload(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), twoFixtureManifest(), map[string]string{
+		"get-user.json":    `{"userId":"abc"}`,
+		"create-user.json": `{"name":"ada"}`,
+	})
+	payload := filepath.Join(fixtures, "get-user.json")
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", payload, "--output", "json"}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	var rep report
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Fixtures) != 1 || rep.Fixtures[0].Payload != "get-user.json" {
+		t.Fatalf("fixtures=%+v", rep.Fixtures)
+	}
+}
+
+func TestValidateUnresolvedFailsWithoutAllowPartial(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"userId":"{{USER_ID}}"}`,
+	})
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", fixtures, "--output", "json"}, nil)
+	if code != ExitUsage {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	requireContains(t, stdout, "error")
+
+	stdout, stderr, code = execCLI(t, nil, []string{"validate", fixtures, "--allow-partial", "--output", "json"}, nil)
+	if code != ExitOK {
+		t.Fatalf("partial code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	var rep report
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Fixtures) != 1 || rep.Fixtures[0].Status != "partial" {
+		t.Fatalf("report=%+v", rep)
+	}
+}
+
+func TestValidateUnresolvedMetadataDoesNotFail(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), `version: 1
+protoPaths:
+  - ../proto
+metadata:
+  authorization: "Bearer {{API_TOKEN}}"
+fixtures:
+  - payload: get-user.json
+    rpc: demo.v1.UserService/GetUser
+`, map[string]string{"get-user.json": `{"userId":"abc"}`})
+	_, stderr, code := execCLI(t, nil, []string{"validate", fixtures}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+}
+
+func TestValidateLiteralAuthWarning(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), `version: 1
+protoPaths:
+  - ../proto
+metadata:
+  authorization: "Bearer literal-token"
+fixtures:
+  - payload: get-user.json
+    rpc: demo.v1.UserService/GetUser
+`, map[string]string{"get-user.json": `{"userId":"abc"}`})
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", fixtures}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	requireContains(t, stderr, "literal value")
+}
+
+func TestValidateBadPayloadExit2(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"notAField":"x"}`,
+	})
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", fixtures, "--output", "json"}, nil)
+	if code != ExitUsage {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	requireContains(t, stdout, "get-user.json")
+	requireContains(t, stdout, demoGetUserRPC)
+}
+
+func TestValidateVarFromEnvAndFlag(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"userId":"{{USER_ID}}"}`,
+	})
+	stdout, stderr, code := execCLI(t, nil, []string{"validate", fixtures}, []string{"OWLPOST_VAR_USER_ID=abc"})
+	if code != ExitOK {
+		t.Fatalf("env var code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	stdout, stderr, code = execCLI(t, nil, []string{"validate", fixtures, "--var", "USER_ID=abc"}, []string{"USER_ID=wrong"})
+	if code != ExitOK {
+		t.Fatalf("flag var code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+}
+
+func TestValidateSecretCanaryNotInErrors(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"userId":"` + testCanary + `","notAField":true}`,
+	})
+	stdout, stderr, code := execCLI(t, nil, []string{
+		"validate", fixtures, "--var", "TOKEN=" + testCanary, "--output", "json",
+	}, nil)
+	if code != ExitUsage {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	requireNotContains(t, stdout, testCanary)
+	requireNotContains(t, stderr, testCanary)
+}
+
+func TestValidateUnknownFlagOnRunShape(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"userId":"abc"}`,
+	})
+	_, stderr, code := execCLI(t, nil, []string{"run", fixtures, "--allow-partial", "--target", "http://127.0.0.1:1"}, nil)
+	if code != ExitUsage {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+}
+
+func TestValidateDoesNotNeedNetwork(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"userId":"abc"}`,
+	})
+	// Point HOME at a temp dir and do not pass a target; validate must not dial.
+	t.Setenv("HOME", t.TempDir())
+	_, stderr, code := execCLI(t, nil, []string{"validate", fixtures}, []string{"HOME=" + t.TempDir()})
+	if code != ExitOK {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+}
+
+func TestValidateReportsAllFailures(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), twoFixtureManifest(), map[string]string{
+		"get-user.json":    `{"notAField":1}`,
+		"create-user.json": `{"alsoMissing":1}`,
+	})
+	stdout, _, code := execCLI(t, nil, []string{"validate", fixtures, "--output", "json"}, nil)
+	if code != ExitUsage {
+		t.Fatalf("code=%d stdout=%s", code, stdout)
+	}
+	var rep report
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Fixtures) != 2 {
+		t.Fatalf("want 2 failures, got %+v", rep.Fixtures)
+	}
+}
+
+func TestLocateNestedPayload(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"proto/demo.proto": demoProto(t),
+		"fixtures/owlpost.yaml": `version: 1
+protoPaths:
+  - ../proto
+fixtures:
+  - payload: nested/get-user.json
+    rpc: demo.v1.UserService/GetUser
+`,
+		"fixtures/nested/get-user.json": `{"userId":"abc"}`,
+	})
+	payload := filepath.Join(root, "fixtures", "nested", "get-user.json")
+	_, stderr, code := execCLI(t, nil, []string{"validate", payload}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+}
+
+func TestValidateMissingManifest(t *testing.T) {
+	dir := t.TempDir()
+	_, stderr, code := execCLI(t, nil, []string{"validate", dir}, nil)
+	if code != ExitUsage {
+		t.Fatalf("code=%d", code)
+	}
+	requireContains(t, stderr, "owlpost.yaml")
+}
+
+func TestEnvFileVarsUsedOnValidate(t *testing.T) {
+	_, fixtures := writeFixtureDir(t, demoProto(t), defaultManifest(), map[string]string{
+		"get-user.json": `{"userId":"{{USER_ID}}"}`,
+	})
+	envPath := filepath.Join(fixtures, "dev.yml")
+	if err := os.WriteFile(envPath, []byte("variables:\n  USER_ID: abc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code := execCLI(t, nil, []string{"validate", fixtures, "--env-file", envPath}, nil)
+	if code != ExitOK {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+}
