@@ -285,6 +285,120 @@ func TestFixtureConvert_SecretCanaryNotLogged(t *testing.T) {
 	}
 }
 
+func TestFixtureConvert_BytesAndRepeatedPlaceholdersRestored(t *testing.T) {
+	router := newTestRouter(t)
+	loadFixtureDemo(t, router)
+	w := postConvert(t, router, map[string]any{
+		"rpc":     "demo.v1.UserService/CreateUser",
+		"payload": "create-user.json",
+		"fields": []map[string]any{
+			{"path": "user.avatar", "value": "{{AVATAR}}"},
+			{"path": "roles", "value": "{{ROLES}}"},
+		},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var res convertRes
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.JSON, `"avatar": "{{AVATAR}}"`) {
+		t.Fatalf("bytes placeholder not restored:\n%s", res.JSON)
+	}
+	if !strings.Contains(res.JSON, `"roles": "{{ROLES}}"`) {
+		t.Fatalf("repeated placeholder omitted:\n%s", res.JSON)
+	}
+}
+
+func TestFixtureConvert_NestedUnknownInObjectValueDropped(t *testing.T) {
+	router := newTestRouter(t)
+	loadFixtureDemo(t, router)
+	w := postConvert(t, router, map[string]any{
+		"rpc":     "demo.v1.UserService/CreateUser",
+		"payload": "create-user.json",
+		"fields": []map[string]any{
+			{"path": "user", "value": map[string]any{"id": "123", "not_a_field": "lost"}},
+		},
+	})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "field would be dropped") {
+		t.Fatalf("body=%s", w.Body.String())
+	}
+
+	wJSON := postConvert(t, router, map[string]any{
+		"rpc":     "demo.v1.UserService/CreateUser",
+		"payload": "create-user.json",
+		"fields": []map[string]any{
+			{"path": "user", "value": `{"id":"123","not_a_field":"lost"}`},
+		},
+	})
+	if wJSON.Code != http.StatusBadRequest {
+		t.Fatalf("json-string status=%d body=%s", wJSON.Code, wJSON.Body.String())
+	}
+	if !strings.Contains(wJSON.Body.String(), "field would be dropped") {
+		t.Fatalf("json-string body=%s", wJSON.Body.String())
+	}
+}
+
+func TestFixtureConvert_OneofConflictScopedToInstance(t *testing.T) {
+	const proto = `syntax = "proto3";
+package convert.test;
+message Contact {
+  oneof kind {
+    string email = 1;
+    string phone = 2;
+  }
+}
+message Batch {
+  repeated Contact items = 1;
+}
+service BatchService {
+  rpc Send(Batch) returns (Batch);
+}
+`
+	router := newTestRouter(t)
+	loadBody, _ := json.Marshal(map[string]any{
+		"files": map[string]string{"batch.proto": proto},
+	})
+	wLoad := httptest.NewRecorder()
+	reqLoad := httptest.NewRequest(http.MethodPost, "/v1/protos/load", bytes.NewReader(loadBody))
+	reqLoad.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(wLoad, reqLoad)
+	if wLoad.Code != http.StatusOK {
+		t.Fatalf("protos/load status=%d body=%s", wLoad.Code, wLoad.Body.String())
+	}
+
+	ok := postConvert(t, router, map[string]any{
+		"rpc":     "convert.test.BatchService/Send",
+		"payload": "batch.json",
+		"fields": []map[string]any{
+			{"path": "items[0].email", "value": "a@example.com"},
+			{"path": "items[1].phone", "value": "555"},
+		},
+	})
+	if ok.Code != http.StatusOK {
+		t.Fatalf("distinct instances status=%d body=%s", ok.Code, ok.Body.String())
+	}
+
+	conflict := postConvert(t, router, map[string]any{
+		"rpc":     "convert.test.BatchService/Send",
+		"payload": "batch.json",
+		"fields": []map[string]any{
+			{"path": "items[0].email", "value": "a@example.com"},
+			{"path": "items[0].phone", "value": "555"},
+		},
+	})
+	if conflict.Code != http.StatusBadRequest {
+		t.Fatalf("same instance status=%d body=%s", conflict.Code, conflict.Body.String())
+	}
+	if !strings.Contains(conflict.Body.String(), "field would be dropped") {
+		t.Fatalf("same instance body=%s", conflict.Body.String())
+	}
+}
+
 func TestFixtureConvert_DoesNotBreakEncode(t *testing.T) {
 	router := newTestRouter(t)
 	loadFixtureDemo(t, router)

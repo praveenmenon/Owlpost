@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/praveenmenon/Owlpost/backend/internal/dotpath"
 	"github.com/praveenmenon/Owlpost/backend/internal/fixture"
 	"github.com/praveenmenon/Owlpost/backend/internal/registry"
 	"github.com/praveenmenon/Owlpost/backend/internal/runner"
@@ -215,10 +216,19 @@ func standInValue(fd protoreflect.FieldDescriptor, wktParent, elem bool) (any, e
 		return "", fmt.Errorf("cannot build a stand-in for an unknown field")
 	}
 	if !elem && fd.IsList() {
-		return []any{}, nil
+		item, err := standInValue(fd, false, true)
+		if err != nil {
+			return nil, err
+		}
+		// Nonempty so protojson emits the field and restore can replace it.
+		return []any{item}, nil
 	}
 	if !elem && fd.IsMap() {
-		return map[string]any{}, nil
+		item, err := standInValue(fd.MapValue(), false, true)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"k": item}, nil
 	}
 	switch fd.Kind() {
 	case protoreflect.BoolKind:
@@ -232,7 +242,9 @@ func standInValue(fd protoreflect.FieldDescriptor, wktParent, elem bool) (any, e
 			return string(values.Get(0).Name()), nil
 		}
 		return int32(1), nil
-	case protoreflect.StringKind, protoreflect.BytesKind:
+	case protoreflect.BytesKind:
+		return "YQ==", nil // nonempty valid base64
+	case protoreflect.StringKind:
 		return "x", nil
 	case protoreflect.MessageKind:
 		switch string(fd.Message().FullName()) {
@@ -251,56 +263,135 @@ func standInValue(fd protoreflect.FieldDescriptor, wktParent, elem bool) (any, e
 }
 
 func rejectDroppedFields(md protoreflect.MessageDescriptor, fields []types.BodyField) error {
-	type oneofHit struct {
-		path string
-		idx  int
-		fd   protoreflect.FieldDescriptor
-	}
-	oneofs := map[string][]oneofHit{}
-	for i, f := range fields {
+	for _, f := range fields {
 		path := strings.TrimSpace(f.Path)
 		if path == "" {
 			continue
 		}
-		resolved, err := resolveBodyPath(md, path)
-		if err != nil {
+		if _, err := resolveBodyPath(md, path); err != nil {
 			return fmt.Errorf("field would be dropped: %s", path)
 		}
-		if resolved.oneof == nil || resolved.oneof.IsSynthetic() {
-			continue
-		}
-		key := resolved.oneofMsg + "/" + string(resolved.oneof.Name())
-		oneofs[key] = append(oneofs[key], oneofHit{path: path, idx: i, fd: resolved.fd})
 	}
-	for _, hits := range oneofs {
-		seen := map[protoreflect.FieldNumber]oneofHit{}
-		for _, h := range hits {
-			seen[h.fd.Number()] = h
+	body, err := bodyMapFromFields(fields)
+	if err != nil {
+		return err
+	}
+	return walkMessage(md, body, "")
+}
+
+func bodyMapFromFields(fields []types.BodyField) (map[string]any, error) {
+	items := make([]any, len(fields))
+	for i, f := range fields {
+		items[i] = map[string]any{"path": f.Path, "value": f.Value}
+	}
+	return dotpath.BuildFromFields(items)
+}
+
+func walkMessage(md protoreflect.MessageDescriptor, m map[string]any, instancePath string) error {
+	if md == nil || m == nil {
+		return nil
+	}
+	oneofSeen := map[string]protoreflect.FieldNumber{}
+	for k, v := range m {
+		childPath := joinJSONPath(instancePath, k)
+		fd := lookupPathField(md, k)
+		if fd == nil {
+			return fmt.Errorf("field would be dropped: %s", childPath)
 		}
-		if len(seen) < 2 {
-			continue
-		}
-		keep := hits[0]
-		for _, h := range hits[1:] {
-			if h.idx >= keep.idx {
-				keep = h
+		if od := fd.ContainingOneof(); od != nil && !od.IsSynthetic() {
+			name := string(od.Name())
+			if prev, ok := oneofSeen[name]; ok && prev != fd.Number() {
+				return fmt.Errorf("field would be dropped: %s", childPath)
 			}
+			oneofSeen[name] = fd.Number()
 		}
-		for _, h := range seen {
-			if h.fd.Number() == keep.fd.Number() {
-				continue
-			}
-			return fmt.Errorf("field would be dropped: %s", h.path)
+		if err := walkValue(fd, v, childPath, false); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
+func walkValue(fd protoreflect.FieldDescriptor, v any, path string, elem bool) error {
+	if fd == nil {
+		return nil
+	}
+	v = maybeJSONStructure(v)
+	if v == nil {
+		return nil
+	}
+	if !elem && fd.IsList() {
+		arr, ok := asArray(v)
+		if !ok {
+			return nil
+		}
+		for i, item := range arr {
+			if err := walkValue(fd, item, path+"["+strconv.Itoa(i)+"]", true); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !elem && fd.IsMap() {
+		obj, ok := asObject(v)
+		if !ok {
+			return nil
+		}
+		valFd := fd.MapValue()
+		for mk, mv := range obj {
+			if err := walkValue(valFd, mv, joinJSONPath(path, mk), true); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if fd.Kind() != protoreflect.MessageKind {
+		return nil
+	}
+	obj, ok := asObject(v)
+	if !ok {
+		return nil
+	}
+	return walkMessage(fd.Message(), obj, path)
+}
+
+func maybeJSONStructure(v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return v
+	}
+	str := strings.TrimSpace(s)
+	if str == "" || (str[0] != '{' && str[0] != '[') {
+		return v
+	}
+	var out any
+	if err := json.Unmarshal([]byte(str), &out); err != nil {
+		return v
+	}
+	return out
+}
+
+func asObject(v any) (map[string]any, bool) {
+	switch m := v.(type) {
+	case map[string]any:
+		return m, true
+	default:
+		return nil, false
+	}
+}
+
+func asArray(v any) ([]any, bool) {
+	switch a := v.(type) {
+	case []any:
+		return a, true
+	default:
+		return nil, false
+	}
+}
+
 type resolvedPath struct {
 	fd          protoreflect.FieldDescriptor
 	jsonPath    string
-	oneof       protoreflect.OneofDescriptor
-	oneofMsg    string
 	wktJSONPath string
 	isElem      bool
 }
@@ -366,10 +457,6 @@ func resolveBodyPath(md protoreflect.MessageDescriptor, path string) (resolvedPa
 			out.fd = fd
 			out.jsonPath = strings.Join(jsonParts, ".")
 			out.isElem = isArr
-			if od := fd.ContainingOneof(); od != nil {
-				out.oneof = od
-				out.oneofMsg = string(cur.FullName())
-			}
 			return out, nil
 		}
 
@@ -443,9 +530,15 @@ func restoreJSONPlaceholders(src []byte, restores []placeholderRestore) ([]byte,
 	src = bytes.TrimSpace(src)
 	dec := json.NewDecoder(bytes.NewReader(src))
 	dec.UseNumber()
+	hit := make(map[string]struct{}, len(repl))
 	var buf bytes.Buffer
-	if err := copyJSONValue(dec, &buf, "", repl); err != nil {
+	if err := copyJSONValue(dec, &buf, "", repl, hit); err != nil {
 		return nil, err
+	}
+	for path, value := range repl {
+		if _, ok := hit[path]; !ok {
+			return nil, fmt.Errorf("placeholder %s was omitted from encoded JSON at %s", value, path)
+		}
 	}
 	var indented bytes.Buffer
 	if err := json.Indent(&indented, buf.Bytes(), "", "  "); err != nil {
@@ -455,11 +548,12 @@ func restoreJSONPlaceholders(src []byte, restores []placeholderRestore) ([]byte,
 	return indented.Bytes(), nil
 }
 
-func copyJSONValue(dec *json.Decoder, buf *bytes.Buffer, path string, repl map[string]string) error {
+func copyJSONValue(dec *json.Decoder, buf *bytes.Buffer, path string, repl map[string]string, hit map[string]struct{}) error {
 	if v, ok := repl[path]; ok && path != "" {
 		if err := skipJSONValue(dec); err != nil {
 			return err
 		}
+		hit[path] = struct{}{}
 		writeJSONString(buf, v)
 		return nil
 	}
@@ -489,7 +583,7 @@ func copyJSONValue(dec *json.Decoder, buf *bytes.Buffer, path string, repl map[s
 				writeJSONString(buf, key)
 				buf.WriteByte(':')
 				child := joinJSONPath(path, key)
-				if err := copyJSONValue(dec, buf, child, repl); err != nil {
+				if err := copyJSONValue(dec, buf, child, repl, hit); err != nil {
 					return err
 				}
 			}
@@ -508,7 +602,7 @@ func copyJSONValue(dec *json.Decoder, buf *bytes.Buffer, path string, repl map[s
 				}
 				first = false
 				child := path + "[" + strconv.Itoa(idx) + "]"
-				if err := copyJSONValue(dec, buf, child, repl); err != nil {
+				if err := copyJSONValue(dec, buf, child, repl, hit); err != nil {
 					return err
 				}
 				idx++
