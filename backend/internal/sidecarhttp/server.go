@@ -180,7 +180,9 @@ func (s *State) NewRouter() *gin.Engine {
 		}
 		fields, err := localapi.FlattenMessageFields(reg, fqn)
 		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			c.JSON(http.StatusNotFound, gin.H{
+				"error": fmt.Sprintf("message type %q is not in the compiled protobuf registry", fqn),
+			})
 			return
 		}
 		c.JSON(http.StatusOK, fields)
@@ -195,7 +197,9 @@ func (s *State) NewRouter() *gin.Engine {
 		}
 		schema, err := reg.GetSchemaService().GetMessageSchema(fqn)
 		if err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": fmt.Sprintf("message schema not found: %s", fqn)})
+			c.JSON(http.StatusNotFound, gin.H{
+				"error": fmt.Sprintf("message type %q is not in the compiled protobuf registry", fqn),
+			})
 			return
 		}
 		c.JSON(http.StatusOK, schema)

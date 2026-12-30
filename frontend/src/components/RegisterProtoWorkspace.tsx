@@ -4,6 +4,7 @@ import { useQueryClient } from 'react-query';
 import { collectionProtobufApi, protoApi } from '../lib/api';
 import { useCollections, useCollectionRPCMethods, refreshCollectionRPCMethods, refreshCollections } from '../lib/useData';
 import { loadGuestSidecarProtosForCollection } from '../lib/guestSidecar';
+import { syncCollectionGrpcAfterProtoChange } from '../lib/collectionGrpcSync';
 import { isGuestLocalMode } from '../lib/config';
 import { useScrollLock } from '../lib/useScrollLock';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -595,6 +596,10 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
             ? selectedCollectionId
             : currentCollectionId || selectedCollectionId || 'sample';
         await loadGuestSidecarProtosForCollection(reloadId).catch(() => {});
+      }
+      const syncId = scope === 'collection' ? selectedCollectionId : currentCollectionId;
+      if (syncId) {
+        await syncCollectionGrpcAfterProtoChange(syncId, { trigger: 'proto-change' }).catch(() => {});
       }
       // Global protos affect every collection's compile graph — refresh all sidebar RPC state.
       await refreshCollectionRPCMethods(queryClient);
@@ -1255,6 +1260,7 @@ export const RegisterProtoWorkspace: React.FC<RegisterProtoWorkspaceProps> = ({
                     pushActivity('success', `Deleted ${confirmDelete.target?.name}`);
                   }
                   await refreshRegisteredProtos();
+                  await syncCollectionGrpcAfterProtoChange(selectedCollectionId, { trigger: 'proto-change' }).catch(() => {});
                   await refreshCollectionRPCMethods(queryClient);
                   await refreshCollections(queryClient);
                   queryClient.invalidateQueries(['collectionMessageTypes', selectedCollectionId]);

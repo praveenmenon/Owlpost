@@ -42,6 +42,7 @@ import {
 } from '../lib/syntheticRunResponse';
 import { cloneBody, cloneHeaders, hasNewRequestDraft, hasRequestChanges, snapshotFromEditorState, type RequestEditorSnapshot } from '../lib/requestDirty';
 import { loadPerRequestUiState, patchPerRequestUiState, type RequestEditorLeftTab } from '../lib/requestEditorUiState';
+import { messageFieldsPanelState, type MessageFieldsPanelState } from '../lib/messageFieldsState';
 import { useConfirm } from './confirmDialogContext';
 import { confirmClearAll, confirmFillSample } from '../lib/requestBodyActions';
 import { addUrlHistoryEntry } from '../lib/urlHistory';
@@ -66,6 +67,27 @@ interface RequestEditorProps {
   onRequestDataChange?: (data: { url: string; headers: HeaderKV[]; body: BodyField[] }) => void;
   onSaved?: (collectionId: string, requestId: string) => void;
   onRequestSelect?: (collectionId: string, requestId: string) => void;
+}
+
+function MessageFieldsStatus({ state }: { state: Exclude<MessageFieldsPanelState, { kind: 'editor' }> }) {
+  if (state.kind === 'loading' || state.kind === 'empty') {
+    return (
+      <div className="text-center py-4 text-muted text-sm" data-testid="message-fields-status">
+        {state.label}
+      </div>
+    );
+  }
+  return (
+    <div
+      className="flex flex-col items-center justify-center gap-2 px-panel py-6 text-center"
+      data-testid="message-fields-status"
+      role="status"
+    >
+      <AlertTriangle className="h-4 w-4 text-warning shrink-0" />
+      <div className="text-sm font-medium text-fg">{state.title}</div>
+      <div className="text-sm text-muted max-w-md">{state.detail}</div>
+    </div>
+  );
 }
 
 /** Badge class for gRPC method type (UNARY, SERVER_STREAMING, etc.) using dedicated type colors. */
@@ -119,6 +141,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const [messageFields, setMessageFields] = useState<MessageField[]>([]);
   const [schema, setSchema] = useState<MessageSchemaMeta | null>(null);
   const [isLoadingMessageFields, setIsLoadingMessageFields] = useState<boolean>(false);
+  const [messageFieldsError, setMessageFieldsError] = useState<string | null>(null);
+  const [messageFieldsResolved, setMessageFieldsResolved] = useState<boolean>(false);
   const [activeLeftTab, setActiveLeftTab] = useState<RequestEditorLeftTab>('headers');
 
   // Request area sizing
@@ -697,6 +721,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     if (!protoMessage) {
       setMessageFields([]);
       setSchema(null);
+      setMessageFieldsError(null);
+      setMessageFieldsResolved(false);
       setIsLoadingMessageFields(false);
       return;
     }
@@ -706,34 +732,40 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
 
     setMessageFields([]);
     setSchema(null);
+    setMessageFieldsError(null);
+    setMessageFieldsResolved(false);
     setIsLoadingMessageFields(true);
 
     (async () => {
       try {
-        const r = await protoApi.getMessageFields(protoMessage, fetchCollectionId);
+        const r = await protoApi.getMessageFields(protoMessage, fetchCollectionId, collection?.name);
         if (cancelled) return;
         const loadedFields = r.fields ?? [];
         setMessageFields(loadedFields);
-      } catch {
+        setMessageFieldsError(null);
+        setMessageFieldsResolved(true);
+      } catch (err) {
         if (cancelled) return;
         setMessageFields([]);
+        setMessageFieldsResolved(false);
+        setMessageFieldsError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (!cancelled) setIsLoadingMessageFields(false);
       }
       try {
-        const nextSchema = await protoApi.getMessageSchema(protoMessage, fetchCollectionId);
+        const nextSchema = await protoApi.getMessageSchema(protoMessage, fetchCollectionId, collection?.name);
         if (cancelled) return;
         setSchema(nextSchema);
       } catch {
         if (cancelled) return;
         setSchema(null);
-      } finally {
-        if (!cancelled) setIsLoadingMessageFields(false);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [protoMessage, collection?.id]);
+  }, [protoMessage, collection?.id, collection?.name]);
 
   useEffect(() => {
     if (!protoMessage || !messageFields.length) return;
@@ -931,6 +963,15 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   const isNoBodyMode = !isGrpcUi && httpBodyMode === 'none';
   const isJsonHttpMode = !isGrpcUi && httpBodyMode === 'json';
   const isProtobufHttpMode = !isGrpcUi && httpBodyMode === 'protobuf';
+  const fieldsPanel = messageFieldsPanelState({
+    protoMessage,
+    isLoading: isLoadingMessageFields,
+    fieldCount: messageFields?.length ?? 0,
+    error: messageFieldsError,
+    fieldsResolved: messageFieldsResolved,
+    collectionName: collection?.name,
+    collectionId: collection?.id,
+  });
   const canPickBodyMode = !isGrpcUi && isJsonBodyModeEnabled();
   const showHttpBodyModeToggle = canPickBodyMode;
   const handleHttpBodyModeChange = React.useCallback((next: HttpBodyMode) => {
@@ -2484,9 +2525,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                               {isRpcMethod && (isClientStreaming || isBidiStreaming) ? (
                       isBidiStreaming ? (
                       <div className="flex-1 min-h-0 flex flex-col">
-                          {protoMessage && isLoadingMessageFields ? (
-                            <div className="text-center py-4 text-muted text-sm">Loading message fields...</div>
-                          ) : messageFields?.length ? (
+                          {fieldsPanel.kind === 'editor' ? (
                             <JsonSkinBodyEditor
                               ref={bodyEditorRef}
                               key={`${collection?.id ?? ''}:${protoMessage}`}
@@ -2539,14 +2578,12 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                               })()}
                             />
                           ) : (
-                            <div className="text-center py-4 text-muted text-sm">No message type selected or fields not loaded.</div>
+                            <MessageFieldsStatus state={fieldsPanel} />
                           )}
                         </div>
                       ) : (
                       <div className="flex-1 min-h-0 flex flex-col">
-                          {protoMessage && isLoadingMessageFields ? (
-                            <div className="text-center py-4 text-muted text-sm">Loading message fields...</div>
-                          ) : messageFields?.length ? (
+                          {fieldsPanel.kind === 'editor' ? (
                             <JsonSkinBodyEditor
                               ref={bodyEditorRef}
                               key={`${collection?.id ?? ''}:${protoMessage}`}
@@ -2599,15 +2636,11 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                               })()}
                             />
                           ) : (
-                            <div className="text-center py-4 text-muted text-sm">No message type selected or fields not loaded.</div>
+                            <MessageFieldsStatus state={fieldsPanel} />
                           )}
                         </div>
                       )
-                    ) : protoMessage && isLoadingMessageFields ? (
-                      <div className="text-center py-4 text-muted text-sm">
-                        Loading message fields...
-                      </div>
-                    ) : messageFields?.length ? (
+                    ) : fieldsPanel.kind === 'editor' ? (
                       <JsonSkinBodyEditor
                         ref={bodyEditorRef}
                         key={`${collection?.id ?? ''}:${protoMessage}`}
@@ -2620,10 +2653,8 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                         onSend={handleSend}
                         toolbarPortalRef={jsonSkinToolbarRef}
                       />
-                    ) : isGrpcUi ? (
-                      <div className="text-center py-4 text-muted text-sm">
-                        {protoMessage ? 'Loading message fields...' : 'No message type selected or fields not loaded.'}
-                      </div>
+                    ) : isGrpcUi || fieldsPanel.kind === 'loading' ? (
+                      <MessageFieldsStatus state={fieldsPanel} />
                     ) : (
                       <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-3">
                       <BodyEditor

@@ -12,6 +12,11 @@ import { useSyncMcpEnvBridge } from './lib/useSyncMcpEnvBridge';
 import { preferencesApi, collectionsApi } from './lib/api';
 import { getApiBase, setGuestLocalMode, refreshSidecarBase, isGuestLocalMode } from './lib/config';
 import { reloadGuestSidecarProtos, loadGuestSidecarProtosForCollection, getDeviceUserKey } from './lib/guestSidecar';
+import {
+  requestSelectionIdForRequest,
+  resolveCollectionRequestSelection,
+  syncCollectionGrpcAfterProtoChange,
+} from './lib/collectionGrpcSync';
 import { Collection, Environment } from './lib/types';
 import { Archive } from 'lucide-react';
 import { UpdateNotification } from './components/UpdateNotification';
@@ -30,10 +35,6 @@ import { useQueryClient } from 'react-query';
 
 const EMPTY_COLLECTIONS: Collection[] = [];
 const EMPTY_ENVIRONMENTS: Environment[] = [];
-
-function requestSelectionIdForRequest(req: { id: string; grpcFullMethod?: string }): string {
-  return req.grpcFullMethod ? `rpc::${req.grpcFullMethod}` : req.id;
-}
 
 const EMPTY_SECRETS: Record<string, string> = {};
 
@@ -549,11 +550,20 @@ function MainArea({
 
   const handleCloseProtoRegistry = useCallback(() => {
     const scope = protoRegistryCollectionId ? 'collection' : 'global';
-    trackProtobufManagement('close_workspace', scope, protoRegistryCollectionId ?? undefined);
+    const collectionId = protoRegistryCollectionId;
+    trackProtobufManagement('close_workspace', scope, collectionId ?? undefined);
     setProtoRegistryOpen(false);
     setProtoRegistryCollectionId(null);
-    void refreshCollectionRPCMethods(queryClient);
-    void refreshCollections(queryClient);
+    void (async () => {
+      // Refresh discovery only. Do not prune saved gRPC rows on dismiss —
+      // an empty compile (imported collection, protos not attached yet)
+      // would delete every imported stub.
+      if (collectionId) {
+        await syncCollectionGrpcAfterProtoChange(collectionId, { trigger: 'registry-close' }).catch(() => {});
+      }
+      await refreshCollectionRPCMethods(queryClient);
+      await refreshCollections(queryClient);
+    })();
     try { window.dispatchEvent(new CustomEvent('dh:firstRun:protos:closed')); } catch {}
   }, [protoRegistryCollectionId, queryClient]);
 
@@ -616,11 +626,17 @@ function MainArea({
         bundledProtos: nextBundled,
       } as Parameters<typeof collectionsApi.update>[1]);
       await refreshCollections(queryClient);
-      void loadGuestSidecarProtosForCollection(selectedCollection.id).catch(() => {});
+      try {
+        await loadGuestSidecarProtosForCollection(selectedCollection.id);
+      } catch {
+        // Sidecar compile errors surface in the registry / RPC query.
+      }
+      await syncCollectionGrpcAfterProtoChange(selectedCollection.id, { trigger: 'proto-change' }).catch(() => {});
       // The attached folder changes what the collection compiles to:
       // refresh RPC discovery and message types, not just the list.
-      void refreshCollectionRPCMethods(queryClient);
+      await refreshCollectionRPCMethods(queryClient);
       void queryClient.invalidateQueries('messageTypes');
+      await refreshCollections(queryClient);
     };
     window.addEventListener('dh:open:proto-folder', handleOpenProtoFolder);
     return () => window.removeEventListener('dh:open:proto-folder', handleOpenProtoFolder);
@@ -629,18 +645,48 @@ function MainArea({
   // Refresh sidebar RPC methods when protos change elsewhere (e.g. onboarding, registry uploads).
   useEffect(() => {
     const onProtosUpdated = () => {
-      void refreshCollectionRPCMethods(queryClient);
-      void refreshCollections(queryClient);
+      const collectionId = selectedCollection?.id;
+      void (async () => {
+        if (collectionId) {
+          const previousMethods = queryClient.getQueryData(['collectionRPCMethods', collectionId]) as
+            | { fullMethod: string }[]
+            | undefined;
+          await syncCollectionGrpcAfterProtoChange(collectionId, {
+            trigger: 'protos-updated',
+            previousMethods,
+          }).catch(() => {});
+        }
+        await refreshCollectionRPCMethods(queryClient);
+        await refreshCollections(queryClient);
+      })();
     };
     window.addEventListener('dh:firstRun:protos:updated', onProtosUpdated);
     return () => window.removeEventListener('dh:firstRun:protos:updated', onProtosUpdated);
-  }, [queryClient]);
+  }, [queryClient, selectedCollection?.id]);
 
   // Guest mode: load merged protos for the active collection before encode/run/RPC discovery.
+  // After a successful compile with methods, drop saved imported stubs that
+  // are not in that list (restart / collection select — not Open Proto Folder).
   useEffect(() => {
     if (!isGuestLocalMode() || !selectedCollection?.id) return;
-    void loadGuestSidecarProtosForCollection(selectedCollection.id).catch(() => {});
-  }, [selectedCollection?.id]);
+    const collectionId = selectedCollection.id;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await loadGuestSidecarProtosForCollection(collectionId);
+      } catch {
+        return;
+      }
+      if (cancelled) return;
+      await syncCollectionGrpcAfterProtoChange(collectionId, { trigger: 'collection-load' }).catch(() => {});
+      if (cancelled) return;
+      await refreshCollectionRPCMethods(queryClient);
+      await refreshCollections(queryClient);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCollection?.id, queryClient]);
 
   // Restore previously selected environment: local first, one-time seed from cloud pref.
   useEffect(() => {
@@ -720,22 +766,14 @@ function MainArea({
       : selectedCollectionRpcMethods.map((m) => m.fullMethod).join(',');
   useEffect(() => {
     if (!selectedCollection) return;
-    const requests = collectionRequests;
-    const isRpcId = selectedRequest && String(selectedRequest).startsWith('rpc::');
-    const rpcInThisCollection = isRpcId && selectedCollectionRpcMethods?.some((m: { fullMethod: string }) => 'rpc::' + m.fullMethod === selectedRequest);
-    const requestInCollection = selectedRequest && (rpcInThisCollection || requests.some((r: { id: string }) => r.id === selectedRequest));
-    // Don't overwrite an RPC id until RPC methods have loaded; otherwise we'd replace it with first HTTP request.
-    const rpcMethodsNotLoadedYet = isRpcId && !selectedRpcMethodsLoaded;
-    if (selectedRequest && !requestInCollection && !rpcMethodsNotLoadedYet) {
-      if (requests.length > 0) {
-        const firstReq = requests[0] as { id: string; grpcFullMethod?: string };
-        const resolvedSelection = requestSelectionIdForRequest(firstReq);
-        setSelectedRequest(resolvedSelection);
-      } else if (selectedCollectionRpcMethods?.length) {
-        setSelectedRequest(`rpc::${selectedCollectionRpcMethods[0].fullMethod}`);
-      } else if (selectedRpcMethodsLoaded) {
-        setSelectedRequest(null);
-      }
+    const next = resolveCollectionRequestSelection({
+      selectedRequest,
+      requests: collectionRequests,
+      rpcMethods: selectedRpcMethodsLoaded ? selectedCollectionRpcMethods : undefined,
+      rpcMethodsLoaded: selectedRpcMethodsLoaded,
+    });
+    if (next !== selectedRequest) {
+      setSelectedRequest(next);
     }
   }, [selectedCollection?.id, collectionRequestsSignature, selectedRequest, selectedRpcMethodsLoaded, selectedRpcMethodsSignature]);
 
