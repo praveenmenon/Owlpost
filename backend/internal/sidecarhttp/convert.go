@@ -161,7 +161,6 @@ func prepareFieldsForEncode(md protoreflect.MessageDescriptor, fields []types.Bo
 }
 
 func valueHasPlaceholder(v any) bool {
-	v = maybeJSONStructure(v)
 	switch x := v.(type) {
 	case string:
 		return convertVarRe.MatchString(x)
@@ -185,12 +184,15 @@ func prepareValue(fd protoreflect.FieldDescriptor, elem bool, v *any, jsonPath s
 	if v == nil || *v == nil || fd == nil {
 		return nil
 	}
-	*v = maybeJSONStructure(*v)
+	if s, ok := (*v).(string); ok && convertVarRe.MatchString(s) && !looksLikeJSONStructure(s) {
+		if isJSONStringKind(fd, elem) {
+			return nil
+		}
+		return restoreWhole(fd, elem, v, jsonPath, s, restores, seen)
+	}
+	*v = parseStructuredValue(fd, elem, *v)
 
 	if !elem && fd.IsList() {
-		if s, ok := (*v).(string); ok && convertVarRe.MatchString(s) {
-			return restoreWhole(fd, false, v, jsonPath, s, restores, seen)
-		}
 		arr, ok := asArray(*v)
 		if !ok {
 			return nil
@@ -206,9 +208,6 @@ func prepareValue(fd protoreflect.FieldDescriptor, elem bool, v *any, jsonPath s
 		return nil
 	}
 	if !elem && fd.IsMap() {
-		if s, ok := (*v).(string); ok && convertVarRe.MatchString(s) {
-			return restoreWhole(fd, false, v, jsonPath, s, restores, seen)
-		}
 		obj, ok := asObject(*v)
 		if !ok {
 			return nil
@@ -225,7 +224,7 @@ func prepareValue(fd protoreflect.FieldDescriptor, elem bool, v *any, jsonPath s
 		return nil
 	}
 
-	if fd.Kind() == protoreflect.MessageKind && !isWKTJSONScalar(fd) {
+	if fd.Kind() == protoreflect.MessageKind && !isWKTJSONScalar(fd) && !isFreeFormJSONMessage(fd.Message()) {
 		obj, ok := asObject(*v)
 		if ok {
 			for k, mv := range obj {
@@ -312,10 +311,22 @@ func isRegularJSONObjectMessage(fd protoreflect.FieldDescriptor, elem bool) bool
 	if !elem && (fd.IsList() || fd.IsMap()) {
 		return false
 	}
-	if isWKTJSONScalar(fd) {
+	if isWKTJSONScalar(fd) || isFreeFormJSONMessage(fd.Message()) {
 		return false
 	}
 	return true
+}
+
+func isFreeFormJSONMessage(md protoreflect.MessageDescriptor) bool {
+	if md == nil {
+		return false
+	}
+	switch string(md.FullName()) {
+	case "google.protobuf.Struct", "google.protobuf.Value", "google.protobuf.ListValue", "google.protobuf.Any":
+		return true
+	default:
+		return false
+	}
 }
 
 func standInValue(fd protoreflect.FieldDescriptor, wktParent, elem bool) (any, error) {
@@ -337,7 +348,7 @@ func standInValue(fd protoreflect.FieldDescriptor, wktParent, elem bool) (any, e
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"k": item}, nil
+		return map[string]any{standInMapKey(fd): item}, nil
 	}
 	switch fd.Kind() {
 	case protoreflect.BoolKind:
@@ -373,6 +384,12 @@ func standInValue(fd protoreflect.FieldDescriptor, wktParent, elem bool) (any, e
 			"google.protobuf.UInt32Value", "google.protobuf.UInt64Value",
 			"google.protobuf.FloatValue", "google.protobuf.DoubleValue":
 			return 1, nil
+		case "google.protobuf.Value":
+			return 1, nil
+		case "google.protobuf.ListValue":
+			return []any{1}, nil
+		case "google.protobuf.Struct":
+			return map[string]any{"k": 1}, nil
 		case "google.protobuf.Any":
 			return nil, fmt.Errorf("cannot fill a placeholder inside google.protobuf.Any")
 		default:
@@ -412,6 +429,9 @@ func walkMessage(md protoreflect.MessageDescriptor, m map[string]any, instancePa
 	if md == nil || m == nil {
 		return nil
 	}
+	if isFreeFormJSONMessage(md) {
+		return nil
+	}
 	oneofSeen := map[string]protoreflect.FieldNumber{}
 	for k, v := range m {
 		childPath := joinJSONPath(instancePath, k)
@@ -437,7 +457,7 @@ func walkValue(fd protoreflect.FieldDescriptor, v any, path string, elem bool) e
 	if fd == nil {
 		return nil
 	}
-	v = maybeJSONStructure(v)
+	v = parseStructuredValue(fd, elem, v)
 	if v == nil {
 		return nil
 	}
@@ -469,6 +489,9 @@ func walkValue(fd protoreflect.FieldDescriptor, v any, path string, elem bool) e
 	if fd.Kind() != protoreflect.MessageKind {
 		return nil
 	}
+	if isFreeFormJSONMessage(fd.Message()) {
+		return nil
+	}
 	obj, ok := asObject(v)
 	if !ok {
 		return nil
@@ -476,20 +499,68 @@ func walkValue(fd protoreflect.FieldDescriptor, v any, path string, elem bool) e
 	return walkMessage(fd.Message(), obj, path)
 }
 
-func maybeJSONStructure(v any) any {
+func parseStructuredValue(fd protoreflect.FieldDescriptor, elem bool, v any) any {
 	s, ok := v.(string)
-	if !ok {
+	if !ok || fd == nil {
 		return v
 	}
+	if !elem && fd.IsList() {
+		return parseJSONIfPrefix(s, '[')
+	}
+	if !elem && fd.IsMap() {
+		return parseJSONIfPrefix(s, '{')
+	}
+	if fd.Kind() != protoreflect.MessageKind {
+		return v
+	}
+	if isWKTJSONScalar(fd) {
+		return v
+	}
+	switch string(fd.Message().FullName()) {
+	case "google.protobuf.ListValue":
+		return parseJSONIfPrefix(s, '[')
+	case "google.protobuf.Struct", "google.protobuf.Any":
+		return parseJSONIfPrefix(s, '{')
+	case "google.protobuf.Value":
+		return v
+	default:
+		return parseJSONIfPrefix(s, '{')
+	}
+}
+
+func looksLikeJSONStructure(s string) bool {
 	str := strings.TrimSpace(s)
 	if str == "" || (str[0] != '{' && str[0] != '[') {
-		return v
+		return false
+	}
+	var out any
+	return json.Unmarshal([]byte(str), &out) == nil
+}
+
+func parseJSONIfPrefix(s string, prefix byte) any {
+	str := strings.TrimSpace(s)
+	if str == "" || str[0] != prefix || convertWholeVarRe.MatchString(str) {
+		return s
 	}
 	var out any
 	if err := json.Unmarshal([]byte(str), &out); err != nil {
-		return v
+		return s
 	}
 	return out
+}
+
+func standInMapKey(fd protoreflect.FieldDescriptor) string {
+	if fd == nil || fd.MapKey() == nil {
+		return "k"
+	}
+	switch fd.MapKey().Kind() {
+	case protoreflect.BoolKind:
+		return "true"
+	case protoreflect.StringKind:
+		return "k"
+	default:
+		return "1"
+	}
 }
 
 func asObject(v any) (map[string]any, bool) {
@@ -544,6 +615,12 @@ func resolveBodyPath(md protoreflect.MessageDescriptor, path string) (resolvedPa
 		jsonParts = append(jsonParts, jsonName)
 
 		if fd.IsMap() && !isArr {
+			if i == len(parts)-1 {
+				out.fd = fd
+				out.jsonPath = strings.Join(jsonParts, ".")
+				out.isElem = false
+				return out, nil
+			}
 			i++
 			if i >= len(parts) {
 				return out, fmt.Errorf("map field %s is missing a key", name)

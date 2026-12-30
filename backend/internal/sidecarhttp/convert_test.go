@@ -623,6 +623,156 @@ func TestFixtureConvert_PayloadPathTrimsBeforeValidate(t *testing.T) {
 	}
 }
 
+func TestFixtureConvert_CanonicalWKTJSONAccepted(t *testing.T) {
+	const proto = `syntax = "proto3";
+package convert.wktjson;
+import "google/protobuf/any.proto";
+import "google/protobuf/struct.proto";
+message Payload { string id = 1; }
+message Req {
+  google.protobuf.Struct meta = 1;
+  google.protobuf.Value extra = 2;
+  google.protobuf.Any packed = 3;
+}
+service Svc {
+  rpc Put(Req) returns (Req);
+}
+`
+	router := newTestRouter(t)
+	loadConvertProto(t, router, "wktjson.proto", proto)
+	w := postConvert(t, router, map[string]any{
+		"rpc":     "convert.wktjson.Svc/Put",
+		"payload": "wkt.json",
+		"fields": []map[string]any{
+			{"path": "meta", "value": map[string]any{"theme": "dark"}},
+			{"path": "extra", "value": map[string]any{"nested": 1}},
+			{"path": "packed", "value": map[string]any{
+				"@type": "type.googleapis.com/convert.wktjson.Payload",
+				"id":    "x",
+			}},
+		},
+	})
+	if strings.Contains(w.Body.String(), "field would be dropped") {
+		t.Fatalf("canonical WKT JSON treated as unknown fields: %s", w.Body.String())
+	}
+	ok := postConvert(t, router, map[string]any{
+		"rpc":     "convert.wktjson.Svc/Put",
+		"payload": "wkt.json",
+		"fields": []map[string]any{
+			{"path": "meta", "value": map[string]any{"theme": "dark"}},
+			{"path": "extra", "value": map[string]any{"nested": 1}},
+		},
+	})
+	if ok.Code != http.StatusOK {
+		t.Fatalf("struct/value status=%d body=%s", ok.Code, ok.Body.String())
+	}
+}
+
+func TestFixtureConvert_JSONLookingStringNotRewritten(t *testing.T) {
+	router := newTestRouter(t)
+	loadFixtureDemo(t, router)
+	w := postConvert(t, router, map[string]any{
+		"rpc":     "demo.v1.UserService/CreateUser",
+		"payload": "create-user.json",
+		"fields": []map[string]any{
+			{"path": "user", "value": map[string]any{"id": `{"keep":true}`}},
+		},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var res convertRes
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(res.JSON), &payload); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := payload["user"].(map[string]any)
+	if user["id"] != `{"keep":true}` {
+		t.Fatalf("json-looking string rewritten:\n%s", res.JSON)
+	}
+}
+
+func TestFixtureConvert_NonStringMapPlaceholderRestored(t *testing.T) {
+	const proto = `syntax = "proto3";
+package convert.maps;
+message Req {
+  map<int32, string> nums = 1;
+  map<bool, string> flags = 2;
+}
+service Svc {
+  rpc Put(Req) returns (Req);
+}
+`
+	router := newTestRouter(t)
+	loadConvertProto(t, router, "maps.proto", proto)
+	w := postConvert(t, router, map[string]any{
+		"rpc":     "convert.maps.Svc/Put",
+		"payload": "maps.json",
+		"fields": []map[string]any{
+			{"path": "nums", "value": "{{NUMS}}"},
+			{"path": "flags", "value": "{{FLAGS}}"},
+		},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var res convertRes
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.JSON, `"nums": "{{NUMS}}"`) {
+		t.Fatalf("int map placeholder:\n%s", res.JSON)
+	}
+	if !strings.Contains(res.JSON, `"flags": "{{FLAGS}}"`) {
+		t.Fatalf("bool map placeholder:\n%s", res.JSON)
+	}
+}
+
+func TestFixtureConvert_ValueListStructPlaceholdersRestored(t *testing.T) {
+	const proto = `syntax = "proto3";
+package convert.structpb;
+import "google/protobuf/struct.proto";
+message Req {
+  google.protobuf.Value extra = 1;
+  google.protobuf.ListValue items = 2;
+  google.protobuf.Struct meta = 3;
+}
+service Svc {
+  rpc Put(Req) returns (Req);
+}
+`
+	router := newTestRouter(t)
+	loadConvertProto(t, router, "structpb.proto", proto)
+	w := postConvert(t, router, map[string]any{
+		"rpc":     "convert.structpb.Svc/Put",
+		"payload": "struct.json",
+		"fields": []map[string]any{
+			{"path": "extra", "value": "{{EXTRA}}"},
+			{"path": "items", "value": "{{ITEMS}}"},
+			{"path": "meta", "value": "{{META}}"},
+		},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var res convertRes
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.JSON, `"extra": "{{EXTRA}}"`) {
+		t.Fatalf("value placeholder:\n%s", res.JSON)
+	}
+	if !strings.Contains(res.JSON, `"items": "{{ITEMS}}"`) {
+		t.Fatalf("listvalue placeholder:\n%s", res.JSON)
+	}
+	if !strings.Contains(res.JSON, `"meta": "{{META}}"`) {
+		t.Fatalf("struct placeholder:\n%s", res.JSON)
+	}
+}
+
 func TestFixtureConvert_DoesNotBreakEncode(t *testing.T) {
 	router := newTestRouter(t)
 	loadFixtureDemo(t, router)
