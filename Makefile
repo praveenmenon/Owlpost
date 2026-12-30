@@ -244,6 +244,7 @@ test-desktop: install-desktop-deps
 	@echo "Running desktop tests..."
 	@cd desktop && npm run test:workspace
 	@cd desktop && node scripts/cli-install.test.js
+	@cd desktop && node scripts/fixture-export.test.js
 	@cd desktop && node scripts/startup-route.test.js
 	@cd desktop && node scripts/auth-handoff.test.js
 	@cd desktop && node scripts/deep-link.test.js

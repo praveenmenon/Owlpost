@@ -277,6 +277,39 @@ contextBridge.exposeInMainWorld("dh", {
       folderName: string;
       gitRemote?: string;
     }>,
+  pickFixtureDirectory: () =>
+    ipcRenderer.invoke("dh:pick-fixture-directory") as Promise<
+      { canceled: true } | { canceled: false; dir: string }
+    >,
+  inspectFixtureDirectory: (payload: { dir: string; rpc?: string; payload?: string }) =>
+    ipcRenderer.invoke("dh:inspect-fixture-directory", payload) as Promise<{
+      dir: string;
+      hasManifest: boolean;
+      manifestText: string;
+      metadata: Record<string, string>;
+      protoPaths: string[];
+      payloads: string[];
+      payloadExists: boolean;
+      protoPathsProvideRpc: boolean | null;
+      parseError?: string;
+    }>,
+  resolveFixtureProtoPaths: (payload: {
+    fixtureDir: string;
+    protoFolders: string[];
+    sameRepoOnly?: boolean;
+  }) =>
+    ipcRenderer.invoke("dh:resolve-fixture-proto-paths", payload) as Promise<{
+      protoPaths: string[];
+    }>,
+  writeFixtureExport: (payload: {
+    dir: string;
+    files: { relativePath: string; content: string }[];
+  }) =>
+    ipcRenderer.invoke("dh:write-fixture-export", payload) as Promise<{
+      ok: boolean;
+      dir: string;
+      written: string[];
+    }>,
   saveShareBundle: (payload: { defaultName?: string; data: Uint8Array | number[] }) =>
     ipcRenderer.invoke("dh:save-share-bundle", payload) as Promise<{
       ok: boolean;

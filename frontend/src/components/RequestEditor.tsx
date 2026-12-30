@@ -26,7 +26,7 @@ import { HttpBodyModeSelector } from './requestBody/HttpBodyModeSelector';
 import { trackRequestExecution, trackRequestError, trackRequestPerformance, trackEnvironmentVariableResolution, trackProtobufUsage, trackRequestSave, trackActivationMilestone } from '../analytics';
 import { TransportPlatform } from '../platform/transport';
 import { Tooltip, RichTooltip } from './Tooltip';
-import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass, requestCancelInFlightButtonClass, requestToolbarDropdownButtonClass, requestToolbarInputClass } from './requestActionButton';
+import { requestHeaderActionButtonLayoutClass, requestSendActionButtonClass, requestCancelInFlightButtonClass, requestToolbarDropdownButtonClass, requestToolbarInputClass, appSecondaryButtonClass } from './requestActionButton';
 import { buildRealisticSampleBody, clearBodyValues, generateMinimalBody } from '../lib/bodySampleFill';
 import { resolveHttpBodyMode, validateJsonString, type JsonValidationResult } from '../lib/jsonBody';
 import { extractGrpcServerBaseFromSavedUrl, parseGrpcEndpoint } from '../lib/grpcEndpoint';
@@ -51,6 +51,8 @@ import { ensureImportedHostTrusted } from '../lib/share/sendGuard';
 import { collectionsApi } from '../lib/api';
 import { isGuestLocalMode } from '../lib/config';
 import { resolveWorkspaceBackend } from '../lib/workspaceBackend';
+import { canExportFixture } from '../lib/fixtureExport/eligibility';
+import { ExportFixtureModal } from './ExportFixtureModal';
 
 interface RequestEditorProps {
   userKey?: string;
@@ -91,6 +93,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
   onRequestSelect
 }) => {
   const confirm = useConfirm();
+  const [exportFixtureOpen, setExportFixtureOpen] = useState(false);
   const [requestName, setRequestName] = useState('Untitled Request');
   const [nameIsAuto, setNameIsAuto] = useState(true);
   const [isEditingRequestName, setIsEditingRequestName] = useState(false);
@@ -1862,6 +1865,35 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
     </button>
   );
 
+  const offerFixtureExport = canExportFixture({
+    guestLocalMode: isGuestLocalMode(),
+    desktop: typeof window !== 'undefined' && window.dh?.platform === 'desktop',
+    isGrpc: isGrpcUi,
+    methodType: activeRpcMethod?.methodType,
+    isSampleCollection: !!collection?.isSample,
+    protoMessage,
+    url,
+    rpcServer,
+  });
+
+  const exportFixtureButton = offerFixtureExport ? (
+    <button
+      type="button"
+      data-testid="request-export-fixture"
+      onClick={() => setExportFixtureOpen(true)}
+      className={clsx(appSecondaryButtonClass, 'px-2.5')}
+    >
+      Export fixture
+    </button>
+  ) : null;
+
+  const requestHeaderActions = (
+    <div className="flex items-center gap-2 flex-shrink-0">
+      {exportFixtureButton}
+      {saveButton}
+    </div>
+  );
+
   const httpMethodDropdown = (
     <Dropdown
       options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => ({ label: m, value: m }))}
@@ -2054,7 +2086,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                   )}
                 </div>
               </div>
-              {saveButton}
+              {requestHeaderActions}
             </PanelChrome.TitleBar>
             <PanelChrome.Toolbar className="py-0">
               <div className="grid grid-cols-[7rem_minmax(0,1fr)_auto] gap-x-grid items-center w-full">
@@ -2099,7 +2131,7 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
                     {activeRpcMethod.methodType.replace('_', ' ')}
                   </span>
                 </div>
-                {saveButton}
+                {requestHeaderActions}
               </PanelChrome.TitleBar>
             ) : null}
             <PanelChrome.Toolbar className="py-0">
@@ -2823,6 +2855,22 @@ export const RequestEditor: React.FC<RequestEditorProps> = ({
           }}
         />
       </div>
+
+      {offerFixtureExport && collection && activeRpcMethod && (
+        <ExportFixtureModal
+          open={exportFixtureOpen}
+          onClose={() => setExportFixtureOpen(false)}
+          collectionId={collection.id}
+          rpc={activeRpcMethod.fullMethod}
+          methodName={activeRpcMethod.methodName}
+          requestName={requestName}
+          fields={body}
+          headers={headers}
+          protoRoots={collection.protoRoots || []}
+          environment={environment}
+          collectionVariables={collection.variables}
+        />
+      )}
 
       <ConfirmDialog
         open={showOverwriteModal}
