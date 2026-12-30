@@ -218,11 +218,16 @@ func rewriteValue(c *subCtx, buf *bytes.Buffer, md protoreflect.MessageDescripto
 
 func rewriteObject(c *subCtx, buf *bytes.Buffer, md protoreflect.MessageDescriptor, fd protoreflect.FieldDescriptor, inAny, free bool) error {
 	modeAny, modeFree, childMD, mapVal := objectMode(md, fd, inAny, free)
+	packedAny := false
 	if messageName(md, fd) == wktAny {
 		if url := peekAnyTypeURL(c.src, c.origAt, c.vars); url != "" {
 			if inner := messageFromURL(c.types, url); inner != nil {
-				childMD = inner
-				modeFree = false
+				if string(inner.FullName()) == wktAny {
+					packedAny = true
+				} else {
+					childMD = inner
+					modeFree = false
+				}
 			}
 		}
 	}
@@ -242,6 +247,14 @@ func rewriteObject(c *subCtx, buf *bytes.Buffer, md protoreflect.MessageDescript
 		}
 		seen[key] = true
 		c.keepToken(buf)
+
+		if packedAny && key == "value" {
+			anyMD := messageFromURL(c.types, "type.googleapis.com/"+wktAny)
+			if err := rewriteValue(c, buf, anyMD, nil, true, false, false); err != nil {
+				return err
+			}
+			continue
+		}
 
 		var childFd protoreflect.FieldDescriptor
 		childFree := modeFree
@@ -459,14 +472,28 @@ func peekAnyTypeURL(src []byte, open int, vars map[string]string) string {
 	if err := json.Unmarshal(typeRaw, &s); err != nil {
 		return ""
 	}
-	if whole := wholeVarRe.FindStringSubmatch(s); whole != nil {
-		name := strings.TrimSpace(whole[1])
-		if val, ok := vars[name]; ok {
-			return val
-		}
-		return ""
+	return expandPlaceholders(s, vars)
+}
+
+func expandPlaceholders(s string, vars map[string]string) string {
+	matches := varRe.FindAllStringSubmatchIndex(s, -1)
+	if len(matches) == 0 {
+		return s
 	}
-	return s
+	var b strings.Builder
+	last := 0
+	for _, m := range matches {
+		b.WriteString(s[last:m[0]])
+		name := strings.TrimSpace(s[m[2]:m[3]])
+		val, ok := vars[name]
+		if !ok {
+			return ""
+		}
+		b.WriteString(val)
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 func messageFromURL(types *typeResolver, url string) protoreflect.MessageDescriptor {
