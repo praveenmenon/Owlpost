@@ -1,0 +1,68 @@
+# Example GitHub Actions workflow for portable gRPC fixtures (beta).
+#
+# Copy into your repository and point FIXTURES at your fixture directory.
+# Validate runs on pull requests with no secrets. Authenticated run is only
+# from a trusted branch in a protected environment.
+#
+# Fixtures that run with secrets must be trusted like code.
+
+name: OwlPost fixtures
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+env:
+  FIXTURES: ./fixtures
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install owlpost
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release view --repo praveenmenon/Owlpost --json tagName --jq .tagName)"
+          version="${tag#desktop-v}"
+          version="${version#v}"
+          asset="owlpost-cli_${version}_linux_amd64.tar.gz"
+          gh release download "$tag" --repo praveenmenon/Owlpost --pattern "$asset" --pattern "owlpost-cli_${version}_checksums.txt"
+          grep " ${asset}$" "owlpost-cli_${version}_checksums.txt" | sha256sum -c -
+          tar -xzf "$asset"
+          sudo install -m 0755 owlpost /usr/local/bin/owlpost
+
+      - name: Validate fixtures
+        run: owlpost validate "$FIXTURES"
+
+  run:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install owlpost
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release view --repo praveenmenon/Owlpost --json tagName --jq .tagName)"
+          version="${tag#desktop-v}"
+          version="${version#v}"
+          asset="owlpost-cli_${version}_linux_amd64.tar.gz"
+          gh release download "$tag" --repo praveenmenon/Owlpost --pattern "$asset" --pattern "owlpost-cli_${version}_checksums.txt"
+          grep " ${asset}$" "owlpost-cli_${version}_checksums.txt" | sha256sum -c -
+          tar -xzf "$asset"
+          sudo install -m 0755 owlpost /usr/local/bin/owlpost
+
+      - name: Run fixtures
+        env:
+          OWLPOST_TARGET: ${{ vars.OWLPOST_TARGET }}
+          OWLPOST_VAR_API_TOKEN: ${{ secrets.API_TOKEN }}
+        run: owlpost run "$FIXTURES" --target "$OWLPOST_TARGET"

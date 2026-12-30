@@ -1,0 +1,27 @@
+name: Fixture validate
+
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v4
+        with:
+          go-version: "1.26.12"
+
+      - name: Build owlpost CLI
+        working-directory: backend
+        run: |
+          mkdir -p ../dist/cli
+          go build -o ../dist/cli/owlpost ./cmd/owlpost
+
+      - name: Validate example fixtures
+        run: ./dist/cli/owlpost validate ./examples/orders/fixtures

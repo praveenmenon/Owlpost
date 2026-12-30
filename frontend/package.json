@@ -2,7 +2,7 @@
   "name": "owlpost-frontend",
   "private": true,
   "version": "0.1.0",
-  "_comment_version": "Baseline version - synced with desktop during GitHub Actions build. See .github/workflows/deploy-dev.yml",
+  "_comment_version": "Baseline version. owlpost-ops syncs this with the desktop version during the desktop build.",
   "type": "module",
   "scripts": {
     "dev": "vite",

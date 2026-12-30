@@ -2,7 +2,7 @@
   "name": "owlpost-desktop",
   "private": true,
   "version": "0.1.0-dev",
-  "_comment_version": "Baseline version - GitHub Actions auto-increments from latest release tag during build. See .github/workflows/deploy-dev.yml",
+  "_comment_version": "Baseline version. owlpost-ops increments from the latest desktop release tag during the desktop build.",
   "main": "out/main.js",
   "type": "commonjs",
   "description": "Owlpost desktop client (Electron)",

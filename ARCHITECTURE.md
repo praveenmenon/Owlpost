@@ -51,6 +51,21 @@ MCP exposes `owlpost_list_collections`, `owlpost_list_requests`,
 disk tree as the desktop guest path. It never reads Postgres and never
 receives filesystem paths in tool output (names only).
 
+## Portable fixtures (beta)
+
+Unary gRPC requests can be stored as plain Protobuf JSON plus an `owlpost.yaml`
+manifest and replayed with the standalone `owlpost` CLI. The CLI calls `runner`
+directly. It does not import the sidecar or MCP, and it never reads `~/OwlPost`.
+
+```
+owlpost validate ./fixtures
+owlpost run ./fixtures --target https://orders.example.com:443
+```
+
+See [docs/fixtures-quickstart.md](docs/fixtures-quickstart.md). The format is
+beta. Importing Postman collections is unreleased
+([docs/import-postman.md](docs/import-postman.md)).
+
 ## Packages
 
 | Area | Where |
@@ -60,6 +75,8 @@ receives filesystem paths in tool output (names only).
 | SQL | `backend/internal/repository`, domain repositories |
 | Proto registry / compile | `backend/internal/registry` |
 | Request execution | `backend/internal/runner` |
+| Fixture manifest / Prepare | `backend/internal/fixture` |
+| Standalone CLI | `backend/internal/cli`, `backend/cmd/owlpost` |
 | Local disk workspace (Go reader) | `backend/internal/localworkspace` |
 | MCP tools | `backend/internal/mcp` |
 | Desktop workspace (TS writer) | `desktop/src/local-workspace*.ts` |
@@ -71,6 +88,15 @@ receives filesystem paths in tool output (names only).
 Deploys are owned by the separate private `owlpost-ops` repository
 (Firebase hosting + Cloud Run). This repo does not deploy itself; it only
 triggers that pipeline. Do not add deploy logic here.
+
+Desktop GitHub releases still come from that pipeline: it runs
+`make build-sidecar` and packages into `desktop/release/`, then
+`desktop/scripts/publish-github-release.js` uploads the merged artifacts.
+Standalone CLI archives are `make build-cli` into `dist/cli/` (`dist/owlpost`
+is the API server). owlpost-ops should copy those files into `ARTIFACTS_DIR`
+(`make stage-cli-archives DEST=...`) so they attach to the same desktop
+release. The publish script keeps `owlpost-cli_*.tar.gz`,
+`owlpost-cli_*.zip`, and `owlpost-cli_*_checksums.txt`.
 
 ## Naming that must not change casually
 
