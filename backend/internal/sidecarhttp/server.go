@@ -243,6 +243,8 @@ func (s *State) NewRouter() *gin.Engine {
 		c.JSON(http.StatusOK, res)
 	})
 
+	v1.POST("/fixtures/convert", s.handleFixtureConvert)
+
 	v1.POST("/demo/run", func(c *gin.Context) {
 		var req runner.RunReq
 		if err := c.ShouldBindJSON(&req); err != nil {

@@ -144,3 +144,44 @@ export async function reloadGuestSidecarProtos(
 ): Promise<void> {
   return enqueueGuestRegistryOp(() => reloadGuestSidecarProtosNow(protos, collectionId));
 }
+
+export type FixtureConvertRequest = {
+  rpc: string;
+  payload: string;
+  expect?: string;
+  fields: { path: string; value: unknown }[];
+  metadata?: Record<string, string>;
+  protoPaths?: string[];
+  manifestText?: string;
+};
+
+export type FixtureConvertResponse = {
+  json: string;
+  manifestText: string;
+};
+
+/**
+ * Convert an unresolved editor request to fixture JSON and updated manifest
+ * text. Serialized through the guest registry queue after the collection's
+ * protos load. Sidecar-only: no cloud fallback.
+ */
+export async function convertGuestFixture(
+  collectionId: string,
+  body: FixtureConvertRequest,
+): Promise<FixtureConvertResponse> {
+  const id = collectionId.trim();
+  if (!id) {
+    throw new Error('collection id is required');
+  }
+  return enqueueGuestRegistryOp(async () => {
+    await loadGuestSidecarProtosForCollectionNow(id);
+    const sidecarBase = (await refreshSidecarBase()) || getSidecarBase();
+    if (!sidecarBase) {
+      throw new Error('Local sidecar is not running');
+    }
+    return sidecarFetch<FixtureConvertResponse>(sidecarBase, '/v1/fixtures/convert', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  });
+}

@@ -1,0 +1,615 @@
+package sidecarhttp
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/praveenmenon/Owlpost/backend/internal/fixture"
+	"github.com/praveenmenon/Owlpost/backend/internal/registry"
+	"github.com/praveenmenon/Owlpost/backend/internal/runner"
+	"github.com/praveenmenon/Owlpost/backend/internal/types"
+	"github.com/rs/zerolog"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/dynamicpb"
+)
+
+type convertReq struct {
+	RPC          string            `json:"rpc" binding:"required"`
+	Payload      string            `json:"payload" binding:"required"`
+	Expect       string            `json:"expect"`
+	Fields       []types.BodyField `json:"fields"`
+	Metadata     map[string]string `json:"metadata"`
+	ProtoPaths   []string          `json:"protoPaths"`
+	ManifestText string            `json:"manifestText"`
+}
+
+type convertRes struct {
+	JSON         string `json:"json"`
+	ManifestText string `json:"manifestText"`
+}
+
+var (
+	convertArrayIndexRe = regexp.MustCompile(`^([^[]+)\[(\d+)\]$`)
+	convertWholeVarRe   = regexp.MustCompile(`^\{\{\s*([^{}]+?)\s*\}\}$`)
+	convertVarRe        = regexp.MustCompile(`\{\{\s*([^{}]+?)\s*\}\}`)
+)
+
+func (s *State) handleFixtureConvert(c *gin.Context) {
+	var req convertReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	reg, err := s.registry()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	run := runner.NewService(reg)
+	run.SetLogger(zerolog.Nop())
+
+	res, err := convertEditorRequest(reg, run, req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func convertEditorRequest(reg *registry.Service, run *runner.Service, req convertReq) (convertRes, error) {
+	if int64(len(req.ManifestText)) > 1<<20 {
+		return convertRes{}, fmt.Errorf("%s: file exceeds the %d byte limit", fixture.ManifestName, 1<<20)
+	}
+	payload, err := fixture.CleanPayloadPath(req.Payload)
+	if err != nil {
+		return convertRes{}, err
+	}
+	expect, err := fixture.CanonicalExpect(req.Expect)
+	if err != nil {
+		return convertRes{}, err
+	}
+	md, err := reg.GetMethodDescriptor(req.RPC)
+	if err != nil {
+		return convertRes{}, err
+	}
+	if md.IsStreamingClient() || md.IsStreamingServer() {
+		return convertRes{}, fmt.Errorf("only unary RPCs are supported")
+	}
+	input := md.Input()
+
+	fields := make([]types.BodyField, len(req.Fields))
+	copy(fields, req.Fields)
+	restores, err := prepareFieldsForEncode(input, fields)
+	if err != nil {
+		return convertRes{}, err
+	}
+	if err := rejectDroppedFields(input, fields); err != nil {
+		return convertRes{}, err
+	}
+
+	msgType, err := encodeMessageType(reg, input)
+	if err != nil {
+		return convertRes{}, err
+	}
+	encoded, err := run.EncodeBody(msgType, fields)
+	if err != nil {
+		return convertRes{}, fmt.Errorf("encode request: %w", err)
+	}
+
+	dyn := dynamicpb.NewMessage(input)
+	if err := proto.Unmarshal(encoded, dyn); err != nil {
+		return convertRes{}, fmt.Errorf("decode encoded request: %w", err)
+	}
+	jsonBytes, err := fixture.FormatPayloadJSON(dyn)
+	if err != nil {
+		return convertRes{}, err
+	}
+	if len(restores) > 0 {
+		jsonBytes, err = restoreJSONPlaceholders(jsonBytes, restores)
+		if err != nil {
+			return convertRes{}, err
+		}
+	}
+
+	manifestText, err := fixture.UpsertManifestText(req.ManifestText, fixture.Entry{
+		Payload: payload,
+		RPC:     registry.RPCName(md),
+		Expect:  expect,
+	}, req.ProtoPaths, req.Metadata)
+	if err != nil {
+		return convertRes{}, err
+	}
+
+	return convertRes{
+		JSON:         string(jsonBytes),
+		ManifestText: manifestText,
+	}, nil
+}
+
+func encodeMessageType(reg *registry.Service, msg protoreflect.MessageDescriptor) (string, error) {
+	name := string(msg.FullName())
+	if _, err := reg.GetMessageDescriptor(name); err == nil {
+		return name, nil
+	}
+	fallback := "default." + string(msg.Name())
+	if _, err := reg.GetMessageDescriptor(fallback); err == nil {
+		return fallback, nil
+	}
+	return "", fmt.Errorf("message descriptor not found: %s", name)
+}
+
+type placeholderRestore struct {
+	jsonPath string
+	value    string
+}
+
+func prepareFieldsForEncode(md protoreflect.MessageDescriptor, fields []types.BodyField) ([]placeholderRestore, error) {
+	var restores []placeholderRestore
+	seenWKT := map[string]string{}
+	for i := range fields {
+		path := strings.TrimSpace(fields[i].Path)
+		if path == "" {
+			continue
+		}
+		s, ok := fields[i].Value.(string)
+		if !ok || !convertVarRe.MatchString(s) {
+			continue
+		}
+		resolved, err := resolveBodyPath(md, path)
+		if err != nil {
+			return nil, fmt.Errorf("field would be dropped: %s", path)
+		}
+		restorePath := resolved.jsonPath
+		if resolved.wktJSONPath != "" {
+			restorePath = resolved.wktJSONPath
+		}
+		if !isWholeValuePlaceholder(s) && !isJSONStringKind(resolved.fd, resolved.isElem) {
+			return nil, fmt.Errorf("placeholder %s must be the whole value of %s", s, path)
+		}
+		if isJSONStringKind(resolved.fd, resolved.isElem) && resolved.wktJSONPath == "" {
+			// String values survive encoding as-is.
+			continue
+		}
+		if prev, ok := seenWKT[restorePath]; ok && prev != s {
+			return nil, fmt.Errorf("conflicting placeholders on %s", restorePath)
+		}
+		seenWKT[restorePath] = s
+		standIn, err := standInValue(resolved.fd, resolved.wktJSONPath != "", resolved.isElem)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		fields[i].Value = standIn
+		restores = append(restores, placeholderRestore{jsonPath: restorePath, value: s})
+	}
+	return restores, nil
+}
+
+func isWholeValuePlaceholder(s string) bool {
+	return convertWholeVarRe.MatchString(strings.TrimSpace(s))
+}
+
+func isJSONStringKind(fd protoreflect.FieldDescriptor, elem bool) bool {
+	if fd == nil {
+		return false
+	}
+	if !elem && (fd.IsList() || fd.IsMap()) {
+		return false
+	}
+	return fd.Kind() == protoreflect.StringKind
+}
+
+func standInValue(fd protoreflect.FieldDescriptor, wktParent, elem bool) (any, error) {
+	if wktParent {
+		// Leaf stand-in (seconds/nanos) so the encoder can build the WKT.
+		// The placeholder is restored onto the parent JSON string.
+		return 1, nil
+	}
+	if fd == nil {
+		return "", fmt.Errorf("cannot build a stand-in for an unknown field")
+	}
+	if !elem && fd.IsList() {
+		return []any{}, nil
+	}
+	if !elem && fd.IsMap() {
+		return map[string]any{}, nil
+	}
+	switch fd.Kind() {
+	case protoreflect.BoolKind:
+		return true, nil
+	case protoreflect.EnumKind:
+		values := fd.Enum().Values()
+		if values.Len() > 1 {
+			return string(values.Get(1).Name()), nil
+		}
+		if values.Len() == 1 {
+			return string(values.Get(0).Name()), nil
+		}
+		return int32(1), nil
+	case protoreflect.StringKind, protoreflect.BytesKind:
+		return "x", nil
+	case protoreflect.MessageKind:
+		switch string(fd.Message().FullName()) {
+		case "google.protobuf.Timestamp":
+			return "1970-01-02T00:00:00Z", nil
+		case "google.protobuf.Duration":
+			return "1s", nil
+		case "google.protobuf.Any":
+			return nil, fmt.Errorf("cannot fill a placeholder inside google.protobuf.Any")
+		default:
+			return map[string]any{}, nil
+		}
+	default:
+		return 1, nil
+	}
+}
+
+func rejectDroppedFields(md protoreflect.MessageDescriptor, fields []types.BodyField) error {
+	type oneofHit struct {
+		path string
+		idx  int
+		fd   protoreflect.FieldDescriptor
+	}
+	oneofs := map[string][]oneofHit{}
+	for i, f := range fields {
+		path := strings.TrimSpace(f.Path)
+		if path == "" {
+			continue
+		}
+		resolved, err := resolveBodyPath(md, path)
+		if err != nil {
+			return fmt.Errorf("field would be dropped: %s", path)
+		}
+		if resolved.oneof == nil || resolved.oneof.IsSynthetic() {
+			continue
+		}
+		key := resolved.oneofMsg + "/" + string(resolved.oneof.Name())
+		oneofs[key] = append(oneofs[key], oneofHit{path: path, idx: i, fd: resolved.fd})
+	}
+	for _, hits := range oneofs {
+		seen := map[protoreflect.FieldNumber]oneofHit{}
+		for _, h := range hits {
+			seen[h.fd.Number()] = h
+		}
+		if len(seen) < 2 {
+			continue
+		}
+		keep := hits[0]
+		for _, h := range hits[1:] {
+			if h.idx >= keep.idx {
+				keep = h
+			}
+		}
+		for _, h := range seen {
+			if h.fd.Number() == keep.fd.Number() {
+				continue
+			}
+			return fmt.Errorf("field would be dropped: %s", h.path)
+		}
+	}
+	return nil
+}
+
+type resolvedPath struct {
+	fd          protoreflect.FieldDescriptor
+	jsonPath    string
+	oneof       protoreflect.OneofDescriptor
+	oneofMsg    string
+	wktJSONPath string
+	isElem      bool
+}
+
+func resolveBodyPath(md protoreflect.MessageDescriptor, path string) (resolvedPath, error) {
+	var out resolvedPath
+	if md == nil || strings.TrimSpace(path) == "" {
+		return out, fmt.Errorf("empty path")
+	}
+	cur := md
+	jsonParts := make([]string, 0, 4)
+	parts := strings.Split(path, ".")
+	for i := 0; i < len(parts); i++ {
+		name, index, isArr, err := splitPathPart(parts[i])
+		if err != nil {
+			return out, err
+		}
+		fd := lookupPathField(cur, name)
+		if fd == nil {
+			return out, fmt.Errorf("unknown field %s", name)
+		}
+		jsonName := fd.JSONName()
+		if isArr {
+			if !fd.IsList() {
+				return out, fmt.Errorf("%s is not a repeated field", name)
+			}
+			jsonName = jsonName + "[" + strconv.Itoa(index) + "]"
+		}
+		jsonParts = append(jsonParts, jsonName)
+
+		if fd.IsMap() && !isArr {
+			i++
+			if i >= len(parts) {
+				return out, fmt.Errorf("map field %s is missing a key", name)
+			}
+			keyName, keyIndex, keyArr, err := splitPathPart(parts[i])
+			if err != nil {
+				return out, err
+			}
+			if keyArr {
+				jsonParts = append(jsonParts, keyName+"["+strconv.Itoa(keyIndex)+"]")
+			} else {
+				jsonParts = append(jsonParts, keyName)
+			}
+			val := fd.MapValue()
+			if i == len(parts)-1 {
+				out.fd = val
+				out.jsonPath = strings.Join(jsonParts, ".")
+				out.isElem = true
+				return out, nil
+			}
+			if val.Kind() != protoreflect.MessageKind {
+				return out, fmt.Errorf("extra path after %s", keyName)
+			}
+			cur = val.Message()
+			if wktJSONName(cur) != "" {
+				out.wktJSONPath = strings.Join(jsonParts, ".")
+			}
+			continue
+		}
+
+		if i == len(parts)-1 {
+			out.fd = fd
+			out.jsonPath = strings.Join(jsonParts, ".")
+			out.isElem = isArr
+			if od := fd.ContainingOneof(); od != nil {
+				out.oneof = od
+				out.oneofMsg = string(cur.FullName())
+			}
+			return out, nil
+		}
+
+		if fd.Kind() != protoreflect.MessageKind {
+			return out, fmt.Errorf("extra path after %s", name)
+		}
+		cur = fd.Message()
+		if wktJSONName(cur) != "" {
+			out.wktJSONPath = strings.Join(jsonParts, ".")
+		}
+	}
+	return out, fmt.Errorf("unknown field %s", path)
+}
+
+func wktJSONName(md protoreflect.MessageDescriptor) string {
+	if md == nil {
+		return ""
+	}
+	switch string(md.FullName()) {
+	case "google.protobuf.Timestamp", "google.protobuf.Duration":
+		return string(md.Name())
+	default:
+		return ""
+	}
+}
+
+func lookupPathField(md protoreflect.MessageDescriptor, name string) protoreflect.FieldDescriptor {
+	if md == nil {
+		return nil
+	}
+	fields := md.Fields()
+	if fd := fields.ByName(protoreflect.Name(name)); fd != nil {
+		return fd
+	}
+	if fd := fields.ByJSONName(name); fd != nil {
+		return fd
+	}
+	if fd := fields.ByTextName(name); fd != nil {
+		return fd
+	}
+	return nil
+}
+
+func splitPathPart(part string) (name string, index int, isArr bool, err error) {
+	part = strings.TrimSpace(part)
+	if part == "" {
+		return "", 0, false, fmt.Errorf("empty path segment")
+	}
+	m := convertArrayIndexRe.FindStringSubmatch(part)
+	if m == nil {
+		if strings.Contains(part, "[") {
+			return "", 0, false, fmt.Errorf("invalid array access %s", part)
+		}
+		return part, 0, false, nil
+	}
+	idx, convErr := strconv.Atoi(m[2])
+	if convErr != nil || idx < 0 {
+		return "", 0, false, fmt.Errorf("invalid array index %s", part)
+	}
+	return m[1], idx, true, nil
+}
+
+func restoreJSONPlaceholders(src []byte, restores []placeholderRestore) ([]byte, error) {
+	repl := make(map[string]string, len(restores))
+	for _, r := range restores {
+		if prev, ok := repl[r.jsonPath]; ok && prev != r.value {
+			return nil, fmt.Errorf("conflicting placeholders on %s", r.jsonPath)
+		}
+		repl[r.jsonPath] = r.value
+	}
+	src = bytes.TrimSpace(src)
+	dec := json.NewDecoder(bytes.NewReader(src))
+	dec.UseNumber()
+	var buf bytes.Buffer
+	if err := copyJSONValue(dec, &buf, "", repl); err != nil {
+		return nil, err
+	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, buf.Bytes(), "", "  "); err != nil {
+		return nil, err
+	}
+	indented.WriteByte('\n')
+	return indented.Bytes(), nil
+}
+
+func copyJSONValue(dec *json.Decoder, buf *bytes.Buffer, path string, repl map[string]string) error {
+	if v, ok := repl[path]; ok && path != "" {
+		if err := skipJSONValue(dec); err != nil {
+			return err
+		}
+		writeJSONString(buf, v)
+		return nil
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch v := tok.(type) {
+	case json.Delim:
+		switch v {
+		case '{':
+			buf.WriteByte('{')
+			first := true
+			for dec.More() {
+				keyTok, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				key, ok := keyTok.(string)
+				if !ok {
+					return fmt.Errorf("object key is not a string")
+				}
+				if !first {
+					buf.WriteByte(',')
+				}
+				first = false
+				writeJSONString(buf, key)
+				buf.WriteByte(':')
+				child := joinJSONPath(path, key)
+				if err := copyJSONValue(dec, buf, child, repl); err != nil {
+					return err
+				}
+			}
+			if _, err := expectJSONDelim(dec, '}'); err != nil {
+				return err
+			}
+			buf.WriteByte('}')
+			return nil
+		case '[':
+			buf.WriteByte('[')
+			first := true
+			idx := 0
+			for dec.More() {
+				if !first {
+					buf.WriteByte(',')
+				}
+				first = false
+				child := path + "[" + strconv.Itoa(idx) + "]"
+				if err := copyJSONValue(dec, buf, child, repl); err != nil {
+					return err
+				}
+				idx++
+			}
+			if _, err := expectJSONDelim(dec, ']'); err != nil {
+				return err
+			}
+			buf.WriteByte(']')
+			return nil
+		default:
+			return fmt.Errorf("unexpected delimiter %q", v)
+		}
+	case string:
+		writeJSONString(buf, v)
+		return nil
+	case bool:
+		if v {
+			buf.WriteString("true")
+		} else {
+			buf.WriteString("false")
+		}
+		return nil
+	case json.Number:
+		buf.WriteString(string(v))
+		return nil
+	case nil:
+		buf.WriteString("null")
+		return nil
+	case float64:
+		buf.WriteString(strconv.FormatFloat(v, 'g', -1, 64))
+		return nil
+	default:
+		return fmt.Errorf("unexpected JSON token %T", v)
+	}
+}
+
+func skipJSONValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	var end json.Delim
+	switch d {
+	case '{':
+		end = '}'
+		for dec.More() {
+			if _, err := dec.Token(); err != nil {
+				return err
+			}
+			if err := skipJSONValue(dec); err != nil {
+				return err
+			}
+		}
+	case '[':
+		end = ']'
+		for dec.More() {
+			if err := skipJSONValue(dec); err != nil {
+				return err
+			}
+		}
+	default:
+		return fmt.Errorf("unexpected delimiter %q", d)
+	}
+	got, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if got != end {
+		return fmt.Errorf("expected %q, got %v", end, got)
+	}
+	return nil
+}
+
+func expectJSONDelim(dec *json.Decoder, want json.Delim) (json.Delim, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return 0, err
+	}
+	d, ok := tok.(json.Delim)
+	if !ok || d != want {
+		return 0, fmt.Errorf("expected %q, got %v", want, tok)
+	}
+	return d, nil
+}
+
+func joinJSONPath(parent, key string) string {
+	if parent == "" {
+		return key
+	}
+	return parent + "." + key
+}
+
+func writeJSONString(buf *bytes.Buffer, s string) {
+	b, err := json.Marshal(s)
+	if err != nil {
+		buf.WriteString(`""`)
+		return
+	}
+	buf.Write(b)
+}
