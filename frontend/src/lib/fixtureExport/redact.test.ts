@@ -85,6 +85,50 @@ describe('redactFixtureExport', () => {
     );
   });
 
+  it('does not redact nested message fields under auth or session', () => {
+    const json = `${JSON.stringify(
+      {
+        session: { userId: 'user-123' },
+        auth: { scheme: 'https' },
+      },
+      null,
+      2,
+    )}\n`;
+    const r = redactFixtureExport(json, [], []);
+    expect(r.json).toContain('"userId": "user-123"');
+    expect(r.json).toContain('"scheme": "https"');
+    expect(r.clears).toEqual([]);
+  });
+
+  it('keeps a dotted map key without unredacting a nested field of the same display name', () => {
+    const json = `${JSON.stringify(
+      {
+        'first.password': 'map-secret',
+        first: { password: 'nested-secret' },
+      },
+      null,
+      2,
+    )}\n`;
+    const r = redactFixtureExport(json, [], []);
+    const dotted = r.clears.find((c) => c.key === '["first.password"]');
+    const nested = r.clears.find((c) => c.key === 'first.password');
+    expect(dotted?.keepable).toBe(true);
+    expect(nested?.keepable).toBe(true);
+    expect(fixtureClearId(dotted!)).not.toBe(fixtureClearId(nested!));
+
+    const kept = redactFixtureExport(json, [], [], new Set([fixtureClearId(dotted!)]));
+    expect(kept.json).toContain('"first.password": "map-secret"');
+    expect(kept.json).not.toContain('nested-secret');
+  });
+
+  it('preserves a __proto__ map key', () => {
+    const json = '{"__proto__":"proto-secret","password":"hunter2"}\n';
+    const r = redactFixtureExport(json, [], []);
+    expect(r.json).toContain('"__proto__": "proto-secret"');
+    expect(r.json).toContain('"password": "{{PASSWORD}}"');
+    expect(r.json).not.toContain('hunter2');
+  });
+
   it('keeps one nested field without unredacting another with the same name', () => {
     const json = `${JSON.stringify(
       {

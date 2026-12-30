@@ -167,6 +167,11 @@ export type InspectedManifest = {
   payloads: string[];
 };
 
+function yamlIndentOf(line: string): number {
+  const m = line.match(/^ */);
+  return m ? m[0].length : 0;
+}
+
 function stripYamlLineComment(line: string): string {
   const trimmed = line.trimStart();
   if (trimmed.startsWith("#")) return line;
@@ -201,9 +206,33 @@ function stripYamlLineComment(line: string): string {
   return line;
 }
 
-/** Drop unquoted `#` comments so yaml-lite can read manifests the Go parser accepts. */
+function isYamlBlockScalarHeader(line: string): boolean {
+  const content = line.trim();
+  if (/^(?:-\s+)?[A-Za-z0-9_.-]+:\s+[|>][+-]?(?:[1-9])?$/.test(content)) return true;
+  return /^-\s+[|>][+-]?(?:[1-9])?$/.test(content);
+}
+
+/** Drop unquoted `#` comments so yaml-lite can read manifests the Go parser accepts. Leaves `|` / `>` block scalar bodies unchanged. */
 export function stripYamlInlineComments(text: string): string {
-  return text.split(/\r?\n/).map(stripYamlLineComment).join("\n");
+  const lines = text.split(/\r?\n/);
+  const out: string[] = [];
+  let blockParentIndent = -1;
+  for (const line of lines) {
+    if (blockParentIndent >= 0) {
+      const empty = line.trim() === "";
+      if (empty || yamlIndentOf(line) > blockParentIndent) {
+        out.push(line);
+        continue;
+      }
+      blockParentIndent = -1;
+    }
+    const stripped = stripYamlLineComment(line);
+    out.push(stripped);
+    if (isYamlBlockScalarHeader(stripped)) {
+      blockParentIndent = yamlIndentOf(stripped);
+    }
+  }
+  return out.join("\n");
 }
 
 export function inspectManifestText(text: string): InspectedManifest {

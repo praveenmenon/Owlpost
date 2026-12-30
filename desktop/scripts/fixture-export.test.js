@@ -178,6 +178,21 @@ fixtures:
   assert.deepEqual(inspected.protoPaths, ["../proto"]);
 });
 
+test("inspectManifestText keeps hashes inside YAML block scalars", () => {
+  const inspected = inspectManifestText(`version: 1
+metadata:
+  note: |
+    keep this # not a comment
+protoPaths:
+  - ../proto # shared
+fixtures:
+  - payload: a.json
+    rpc: demo.v1.S/M
+`);
+  assert.equal(inspected.metadata.note, "keep this # not a comment\n");
+  assert.deepEqual(inspected.protoPaths, ["../proto"]);
+});
+
 test("inspectFixtureDirectory treats commented protoPaths as providing the RPC", () => {
   const dir = tempDir();
   const protoDir = path.join(dir, "proto");

@@ -2,6 +2,7 @@ import {
   isPlaceholderOnly,
   looksLikeCredentialValue,
   matchesSensitiveName,
+  splitKeyParts,
 } from '../share/sensitive';
 import type { KnownSecret } from './knownSecrets';
 
@@ -12,12 +13,16 @@ const ALWAYS_REDACT_HEADERS = new Set([
   'proxy-authorization',
 ]);
 
+export type JsonPathSeg = string | number;
+
 export type FixtureClear = {
   where: 'header' | 'body';
   key: string;
   placeholder: string;
   original: string;
   keepable: boolean;
+  /** Unique body path; keep IDs use this so dotted map keys cannot collide. */
+  path?: JsonPathSeg[];
 };
 
 export type FixtureRedactWarning = {
@@ -160,37 +165,65 @@ function redactFixtureHeaders(
   return { metadata, clears };
 }
 
-function joinJsonPath(parent: string, key: string): string {
-  return parent ? `${parent}.${key}` : key;
+const VALUE_SECRET_PARTS = new Set([
+  'token',
+  'secret',
+  'password',
+  'passwd',
+  'credential',
+  'cookie',
+  'apikey',
+]);
+
+function pushPath(parent: JsonPathSeg[], seg: JsonPathSeg): JsonPathSeg[] {
+  return [...parent, seg];
 }
 
-function joinJsonIndex(parent: string, index: number): string {
-  return `${parent}[${index}]`;
+function formatJsonPath(path: JsonPathSeg[]): string {
+  if (path.length === 0) return 'value';
+  let out = '';
+  for (const seg of path) {
+    if (typeof seg === 'number') {
+      out += `[${seg}]`;
+      continue;
+    }
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(seg)) {
+      out += out ? `.${seg}` : seg;
+      continue;
+    }
+    out += `[${JSON.stringify(seg)}]`;
+  }
+  return out;
 }
 
-/** Field names along a JSON path, with array indices stripped. */
-function jsonFieldParts(jsonPath: string): string[] {
-  return jsonPath
-    .replace(/\[\d+\]/g, '')
-    .split('.')
-    .map((p) => p.trim())
-    .filter(Boolean);
+/** True for fields that typically hold secret values or string maps of secrets, not message wrappers like auth/session. */
+function isSecretValueContainerName(key: string): boolean {
+  if (!matchesSensitiveName(key)) return false;
+  const parts = splitKeyParts(key);
+  if (parts.some((p) => VALUE_SECRET_PARTS.has(p))) return true;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    if (parts[i] === 'api' && parts[i + 1] === 'key') return true;
+  }
+  return false;
 }
 
 /**
  * Name used to decide redaction and placeholder spelling. Prefer the leaf
- * field; if this is a map value or repeated element, fall back to a sensitive
- * ancestor so `password: ["x"]` and `api_key: { k: "x" }` are still caught.
+ * field. Repeated elements inherit the array field name. Map values inherit
+ * the immediate parent only when that parent looks like a secret container
+ * (`password`, `api_key`), not a nested message (`auth`, `session`).
  */
-function nameForBodyPath(jsonPath: string): string {
-  const parts = jsonFieldParts(jsonPath);
-  if (parts.length === 0) return jsonPath || 'value';
-  const leaf = parts[parts.length - 1];
-  if (matchesSensitiveName(leaf)) return leaf;
-  for (let i = parts.length - 2; i >= 0; i -= 1) {
-    if (matchesSensitiveName(parts[i])) return parts[i];
+function nameForBodyPath(path: JsonPathSeg[]): string {
+  if (path.length === 0) return 'value';
+  const leaf = path[path.length - 1];
+  if (typeof leaf === 'number') {
+    const parent = path[path.length - 2];
+    return typeof parent === 'string' ? parent : 'value';
   }
-  return leaf;
+  if (typeof leaf === 'string' && matchesSensitiveName(leaf)) return leaf;
+  const parent = path[path.length - 2];
+  if (typeof parent === 'string' && isSecretValueContainerName(parent)) return parent;
+  return typeof leaf === 'string' ? leaf : 'value';
 }
 
 function redactFixtureJson(
@@ -210,7 +243,7 @@ function redactFixtureJson(
     return { json: body, clears, warnings };
   }
 
-  const redacted = redactJsonNode(parsed, '', known, keep, alloc, clears, warnings);
+  const redacted = redactJsonNode(parsed, [], known, keep, alloc, clears, warnings);
   let out = JSON.stringify(redacted, null, 2);
   if (!out.endsWith('\n')) out += '\n';
   return { json: out, clears, warnings };
@@ -218,7 +251,7 @@ function redactFixtureJson(
 
 function redactJsonNode(
   value: unknown,
-  jsonPath: string,
+  path: JsonPathSeg[],
   known: KnownSecret[],
   keep: Set<string>,
   alloc: NameAllocator,
@@ -226,16 +259,18 @@ function redactJsonNode(
   warnings: FixtureRedactWarning[],
 ): unknown {
   if (typeof value === 'string') {
-    const part = nameForBodyPath(jsonPath);
+    const part = nameForBodyPath(path);
     const decision = decideBodyString(part, value, known);
     if (!decision) return value;
-    const id = keepId('body', jsonPath || 'value');
+    const display = formatJsonPath(path);
+    const id = keepId('body', JSON.stringify(path));
     if (decision.keepable && keep.has(id)) return value;
     const inner = alloc.allocate(decision.name, value);
     const placeholder = withAuthPrefix(value, inner);
     clears.push({
       where: 'body',
-      key: jsonPath || 'value',
+      key: display,
+      path: [...path],
       placeholder,
       original: value,
       keepable: decision.keepable,
@@ -244,15 +279,16 @@ function redactJsonNode(
   }
   if (Array.isArray(value)) {
     return value.map((item, i) =>
-      redactJsonNode(item, joinJsonIndex(jsonPath, i), known, keep, alloc, clears, warnings),
+      redactJsonNode(item, pushPath(path, i), known, keep, alloc, clears, warnings),
     );
   }
   if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    const out = Object.create(null) as Record<string, unknown>;
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key !== 'string') continue;
       out[key] = redactJsonNode(
-        child,
-        joinJsonPath(jsonPath, key),
+        (value as Record<string, unknown>)[key],
+        pushPath(path, key),
         known,
         keep,
         alloc,
@@ -263,14 +299,14 @@ function redactJsonNode(
     return out;
   }
   if (
-    jsonPath &&
-    matchesSensitiveName(nameForBodyPath(jsonPath)) &&
+    path.length > 0 &&
+    matchesSensitiveName(nameForBodyPath(path)) &&
     value !== null &&
     typeof value !== 'object'
   ) {
     warnings.push({
       kind: 'unredactable-secret',
-      message: `Sensitive field "${jsonPath}" is not a JSON string, so it cannot be replaced with a placeholder without rewriting the payload.`,
+      message: `Sensitive field "${formatJsonPath(path)}" is not a JSON string, so it cannot be replaced with a placeholder without rewriting the payload.`,
     });
   }
   return value;
@@ -294,5 +330,6 @@ function decideBodyString(
 }
 
 export function fixtureClearId(clear: FixtureClear): string {
+  if (clear.path) return keepId(clear.where, JSON.stringify(clear.path));
   return keepId(clear.where, clear.key);
 }
