@@ -363,6 +363,96 @@ service Svc { rpc Put(Envelope) returns (Envelope); }
 	requireContains(t, string(got), `"on":true`)
 }
 
+func TestPrepareAnyStringPlaceholderStaysString(t *testing.T) {
+	reg := registryFromFiles(t, map[string][]byte{
+		"envelope.proto": []byte(`syntax = "proto3";
+package any.v1;
+import "google/protobuf/any.proto";
+message Envelope { google.protobuf.Any payload = 1; }
+message Box { string street = 1; }
+service Svc { rpc Put(Envelope) returns (Envelope); }
+`),
+	})
+	dir := writeTree(t, map[string]string{
+		"a.json": `{
+  "payload": {
+    "@type": "type.googleapis.com/any.v1.Box",
+    "street": "{{FLAG}}"
+  }
+}`,
+	})
+	res, err := Prepare(reg, dir, Entry{Payload: "a.json", RPC: "any.v1.Svc/Put"}, Options{
+		Vars: map[string]string{"FLAG": "true"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := protojson.MarshalOptions{Resolver: newTypeResolver(reg)}.Marshal(res.Message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireContains(t, string(got), `"street":"true"`)
+}
+
+func TestPrepareAnyIntPlaceholderStaysString(t *testing.T) {
+	reg := registryFromFiles(t, map[string][]byte{
+		"envelope.proto": []byte(`syntax = "proto3";
+package any.v1;
+import "google/protobuf/any.proto";
+message Envelope { google.protobuf.Any payload = 1; }
+message Box { int32 n = 1; }
+service Svc { rpc Put(Envelope) returns (Envelope); }
+`),
+	})
+	dir := writeTree(t, map[string]string{
+		"a.json": `{
+  "payload": {
+    "@type": "type.googleapis.com/any.v1.Box",
+    "n": "{{N}}"
+  }
+}`,
+	})
+	res, err := Prepare(reg, dir, Entry{Payload: "a.json", RPC: "any.v1.Svc/Put"}, Options{
+		Vars: map[string]string{"N": "1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := protojson.MarshalOptions{Resolver: newTypeResolver(reg)}.Marshal(res.Message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireContains(t, string(got), `"n":1`)
+}
+
+func TestPrepareStructPlaceholderStaysString(t *testing.T) {
+	reg := registryFromFiles(t, map[string][]byte{
+		"wrap.proto": []byte(`syntax = "proto3";
+package wrap.v1;
+import "google/protobuf/struct.proto";
+message Wrap { google.protobuf.Struct extra = 1; }
+service Svc { rpc Put(Wrap) returns (Wrap); }
+`),
+	})
+	dir := writeTree(t, map[string]string{
+		"a.json": `{"extra":{"k":"{{FLAG}}"}}`,
+	})
+	res, err := Prepare(reg, dir, Entry{Payload: "a.json", RPC: "wrap.v1.Svc/Put"}, Options{
+		Vars: map[string]string{"FLAG": "true"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := protojson.Marshal(res.Message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(got), `"k":true`) {
+		t.Fatalf("struct string value was coerced to bool: %s", got)
+	}
+	requireContains(t, string(got), `"k":"true"`)
+}
+
 func TestPrepareBoolValuePlaceholder(t *testing.T) {
 	reg := registryFromFiles(t, map[string][]byte{
 		"wrap.proto": []byte(`syntax = "proto3";

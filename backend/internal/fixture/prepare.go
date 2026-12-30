@@ -67,7 +67,8 @@ func prepareBytes(reg *registry.Service, entry Entry, raw []byte, opts Options) 
 		return nil, prepareError(entry, "only unary RPCs are supported", opts.Vars)
 	}
 
-	sub, err := substitutePayload(raw, md.Input(), opts.Vars, opts.AllowPartial)
+	types := newTypeResolver(reg)
+	sub, err := substitutePayload(raw, md.Input(), opts.Vars, opts.AllowPartial, types)
 	if err != nil {
 		line, col := 0, 0
 		if pe, ok := err.(*posError); ok {
@@ -78,7 +79,7 @@ func prepareBytes(reg *registry.Service, entry Entry, raw []byte, opts Options) 
 
 	msg := dynamicpb.NewMessage(md.Input())
 	uopts := protojson.UnmarshalOptions{
-		Resolver: newTypeResolver(reg),
+		Resolver: types,
 	}
 	if err := uopts.Unmarshal(sub.JSON, msg); err != nil {
 		text, line, col := translateDecodePos(err.Error(), sub.JSON, sub.Src, sub.marks)

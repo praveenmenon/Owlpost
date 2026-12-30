@@ -74,6 +74,7 @@ type subCtx struct {
 	origAt       int
 	copied       int
 	marks        posMarks
+	types        *typeResolver
 }
 
 func (c *subCtx) addMissing(name string) {
@@ -143,7 +144,7 @@ func (c *subCtx) replaceToken(buf *bytes.Buffer, repl string) {
 	}
 }
 
-func substitutePayload(src []byte, md protoreflect.MessageDescriptor, vars map[string]string, allowPartial bool) (subResult, error) {
+func substitutePayload(src []byte, md protoreflect.MessageDescriptor, vars map[string]string, allowPartial bool, types *typeResolver) (subResult, error) {
 	src = bytes.TrimPrefix(src, []byte{0xEF, 0xBB, 0xBF})
 	if len(bytes.TrimSpace(src)) == 0 {
 		return subResult{}, fmt.Errorf("payload is empty")
@@ -159,6 +160,7 @@ func substitutePayload(src []byte, md protoreflect.MessageDescriptor, vars map[s
 		vars:         vars,
 		allowPartial: allowPartial,
 		missingSet:   map[string]bool{},
+		types:        types,
 	}
 	var buf bytes.Buffer
 	if err := rewriteValue(c, &buf, md, nil, false, false, false); err != nil {
@@ -216,6 +218,14 @@ func rewriteValue(c *subCtx, buf *bytes.Buffer, md protoreflect.MessageDescripto
 
 func rewriteObject(c *subCtx, buf *bytes.Buffer, md protoreflect.MessageDescriptor, fd protoreflect.FieldDescriptor, inAny, free bool) error {
 	modeAny, modeFree, childMD, mapVal := objectMode(md, fd, inAny, free)
+	if messageName(md, fd) == wktAny {
+		if url := peekAnyTypeURL(c.src, c.origAt, c.vars); url != "" {
+			if inner := messageFromURL(c.types, url); inner != nil {
+				childMD = inner
+				modeFree = false
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for c.dec.More() {
 		keyTok, err := c.token()
@@ -338,7 +348,7 @@ func writeStringValue(c *subCtx, buf *bytes.Buffer, s string, fd protoreflect.Fi
 	if whole := wholeVarRe.FindStringSubmatch(s); whole != nil {
 		name := strings.TrimSpace(whole[1])
 		if val, ok := c.vars[name]; ok {
-			if err := writeResolvedWhole(c, buf, val, fd, elem, inAny, free); err != nil {
+			if err := writeResolvedWhole(c, buf, val, fd, elem); err != nil {
 				return posWrap(c, err)
 			}
 			return nil
@@ -394,37 +404,31 @@ func checkUnresolved(name string, fieldExists, inAny bool) error {
 	return nil
 }
 
-func shouldEmitJSONBool(fd protoreflect.FieldDescriptor, elem, inAny, free bool) bool {
-	if fd != nil {
-		if !elem && (fd.IsList() || fd.IsMap()) {
-			return false
-		}
-		if fd.Kind() == protoreflect.BoolKind {
-			return true
-		}
-		if fd.Kind() == protoreflect.MessageKind && string(fd.Message().FullName()) == "google.protobuf.BoolValue" {
-			return true
-		}
+func shouldEmitJSONBool(fd protoreflect.FieldDescriptor, elem bool) bool {
+	if fd == nil {
 		return false
 	}
-	return inAny || free
+	if !elem && (fd.IsList() || fd.IsMap()) {
+		return false
+	}
+	if fd.Kind() == protoreflect.BoolKind {
+		return true
+	}
+	return fd.Kind() == protoreflect.MessageKind && string(fd.Message().FullName()) == "google.protobuf.BoolValue"
 }
 
-func writeResolvedWhole(c *subCtx, buf *bytes.Buffer, val string, fd protoreflect.FieldDescriptor, elem, inAny, free bool) error {
-	if shouldEmitJSONBool(fd, elem, inAny, free) {
+func writeResolvedWhole(c *subCtx, buf *bytes.Buffer, val string, fd protoreflect.FieldDescriptor, elem bool) error {
+	if shouldEmitJSONBool(fd, elem) {
 		b, err := strconv.ParseBool(val)
 		if err != nil {
-			if fd != nil {
-				return fmt.Errorf("bool placeholder did not resolve to true or false")
-			}
-		} else {
-			if b {
-				c.replaceToken(buf, "true")
-			} else {
-				c.replaceToken(buf, "false")
-			}
-			return nil
+			return fmt.Errorf("bool placeholder did not resolve to true or false")
 		}
+		if b {
+			c.replaceToken(buf, "true")
+		} else {
+			c.replaceToken(buf, "false")
+		}
+		return nil
 	}
 	enc, err := json.Marshal(val)
 	if err != nil {
@@ -432,6 +436,48 @@ func writeResolvedWhole(c *subCtx, buf *bytes.Buffer, val string, fd protoreflec
 	}
 	c.replaceToken(buf, string(enc))
 	return nil
+}
+
+func peekAnyTypeURL(src []byte, open int, vars map[string]string) string {
+	if open < 0 || open >= len(src) || src[open] != '{' {
+		return ""
+	}
+	dec := json.NewDecoder(bytes.NewReader(src[open:]))
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		return ""
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return ""
+	}
+	typeRaw, ok := obj["@type"]
+	if !ok {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(typeRaw, &s); err != nil {
+		return ""
+	}
+	if whole := wholeVarRe.FindStringSubmatch(s); whole != nil {
+		name := strings.TrimSpace(whole[1])
+		if val, ok := vars[name]; ok {
+			return val
+		}
+		return ""
+	}
+	return s
+}
+
+func messageFromURL(types *typeResolver, url string) protoreflect.MessageDescriptor {
+	if types == nil || url == "" {
+		return nil
+	}
+	mt, err := types.FindMessageByURL(url)
+	if err != nil || mt == nil {
+		return nil
+	}
+	return mt.Descriptor()
 }
 
 func writeStandIn(c *subCtx, buf *bytes.Buffer, fd protoreflect.FieldDescriptor, free, elem bool) error {

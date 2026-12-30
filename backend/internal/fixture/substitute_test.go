@@ -18,7 +18,7 @@ func TestSubstituteJSONEscapesQuotes(t *testing.T) {
 	raw := []byte(`{"user":{"firstName":"{{NAME}}"}}`)
 	res, err := substitutePayload(raw, md.Input(), map[string]string{
 		"NAME": `", "lastName": "injected`,
-	}, false)
+	}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestSubstituteOnlyStringValues(t *testing.T) {
 	res, err := substitutePayload(raw, md.Input(), map[string]string{
 		"KEY":  "id",
 		"NAME": "Ada",
-	}, false)
+	}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestSubstituteBoolWholeValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := []byte(`{"sendWelcomeEmail":"{{FLAG}}"}`)
-	res, err := substitutePayload(raw, md.Input(), map[string]string{"FLAG": "true"}, false)
+	res, err := substitutePayload(raw, md.Input(), map[string]string{"FLAG": "true"}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestSubstituteNumberAndEnumStayStrings(t *testing.T) {
 		"AGE":    "30",
 		"STATUS": "USER_STATUS_ACTIVE",
 		"TS":     "2020-01-02T03:04:05Z",
-	}, false)
+	}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestUnresolvedVariablesFailByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := []byte(`{"user":{"id":"{{USER_ID}}","email":"{{EMAIL}}"}}`)
-	_, err = substitutePayload(raw, md.Input(), nil, false)
+	_, err = substitutePayload(raw, md.Input(), nil, false, nil)
 	if err == nil {
 		t.Fatal("expected unresolved error")
 	}
@@ -116,7 +116,7 @@ func TestAllowPartialStandIns(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := []byte(`{"user":{"id":"{{USER_ID}}","age":"{{AGE}}","isActive":"{{ACTIVE}}","status":"{{STATUS}}"},"sendWelcomeEmail":"{{FLAG}}"}`)
-	res, err := substitutePayload(raw, md.Input(), nil, true)
+	res, err := substitutePayload(raw, md.Input(), nil, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestDuplicateKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := []byte(`{"user":{"id":"a","id":"b"}}`)
-	_, err = substitutePayload(raw, md.Input(), nil, false)
+	_, err = substitutePayload(raw, md.Input(), nil, false, nil)
 	if err == nil {
 		t.Fatal("expected duplicate key error")
 	}
@@ -153,7 +153,7 @@ func TestSubstitutePreservesUnmodifiedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := []byte("{\n  \"user\": {\n    \"id\": \"ada\"\n  }\n}\n")
-	res, err := substitutePayload(raw, md.Input(), nil, false)
+	res, err := substitutePayload(raw, md.Input(), nil, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestSpacedPlaceholder(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := []byte(`{"user":{"id":"{{ USER_ID }}"}}`)
-	res, err := substitutePayload(raw, md.Input(), map[string]string{"USER_ID": "u-1"}, false)
+	res, err := substitutePayload(raw, md.Input(), map[string]string{"USER_ID": "u-1"}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
