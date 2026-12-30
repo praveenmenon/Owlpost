@@ -49,6 +49,39 @@ func (s *Service) GetMethodDescriptor(fullMethod string) (protoreflect.MethodDes
 	return s.getMethodDescriptorLocked(fullMethod)
 }
 
+// RangeFiles calls fn for each compiled file descriptor, including import
+// dependencies. Returning false from fn stops the walk.
+func (s *Service) RangeFiles(fn func(protoreflect.FileDescriptor) bool) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	seen := map[string]bool{}
+	stop := false
+	if s.files != nil {
+		s.files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+			seen[fd.Path()] = true
+			if !fn(fd) {
+				stop = true
+				return false
+			}
+			return true
+		})
+	}
+	if stop {
+		return
+	}
+	for _, fd := range s.descFiles {
+		if seen[fd.Path()] {
+			continue
+		}
+		if !fn(fd) {
+			return
+		}
+	}
+}
+
 func (s *Service) getMethodDescriptorLocked(fullMethod string) (protoreflect.MethodDescriptor, error) {
 	service, method, err := ParseRPCName(fullMethod)
 	if err != nil {
