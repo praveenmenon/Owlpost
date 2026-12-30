@@ -64,15 +64,33 @@ export function isInsideDir(dir: string, target: string): boolean {
 
 export function assertInsideDir(dir: string, target: string): void {
   const dest = path.resolve(target);
-  const parent = path.dirname(dest);
-  if (!isInsideDir(dir, dest) && !isInsideDir(dir, parent) && path.resolve(parent) !== dir) {
-    throw new Error("path is outside the fixture directory");
-  }
-  if (fs.existsSync(dest)) {
-    const real = fs.realpathSync(dest);
-    if (!isInsideDir(dir, real)) {
-      throw new Error("path is outside the fixture directory");
+  let cur = dest;
+  for (;;) {
+    if (fs.existsSync(cur)) {
+      let real: string;
+      try {
+        real = fs.realpathSync(cur);
+      } catch {
+        throw new Error("path is outside the fixture directory");
+      }
+      if (!isInsideDir(dir, real) && real !== dir) {
+        throw new Error("path is outside the fixture directory");
+      }
+      const suffix = path.relative(cur, dest);
+      const resolved = suffix ? path.resolve(real, suffix) : real;
+      if (!isInsideDir(dir, resolved) && resolved !== dir) {
+        throw new Error("path is outside the fixture directory");
+      }
+      return;
     }
+    const parent = path.dirname(cur);
+    if (parent === cur) {
+      if (!isInsideDir(dir, dest) && dest !== dir) {
+        throw new Error("path is outside the fixture directory");
+      }
+      return;
+    }
+    cur = parent;
   }
 }
 
@@ -149,8 +167,47 @@ export type InspectedManifest = {
   payloads: string[];
 };
 
+function stripYamlLineComment(line: string): string {
+  const trimmed = line.trimStart();
+  if (trimmed.startsWith("#")) return line;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (inSingle) {
+      if (c === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (c === "\\") {
+        i += 1;
+        continue;
+      }
+      if (c === '"') inDouble = false;
+      continue;
+    }
+    if (c === "'") {
+      inSingle = true;
+      continue;
+    }
+    if (c === '"') {
+      inDouble = true;
+      continue;
+    }
+    if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i).trimEnd();
+    }
+  }
+  return line;
+}
+
+/** Drop unquoted `#` comments so yaml-lite can read manifests the Go parser accepts. */
+export function stripYamlInlineComments(text: string): string {
+  return text.split(/\r?\n/).map(stripYamlLineComment).join("\n");
+}
+
 export function inspectManifestText(text: string): InspectedManifest {
-  const parsed = parseYaml(text);
+  const parsed = parseYaml(stripYamlInlineComments(text));
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("owlpost.yaml is not a mapping");
   }
@@ -180,6 +237,18 @@ function stripProtoComments(src: string): string {
   return src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
 }
 
+function matchingBrace(src: string, openIdx: number): number {
+  let depth = 0;
+  for (let i = openIdx; i < src.length; i++) {
+    if (src[i] === "{") depth += 1;
+    else if (src[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 export function protoTextProvidesRpc(text: string, rpc: string): boolean {
   const name = rpc.trim().replace(/^\/+/, "");
   const slash = name.lastIndexOf("/");
@@ -194,8 +263,20 @@ export function protoTextProvidesRpc(text: string, rpc: string): boolean {
   if (pkg && !new RegExp(`(^|\\s)package\\s+${escapeRegExp(pkg)}\\s*;`).test(body)) {
     return false;
   }
-  if (!new RegExp(`\\bservice\\s+${escapeRegExp(service)}\\b`).test(body)) return false;
-  return new RegExp(`\\brpc\\s+${escapeRegExp(method)}\\b`).test(body);
+  const serviceRe = new RegExp(`\\bservice\\s+${escapeRegExp(service)}\\s*\\{`);
+  const rpcRe = new RegExp(`\\brpc\\s+${escapeRegExp(method)}\\b`);
+  let from = 0;
+  let match: RegExpExecArray | null;
+  const scoped = body;
+  while ((match = serviceRe.exec(scoped.slice(from)))) {
+    const open = from + match.index + match[0].length - 1;
+    const close = matchingBrace(body, open);
+    if (close < 0) return false;
+    if (rpcRe.test(body.slice(open, close))) return true;
+    from = close + 1;
+    serviceRe.lastIndex = 0;
+  }
+  return false;
 }
 
 function escapeRegExp(s: string): string {
@@ -339,6 +420,50 @@ export function inspectFixtureDirectory(
   }
 }
 
+/** File ops used by writeFixtureExport. Tests may stub replaceFile. */
+export const fixtureExportIO = {
+  replaceFile(temp: string, dest: string): void {
+    try {
+      fs.renameSync(temp, dest);
+    } catch {
+      fs.copyFileSync(temp, dest);
+      fs.unlinkSync(temp);
+    }
+  },
+};
+
+function restoreExportFiles(
+  committed: string[],
+  backups: { dest: string; bak: string }[],
+  temps: string[],
+): void {
+  const backed = new Set(backups.map((b) => b.dest));
+  for (const b of backups) {
+    try {
+      if (!fs.existsSync(b.bak)) continue;
+      if (fs.existsSync(b.dest)) fs.unlinkSync(b.dest);
+      fs.renameSync(b.bak, b.dest);
+    } catch {
+      // ignore restore
+    }
+  }
+  for (const dest of committed) {
+    if (backed.has(dest)) continue;
+    try {
+      if (fs.existsSync(dest)) fs.unlinkSync(dest);
+    } catch {
+      // ignore restore
+    }
+  }
+  for (const temp of temps) {
+    try {
+      if (fs.existsSync(temp)) fs.unlinkSync(temp);
+    } catch {
+      // ignore cleanup
+    }
+  }
+}
+
 export function writeFixtureExport(input: WriteFixtureExportInput): {
   ok: true;
   dir: string;
@@ -370,30 +495,39 @@ export function writeFixtureExport(input: WriteFixtureExportInput): {
   }
 
   const temps: string[] = [];
+  const backups: { dest: string; bak: string }[] = [];
+  const committed: string[] = [];
   try {
     for (const item of planned) {
       fs.writeFileSync(item.temp, item.content, { encoding: "utf8", flag: "wx" });
       temps.push(item.temp);
     }
+    for (const item of planned) {
+      if (!fs.existsSync(item.dest)) continue;
+      const bak = `${item.dest}.owlpost-bak-${process.pid}`;
+      assertInsideDir(realDir, bak);
+      if (fs.existsSync(bak)) fs.unlinkSync(bak);
+      fs.renameSync(item.dest, bak);
+      backups.push({ dest: item.dest, bak });
+    }
     const written: string[] = [];
     for (const item of planned) {
-      try {
-        fs.renameSync(item.temp, item.dest);
-      } catch {
-        fs.copyFileSync(item.temp, item.dest);
-        fs.unlinkSync(item.temp);
-      }
+      fixtureExportIO.replaceFile(item.temp, item.dest);
+      const tempIdx = temps.indexOf(item.temp);
+      if (tempIdx >= 0) temps.splice(tempIdx, 1);
       written.push(item.dest);
+      committed.push(item.dest);
+    }
+    for (const b of backups) {
+      try {
+        if (fs.existsSync(b.bak)) fs.unlinkSync(b.bak);
+      } catch {
+        // ignore backup cleanup
+      }
     }
     return { ok: true, dir: realDir, written };
   } catch (err) {
-    for (const temp of temps) {
-      try {
-        if (fs.existsSync(temp)) fs.unlinkSync(temp);
-      } catch {
-        // ignore cleanup
-      }
-    }
+    restoreExportFiles(committed, backups, temps);
     throw err;
   }
 }

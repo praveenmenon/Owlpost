@@ -9,7 +9,9 @@ const path = require("node:path");
 const {
   cleanExportRelativePath,
   findGitRoot,
+  fixtureExportIO,
   inspectFixtureDirectory,
+  inspectManifestText,
   protoTextProvidesRpc,
   relativeProtoPath,
   writeFixtureExport,
@@ -146,6 +148,113 @@ service OrderService {
 `;
   assert.equal(protoTextProvidesRpc(proto, "orders.v1.OrderService/CreateOrder"), true);
   assert.equal(protoTextProvidesRpc(proto, "orders.v1.OrderService/GetOrder"), false);
+});
+
+test("protoTextProvidesRpc requires the method to belong to the named service", () => {
+  const proto = `
+syntax = "proto3";
+package p;
+service A {
+  rpc Foo (Req) returns (Res);
+}
+service B {
+  rpc Bar (Req) returns (Res);
+}
+`;
+  assert.equal(protoTextProvidesRpc(proto, "p.A/Foo"), true);
+  assert.equal(protoTextProvidesRpc(proto, "p.B/Bar"), true);
+  assert.equal(protoTextProvidesRpc(proto, "p.A/Bar"), false);
+  assert.equal(protoTextProvidesRpc(proto, "p.B/Foo"), false);
+});
+
+test("inspectManifestText ignores inline comments on protoPaths", () => {
+  const inspected = inspectManifestText(`version: 1
+protoPaths:
+  - ../proto # shared definitions
+fixtures:
+  - payload: a.json
+    rpc: demo.v1.S/M
+`);
+  assert.deepEqual(inspected.protoPaths, ["../proto"]);
+});
+
+test("inspectFixtureDirectory treats commented protoPaths as providing the RPC", () => {
+  const dir = tempDir();
+  const protoDir = path.join(dir, "proto");
+  writeTree(protoDir, {
+    "s.proto": `syntax = "proto3";
+package demo.v1;
+service S {
+  rpc M (Req) returns (Res);
+}
+`,
+  });
+  const fixtures = path.join(dir, "fixtures");
+  fs.mkdirSync(fixtures);
+  fs.writeFileSync(
+    path.join(fixtures, FIXTURE_MANIFEST_NAME),
+    `version: 1
+protoPaths:
+  - ../proto # shared definitions
+fixtures:
+  - payload: a.json
+    rpc: demo.v1.S/M
+`,
+  );
+  const info = inspectFixtureDirectory({
+    dir: fixtures,
+    rpc: "demo.v1.S/M",
+    payload: "a.json",
+  });
+  assert.deepEqual(info.protoPaths, ["../proto"]);
+  assert.equal(info.protoPathsProvideRpc, true);
+});
+
+test("writeFixtureExport refuses a dest whose parent symlink escapes the directory", () => {
+  const dir = tempDir();
+  const outside = tempDir();
+  const linked = path.join(dir, "linked");
+  fs.symlinkSync(outside, linked);
+  assert.throws(() =>
+    writeFixtureExport({
+      dir,
+      files: [{ relativePath: "linked/leak.json", content: "secret\n" }],
+    }),
+  );
+  assert.equal(fs.existsSync(path.join(outside, "leak.json")), false);
+  assert.equal(fs.existsSync(path.join(outside, `leak.json.owlpost-tmp-${process.pid}`)), false);
+});
+
+test("writeFixtureExport restores earlier files if a later replace fails", () => {
+  const dir = tempDir();
+  const payload = path.join(dir, "create-order.json");
+  const manifest = path.join(dir, FIXTURE_MANIFEST_NAME);
+  fs.writeFileSync(payload, '{"old":true}\n');
+  fs.writeFileSync(manifest, "version: 1\n");
+  const orig = fixtureExportIO.replaceFile;
+  let calls = 0;
+  fixtureExportIO.replaceFile = (temp, dest) => {
+    calls += 1;
+    if (calls === 2) throw new Error("simulated replace failure");
+    return orig(temp, dest);
+  };
+  try {
+    assert.throws(() =>
+      writeFixtureExport({
+        dir,
+        files: [
+          { relativePath: "create-order.json", content: '{"new":true}\n' },
+          { relativePath: FIXTURE_MANIFEST_NAME, content: "version: 2\n" },
+        ],
+      }),
+    );
+  } finally {
+    fixtureExportIO.replaceFile = orig;
+  }
+  assert.equal(fs.readFileSync(payload, "utf8"), '{"old":true}\n');
+  assert.equal(fs.readFileSync(manifest, "utf8"), "version: 1\n");
+  const leftovers = fs.readdirSync(dir).filter((n) => n.includes("owlpost-tmp") || n.includes("owlpost-bak"));
+  assert.deepEqual(leftovers, []);
 });
 
 test("protoPathsProvideRpc is true when the RPC is under a relative proto path", () => {

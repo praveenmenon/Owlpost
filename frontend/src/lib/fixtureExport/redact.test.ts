@@ -62,8 +62,49 @@ describe('redactFixtureExport', () => {
 
   it('replaces an array-element credential and does not leak the canary', () => {
     const r = redactFixtureExport(`{"items":["Bearer abc"]}\n`, [], []);
-    expect(r.json).toBe('{"items":["Bearer {{VALUE}}"]}\n');
+    expect(r.json).toContain('Bearer {{ITEMS}}');
     expect(r.json).not.toContain('Bearer abc');
+  });
+
+  it('redacts repeated and map name-only secrets', () => {
+    const json = `${JSON.stringify(
+      {
+        password: ['public-example', 'other-password'],
+        api_key: { alice: 'alice-secret', bob: 'bob-secret' },
+      },
+      null,
+      2,
+    )}\n`;
+    const r = redactFixtureExport(json, [], []);
+    expect(r.json).not.toContain('public-example');
+    expect(r.json).not.toContain('other-password');
+    expect(r.json).not.toContain('alice-secret');
+    expect(r.json).not.toContain('bob-secret');
+    expect(r.clears.map((c) => c.key).sort()).toEqual(
+      ['api_key.alice', 'api_key.bob', 'password[0]', 'password[1]'].sort(),
+    );
+  });
+
+  it('keeps one nested field without unredacting another with the same name', () => {
+    const json = `${JSON.stringify(
+      {
+        first: { password: 'public-example' },
+        second: { password: 'real-secret' },
+      },
+      null,
+      2,
+    )}\n`;
+    const r = redactFixtureExport(json, [], []);
+    const first = r.clears.find((c) => c.key === 'first.password');
+    const second = r.clears.find((c) => c.key === 'second.password');
+    expect(first?.keepable).toBe(true);
+    expect(second?.keepable).toBe(true);
+    expect(fixtureClearId(first!)).not.toBe(fixtureClearId(second!));
+
+    const kept = redactFixtureExport(json, [], [], new Set([fixtureClearId(first!)]));
+    expect(kept.json).toContain('"password": "public-example"');
+    expect(kept.json).not.toContain('real-secret');
+    expect(kept.json).toContain('{{PASSWORD}}');
   });
 
   it('does not export a request URL', () => {
@@ -79,7 +120,7 @@ describe('redactFixtureExport', () => {
 
   it('warns when a sensitive key is not a string', () => {
     const r = redactFixtureExport('{"password":1234}\n', [], []);
-    expect(r.json).toContain('"password":1234');
+    expect(r.json).toContain('"password": 1234');
     expect(r.warnings.some((w) => w.kind === 'unredactable-secret')).toBe(true);
   });
 });

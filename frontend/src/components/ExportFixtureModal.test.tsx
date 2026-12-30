@@ -113,6 +113,33 @@ describe('ExportFixtureModal', () => {
     expect(container.querySelector('[data-testid="export-fixture-btn"]')).toBeTruthy();
   });
 
+  it('keeps Export enabled after a manifest parse error so another folder can be chosen', async () => {
+    inspectFixtureDirectory.mockResolvedValue({
+      dir: '/tmp/fx',
+      hasManifest: true,
+      parseError: 'owlpost.yaml is not a mapping',
+      manifestText: 'not-yaml',
+      metadata: {},
+      protoPaths: [],
+      payloads: [],
+      payloadExists: false,
+      protoPathsProvideRpc: null,
+    });
+    pickFixtureDirectory.mockResolvedValue({ canceled: false, dir: '/tmp/fx' });
+    await renderModal();
+    const btn = container.querySelector('[data-testid="export-fixture-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      btn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('Could not read owlpost.yaml');
+    const again = container.querySelector('[data-testid="export-fixture-btn"]') as HTMLButtonElement;
+    expect(again).toBeTruthy();
+    expect(again.disabled).toBe(false);
+    expect(writeFixtureExport).not.toHaveBeenCalled();
+  });
+
   it('does not write files when the directory picker is canceled', async () => {
     await renderModal();
     const btn = container.querySelector('[data-testid="export-fixture-btn"]') as HTMLButtonElement;

@@ -222,7 +222,7 @@ export const ExportFixtureModal: React.FC<ExportFixtureModalProps> = ({
       setInspect(info);
       if (info.parseError) {
         setError(`Could not read owlpost.yaml: ${info.parseError}`);
-        setPhase('error');
+        setPhase('preview');
         return;
       }
 
