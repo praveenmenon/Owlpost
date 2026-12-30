@@ -659,12 +659,34 @@ service Svc {
 		"rpc":     "convert.wktjson.Svc/Put",
 		"payload": "wkt.json",
 		"fields": []map[string]any{
-			{"path": "meta", "value": map[string]any{"theme": "dark"}},
-			{"path": "extra", "value": map[string]any{"nested": 1}},
+			{"path": "meta", "value": map[string]any{"theme": "dark", "fields": "keep", "stringValue": 2}},
+			{"path": "extra", "value": map[string]any{"nested": 1, "stringValue": 3}},
 		},
 	})
 	if ok.Code != http.StatusOK {
 		t.Fatalf("struct/value status=%d body=%s", ok.Code, ok.Body.String())
+	}
+	var res convertRes
+	if err := json.Unmarshal(ok.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(res.JSON), &payload); err != nil {
+		t.Fatal(err)
+	}
+	meta, _ := payload["meta"].(map[string]any)
+	if meta["theme"] != "dark" || meta["fields"] != "keep" {
+		t.Fatalf("struct JSON rewritten:\n%s", res.JSON)
+	}
+	if _, ok := meta["stringValue"]; !ok {
+		t.Fatalf("struct stringValue key dropped:\n%s", res.JSON)
+	}
+	extra, _ := payload["extra"].(map[string]any)
+	if extra["nested"] != float64(1) {
+		t.Fatalf("value nested rewritten:\n%s", res.JSON)
+	}
+	if extra["stringValue"] != float64(3) {
+		t.Fatalf("value stringValue stringified:\n%s", res.JSON)
 	}
 }
 
@@ -770,6 +792,120 @@ service Svc {
 	}
 	if !strings.Contains(res.JSON, `"meta": "{{META}}"`) {
 		t.Fatalf("struct placeholder:\n%s", res.JSON)
+	}
+}
+
+func TestFixtureConvert_ValueJSONStringParsed(t *testing.T) {
+	const proto = `syntax = "proto3";
+package convert.valuejson;
+import "google/protobuf/struct.proto";
+message Req {
+  google.protobuf.Value extra = 1;
+}
+service Svc {
+  rpc Put(Req) returns (Req);
+}
+`
+	router := newTestRouter(t)
+	loadConvertProto(t, router, "valuejson.proto", proto)
+	w := postConvert(t, router, map[string]any{
+		"rpc":     "convert.valuejson.Svc/Put",
+		"payload": "value.json",
+		"fields": []map[string]any{
+			{"path": "extra", "value": `{"nested":1,"role":"{{ROLE}}"}`},
+		},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var res convertRes
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(res.JSON), &payload); err != nil {
+		t.Fatal(err)
+	}
+	extra, _ := payload["extra"].(map[string]any)
+	if extra["nested"] != float64(1) {
+		t.Fatalf("value object string not parsed:\n%s", res.JSON)
+	}
+	if extra["role"] != "{{ROLE}}" {
+		t.Fatalf("nested value placeholder:\n%s", res.JSON)
+	}
+
+	arr := postConvert(t, router, map[string]any{
+		"rpc":     "convert.valuejson.Svc/Put",
+		"payload": "value.json",
+		"fields": []map[string]any{
+			{"path": "extra", "value": `[1,true]`},
+		},
+	})
+	if arr.Code != http.StatusOK {
+		t.Fatalf("array status=%d body=%s", arr.Code, arr.Body.String())
+	}
+	if err := json.Unmarshal(arr.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(res.JSON), &payload); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := payload["extra"].([]any)
+	if len(list) != 2 || list[0] != float64(1) || list[1] != true {
+		t.Fatalf("value array string not parsed:\n%s", res.JSON)
+	}
+}
+
+func TestFixtureConvert_MapTimestampPlaceholderDropped(t *testing.T) {
+	const proto = `syntax = "proto3";
+package convert.tmap;
+import "google/protobuf/timestamp.proto";
+message Req {
+  map<string, google.protobuf.Timestamp> events = 1;
+}
+service Svc {
+  rpc Put(Req) returns (Req);
+}
+`
+	router := newTestRouter(t)
+	loadConvertProto(t, router, "tmap.proto", proto)
+	w := postConvert(t, router, map[string]any{
+		"rpc":     "convert.tmap.Svc/Put",
+		"payload": "events.json",
+		"fields": []map[string]any{
+			{"path": "events", "value": map[string]any{
+				"created": map[string]any{"seconds": "{{TS}}", "nanos": 0},
+			}},
+		},
+	})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("placeholder status=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "field would be dropped") {
+		t.Fatalf("placeholder body=%s", w.Body.String())
+	}
+
+	ok := postConvert(t, router, map[string]any{
+		"rpc":     "convert.tmap.Svc/Put",
+		"payload": "events.json",
+		"fields": []map[string]any{
+			{"path": "events", "value": map[string]any{
+				"created": map[string]any{"seconds": 1577836800, "nanos": 0},
+			}},
+		},
+	})
+	if ok.Code != http.StatusOK {
+		t.Fatalf("canonical map timestamp status=%d body=%s", ok.Code, ok.Body.String())
+	}
+	var res convertRes
+	if err := json.Unmarshal(ok.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.JSON, `"seconds"`) || strings.Contains(res.JSON, "0001-01-01") {
+		t.Fatalf("map timestamp not encoded:\n%s", res.JSON)
+	}
+	if !strings.Contains(res.JSON, "2020-01-01T00:00:00") {
+		t.Fatalf("map timestamp missing RFC3339:\n%s", res.JSON)
 	}
 }
 

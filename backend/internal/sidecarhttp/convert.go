@@ -191,6 +191,9 @@ func prepareValue(fd protoreflect.FieldDescriptor, elem bool, v *any, jsonPath s
 		return restoreWhole(fd, elem, v, jsonPath, s, restores, seen)
 	}
 	*v = parseStructuredValue(fd, elem, *v)
+	if err := rejectWKTComponentPlaceholders(fd, *v, jsonPath); err != nil {
+		return err
+	}
 
 	if !elem && fd.IsList() {
 		arr, ok := asArray(*v)
@@ -461,6 +464,9 @@ func walkValue(fd protoreflect.FieldDescriptor, v any, path string, elem bool) e
 	if v == nil {
 		return nil
 	}
+	if err := rejectWKTComponentPlaceholders(fd, v, path); err != nil {
+		return err
+	}
 	if !elem && fd.IsList() {
 		arr, ok := asArray(v)
 		if !ok {
@@ -522,10 +528,42 @@ func parseStructuredValue(fd protoreflect.FieldDescriptor, elem bool, v any) any
 	case "google.protobuf.Struct", "google.protobuf.Any":
 		return parseJSONIfPrefix(s, '{')
 	case "google.protobuf.Value":
-		return v
+		str := strings.TrimSpace(s)
+		if str == "" {
+			return v
+		}
+		switch str[0] {
+		case '{':
+			return parseJSONIfPrefix(s, '{')
+		case '[':
+			return parseJSONIfPrefix(s, '[')
+		default:
+			return v
+		}
 	default:
 		return parseJSONIfPrefix(s, '{')
 	}
+}
+
+func rejectWKTComponentPlaceholders(fd protoreflect.FieldDescriptor, v any, path string) error {
+	if fd == nil || fd.Kind() != protoreflect.MessageKind {
+		return nil
+	}
+	switch string(fd.Message().FullName()) {
+	case "google.protobuf.Timestamp", "google.protobuf.Duration":
+	default:
+		return nil
+	}
+	obj, ok := asObject(v)
+	if !ok {
+		return nil
+	}
+	for _, key := range []string{"seconds", "nanos"} {
+		if valueHasPlaceholder(obj[key]) {
+			return fmt.Errorf("field would be dropped: %s", joinJSONPath(path, key))
+		}
+	}
+	return nil
 }
 
 func looksLikeJSONStructure(s string) bool {

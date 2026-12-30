@@ -327,6 +327,15 @@ func (s *Service) cleanBodyForProtobufWithDescriptor(md protoreflect.MessageDesc
 				continue
 			}
 			if fd.Kind() == protoreflect.MessageKind {
+				if isFreeFormJSONWKT(fd.Message()) && !fd.IsMap() {
+					continue
+				}
+				if fd.IsMap() {
+					mapValueFd := fd.MapValue()
+					if mapValueFd.Kind() == protoreflect.MessageKind && isFreeFormJSONWKT(mapValueFd.Message()) {
+						continue
+					}
+				}
 				childMd := fd.Message()
 				// Map value
 				if childMap, ok := val.(map[string]interface{}); ok {
@@ -375,31 +384,19 @@ func (s *Service) transformWellKnownTypesForJSON(md protoreflect.MessageDescript
 			childMd := fd.Message()
 			fullName := string(childMd.FullName())
 
+			if isFreeFormJSONWKT(childMd) && !fd.IsMap() {
+				continue
+			}
+
 			// Handle google.protobuf.Timestamp
 			if fullName == "google.protobuf.Timestamp" {
 				switch vv := val.(type) {
 				case map[string]interface{}:
-					seconds := extractInt64(vv["seconds"]) // default 0 if missing
-					nanos := extractInt64(vv["nanos"])     // default 0 if missing
-					if nanos < 0 {
-						nanos = 0
-					}
-					if nanos > 999999999 {
-						nanos = 999999999
-					}
-					m[jsonName] = time.Unix(seconds, nanos).UTC().Format(time.RFC3339Nano)
+					m[jsonName] = timestampObjectToRFC3339(vv)
 				case []interface{}:
 					for idx, item := range vv {
 						if itemMap, ok := item.(map[string]interface{}); ok {
-							seconds := extractInt64(itemMap["seconds"]) // default 0 if missing
-							nanos := extractInt64(itemMap["nanos"])     // default 0 if missing
-							if nanos < 0 {
-								nanos = 0
-							}
-							if nanos > 999999999 {
-								nanos = 999999999
-							}
-							vv[idx] = time.Unix(seconds, nanos).UTC().Format(time.RFC3339Nano)
+							vv[idx] = timestampObjectToRFC3339(itemMap)
 						}
 					}
 					m[jsonName] = vv
@@ -415,8 +412,20 @@ func (s *Service) transformWellKnownTypesForJSON(md protoreflect.MessageDescript
 				mapValueFd := fd.MapValue()
 				if mapValueFd.Kind() == protoreflect.MessageKind {
 					mapValueMd := mapValueFd.Message()
+					if isFreeFormJSONWKT(mapValueMd) {
+						continue
+					}
 					switch typed := val.(type) {
 					case map[string]interface{}:
+						if string(mapValueMd.FullName()) == "google.protobuf.Timestamp" {
+							for mapKey, mapVal := range typed {
+								if mapValMap, ok := mapVal.(map[string]interface{}); ok {
+									typed[mapKey] = timestampObjectToRFC3339(mapValMap)
+								}
+							}
+							m[jsonName] = typed
+							continue
+						}
 						// Iterate over map entries and transform each value
 						for mapKey, mapVal := range typed {
 							if mapValMap, ok := mapVal.(map[string]interface{}); ok {
@@ -497,11 +506,17 @@ func (s *Service) coerceJSONTypesToProtoKinds(md protoreflect.MessageDescriptor,
 			}
 		case protoreflect.MessageKind:
 			childMd := fd.Message()
+			if !fd.IsMap() && isFreeFormJSONWKT(childMd) {
+				continue
+			}
 			// Check if this is a map field
 			if fd.IsMap() {
 				// For map fields, iterate over map values and coerce each value
 				mapValueFd := fd.MapValue()
 				if mapValueFd.Kind() == protoreflect.MessageKind {
+					if isFreeFormJSONWKT(mapValueFd.Message()) {
+						continue
+					}
 					mapValueMd := mapValueFd.Message()
 					switch typed := val.(type) {
 					case map[string]interface{}:
@@ -549,6 +564,30 @@ func (s *Service) coerceJSONTypesToProtoKinds(md protoreflect.MessageDescriptor,
 			}
 		}
 	}
+}
+
+func isFreeFormJSONWKT(md protoreflect.MessageDescriptor) bool {
+	if md == nil {
+		return false
+	}
+	switch string(md.FullName()) {
+	case "google.protobuf.Struct", "google.protobuf.Value", "google.protobuf.ListValue", "google.protobuf.Any":
+		return true
+	default:
+		return false
+	}
+}
+
+func timestampObjectToRFC3339(vv map[string]interface{}) string {
+	seconds := extractInt64(vv["seconds"]) // default 0 if missing
+	nanos := extractInt64(vv["nanos"])     // default 0 if missing
+	if nanos < 0 {
+		nanos = 0
+	}
+	if nanos > 999999999 {
+		nanos = 999999999
+	}
+	return time.Unix(seconds, nanos).UTC().Format(time.RFC3339Nano)
 }
 
 // extractInt64 converts various numeric JSON representations into int64.
