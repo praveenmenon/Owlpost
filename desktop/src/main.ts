@@ -2927,19 +2927,6 @@ app.whenReady().then(async () => {
     await loadWorkspaceProtosIntoSidecar();
   }
 
-  void Promise.resolve()
-    .then(() => refreshCliInstall(desktopCliHost()))
-    .then((result) => {
-      if (result.error) {
-        log.warn("[cli-install] background refresh failed:", result.error);
-      } else if (result.updated) {
-        log.info("[cli-install] refreshed installed owlpost command");
-      }
-    })
-    .catch((err: unknown) => {
-      log.warn("[cli-install] background refresh failed:", err);
-    });
-
   initialAppPath = await resolveInitialPath();
   
   if (!ipcHandlersRegistered) {
@@ -2971,6 +2958,21 @@ app.whenReady().then(async () => {
   
   await createWindow(initialAppPath);
   await drainDeepLinkQueue();
+
+  setImmediate(() => {
+    void Promise.resolve()
+      .then(() => refreshCliInstall(desktopCliHost()))
+      .then((result) => {
+        if (result.error) {
+          log.warn("[cli-install] background refresh failed:", result.error);
+        } else if (result.updated) {
+          log.info("[cli-install] refreshed installed owlpost command");
+        }
+      })
+      .catch((err: unknown) => {
+        log.warn("[cli-install] background refresh failed:", err);
+      });
+  });
 });
 }
 

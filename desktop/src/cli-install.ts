@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 export type CliInstallPlatform = "darwin" | "win32" | "linux";
@@ -64,6 +65,8 @@ export interface CliInstallHost {
   canWrite?: (dir: string) => boolean;
   elevateSymlink?: (target: string, dest: string) => void;
   elevateUnlink?: (dest: string) => void;
+  /** Extra directories to scan for another owlpost (tests and well-known PATH dirs). */
+  extraPathDirs?: string[];
 }
 
 const RECORD_NAME = "cli-install.json";
@@ -265,6 +268,24 @@ export function uninstallCli(host: CliInstallHost): CliInstallActionResult {
 /** Refresh an OwlPost-owned install. Failures never throw. */
 export function refreshCliInstall(host: CliInstallHost): CliInstallActionResult {
   try {
+    if (!readRecord(host.userDataDir)) {
+      const resolved = resolveDest(host);
+      return {
+        ok: true,
+        updated: false,
+        status: status({
+          state: "not_installed",
+          installedPath: null,
+          conflictPath: null,
+          pathHint: null,
+          message: "The owlpost command is not installed.",
+          canInstall: true,
+          canRepair: false,
+          canUninstall: false,
+          method: resolved.method,
+        }),
+      };
+    }
     const current = getCliInstallStatus(host);
     if (current.state !== "outdated" && current.state !== "needs_repair") {
       return { ok: true, status: current, updated: false };
@@ -310,8 +331,6 @@ function placeCli(
         error: `Another owlpost already exists at ${resolved.destPath}.`,
       };
     }
-    ensureDest(host, resolved, sidecar, opts.elevate);
-    const pathChange = maybeAddWindowsPath(host, resolved);
     const record: CliInstallRecord = {
       version: 1,
       platform: host.platform,
@@ -329,9 +348,15 @@ function placeCli(
     }
     if (resolved.pathEntry) {
       record.pathEntry = resolved.pathEntry;
-      record.addedPath = Boolean(previous?.addedPath) || pathChange.added;
+      record.addedPath = Boolean(previous?.addedPath);
     }
     writeRecord(host.userDataDir, record);
+    ensureDest(host, resolved, sidecar, opts.elevate);
+    const pathChange = maybeAddWindowsPath(host, resolved);
+    if (resolved.pathEntry) {
+      record.addedPath = Boolean(previous?.addedPath) || pathChange.added;
+      writeRecord(host.userDataDir, record);
+    }
     return { ok: true, status: getCliInstallStatus(host) };
   } catch (err) {
     return {
@@ -441,14 +466,14 @@ function isOwnedDestination(
   destPath: string,
   record: CliInstallRecord | null,
 ): boolean {
-  if (!record) {
+  if (!destExists(destPath)) {
     return false;
+  }
+  if (!record) {
+    return destMatchesSidecar(host, destPath);
   }
   const win = host.platform === "win32";
   if (!samePath(record.installedPath, destPath, win)) {
-    return false;
-  }
-  if (!destExists(destPath)) {
     return false;
   }
   let st: fs.Stats;
@@ -489,6 +514,29 @@ function isOwnedDestination(
   return false;
 }
 
+function destMatchesSidecar(host: CliInstallHost, destPath: string): boolean {
+  if (!host.sidecarPath) {
+    return false;
+  }
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(destPath);
+  } catch {
+    return false;
+  }
+  const win = host.platform === "win32";
+  if (st.isSymbolicLink()) {
+    const target = resolveSymlinkTarget(destPath);
+    return Boolean(target && samePath(target, path.normalize(host.sidecarPath), win));
+  }
+  if (!st.isFile()) {
+    return false;
+  }
+  const destHash = fileSha256(destPath);
+  const sidecarHash = fileSha256(host.sidecarPath);
+  return Boolean(destHash && sidecarHash && destHash === sidecarHash);
+}
+
 function isOutdated(
   host: CliInstallHost,
   resolved: { destPath: string; method: CliInstallMethod },
@@ -516,7 +564,7 @@ function findConflict(
   if (destExists(resolved.destPath) && !ownedDest) {
     return resolved.destPath;
   }
-  const dirs = splitPath(host.envPath, pathDelim(host));
+  const dirs = pathSearchDirs(host);
   let seenDestDir = false;
   for (const dir of dirs) {
     if (!dir) {
@@ -552,7 +600,55 @@ function findConflict(
       return found;
     }
   }
+  for (const dir of extraConflictDirs(host, dirs)) {
+    if (samePath(dir, resolved.destDir, win)) {
+      continue;
+    }
+    const found = owlpostInDir(dir, host.platform);
+    if (!found) {
+      continue;
+    }
+    if (ownedDest && samePath(found, resolved.destPath, win)) {
+      continue;
+    }
+    return found;
+  }
   return null;
+}
+
+function pathSearchDirs(host: CliInstallHost): string[] {
+  const delim = pathDelim(host);
+  const dirs = splitPath(host.envPath, delim);
+  if (host.platform === "win32" && host.getUserPath) {
+    dirs.push(...splitPath(host.getUserPath(), delim));
+  }
+  return dirs;
+}
+
+function extraConflictDirs(host: CliInstallHost, already: string[]): string[] {
+  const win = host.platform === "win32";
+  const extras = host.extraPathDirs ?? (host.destDir ? [] : defaultExtraPathDirs(host));
+  return extras.filter((dir) => dir && !already.some((seen) => seen && samePath(seen, dir, win)));
+}
+
+function defaultExtraPathDirs(host: CliInstallHost): string[] {
+  if (host.platform === "darwin") {
+    return [
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      path.join(host.homedir, ".local", "bin"),
+      path.join(host.homedir, "bin"),
+    ];
+  }
+  if (host.platform === "linux") {
+    return [
+      path.join(host.homedir, ".local", "bin"),
+      path.join(host.homedir, "bin"),
+      "/usr/local/bin",
+      "/usr/bin",
+    ];
+  }
+  return [];
 }
 
 function owlpostInDir(dir: string, platform: CliInstallPlatform): string | null {
@@ -585,15 +681,18 @@ function pathHintFor(
     const onProcessPath = splitPath(host.envPath, delim).some((dir) =>
       samePath(dir, resolved.destDir, true),
     );
-    const userPath = host.getUserPath?.() ?? "";
-    const onUserPath = splitPath(userPath, delim).some((dir) =>
-      samePath(dir, resolved.destDir, true),
-    );
     if (!onProcessPath) {
+      const userPath = host.getUserPath?.() ?? "";
+      const onUserPath = splitPath(userPath, delim).some((dir) =>
+        samePath(dir, resolved.destDir, true),
+      );
       return onUserPath
         ? "Open a new terminal so PATH picks up the owlpost command."
         : `OwlPost will add ${resolved.destDir} to your user PATH.`;
     }
+    return null;
+  }
+  if (host.platform === "darwin" && samePath(resolved.destDir, "/usr/local/bin", false)) {
     return null;
   }
   const onPath = splitPath(host.envPath, pathDelim(host)).some((dir) =>
@@ -770,24 +869,47 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+const WINDOWS_GET_USER_PATH_COMMAND = [
+  "$ErrorActionPreference='Stop'",
+  "$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')",
+  "if(-not $key){ [IO.File]::WriteAllText($env:OWLPOST_PATH_FILE,'',[Text.UTF8Encoding]::new($false)); return }",
+  "$val=$key.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)",
+  "$key.Close()",
+  "[IO.File]::WriteAllText($env:OWLPOST_PATH_FILE,[string]$val,[Text.UTF8Encoding]::new($false))",
+].join(";");
+
+const WINDOWS_SET_USER_PATH_COMMAND = [
+  "$ErrorActionPreference='Stop'",
+  "$key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)",
+  "if(-not $key){ throw 'Cannot open HKCU Environment' }",
+  "$kind=[Microsoft.Win32.RegistryValueKind]::ExpandString",
+  "try { $existing=$key.GetValueKind('Path'); if($existing -eq [Microsoft.Win32.RegistryValueKind]::String -or $existing -eq [Microsoft.Win32.RegistryValueKind]::ExpandString){ $kind=$existing } } catch {}",
+  "$key.SetValue('Path',$env:OWLPOST_PATH_VALUE,$kind)",
+  "$key.Close()",
+  "Add-Type -Namespace OwlpostWin -Name Native -MemberDefinition '[DllImport(\"user32.dll\",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd,uint Msg,UIntPtr wParam,string lParam,uint fuFlags,uint uTimeout,out UIntPtr lpdwResult);' -ErrorAction SilentlyContinue",
+  "$r=[UIntPtr]::Zero",
+  "[void][OwlpostWin.Native]::SendMessageTimeout([IntPtr]0xffff,0x1A,[UIntPtr]::Zero,'Environment',2,5000,[ref]$r)",
+].join(";");
+
 function windowsGetUserPath(): string {
-  const out = execFileSync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetEnvironmentVariable('Path','User')"],
-    { encoding: "utf8", windowsHide: true },
-  );
-  return String(out ?? "").replace(/\r?\n/g, "").trimEnd();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "owlpost-path-"));
+  const file = path.join(dir, "path.txt");
+  try {
+    execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_GET_USER_PATH_COMMAND], {
+      encoding: "utf8",
+      windowsHide: true,
+      env: { ...process.env, OWLPOST_PATH_FILE: file },
+    });
+    return fs.readFileSync(file, "utf8").replace(/\r?\n/g, "").trimEnd();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function windowsSetUserPath(value: string): void {
   execFileSync(
     "powershell.exe",
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      "[Environment]::SetEnvironmentVariable('Path', $env:OWLPOST_PATH_VALUE, 'User')",
-    ],
+    ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_SET_USER_PATH_COMMAND],
     {
       encoding: "utf8",
       windowsHide: true,

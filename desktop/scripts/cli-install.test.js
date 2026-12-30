@@ -72,6 +72,7 @@ function makeFixture(opts = {}) {
     canWrite: opts.canWrite,
     elevateSymlink: opts.elevateSymlink,
     elevateUnlink: opts.elevateUnlink,
+    extraPathDirs: opts.extraPathDirs,
   };
 
   return {
@@ -436,6 +437,108 @@ test("macos uninstall uses elevation when dest dir is not writable", () => {
     assert.deepEqual(unlinked, [fx.destPath]);
     assert.equal(fs.existsSync(fx.destPath), false);
     assert.equal(fs.existsSync(cliInstallRecordPath(fx.userDataDir)), false);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("install recovers a sidecar-matching dest when the record is missing", () => {
+  const fx = makeFixture({ platform: "linux" });
+  try {
+    assert.equal(installCli(fx.host).ok, true);
+    fs.unlinkSync(cliInstallRecordPath(fx.userDataDir));
+    assert.equal(fs.readFileSync(fx.destPath, "utf8"), "sidecar-v1");
+    const status = getCliInstallStatus(fx.host);
+    assert.equal(status.state, "not_installed");
+    assert.equal(status.canInstall, true);
+
+    const recovered = installCli(fx.host);
+    assert.equal(recovered.ok, true, recovered.error);
+    assert.equal(recovered.status.state, "installed");
+    assert.equal(fs.readFileSync(fx.destPath, "utf8"), "sidecar-v1");
+    assert.equal(fs.existsSync(cliInstallRecordPath(fx.userDataDir)), true);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("record is written even when Windows PATH update fails", () => {
+  const fx = makeFixture({ platform: "win32", userPath: "C:\\existing\\bin" });
+  try {
+    const originalSet = fx.host.setUserPath;
+    fx.host.setUserPath = () => {
+      throw new Error("path write failed");
+    };
+    const failed = installCli(fx.host);
+    assert.equal(failed.ok, false);
+    assert.equal(fs.existsSync(fx.destPath), true);
+    assert.equal(fs.existsSync(cliInstallRecordPath(fx.userDataDir)), true);
+
+    fx.host.setUserPath = originalSet;
+    const repaired = repairCli(fx.host);
+    assert.equal(repaired.ok, true, repaired.error);
+    assert.equal(fx.getUserPath(), `C:\\existing\\bin;${fx.destDir}`);
+    const record = JSON.parse(fs.readFileSync(cliInstallRecordPath(fx.userDataDir), "utf8"));
+    assert.equal(record.addedPath, true);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("windows PATH updates keep unexpanded entries", () => {
+  const fx = makeFixture({ platform: "win32", userPath: "%USERPROFILE%\\Tools" });
+  try {
+    assert.equal(installCli(fx.host).ok, true);
+    assert.equal(fx.getUserPath(), `%USERPROFILE%\\Tools;${fx.destDir}`);
+    assert.equal(uninstallCli(fx.host).ok, true);
+    assert.equal(fx.getUserPath(), "%USERPROFILE%\\Tools");
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("background refresh skips PATH reads when nothing is installed", () => {
+  let reads = 0;
+  const fx = makeFixture({ platform: "win32" });
+  try {
+    fx.host.getUserPath = () => {
+      reads += 1;
+      return "";
+    };
+    const result = refreshCliInstall(fx.host);
+    assert.equal(result.ok, true);
+    assert.equal(result.updated, false);
+    assert.equal(result.status.state, "not_installed");
+    assert.equal(reads, 0);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("conflict also finds owlpost in well-known dirs missing from process PATH", () => {
+  const fx = makeFixture({ platform: "darwin" });
+  try {
+    const hidden = path.join(fx.extraPathDir, "owlpost");
+    fs.writeFileSync(hidden, "homebrew-owlpost");
+    fx.host.extraPathDirs = [fx.extraPathDir];
+    fx.host.envPath = fx.destDir;
+    const status = getCliInstallStatus(fx.host);
+    assert.equal(status.state, "conflict");
+    assert.equal(status.conflictPath, hidden);
+    assert.equal(installCli(fx.host).ok, false);
+    assert.equal(fs.existsSync(fx.destPath), false);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("macos does not hint PATH for /usr/local/bin", () => {
+  const fx = makeFixture({ platform: "darwin" });
+  try {
+    fx.host.destDir = "/usr/local/bin";
+    fx.host.envPath = "/usr/bin";
+    const status = getCliInstallStatus(fx.host);
+    assert.equal(status.pathHint, null);
   } finally {
     fx.cleanup();
   }
