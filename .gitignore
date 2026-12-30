@@ -139,6 +139,8 @@ temp/
 CONTEXT.md
 docs/*
 !docs/collection-format-v2.md
+!docs/fixtures-quickstart.md
+!docs/import-postman.md
 skills-lock.json
 
 # OS generated files

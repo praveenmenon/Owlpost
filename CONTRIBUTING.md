@@ -47,6 +47,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full picture.
 | --- | --- |
 | `backend/internal/registry` | Compiles `.proto` files and resolves imports (no `protoc`) |
 | `backend/internal/runner` | Executes HTTP and gRPC requests |
+| `backend/internal/fixture` | Fixture manifest, variable resolution, and strict payload prepare |
+| `backend/internal/cli` | `owlpost validate` and `owlpost run` |
+| `backend/cmd/owlpost` | Standalone CLI entry |
 | `backend/internal/localworkspace` | Go reader for `~/OwlPost` collections, protos, env files, and MCP variable resolution |
 | `backend/internal/mcp` | MCP tools: `owlpost_list_collections`, `owlpost_list_requests`, `owlpost_run_saved_request`, `owlpost_run_collection` |
 | `backend/internal/httpapi` | HTTP handlers for the signed-in `/api` |

@@ -1,4 +1,4 @@
-.PHONY: help build clean test dev backend frontend desktop db-migrate db-migrate-soft check-dev-config check-dev-config-soft ensure-dev-db wait-for-backend install-deps install-frontend-deps install-desktop-deps build-sidecar test-desktop check audit audit-backend audit-frontend audit-desktop check-desktop-pack ci ci-strict check-backend-strict check-frontend-strict check-mod-tidy
+.PHONY: help build clean test dev backend frontend desktop db-migrate db-migrate-soft check-dev-config check-dev-config-soft ensure-dev-db wait-for-backend install-deps install-frontend-deps install-desktop-deps build-sidecar build-cli stage-cli-archives test-desktop check audit audit-backend audit-frontend audit-desktop check-desktop-pack ci ci-strict check-backend-strict check-frontend-strict check-mod-tidy
 
 # Default target
 help:
@@ -14,6 +14,8 @@ help:
 	@echo "Building:"
 	@echo "  build        - Build both backend binary and frontend assets"
 	@echo "  build-backend - Build only the backend binary"
+	@echo "  build-cli    - Cross-compile static owlpost CLI archives into dist/cli/"
+	@echo "  stage-cli-archives - Copy dist/cli archives into DEST for a desktop release"
 	@echo "  build-frontend - Build only the frontend assets"
 	@echo "  build-frontend-dev - Build frontend for development with GA4"
 	@echo "  build-frontend-test - Build frontend for test with GA4"
@@ -182,6 +184,15 @@ else
 endif
 	@echo "Sidecar binaries built: desktop/dist/sidecar/"
 
+build-cli:
+	@echo "Building static owlpost CLI archives..."
+	@./scripts/build-cli-archives.sh
+	@echo "CLI archives built: dist/cli/"
+
+# owlpost-ops: copy dist/cli into ARTIFACTS_DIR (merged desktop/release/) before publish-github-release.js
+stage-cli-archives:
+	@./scripts/stage-cli-archives.sh
+
 build-frontend:
 	@echo "Building Owlpost frontend..."
 	@cd frontend && npm run build
@@ -247,6 +258,7 @@ test-desktop: install-desktop-deps
 	@cd desktop && node scripts/startup-route.test.js
 	@cd desktop && node scripts/auth-handoff.test.js
 	@cd desktop && node scripts/deep-link.test.js
+	@cd desktop && node scripts/publish-github-release.test.js
 
 # Dependencies
 install-deps:
@@ -367,6 +379,8 @@ check-backend:
 	@echo "✓ Go vet passed"
 	@cd backend && go build -o /dev/null ./cmd/api
 	@echo "✓ Backend build check passed"
+	@cd backend && go build -o /dev/null ./cmd/owlpost
+	@echo "✓ CLI build check passed"
 	@echo ""
 
 # Quick check (frontend + desktop only, faster)
@@ -410,7 +424,7 @@ check-backend-strict:
 	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 	@cd backend && go vet ./...
 	@echo "✓ Go vet passed"
-	@cd backend && go build -o /dev/null ./cmd/api
+	@cd backend && go build -o /dev/null ./cmd/api ./cmd/owlpost
 	@echo "✓ Backend build check passed"
 	@$(MAKE) -s check-mod-tidy
 	@cd backend && go test -race ./...

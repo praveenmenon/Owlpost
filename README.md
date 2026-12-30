@@ -4,6 +4,8 @@
 
 Owlpost is a local-first HTTP and gRPC client built for Protocol Buffers. No account is required: download the desktop app, register or open your `.proto` files, and start sending requests. Saved collections live on disk in `~/OwlPost`, and AI agents can list and run them through MCP.
 
+Unary gRPC requests can also be committed as portable fixtures (beta) and checked with a standalone `owlpost` CLI. See [docs/fixtures-quickstart.md](docs/fixtures-quickstart.md).
+
 ![Owlpost, dark](frontend/public/assets/app-hero-dark.png)
 ![Owlpost, light](frontend/public/assets/app-hero.png)
 
@@ -13,7 +15,7 @@ Owlpost does not promise collections-in-Git yet. Local collections stay in `~/Ow
 
 ## What you need
 
-- Go 1.25
+- Go 1.26
 - Node.js 20
 - npm
 
@@ -42,6 +44,14 @@ To register your own `.proto`:
 3. Open the collection, click **Add request**, set a URL, choose the request message, and click **Send**.
 
 Collections, requests, and uploaded protos stay in `~/OwlPost`. Do not commit that directory.
+
+To validate the example fixtures without the desktop app:
+
+```bash
+( cd backend && go run ./cmd/owlpost validate ../examples/orders/fixtures )
+```
+
+Release archives are `owlpost-cli_<version>_<os>_<arch>` (`.tar.gz`, or `.zip` on Windows) on the desktop GitHub release, or `go install github.com/praveenmenon/Owlpost/backend/cmd/owlpost@main`.
 
 To produce an unsigned installer instead of a dev window:
 
@@ -106,6 +116,7 @@ make test    # backend, frontend, and desktop tests
 - `desktop/` — Electron shell and local sidecar launcher
 - `backend/cmd/api` — HTTP API
 - `backend/cmd/sidecar` — loopback API used by the desktop guest mode
+- `backend/cmd/owlpost` — standalone `owlpost validate` / `owlpost run` CLI
 - `backend/internal/httpapi` — HTTP handlers
 - `backend/internal/service` and domain packages — business logic
 - `backend/internal/repository` and domain repositories — SQL

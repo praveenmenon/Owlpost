@@ -1,0 +1,12 @@
+# Beta fixture format (v1). See docs/fixtures-quickstart.md.
+version: 1
+protoPaths:
+  - ../proto
+metadata:
+  authorization: "Bearer {{API_TOKEN}}"
+fixtures:
+  - payload: create-order.json
+    rpc: orders.v1.OrderService/CreateOrder
+  - payload: get-missing.json
+    rpc: orders.v1.OrderService/GetOrder
+    expect: NOT_FOUND

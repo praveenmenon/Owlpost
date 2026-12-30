@@ -11,6 +11,7 @@
  *   RELEASE_NOTES        - release body (optional)
  *   RELEASE_PRERELEASE   - "true" | "false"
  *   ARTIFACTS_DIR        - directory with merged desktop/release outputs
+ *                          (also CLI archives from make build-cli / stage-cli-archives)
  */
 
 const { spawnSync } = require("node:child_process");
@@ -110,14 +111,8 @@ function verifyArtifacts(artifactsDir) {
     console.log(`[publish] ✓ ${label}`);
   }
 
-  // Upload installers, manifests, blockmaps, and zips (skip .yaml builder metadata except manifests)
-  const uploadFiles = allFiles.filter((f) => {
-    const base = path.basename(f);
-    if (base.endsWith(".blockmap")) return true;
-    if (REQUIRED_MANIFESTS.includes(base)) return true;
-    if (/\.(dmg|exe|AppImage|zip)$/i.test(base)) return true;
-    return false;
-  });
+  // Upload installers, manifests, blockmaps, zips, and standalone CLI archives.
+  const uploadFiles = allFiles.filter((f) => isUploadableReleaseFile(path.basename(f)));
 
   if (uploadFiles.length === 0) {
     console.error("::error::No uploadable release files found after verification");
@@ -198,4 +193,21 @@ function main() {
   console.log("[publish] ✓ Release published successfully");
 }
 
-main();
+function isUploadableReleaseFile(base) {
+  if (base.endsWith(".blockmap")) return true;
+  if (REQUIRED_MANIFESTS.includes(base)) return true;
+  if (/\.(dmg|exe|AppImage|zip)$/i.test(base)) return true;
+  // Standalone CLI archives (make build-cli). Previously dropped with other .tar.gz files.
+  if (/^owlpost-cli_.*\.tar\.gz$/i.test(base)) return true;
+  if (/^owlpost-cli_.*_checksums\.txt$/i.test(base)) return true;
+  return false;
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  REQUIRED_MANIFESTS,
+  isUploadableReleaseFile,
+};
