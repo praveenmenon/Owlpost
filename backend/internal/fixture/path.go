@@ -63,13 +63,39 @@ func cleanRelative(p string) string {
 	return path.Clean(strings.TrimSpace(p))
 }
 
+// CleanPayloadPath validates a fixture payload path and returns the cleaned
+// relative form used as the fixture identity.
+func CleanPayloadPath(rel string) (string, error) {
+	trimmed := strings.TrimSpace(rel)
+	if err := validateRelativeForwardSlash(trimmed, "payload"); err != nil {
+		return "", err
+	}
+	cleaned := cleanRelative(trimmed)
+	if err := validateRelativeForwardSlash(cleaned, "payload"); err != nil {
+		return "", err
+	}
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("payload path %q is outside the fixture directory", rel)
+	}
+	return cleaned, nil
+}
+
+// ValidateProtoPath checks a protoPaths entry: relative, forward slashes.
+func ValidateProtoPath(p string) error {
+	return validateRelativeForwardSlash(strings.TrimSpace(p), "proto")
+}
+
 // resolvePayloadPath returns the real path of a payload that is inside dir
 // after resolving symlinks. rel must be a relative forward-slash path.
 func resolvePayloadPath(dir, rel string) (string, error) {
-	if err := validateRelativeForwardSlash(rel, "payload"); err != nil {
+	trimmed := strings.TrimSpace(rel)
+	if err := validateRelativeForwardSlash(trimmed, "payload"); err != nil {
 		return "", err
 	}
-	cleaned := cleanRelative(rel)
+	cleaned := cleanRelative(trimmed)
+	if err := validateRelativeForwardSlash(cleaned, "payload"); err != nil {
+		return "", err
+	}
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return "", fmt.Errorf("payload path %q is outside the fixture directory", rel)
 	}
