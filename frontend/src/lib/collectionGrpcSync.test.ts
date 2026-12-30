@@ -1,0 +1,174 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import type { Collection, Request, RPCMethod } from './types';
+import {
+  persistPrunedGrpcRequests,
+  pruneStaleGrpcRequests,
+  requestSelectionIdForRequest,
+  resolveCollectionRequestSelection,
+  syncCollectionGrpcAfterProtoChange,
+} from './collectionGrpcSync';
+
+const rpc = (fullMethod: string): Pick<RPCMethod, 'fullMethod'> => ({ fullMethod });
+
+const grpcReq = (id: string, fullMethod: string, name = id): Pick<Request, 'id' | 'name' | 'grpcFullMethod'> => ({
+  id,
+  name,
+  grpcFullMethod: fullMethod,
+});
+
+const httpReq = (id: string, name = id): Pick<Request, 'id' | 'name'> => ({ id, name });
+
+describe('pruneStaleGrpcRequests', () => {
+  it('keeps HTTP rows and compiled gRPC rows, drops imported demo stubs', () => {
+    const requests = [
+      grpcReq('c', 'demo.v1.UserService/CreateUser', 'CreateUser'),
+      grpcReq('g', 'demo.v1.UserService/GetUser', 'GetUser'),
+      httpReq('ping', 'Ping'),
+      grpcReq('echo', 'rpctest.RpcTestService/UnaryEcho', 'UnaryEcho'),
+    ];
+    const { requests: next, removed } = pruneStaleGrpcRequests(requests, [
+      rpc('rpctest.RpcTestService/UnaryEcho'),
+      rpc('rpctest.RpcTestService/ResultDemo'),
+    ]);
+    expect(removed.map((r) => r.grpcFullMethod)).toEqual([
+      'demo.v1.UserService/CreateUser',
+      'demo.v1.UserService/GetUser',
+    ]);
+    expect(next.map((r) => r.id)).toEqual(['ping', 'echo']);
+  });
+
+  it('drops every gRPC stub when the compiled registry has no services', () => {
+    const { requests, removed } = pruneStaleGrpcRequests(
+      [grpcReq('c', 'demo.v1.UserService/CreateUser'), httpReq('h')],
+      [],
+    );
+    expect(removed).toHaveLength(1);
+    expect(requests.map((r) => r.id)).toEqual(['h']);
+  });
+});
+
+describe('resolveCollectionRequestSelection', () => {
+  it('keeps rpc:: selection until compiled methods have loaded', () => {
+    expect(
+      resolveCollectionRequestSelection({
+        selectedRequest: 'rpc::demo.v1.UserService/CreateUser',
+        requests: [grpcReq('c', 'demo.v1.UserService/CreateUser')],
+        rpcMethods: undefined,
+        rpcMethodsLoaded: false,
+      }),
+    ).toBe('rpc::demo.v1.UserService/CreateUser');
+  });
+
+  it('switches imported demo selection to compiled protoRoots methods', () => {
+    const methods = [rpc('rpctest.RpcTestService/UnaryEcho'), rpc('rpctest.RpcTestService/ResultDemo')];
+    const { requests } = pruneStaleGrpcRequests(
+      [
+        grpcReq('c', 'demo.v1.UserService/CreateUser', 'CreateUser'),
+        grpcReq('g', 'demo.v1.UserService/GetUser', 'GetUser'),
+        httpReq('ping', 'Ping'),
+      ],
+      methods,
+    );
+    expect(
+      resolveCollectionRequestSelection({
+        selectedRequest: 'rpc::demo.v1.UserService/CreateUser',
+        requests,
+        rpcMethods: methods,
+        rpcMethodsLoaded: true,
+      }),
+    ).toBe('rpc::rpctest.RpcTestService/UnaryEcho');
+  });
+
+  it('does not prefer a stored grpcFullMethod stub over compiled methods', () => {
+    expect(
+      resolveCollectionRequestSelection({
+        selectedRequest: 'rpc::demo.v1.UserService/CreateUser',
+        requests: [grpcReq('c', 'demo.v1.UserService/CreateUser', 'CreateUser'), httpReq('ping')],
+        rpcMethods: [rpc('rpctest.RpcTestService/UnaryEcho')],
+        rpcMethodsLoaded: true,
+      }),
+    ).toBe('rpc::rpctest.RpcTestService/UnaryEcho');
+  });
+
+  it('keeps a compiled rpc:: selection', () => {
+    expect(
+      resolveCollectionRequestSelection({
+        selectedRequest: 'rpc::rpctest.RpcTestService/ResultDemo',
+        requests: [],
+        rpcMethods: [rpc('rpctest.RpcTestService/UnaryEcho'), rpc('rpctest.RpcTestService/ResultDemo')],
+        rpcMethodsLoaded: true,
+      }),
+    ).toBe('rpc::rpctest.RpcTestService/ResultDemo');
+  });
+
+  it('leaves an explicit empty selection empty', () => {
+    expect(
+      resolveCollectionRequestSelection({
+        selectedRequest: null,
+        requests: [httpReq('ping')],
+        rpcMethods: [rpc('rpctest.RpcTestService/UnaryEcho')],
+        rpcMethodsLoaded: true,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('requestSelectionIdForRequest', () => {
+  it('uses rpc:: for saved gRPC rows', () => {
+    expect(requestSelectionIdForRequest({ id: 'c', grpcFullMethod: 'demo.v1.UserService/CreateUser' })).toBe(
+      'rpc::demo.v1.UserService/CreateUser',
+    );
+    expect(requestSelectionIdForRequest({ id: 'h' })).toBe('h');
+  });
+});
+
+vi.mock('./api', () => ({
+  collectionsApi: { get: vi.fn() },
+  collectionProtobufApi: { listRPCMethods: vi.fn() },
+  requestsApi: { delete: vi.fn() },
+}));
+
+import { collectionsApi, collectionProtobufApi, requestsApi } from './api';
+
+describe('syncCollectionGrpcAfterProtoChange', () => {
+  beforeEach(() => {
+    vi.mocked(requestsApi.delete).mockReset();
+    vi.mocked(collectionsApi.get).mockReset();
+    vi.mocked(collectionProtobufApi.listRPCMethods).mockReset();
+  });
+
+  it('deletes imported demo stubs after protoRoots compile new services', async () => {
+    const methods: Pick<RPCMethod, 'fullMethod'>[] = [
+      rpc('rpctest.RpcTestService/UnaryEcho'),
+      rpc('rpctest.RpcTestService/ResultDemo'),
+    ];
+    const collection = {
+      id: 'col-imported',
+      requests: [
+        { id: 'c', name: 'CreateUser', grpcFullMethod: 'demo.v1.UserService/CreateUser' },
+        { id: 'ping', name: 'Ping' },
+      ],
+    } as Collection;
+    vi.mocked(collectionProtobufApi.listRPCMethods).mockResolvedValue(methods as RPCMethod[]);
+    vi.mocked(collectionsApi.get).mockResolvedValue(collection);
+    vi.mocked(requestsApi.delete).mockResolvedValue(undefined);
+
+    const result = await syncCollectionGrpcAfterProtoChange('col-imported');
+    expect(result).toEqual(methods);
+    expect(requestsApi.delete).toHaveBeenCalledTimes(1);
+    expect(requestsApi.delete).toHaveBeenCalledWith('col-imported', 'c');
+  });
+
+  it('persistPrunedGrpcRequests is a no-op when every stub still compiles', async () => {
+    vi.mocked(requestsApi.delete).mockResolvedValue(undefined);
+    const { removed } = await persistPrunedGrpcRequests(
+      {
+        id: 'col',
+        requests: [{ id: 'e', grpcFullMethod: 'rpctest.RpcTestService/UnaryEcho' } as Request],
+      },
+      [rpc('rpctest.RpcTestService/UnaryEcho')],
+    );
+    expect(removed).toEqual([]);
+    expect(requestsApi.delete).not.toHaveBeenCalled();
+  });
+});

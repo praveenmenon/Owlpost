@@ -261,6 +261,41 @@ func TestSidecarHTTP_ValidateProtosDoesNotMutateLiveRegistry(t *testing.T) {
 	}
 }
 
+func TestSidecarHTTP_UnknownMessageFields(t *testing.T) {
+	router := newTestRouter(t)
+
+	loadBody, _ := json.Marshal(map[string]any{
+		"files": map[string]string{"sidecar.proto": sidecarTestProto},
+	})
+	wLoad := httptest.NewRecorder()
+	reqLoad := httptest.NewRequest(http.MethodPost, "/v1/protos/load", bytes.NewReader(loadBody))
+	reqLoad.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(wLoad, reqLoad)
+	if wLoad.Code != http.StatusOK {
+		t.Fatalf("protos/load status=%d body=%s", wLoad.Code, wLoad.Body.String())
+	}
+
+	wFields := httptest.NewRecorder()
+	reqFields := httptest.NewRequest(http.MethodGet, "/v1/registry/messages/demo.v1.CreateUserRequest/fields", nil)
+	router.ServeHTTP(wFields, reqFields)
+	if wFields.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown FQN, got %d body=%s", wFields.Code, wFields.Body.String())
+	}
+	if !strings.Contains(wFields.Body.String(), "demo.v1.CreateUserRequest") {
+		t.Fatalf("expected FQN in error, got %s", wFields.Body.String())
+	}
+	if !strings.Contains(wFields.Body.String(), "not in the compiled protobuf registry") {
+		t.Fatalf("expected compiled-registry error, got %s", wFields.Body.String())
+	}
+
+	wSchema := httptest.NewRecorder()
+	reqSchema := httptest.NewRequest(http.MethodGet, "/v1/registry/messages/demo.v1.CreateUserRequest/schema", nil)
+	router.ServeHTTP(wSchema, reqSchema)
+	if wSchema.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown schema FQN, got %d body=%s", wSchema.Code, wSchema.Body.String())
+	}
+}
+
 func TestSidecarHTTP_EncodeWithoutProtos(t *testing.T) {
 	router := newTestRouter(t)
 	body, _ := json.Marshal(map[string]any{

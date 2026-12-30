@@ -38,6 +38,7 @@ import { grpcStatusToHttp } from './grpc-status';
 import { substituteVariables } from './variables';
 import { trackProtobufError } from '../analytics';
 import { apiRequest, ApiError } from './apiRequest';
+import { remapUnknownCompiledMessageError } from './messageFieldsState';
 
 
 async function sidecarRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -203,15 +204,23 @@ export const protoApi = {
         if (collectionId) {
           await loadGuestSidecarProtosForCollectionNow(collectionId);
         }
-        const data = await sidecarRequest<MessageFieldsResponse | MessageField[]>(
-          `/v1/registry/messages/${encodeURIComponent(fqn)}/fields`,
-        );
-        return normalizeMessageFieldsResponse(fqn, data);
+        try {
+          const data = await sidecarRequest<MessageFieldsResponse | MessageField[]>(
+            `/v1/registry/messages/${encodeURIComponent(fqn)}/fields`,
+          );
+          return normalizeMessageFieldsResponse(fqn, data);
+        } catch (err) {
+          return remapUnknownCompiledMessageError(err, fqn, collectionId);
+        }
       });
     }
     const path = `/api/registry/messages/${encodeURIComponent(fqn)}/fields`;
     const url = collectionId ? `${path}?collectionId=${encodeURIComponent(collectionId)}` : path;
-    return apiRequest(url);
+    try {
+      return await apiRequest(url);
+    } catch (err) {
+      return remapUnknownCompiledMessageError(err, fqn, collectionId);
+    }
   },
 
   /** Get message schema. Pass collectionId when resolving collection-scoped message types so the backend loads that collection's protos first. */
@@ -221,12 +230,20 @@ export const protoApi = {
         if (collectionId) {
           await loadGuestSidecarProtosForCollectionNow(collectionId);
         }
-        return sidecarRequest(`/v1/registry/messages/${encodeURIComponent(fqn)}/schema`);
+        try {
+          return await sidecarRequest(`/v1/registry/messages/${encodeURIComponent(fqn)}/schema`);
+        } catch (err) {
+          return remapUnknownCompiledMessageError(err, fqn, collectionId);
+        }
       });
     }
     const path = `/api/registry/messages/${encodeURIComponent(fqn)}/schema`;
     const url = collectionId ? `${path}?collectionId=${encodeURIComponent(collectionId)}` : path;
-    return apiRequest(url);
+    try {
+      return await apiRequest(url);
+    } catch (err) {
+      return remapUnknownCompiledMessageError(err, fqn, collectionId);
+    }
   },
 
   validateFiles: async (files: File[], extra?: Record<string, string>): Promise<ValidationResponse> => {

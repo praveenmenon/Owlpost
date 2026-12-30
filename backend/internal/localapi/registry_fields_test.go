@@ -1,6 +1,7 @@
 package localapi
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/praveenmenon/Owlpost/backend/internal/obs"
@@ -46,5 +47,8 @@ func TestFlattenMessageFields_UnknownMessage(t *testing.T) {
 	_, err = FlattenMessageFields(reg, "localapi.test.DoesNotExist")
 	if err == nil {
 		t.Fatal("expected error for unknown message")
+	}
+	if !strings.Contains(err.Error(), "localapi.test.DoesNotExist") {
+		t.Fatalf("expected FQN in error, got %v", err)
 	}
 }
